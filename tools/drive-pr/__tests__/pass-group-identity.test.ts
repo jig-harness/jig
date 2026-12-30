@@ -274,7 +274,7 @@ describe.skipIf(!linux)("a pass's process group once it was seen empty", () => {
 describe.skipIf(!linux)("an unreadable process below a shared daemon", () => {
   const OWN = process.getuid?.() ?? 0;
   const OTHER = OWN + 1;
-  const [DAEMON, RUNNER, LOGIN] = [50, 90, 91];
+  const [DAEMON, RUNNER, LOGIN, BETWEEN] = [50, 90, 91, 92];
   const pass = {
     token: "fixture",
     pgid: 77,
@@ -303,6 +303,15 @@ describe.skipIf(!linux)("an unreadable process below a shared daemon", () => {
   }
   const statLine = (pid: number, { parent, start }: Entry): string =>
     `${pid} (login) S ${parent} ${pid} ${[...Array<string>(16).fill("0"), String(start)].join(" ")}\n`;
+  function writeEntry(pid: number, entry: Entry): void {
+    const dir = join(root, String(pid));
+    // A folder in place of the environment fails to read for every user.
+    mkdirSync(join(dir, "environ"), { recursive: true });
+    writeFileSync(join(dir, "stat"), statLine(pid, entry));
+    writeFileSync(join(dir, "cgroup"), `0::${entry.cgroup}\n`);
+    const uids = Array<number>(4).fill(entry.uid).join("\t");
+    writeFileSync(join(dir, "status"), `Uid:\t${uids}\n`);
+  }
   /** The daemon, its own process for one login, and that login's process. */
   function branch(changes: Record<number, Partial<Entry>> = {}): void {
     const entries: Record<number, Entry> = {
@@ -317,14 +326,7 @@ describe.skipIf(!linux)("an unreadable process below a shared daemon", () => {
     };
     for (const [key, base] of Object.entries(entries)) {
       const pid = Number(key);
-      const entry = { ...base, ...changes[pid] };
-      const dir = join(root, key);
-      // A folder in place of the environment fails to read for every user.
-      mkdirSync(join(dir, "environ"), { recursive: true });
-      writeFileSync(join(dir, "stat"), statLine(pid, entry));
-      writeFileSync(join(dir, "cgroup"), `0::${entry.cgroup}\n`);
-      const uids = Array<number>(4).fill(entry.uid).join("\t");
-      writeFileSync(join(dir, "status"), `Uid:\t${uids}\n`);
+      writeEntry(pid, { ...base, ...changes[pid] });
     }
   }
   const unknown = { unknown: expect.stringContaining(`pid ${LOGIN} `) };
@@ -371,6 +373,7 @@ describe.skipIf(!linux)("an unreadable process below a shared daemon", () => {
   it.each([
     ["the daemon's user", DAEMON, "status"],
     ["the user of the daemon's child", RUNNER, "status"],
+    ["its own user", LOGIN, "status"],
     ["the daemon's cgroup", DAEMON, "cgroup"],
     ["its own cgroup", LOGIN, "cgroup"],
     ["the daemon's child", RUNNER, "stat"],
@@ -380,6 +383,20 @@ describe.skipIf(!linux)("an unreadable process below a shared daemon", () => {
     rmSync(join(root, String(pid), file));
     expect(await pendingTasks(pass)).toEqual(unknown);
   });
+
+  it.each([
+    ["is no process of the pass", "can", { tasks: [] }],
+    ["stays unknown", "cannot", unknown],
+  ])(
+    "%s when the user of a process between it and the daemon's child %s be read",
+    async (_, read, expected) => {
+      branch({ [LOGIN]: { parent: BETWEEN } });
+      const between = { parent: RUNNER, start: 8, uid: OWN };
+      writeEntry(BETWEEN, { ...between, cgroup: "/user/login-2" });
+      if (read === "cannot") rmSync(join(root, String(BETWEEN), "status"));
+      expect(await pendingTasks(pass)).toEqual(expected);
+    },
+  );
 
   it("stays unknown when a younger process has the daemon's number", async () => {
     branch({ [DAEMON]: { start: 6 } });

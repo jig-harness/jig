@@ -172,7 +172,8 @@ function branchOfSharedDaemon(
   const before = read();
   const [daemon, child] = before.toReversed();
   if (!daemon || !child) return false;
-  const outside = ({ cgroup }: Placed): boolean =>
+  const outside = ({ uid, cgroup }: Placed): boolean =>
+    uid !== undefined &&
     cgroup !== undefined &&
     cgroup !== passCgroup &&
     !cgroup.split("/").includes(`user@${own}.service`);
