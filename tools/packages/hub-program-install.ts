@@ -483,8 +483,10 @@ Object.defineProperty(performance, "now", { value: () => {
   ): Promise<LogRow[]> {
     const before = clock.now();
     const { overrides, preload } = options;
+    // A store on PostgreSQL names no file and is this program's own.
+    const served: { databasePath?: string } = { ...config, ...overrides };
     const primary =
-      { ...config, ...overrides }.databasePath === config.databasePath;
+      (served.databasePath ?? config.databasePath) === config.databasePath;
     const child = Bun.spawn(command("start", overrides, preload), {
       cwd,
       env: { ...env, ...options.env },

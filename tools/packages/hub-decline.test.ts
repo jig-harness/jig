@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { databaseAt } from "../design/hub-storage-fixture.ts";
 import { expect, test } from "bun:test";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
@@ -676,7 +676,7 @@ test("a declined dispatch whose issue stays open is offered again", async () => 
     },
   });
   // The first offer was stored while its key named the source instance.
-  using db = new Database(offers.hub.config.databasePath);
+  using db = databaseAt(offers.hub.config.databasePath);
   const keys = () =>
     db
       .query(

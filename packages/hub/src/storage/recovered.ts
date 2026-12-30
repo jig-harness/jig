@@ -87,6 +87,7 @@ import {
 } from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
+import { payerCheck } from "./stand-in.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
 import { ownerLeaseOperations } from "./owner-leases.ts";
@@ -814,10 +815,8 @@ export async function recoverStorage(
       joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
       Object.assign(
         enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
-        Object.assign(
-          namedViewerOperations(writer.mutate, read, now),
-          teamOperations(writer.mutate, read, now),
-        ),
+        namedViewerOperations(writer.mutate, read, now),
+        teamOperations(writer.mutate, read, now),
         viewerWorkingSetOperations(writer.mutate, read, now),
       ),
       Object.assign(
@@ -878,6 +877,7 @@ export async function recoverStorage(
         config.pickupLabels,
         config.spendCaps,
         jiraLaunchStopped(fence.recoveryEpoch),
+        payerCheck(config.payingAccounts, load.hasGone),
       ),
       Object.assign(
         settlementOperations(writer.mutate, read, fence.instanceId, now),

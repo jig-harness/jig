@@ -13,6 +13,7 @@ import {
   type RoundDecision,
   type StandingWait,
 } from "../../drives/round.ts";
+import { standInStep } from "../../storage/launch-payer.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -446,15 +447,27 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   "released:stopped": "it was stopped",
 };
 
+/** A sentence's words where they go on after a colon. */
+export const uncapital = (text: string) =>
+  text.charAt(0).toLowerCase() + text.slice(1);
+
 /** An attempt given back before its agent started did no work, so it is
  * told apart from one that ended. Why is a detail of its host. */
 function notStartedText(
   work: WorkItem,
   terminal: string,
   hostVisible: boolean,
-): string {
-  const why = hostVisible ? NOT_STARTED[terminal] : undefined;
-  return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
+): string[] {
+  const payerRefusal = work.attempt?.payerRefusal;
+  const why = !hostVisible
+    ? undefined
+    : payerRefusal
+      ? uncapital(payerRefusal)
+      : NOT_STARTED[terminal];
+  return [
+    `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`,
+    ...standInStep(hostVisible ? payerRefusal : undefined),
+  ];
 }
 
 /** What came of a question, once a person answered it: the receipt that Work
@@ -510,7 +523,7 @@ function endText(
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
   if (work.attempt?.releasedBeforeStart)
-    return [notStartedText(work, terminal, hostVisible)];
+    return notStartedText(work, terminal, hostVisible);
   if (hostVisible && isPublished(work)) return resultText(work);
   if (terminal === "asked" && (hostVisible || work.attempt?.answeredNext))
     return [askedText(work, hostVisible)];
@@ -572,6 +585,11 @@ export function attemptText(
   hostVisible: boolean,
 ): string[] {
   const state = attemptStateText(work, nowMs, hostVisible);
-  const choice = hostVisible && work.attempt?.runnerChoice;
-  return choice ? [...state, choice] : state;
+  if (!hostVisible) return state;
+  const { runnerChoice, standIn } = work.attempt ?? {};
+  return [
+    ...state,
+    ...(standIn ? [`${standIn}.`] : []),
+    ...(runnerChoice ? [runnerChoice] : []),
+  ];
 }
