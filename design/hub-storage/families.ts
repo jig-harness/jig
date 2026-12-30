@@ -553,4 +553,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-HOST-04"],
     readers: [],
   },
+  "run-record": {
+    name: "run-record",
+    entity:
+      "Work ID, in the work partition, with the attempt's number as the revision",
+    binding:
+      "A list of the repositories of the work when it was reported, as far as they were known, empty when none was or when they are too many for an index",
+    body: "reports, what each report of a run said: its kind (proposal or terminal), the number of its run inside the attempt (1 for the attempt's own, and 52 bits of a digest of any other name, which is not kept), atMs, when the run ended or when the Hub heard of it if that was earlier, its outcome, stage, billing and coverage, durationMs, model calls, and tokens by model: input, output, cache read, cache write and reasoning, which is a part of the output. longCacheWriteTokens is the part of all cache writes that is kept for longer, one sum for the report. A model stands under its name only if Jig's own catalog of models has it, also with a level of effort; all others stand together as other, as does a stage that is no order of the harness. What was not stated is left out or null, and a sum that no stored number can hold is too-large. A second statement of a run changes nothing but disputed: first when the entry holds the first statement, later when that was gone. more says that there were more reports than the eight a row takes, lost that an earlier row could not be read, and isPartial that a repository of the work was not known. repositories lists those that are too many for the binding. The route, the purpose and the start of the run stay with its launch and its offer. Nothing removes a row by age yet. A purge of a repository removes the reports that ended, or that the Hub heard of, until then, also of work that is about another repository too. A purge of any repository also takes a row that can't be read, and the reports until then of one that nothing gives a repository",
+    bodyFields: ["reports", "more", "lost", "isPartial", "repositories"],
+    writers: ["OP-HOST-07"],
+    readers: [],
+  },
 } as const satisfies Record<string, EventFamily>;

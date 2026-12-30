@@ -1,22 +1,25 @@
-// Scope: ending what the Hub keeps for good of a purged repository. No total
-// and no evidence names these rows, so a purge looks for them on its own. How
-// far it has come is held in memory: a Hub that starts again looks once more,
-// because a restored copy or an older Hub may have left some of them.
+// Scope: ending what the Hub keeps for good of a purged repository: what claims
+// copied, and what reports said of their runs. No total and no evidence names
+// these rows, so a purge looks for them on its own. How far it has come is held
+// in memory: a Hub that starts again looks once more, because a restored copy
+// or an older Hub may have left some of them.
 import { sql } from "drizzle-orm/sql";
 import { CLAIM_FACTS } from "../claim-facts.ts";
 import type { Queries } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { SourceItemRef } from "../source-model.ts";
 import { sourceItemOf } from "../work-id.ts";
+import { measurementPurges } from "./erased.ts";
 import {
-  itemKey,
-  knownRepositories,
-  ofRepository,
-  presentRepositories,
-  repositoryPartitions,
-} from "./boundary.ts";
-import { measurementPurges, purgeReader } from "./erased.ts";
+  coveredBy,
+  isName,
+  isNames,
+  itemRepositories,
+  lastPurge,
+  repositoriesNow,
+} from "./kept-names.ts";
 import { type Fields, fields } from "./model.ts";
+import { RUN_RECORD, runRecordIn } from "./run-record.ts";
 
 /** How many rows one decision reads. */
 const PAGE = 500;
@@ -27,7 +30,7 @@ interface Walk {
   /** When it began. */
   readonly startedAtMs: number;
   /** The last row that was read, or undefined when all of them were. */
-  after: readonly [workId: string, attempt: bigint] | undefined;
+  after: readonly [family: string, workId: string, attempt: bigint] | undefined;
 }
 
 /** By the connection that decides. */
@@ -40,23 +43,20 @@ function walkFor(tx: Queries, nowMs: number): Walk {
   const walk: Walk = {
     purges,
     startedAtMs: nowMs,
-    after: purges === "[]" ? undefined : ["", 0n],
+    after: purges === "[]" ? undefined : ["", "", 0n],
   };
   walks.set(tx, walk);
   return walk;
 }
 
-/** An empty text names no repository. */
-const isName = (value: unknown): value is string =>
-  typeof value === "string" && value !== "";
-
 /** The repositories that a row names, or undefined when they can't be read. */
 function namedIn(binding: string): readonly string[] | undefined {
   const names: unknown = parseStoredJson(binding);
-  return Array.isArray(names) && names.every(isName) ? names : undefined;
+  return isNames(names) ? names : undefined;
 }
 
-interface ClaimRow {
+interface KeptRow {
+  readonly family: string;
   readonly entity: string;
   readonly revision: bigint;
   readonly binding: string;
@@ -81,130 +81,128 @@ function parentIn(body: Fields | undefined): KeptParent | null | undefined {
   return isName(repository) ? { ref, names: [repository] } : undefined;
 }
 
-/** The forge of a repository's partition. */
-function forgeOf(partition: string): unknown {
-  const key = parseStoredJson(partition.slice("repo:".length));
-  return Array.isArray(key) ? key[0] : undefined;
+/** What a purge changes in a page of rows. */
+interface Ended {
+  readonly gone: readonly KeptRow[];
+  /** Those that keep something, with the rest of their body. */
+  readonly shorter: readonly { readonly row: KeptRow; readonly body: string }[];
 }
 
-/** The repositories of single items: the one each has now, in its own row, and
- * the one that its key names. An issue of a forge is keyed by its repository,
- * while the namespace of another tracker is a team or a project. */
-function itemRepositories(
-  tx: Queries,
-  items: readonly SourceItemRef[],
-): (item: SourceItemRef | undefined) => readonly string[] {
-  const present = presentRepositories(
-    tx,
-    items.filter(({ partition }) => partition.startsWith("tracker:")),
-  );
-  const forges = new Set(
-    repositoryPartitions(tx).map((partition) => forgeOf(partition)),
-  );
-  return (ref) => {
-    if (!ref) return [];
-    const { partition, item } = ref;
-    if (!partition.startsWith("tracker:")) return ofRepository(partition);
-    const [namespace] = parseStoredJson(item) as [string | null, string];
-    // Also a repository that this Hub never served names itself in the key.
-    const isForge = forges.has(partition.slice("tracker:".length));
-    const now = present.get(itemKey(partition, item));
-    return [
-      ...(now ? [now] : []),
-      ...(isForge && namespace ? [namespace] : []),
-    ];
-  };
-}
-
-/** Which rows of a page a purge ends, and which only name one of its items as
- * their parent. Those are of another repository and lose the parent alone. */
-function ended(tx: Queries, page: readonly ClaimRow[]) {
+/** Which claims a purge ends, and which only name one of its items as their
+ * parent. Those are of another repository and lose the parent alone. */
+function endedClaims(tx: Queries, page: readonly KeptRow[]): Ended {
   const claims = page.map((row) => {
     const body = fields(parseStoredJson(row.body));
-    return {
-      row,
-      body,
-      item: sourceItemOf(row.entity),
-      parent: parentIn(body),
-    };
+    return { row, body, parent: parentIn(body) };
   });
-  const offeredOn = knownRepositories(tx, [
-    ...new Set(page.map(({ entity }) => entity)),
-  ]);
-  const ofItem = itemRepositories(
+  const now = repositoriesNow(
     tx,
-    claims.flatMap(({ item, parent }) =>
-      [item, parent?.ref].filter((ref) => ref !== undefined),
-    ),
+    page.map(({ entity }) => entity),
   );
-  const purgeAt = purgeReader(tx);
-  const last = Math.max(
-    0,
-    ...measurementPurges(tx).map(({ throughMs }) => throughMs),
+  const ofParent = itemRepositories(
+    tx,
+    claims.flatMap(({ parent }) => parent?.ref ?? []),
   );
-  // With no name at all, it may be the purged repository's as well.
-  const covered = (names: readonly string[], atMs: number) =>
-    names.length > 0 ? purgeAt(names, atMs) !== undefined : atMs <= last;
-  const gone: ClaimRow[] = [];
-  const orphaned: { row: ClaimRow; body: string }[] = [];
-  for (const { row, body, item, parent } of claims) {
+  const covered = coveredBy(tx);
+  const last = lastPurge(tx);
+  const gone: KeptRow[] = [];
+  const shorter: { row: KeptRow; body: string }[] = [];
+  for (const { row, body, parent } of claims) {
     const atMs = Number(row.occurred_ms);
-    const covers = (names: readonly string[]) => covered(names, atMs);
     // A parent that nobody can read may be of the purged repository.
     const losesParent = (kept: typeof parent) =>
       kept
-        ? covers([...kept.names, ...ofItem(kept.ref)])
+        ? covered([...kept.names, ...ofParent(kept.ref)], atMs)
         : kept === undefined && atMs <= last;
     const names = namedIn(row.binding);
     // Where the item was at the claim, where it is now, and all it acted on. A
     // row that cannot be read may name the repository, and nobody can use it.
     if (
-      covers([
-        ...(names ?? []),
-        ...ofItem(item),
-        ...(offeredOn.get(row.entity) ?? []),
-      ]) ||
+      covered([...(names ?? []), ...now(row.entity)], atMs) ||
       ((!names || !body) && atMs <= last)
     )
       gone.push(row);
     else if (body && losesParent(parent)) {
       const { parent: _parent, ...rest } = body;
-      orphaned.push({ row, body: canonicalJson(rest) });
+      shorter.push({ row, body: canonicalJson(rest) });
     }
   }
-  return { gone, orphaned };
+  return { gone, shorter };
 }
 
-/** Remove what claims copied of the work of a purged repository. True while
- * there may be more. */
-export function forgetClaims(tx: Queries, partition: string, nowMs: number) {
+/** Which runs a purge ends. The reports of one attempt may lie on both sides of
+ * it, so a row can keep the later one. Nobody can say when the reports of a row
+ * that cannot be read ended, so any purge takes all of it. */
+function endedRuns(tx: Queries, page: readonly KeptRow[]): Ended {
+  const now = repositoriesNow(
+    tx,
+    page.map(({ entity }) => entity),
+  );
+  const covered = coveredBy(tx);
+  const gone: KeptRow[] = [];
+  const shorter: { row: KeptRow; body: string }[] = [];
+  for (const row of page) {
+    const kept = runRecordIn(row);
+    const names = [...(kept?.names ?? []), ...now(row.entity)];
+    const reports =
+      kept?.record.reports.filter(({ atMs }) => !covered(names, atMs)) ?? [];
+    if (reports.length === 0) gone.push(row);
+    else if (reports.length !== kept?.record.reports.length)
+      shorter.push({
+        row,
+        body: canonicalJson({ ...fields(parseStoredJson(row.body)), reports }),
+      });
+  }
+  return { gone, shorter };
+}
+
+const FAMILIES = [
+  [CLAIM_FACTS, endedClaims],
+  [RUN_RECORD, endedRuns],
+] as const;
+
+/** Remove and shorten the rows of a page. True when there were any. */
+function endPage(tx: Queries, page: readonly KeptRow[]): boolean {
+  let hasChanged = false;
+  for (const [name, endedOf] of FAMILIES) {
+    const own = page.filter(({ family }) => family === name);
+    if (own.length === 0) continue;
+    const { gone, shorter } = endedOf(tx, own);
+    if (gone.length > 0)
+      tx.run(sql`DELETE FROM event_record WHERE p='work' AND family=${name}
+        AND (entity,revision) IN (SELECT CAST(json_extract(value,'$[0]') AS TEXT),
+          CAST(json_extract(value,'$[1]') AS INTEGER) FROM json_each(${canonicalJson(
+            gone.map(({ entity, revision }) => [entity, String(revision)]),
+          )}))`);
+    for (const { row, body } of shorter)
+      tx.run(sql`UPDATE event_record SET body=${body} WHERE p='work' AND family=${name}
+        AND entity=${row.entity} AND revision=${row.revision}`);
+    if (gone.length > 0 || shorter.length > 0) hasChanged = true;
+  }
+  return hasChanged;
+}
+
+/** Remove what is kept of the work of a purged repository. True while there may
+ * be more. */
+export function forgetKept(tx: Queries, partition: string, nowMs: number) {
   if (partition !== "work") return false;
   const walk = walkFor(tx, nowMs);
   if (!walk.after) return false;
-  const [workId, attempt] = walk.after;
-  const page = tx.all<ClaimRow>(
-    sql`SELECT entity,revision,binding,occurred_ms,body FROM event_record
-      WHERE p='work' AND family=${CLAIM_FACTS} AND (entity,revision)>(${workId},${attempt})
-      ORDER BY entity,revision LIMIT ${PAGE}`,
+  const [family, workId, attempt] = walk.after;
+  const page = tx.all<KeptRow>(
+    sql`SELECT family,entity,revision,binding,occurred_ms,body FROM event_record
+      WHERE p='work' AND family IN (${CLAIM_FACTS},${RUN_RECORD})
+        AND (family,entity,revision)>(${family},${workId},${attempt})
+      ORDER BY family,entity,revision LIMIT ${PAGE}`,
   );
-  const { gone, orphaned } = ended(tx, page);
-  if (gone.length > 0)
-    tx.run(sql`DELETE FROM event_record WHERE p='work' AND family=${CLAIM_FACTS}
-      AND (entity,revision) IN (SELECT CAST(json_extract(value,'$[0]') AS TEXT),
-        CAST(json_extract(value,'$[1]') AS INTEGER) FROM json_each(${canonicalJson(
-          gone.map(({ entity, revision }) => [entity, String(revision)]),
-        )}))`);
-  for (const { row, body } of orphaned)
-    tx.run(sql`UPDATE event_record SET body=${body} WHERE p='work' AND family=${CLAIM_FACTS}
-      AND entity=${row.entity} AND revision=${row.revision}`);
   // The next step reads this page again, since the decision may be undone.
-  if (gone.length > 0 || orphaned.length > 0) return true;
+  if (endPage(tx, page)) return true;
   const last = page.length === PAGE ? page.at(-1) : undefined;
   if (last) {
-    walk.after = [last.entity, last.revision];
+    walk.after = [last.family, last.entity, last.revision];
     return true;
   }
-  // A claim may still get the very time that a purge reaches to. Until the
+  // A row may still get the very time that a purge reaches to. Until the
   // clock is past it, the next upkeep looks again.
   const isPast = measurementPurges(tx).every(
     ({ throughMs }) => throughMs < walk.startedAtMs,

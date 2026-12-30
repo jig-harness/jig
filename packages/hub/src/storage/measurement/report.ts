@@ -22,6 +22,7 @@ import { trimmedClaimsOf, trimmedRelativesOf } from "./lineage.ts";
 import { contentDigest, digestOf, type Fields, fields } from "./model.ts";
 import { dayOf } from "./periods.ts";
 import { otherReport } from "./other-report.ts";
+import { keepRunRecord, statementOf } from "./run-record.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 import { claimsOf } from "./samples.ts";
 
@@ -292,6 +293,14 @@ function keepRun(
     receivedAtMs,
   );
   otherReportChanged(tx, boundaries, named, result);
+  const report = { ...fact, runId: named.runId };
+  const lines = result.usage?.tokenBreakdown ?? [];
+  keepRunRecord(
+    tx,
+    result,
+    [statementOf(report, lines, result.leaseId)],
+    [boundaries.ofInputs(result.workId)],
+  );
   return below;
 }
 
