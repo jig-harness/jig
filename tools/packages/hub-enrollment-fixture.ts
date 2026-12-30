@@ -109,6 +109,7 @@ import {
   endFirstStartHold,
   fixturePushTransitions,
   githubPolicy,
+  openHostForwarder,
   provisionStore,
   type Rollout,
   rolloutStart,
@@ -116,7 +117,6 @@ import {
   throwCollected,
   verifiedHostsOf,
 } from "./hub-enrollment-helpers.ts";
-import { openHostForwarder } from "./hub-program-install.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 

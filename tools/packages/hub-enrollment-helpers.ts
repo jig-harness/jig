@@ -1,7 +1,11 @@
-// Scope: standalone setup, rollout, provider and cleanup helpers used by
-// `hub-enrollment-fixture.ts`. Kept free of `bun:test` because the formal
-// replay imports `hub-enrollment-fixture.ts`.
+// Scope: standalone setup, rollout, provider, cleanup and loopback-forwarder
+// helpers shared by `hub-enrollment-fixture.ts`, `hub-program-install.ts` and
+// `two-hosts-fixture.ts`. Keeps `hub-enrollment-fixture.ts` free of
+// `hub-program-install.ts` and direct `bun:test` imports because the formal
+// replay loads it outside the test runner.
 import { strict as assert } from "node:assert";
+import { once } from "node:events";
+import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { SQL } from "bun";
 import type {
   HubIdentityOptions,
@@ -136,4 +140,81 @@ export function throwCollected(
       cause: new AggregateError(errors, message),
     });
   }
+}
+
+const loopback = { hostname: "127.0.0.1", port: 0 };
+
+/** An enrolled host keeps its URL while the installed program restarts.
+ * Hold that loopback port in the fixture and forward to the current process.
+ * Without a connection the host reaches no process, also not the next one. */
+export async function openHostForwarder() {
+  let target: URL | undefined;
+  let connected = true;
+  const clients = new Set<Socket>();
+  const server = createServer((client) => {
+    if (!target || !connected) {
+      client.destroy();
+      return;
+    }
+    const hub = connect(Number(target.port), target.hostname);
+    clients.add(client);
+    client.once("error", () => {
+      client.destroy();
+      hub.destroy();
+    });
+    hub.once("error", () => {
+      hub.destroy();
+      client.destroy();
+    });
+    client.once("close", () => {
+      clients.delete(client);
+      hub.destroy();
+    });
+    hub.once("close", (hadError) => {
+      if (hadError) client.destroy();
+      else client.end();
+    });
+    client.pipe(hub).pipe(client);
+  });
+  server.unref();
+  server.listen(loopback.port, loopback.hostname);
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  const origin = `http://${loopback.hostname}:${port}`;
+
+  function forwardTo(host?: string) {
+    for (const client of clients) client.destroy();
+    target = host === undefined ? undefined : new URL(host);
+  }
+  async function drain(timeoutMs = 500) {
+    target = undefined;
+    const pending = [...clients];
+    if (pending.length === 0) return;
+    await Promise.race([
+      Promise.all(
+        pending.map(
+          (client) =>
+            new Promise<void>((resolve) => {
+              if (client.destroyed) resolve();
+              else client.once("close", () => resolve());
+            }),
+        ),
+      ),
+      Bun.sleep(timeoutMs),
+    ]);
+    for (const client of pending) if (!client.destroyed) client.destroy();
+  }
+  return {
+    origin,
+    forwardTo,
+    drain,
+    connect(isConnected: boolean) {
+      connected = isConnected;
+      if (!connected) for (const client of clients) client.destroy();
+    },
+    [Symbol.asyncDispose]() {
+      forwardTo();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
 }
