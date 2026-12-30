@@ -252,6 +252,84 @@ and commits with the entry. A purge marker removes it from every recoverable
 copy while the control stays in force. A missing or altered text changes no
 decision.
 
+### Topic person numbers
+
+Every `/*P*/` column in the schema-14 topic, decision, task and shelf tables
+holds a Hub-local `person:<32 lowercase hex>` number, 128 random bits from the
+operating system (or `session:<32 lowercase hex>` for `session_id` and
+`reporter`), never an account or viewer identifier. The redo codec derives the
+guarded columns directly from the schema migrations from step 14 onward and
+refuses any other value before it can enter `recovery_payload`. Every recorded
+column added from step 14 onward must carry `/*P*/` or appear on
+`NON_PERSON_TOPIC_COLUMNS` beside the schema check, and any unparseable DDL
+statement fails the check and runtime guard.
+
+- **Where the joining entry lives:** Each person's joining entry
+  `{ v: 1, personNumber, principalId, salt }` (16 random salt bytes) is bound
+  directly to a fresh random `person:<32 lowercase hex>` and stored only in
+  erasable `recovery_evidence` under
+  `object_id = "topic-person:" + personNumber`, `revision = 1`, written via
+  `storeEvidence` (`public.recovery_store_evidence` on PostgreSQL; mirrored
+  `file.write` on SQLite). Binding appends zero `recovery_entry` rows and zero
+  `event_record` rows, so the permanent log learns nothing about when any number
+  was bound.
+- **Backup, restore, standby and way back:** Database backups and log-only
+  restores replay every `purge_marker` into `applied_purge`, while the recovery
+  log (and its synchronous copy on SQLite or synchronous standby on PostgreSQL)
+  carries `recovery_evidence` for every live binding. Because there is no
+  reusable pool of pre-allocated numbers, a missing joining entry does not free
+  its number for another person: across restore, copy rebuild, standby takeover,
+  database transfer, or an entry lost without a restore. The Hub keeps no list
+  of the numbers it gave. A new number is compared with every live, damaged and
+  erased entry, but one whose entry is missing is kept apart from new ones by
+  its 128 random bits alone: after a million numbers, a new draw meets one of
+  them with a chance of about 1 in 3 × 10³². Nobody gets access through a
+  missing, damaged or doubled entry. If a person's entry is truly gone and they
+  later bind afresh, they receive a new number and lose access to the old
+  number's topics; if the joining-entry store cannot be read or answers late,
+  binding refuses and writes nothing. The Hub waits at most 10 seconds for that
+  read, and the next look-up reads again. On SQLite, the first prefix read after
+  a start runs `PRAGMA integrity_check('recovery_evidence')` (once after it
+  passes) and refuses if the table or its index is not whole; while the table or
+  its index is damaged, nobody's number is found (including intact people) until
+  it is repaired or rebuilt from an intact copy and restarted. Any
+  `topic-person:` entry with corrupted bytes, invalid JSON, a malformed key, a
+  revision other than 1, or a doubled binding counts as damaged: everyone who
+  already has an intact number keeps serving, while lookups and new bindings for
+  anyone without a verified number fail (refusing new numbers with
+  `damaged-joining-entry`) so the damaged entry's owner neither sees a false
+  empty list nor gets a second number. An operator repairs the entry from an
+  intact copy and restarts, or removes a well-formed number with
+  `removeTopicPerson` (which takes effect without a restart and permanently
+  loses that person's topics); an entry with a malformed key or non-1 revision
+  can only be repaired and restarted, not removed. What stays open: changing the
+  `topic-person:` prefix itself in both the row and its index alike, changing
+  `instance_id` by hand (either moves the row outside what the Hub reads; on
+  SQLite a single flipped bit in either field is caught, and the synchronous
+  copy catches file tampering at startup), or rewriting an entry by hand
+  (payload and digest together) into a valid entry for another person. While no
+  topic row has been written, SQLite can still return to schema 13 without a new
+  migration.
+- **At sign-in and reads:** Sign-in writes zero `recovery_evidence`. The first
+  lookup after a start hydrates all live joining entries in one prefix read
+  (`readEvidencePrefix`) and one `applied_purge` range read, verifying rows in
+  chunks so the event loop stays responsive; later lookups are in-memory
+  (re-checking `applied_purge`). A person with no number yet or whose joining
+  entry was purged resolves to `undefined`, yielding the exact same empty or
+  absent reply shape (including `{ items: [], more: false }` for bounded
+  readers) as a non-member while keeping every topic reader SQL query on its
+  indexes. The storage readers return raw person numbers in internal row
+  fields; any route exposing those rows must strip or resolve them before
+  replying.
+- **Erasing and scope:** Removing a joining entry writes a permanent
+  `purge_marker` / `applied_purge` and deletes `recovery_evidence`, leaving the
+  number with past choices and unjoined forever. This change covers what topics
+  write. It does not make a person anonymous to somebody who holds the whole
+  recovery log. Records from before topics are unchanged and are a matter of
+  their own. Binding immutability rests on `recovery_evidence`'s write-once
+  store (`SECURITY DEFINER`, mirrored copy, `purge_marker`) rather than
+  `recovery_entry`'s hash chain.
+
 ### Outbound holds
 
 Keep [breaker decisions](../hub-resilience.md) in the work partition

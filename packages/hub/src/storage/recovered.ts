@@ -17,6 +17,7 @@ import {
 } from "../recovery-log/integrity.ts";
 import type {
   AppendRecoveryEntry,
+  RecoveryEvidence,
   RecoveryPurgeMarker,
 } from "../recovery-log/port.ts";
 import {
@@ -37,11 +38,10 @@ import {
 } from "./connection.ts";
 import { chatOperations } from "./chat.ts";
 import { claimOperations } from "./claim.ts";
-import { controlOperations, storedViewerRequest } from "./control.ts";
+import { controlOperations } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
 import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
-import { effectEvidenceOperations } from "./sent-text.ts";
 import { grantStale, type Signed, signingBusy } from "./replay.ts";
 import {
   type GatheredGroup,
@@ -51,7 +51,6 @@ import {
   nonceRecorder,
 } from "./gathered-decisions.ts";
 import { gcCandidateReads } from "./gc-candidates.ts";
-import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import {
   type FeedChange,
@@ -121,7 +120,6 @@ import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { takeOverOperations } from "./take-over-pull.ts";
-import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
@@ -150,6 +148,7 @@ import { sourceOperations } from "./source.ts";
 import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { namedViewerOperations } from "./issuer-names.ts";
+import { recoveredEvidenceOperations } from "./recovered-evidence.ts";
 import { teamOperations } from "./teams.ts";
 import { viewerWorkingSetOperations } from "./viewer-working-set.ts";
 import { workOperations } from "./work.ts";
@@ -175,6 +174,12 @@ export type RecoveryMutation = <Result extends Decision>(
 /** Purge one object's evidence unless `settled` already answers the caller. */
 export type RecoveryPurge = (
   marker: RecoveryPurgeMarker,
+  settled: (db: Queries) => Decision | undefined,
+) => Promise<Decision>;
+
+/** Store erasable evidence outside `recovery_entry` under the writer fence. */
+export type RecoveryEvidenceStore = (
+  evidence: RecoveryEvidence,
   settled: (db: Queries) => Decision | undefined,
 ) => Promise<Decision>;
 
@@ -527,6 +532,18 @@ function coordinatorWriter(
       return changed;
     });
 
+  const storeEvidence: RecoveryEvidenceStore = (evidence, settled) =>
+    write(async (_position, beginDurableWrite) => {
+      const answer = settled(db);
+      if (answer) return answer;
+      const entry = appliedEntry(db, "directory");
+      beginDurableWrite(entry);
+      const stored = await options.log.storeEvidence(fence, evidence);
+      if (!stored.ok) return pause(stored.code, entry);
+      if (disposed) return pause();
+      return changed;
+    });
+
   /** The independent log creates the partition first. If this process stops
    * before its own commit, the next recovery copies the partition. */
   function addPartition(partition: string, isLate = () => false) {
@@ -654,6 +671,7 @@ function coordinatorWriter(
     gathered,
     sign,
     purge,
+    storeEvidence,
     addPartition,
     recordNonce,
     keepDerived,
@@ -882,35 +900,13 @@ export async function recoverStorage(
         effectOutcomeOperations(writer.mutate, now),
         operatorOperations(writer.mutate, read, now),
       ),
-      effectEvidenceOperations(
-        writer.mutate,
+      recoveredEvidenceOperations(
+        writer,
         read,
         options.log,
         fence,
-        writer.purge,
-        writer.serving,
         now,
-      ),
-      Object.assign(
-        requestReasonOperations(
-          writer.mutate,
-          read,
-          options.log,
-          fence,
-          writer.purge,
-          writer.serving,
-          now,
-          (db, requestId) => storedViewerRequest(db, requestId, now()),
-        ),
-        inboxMessageOperations(
-          writer.mutate,
-          read,
-          now,
-          options.log,
-          fence,
-          writer.purge,
-          writer.serving,
-        ),
+        options.random,
       ),
     );
     const measured = measurementOperations(writer, read, now, config, cycles);
