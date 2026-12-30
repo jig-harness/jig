@@ -91,6 +91,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-lineage": 42,
   teams: 40,
   "older-base-conflict": 39,
+  payer: 37,
   clock: 32,
   "closing-unread": 31,
   "merged-hold-inbox": 31,
@@ -236,14 +237,15 @@ export function formatUnmeasuredNotice(unmeasured: readonly string[]): string {
   return `unmeasured storage test files (counted at ${DEFAULT_SECONDS} s each; add hosted times to SECONDS in tools/packages/hub-postgres-storage-plan.ts): ${unmeasured.join(", ")}`;
 }
 
-/** Parts 6 through 9 run sequentially in one half of `hub-storage` so two
+/** Parts 7 through 10 run sequentially in one half of `hub-storage` so two
  * 3-worker storage runs never contend on a 4-core runner, while Parts 1
- * through 5 each sit alone in their own shard. Weighting Parts 6+ at 1.25
+ * through 6 run in the other storage-carrying shards (`repair-base`
+ * runs Parts 2 and 6 sequentially in one half). Weighting Parts 7+ at 1.25
  * keeps `hub-storage`'s combined storage half under the 300 s cap while
  * keeping every part within the 130 s slow-runner target (1.39x) and 160 s
  * limit (1.7x). */
 export const defaultPartMultiplier = (partNumber: number): number =>
-  partNumber >= 6 ? 1.25 : 1;
+  partNumber >= 7 ? 1.25 : 1;
 
 /** Deals the longest files first, weighted by any per-part multiplier. */
 export function dealt(

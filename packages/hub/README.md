@@ -1933,6 +1933,69 @@ the runner makes a missing cap or an older Hub stop its launches. Without
 configuration that has it: before you return to one, take out `spendCaps` and the
 metered runners.
 
+#### Whose accounts may pay
+
+Without `payer`, any account a machine lists may run work, including when
+another reaches its limit. To choose who pays, set `payer` and restart the Hub.
+
+```json
+"payer": {
+  "name": "acme",
+  "accounts": ["acme-claude", "acme-codex"],
+  "standIns": [{ "name": "beta", "accounts": ["beta-claude"] }]
+}
+```
+
+List each payer's public runner `account.name` values in `accounts`. The payer's
+own accounts can stand in for each other. Name each runner's account and remove
+runners that may not pay. List only shared accounts.
+
+A stand-in pays only when every own account is at its limit, is paused, may not
+do the work, or is on no machine that is up. A machine that is merely busy never
+counts. When all own machines are busy, new work waits until an agent ends.
+
+The Hub checks every known placement of each own account when it reserves a
+launch and again before it starts. Unknown means wait.
+
+| Reason | What the Hub reads | When the reason ends |
+| --- | --- | --- |
+| At its limit | The account's limit in the machine's latest report, with an end time still ahead | At that time, or when a new report clears it or the report expires |
+| Paused | The latest report says the machine is paused or draining | When the machine reports that the pause was lifted, or the report expires |
+| May not do the work | The work's repository and stage, the machine's enrollment, the repository's provider policy, and the machine's reported provider routes | When those facts allow the work or no longer prove the exclusion |
+| On no machine that is up | A machine last named the account, and the Hub can account for three minutes of silence in which the machine could have reported | When a machine that may run the account reports, asks for work, or joins and has yet to report |
+
+The machine decides how long its account counts as limited. After a refusal it
+holds the account back for 1, 15, 30 or 60 minutes, longer when several agents
+were refused, even when the provider's own limit ends sooner. Then one agent
+tries the account while the others still wait. A reserve that you set for the
+account counts as its limit too. In all that time a stand-in may pay.
+
+A report expires after two minutes. A restart, standstill or clock jump resets the
+silence count. An unexplained machine limit or an expired usage sign-in leaves
+the decision unknown. Find the account name in Work and correct it in the machine's file or `payer`.
+
+A refusal uses up no try. A merge follow-up that starts no agent twelve times
+in a row goes to a person. For a waiting stand-in that takes about an hour.
+Once the setting is right, ask again with `jig hub work retry`. Work and the
+machine's card name the refused account or runner and the reason. Work also
+says why a stand-in runs. The dispatcher waits an hour to retry an account the
+administrator has held back, or five minutes for a stand-in. Restart it to
+apply a newly allowed account immediately.
+
+Give each sign-in one name and each account its own `quotaSource` so the Hub
+sees every placement. Each machine reports a sign-in once, under its first
+name. Match the runner's name exactly, including case. At startup a Hub that has
+heard of accounts logs `hub.payer-account-unknown` for each unreported account.
+`entry` is its place in the setting, counted from 1.
+
+When you take a payer out, runs under way finish on its account and nothing new
+starts there. The Hub checks the account name in the host's file, not the sign-in
+behind it, and only for work that it starts itself.
+
+The rule supports older dispatchers. Before returning to an older Hub that
+lets every account pay, remove `payer` from its configuration and remove
+runners that may not pay from each machine's file.
+
 ### PostgreSQL for pickup tests
 
 In the managed base branch's `.config/jig.yaml`, declare the PostgreSQL major
@@ -3195,7 +3258,7 @@ These endings came before an agent started:
 | `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 4 tries, then a person |
 | `released:tracker-rate-limited` | A request limit kept it from starting | goes on | 3 tries, then a person | goes on |
 | `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | 3 tries, then a person |
-| `released:runner-budget-exhausted` | The agent's account had no budget left | goes on | goes on | goes on |
+| `released:runner-budget-exhausted` | The agent's account had no budget left, or [may not pay](#whose-accounts-may-pay) | goes on | goes on | goes on |
 | `released:runner-tool-unavailable` | A tool that the agent needs was missing | a person | 3 tries, then a person | 3 tries, then a person |
 | `released:stopped` | Its machine was told to stop | a person | 3 tries, then a person | 3 tries, then a person |
 
@@ -3401,9 +3464,10 @@ bun --no-env-file --no-install main.js token hub.json \
 ```
 
 Repeat `--capability` and `--repository` for more. Without `--capability` the
-token gets everything the viewer has, except what no token takes and
-`teams.configure`, which [sets up teams](../../docs/runbooks/teams-with-an-agent.md)
-and is only in a token that names it.
+token gets everything the viewer has, except what no token takes, `hub.export`
+([an export](#an-export)) and `teams.configure`
+([setting up teams](../../docs/runbooks/teams-with-an-agent.md)), which are only
+in a token that names them.
 
 The command prints a narrow token only after the running Hub has shown that the
 token holds no more than you asked for. A Hub of an earlier version makes a wide
@@ -3447,10 +3511,16 @@ attempt. Damage of an item itself or of its newest attempt still ends the export
 with an error, as it does the Work page.
 
 **Before you go back to an earlier release,** take `hub.export` and
-`teams.configure` out of every grant with `allow`, and revoke the tokens that have
-them, while this release still runs. That release does not know the two rights: a
-person who still has one gets an error at every sign-in, and everybody else can
-work. It leaves the history of exports where it is.
+`teams.configure` out of every grant with `allow` while this release still runs,
+and revoke any live tokens that have them. That release does not know the two
+rights: a person whose grant still holds one gets an error at every sign-in, and
+taking both out with `allow` restores their sign-in. If any viewer token for a
+person ever held either right, even if their grant no longer holds it and after
+the token is revoked or expires, their list of tokens in the dashboard still
+fails on the earlier release, so they cannot see or revoke tokens there; the
+rest of their dashboard and their other tokens go on working, and the list works
+again after the next update. Everybody else can work as before. The earlier
+release leaves the history of exports where it is.
 
 | On the server | What it does |
 | --- | --- |
@@ -3701,10 +3771,15 @@ A team shows its members nothing by itself. The entry of the group in
 The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
-after the next update. If somebody holds `teams.configure`, also `allow` them
-again without it first, while this release still runs: the earlier one does not
-know it, and that person's dashboard gets an error at every sign-in. Their other
-tokens go on working, and their token for teams is of no use there.
+after the next update. Also take `teams.configure` out of every grant with
+`allow` and revoke any live token that has it while this release still runs: the
+earlier one does not know that right, so a grant that still holds it causes an
+error at every sign-in, and taking it out with `allow` restores their sign-in.
+For anyone whose viewer token ever held `teams.configure`, even if their grant
+no longer holds it and after the token is revoked or expires, their list of
+tokens in the dashboard still fails on the earlier release, so they cannot see
+or revoke tokens there; the rest of their dashboard and their other tokens go on
+working, and the list works again after the next update.
 
 ### Follow the work
 
@@ -3766,7 +3841,8 @@ other with `linkSource` `dispatcher`. The host of an attempt, when its lease
 ends, how far its result has come, the pull request it opened and how it ended
 show only to a viewer whose scope shows that host, with `"fleetScope": "all"` or
 through a [team](#teams), and has the capability `health.read` or `fleet.read`,
-and only while the host is enrolled.
+and only while the host is enrolled. Why an account may not pay, or stands in,
+names the accounts only to a viewer of every host.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
 whose approval is known, and in the `reason` of `work.show` otherwise. The

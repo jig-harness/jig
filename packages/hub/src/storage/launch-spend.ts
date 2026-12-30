@@ -222,7 +222,11 @@ function spentSince(
   return { settled, open };
 }
 
-const refusal = (reason: string, retryMs: number): SpendRefusal => ({
+/** Tell the host to pass the account over for a while, and why. */
+export const accountRefusal = (
+  reason: string,
+  retryMs: number,
+): SpendRefusal => ({
   ok: false,
   code: "spend-cap",
   retryMs: Math.min(Math.max(1, Math.ceil(retryMs)), DAY_MS),
@@ -249,13 +253,13 @@ export function reserveSpend(
   const cap = account === undefined ? undefined : caps.get(account);
   if (account === undefined || !cap)
     return metered
-      ? refusal(
+      ? accountRefusal(
           "The Hub has no spend cap for this metered account",
           SETTINGS_RETRY_MS,
         )
       : undefined;
   if (!priceOf(cap, target.model))
-    return refusal(
+    return accountRefusal(
       "The account's spend cap has no price for this model",
       SETTINGS_RETRY_MS,
     );
@@ -263,7 +267,7 @@ export function reserveSpend(
   const { settled, open } = spentSince(tx, account, cap, day.startMs, nowMs);
   const room = cap.dailyMicros - cap.perRunMicros;
   if (settled + open > room)
-    return refusal(
+    return accountRefusal(
       "The account has reached its daily spend cap",
       settled > room
         ? day.nextMs - nowMs

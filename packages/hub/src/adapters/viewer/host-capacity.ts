@@ -110,6 +110,16 @@ function runnerToolHolds(sample: Sample | undefined) {
   });
 }
 
+/** The runners whose account the Hub refused. No time ends that. */
+const payerHolds = (
+  runners: ReadonlyMap<string, { readonly standIn: boolean }>,
+) =>
+  [...runners].map(([runner, { standIn }]) => ({
+    dependency: `${standIn ? "stand-in" : "payer"}:${runner}`,
+    state: "open" as const,
+    opensUntilAtMs: null,
+  }));
+
 /** The protocol's limit for the name of a dependency. */
 const MOST_NAMED = 128;
 
@@ -250,7 +260,7 @@ export function createHostCapacity({
         ),
       });
       const { hostId, hostKind, boot } = host;
-      const { label, sample, attempts, effects, ownerLeaseRepos } =
+      const { label, sample, payerBarred, attempts, effects, ownerLeaseRepos } =
         storage.hostCapacityFacts(hostId, nowMs);
       const lastSeenAtMs = sample?.seen ?? 0;
       const report = sample?.report;
@@ -283,8 +293,12 @@ export function createHostCapacity({
         packageSetStatus: "compatible" as const,
         ...capacityReason(boot, sample),
         ...(metrics24h ? { metrics24h } : {}),
-        accountWalls: fleetSample?.report.accountWalls ?? [],
+        // A runner whose account may not pay is held: it has no limit to reset.
+        accountWalls: (fleetSample?.report.accountWalls ?? []).filter(
+          ({ provider }) => !payerBarred.has(provider),
+        ),
         circuitBreakerStates: [
+          ...(fleetSample ? payerHolds(payerBarred) : []),
           ...diskHolds(fleetSample, attempts, mayRead),
           ...runnerToolHolds(fleetSample),
         ].slice(0, 32),

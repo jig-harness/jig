@@ -167,6 +167,8 @@ function holdDependency(dependency: string): string {
     : dependency;
 }
 
+type Hold = HostCapacityEntry["circuitBreakerStates"][number];
+
 function holdTiming(
   {
     dependency,
@@ -183,14 +185,22 @@ function holdTiming(
     : "Held. Check was due";
 }
 
+function holdText(hold: Hold, now: number): string {
+  // A runner whose account the Hub refused: no check and no time ends that.
+  const [, kind, runner] =
+    /^(payer|stand-in):(.+)$/.exec(hold.dependency) ?? [];
+  if (kind === "payer")
+    return `${runner} may not start work until the administrator allows its account in Jig's setting payer`;
+  if (kind)
+    return `${runner} only stands in: it starts work when none of the payer's own accounts can`;
+  return `${holdDependency(hold.dependency)}: ${holdTiming(hold, now)}`;
+}
+
 function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
   const list = h("ul", "health-list");
-  for (const breaker of host.circuitBreakerStates) {
-    if (breaker.state === "closed") continue;
-    const dependency = holdDependency(breaker.dependency);
-    const text = `${dependency}: ${holdTiming(breaker, now)}`;
-    list.append(h("li", "checking-text", text));
-  }
+  for (const hold of host.circuitBreakerStates)
+    if (hold.state !== "closed")
+      list.append(h("li", "checking-text", holdText(hold, now)));
   if (list.childElementCount) return list;
   return h(
     "p",
