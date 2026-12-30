@@ -69,6 +69,25 @@ export const PROPOSED = {
   billing: "metered",
 };
 
+/** One started attempt for each case, all on work of ALPHA's repository, so that
+ * cases which do not touch each other need one Hub. */
+export async function startedCases<Case>(
+  m: Pick<MeasuredHub, "startAttempt">,
+  cases: readonly Case[],
+): Promise<(readonly [Delivery, Case])[]> {
+  const started: [Delivery, Case][] = [];
+  for (const [n, one] of cases.entries()) {
+    const work = {
+      ...ALPHA,
+      workId: `case-${n}`,
+      leaseId: (n + 1).toString(16).padStart(32, "0"),
+    };
+    await m.startAttempt(work, 1, [ALPHA.issue]);
+    started.push([work, one]);
+  }
+  return started;
+}
+
 /** Say what a run did, and that the Hub took it in. */
 export const say = async (
   m: Pick<MeasuredHub, "report">,
@@ -86,9 +105,12 @@ export const bodyOf = (f: Database, work?: Delivery) => rowOf(f, work)?.body;
 export const reportsOf = (f: Database, work?: Delivery) =>
   bodyOf(f, work)?.reports;
 
-/** An older Hub keeps no such row. */
-export const forgetRows = ({ db }: Database) =>
-  db.run("DELETE FROM event_record WHERE family='run-record'");
+/** An older Hub keeps no such row, of any work or of one. */
+export const forgetRows = ({ db }: Database, { workId } = { workId: "%" }) =>
+  db.run(
+    "DELETE FROM event_record WHERE family='run-record' AND entity LIKE ?",
+    [workId],
+  );
 
 export const replaceBody = ({ db }: Database, body: string) =>
   db.run("UPDATE event_record SET body=? WHERE family='run-record'", [body]);

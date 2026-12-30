@@ -19,6 +19,7 @@ import {
   rowOf,
   SAID,
   say,
+  startedCases,
   terminal,
 } from "./hub-kept-runs-fixture.ts";
 import {
@@ -289,44 +290,54 @@ test.each([
   120_000,
 );
 
-test.each([
-  "body='{'",
-  "body='null'",
-  `body='{"reports":[{"atMs":1,"calls":"7","kind":"terminal"}],"version":1}'`,
-  "binding='{'",
-  "binding='{}'",
-])("any purge takes a row with %s, whatever time it has", async (damage) => {
+test("any purge takes a row that cannot be read, whatever time it has", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);
   using _hub = m.hub;
+  const cases = await startedCases(m, [
+    "body='{'",
+    "body='null'",
+    `body='{"reports":[{"atMs":1,"calls":"7","kind":"terminal"}],"version":1}'`,
+    "binding='{'",
+    "binding='{}'",
+  ]);
+  for (const [work, damage] of cases) {
+    await say(m, terminal(work), work);
+    f.db.run(
+      `UPDATE event_record SET ${damage},occurred_ms=? WHERE family='run-record' AND entity=?`,
+      [NOON + DAY, work.workId],
+    );
+  }
   await say(m, terminal());
-  await say(m, terminal(BETA), BETA);
-  f.db.run(
-    `UPDATE event_record SET ${damage},occurred_ms=? WHERE family='run-record' AND entity='alpha'`,
-    [NOON + DAY],
-  );
-  // While the evidence is there, the row is written again from it.
+  // While the evidence is there, the rows are written again from it.
   f.db.run("DELETE FROM token_line");
   f.db.run("DELETE FROM observation WHERE p='work'");
   await purge(m);
-  // It is about another repository, but nobody can read that any more.
-  expect(kept(f)).toEqual([]);
+  // They are about another repository, but nobody can read that any more.
+  expect(kept(f).map(({ entity }) => entity)).toEqual(["alpha"]);
 });
 
-test.each(["{", "", "null", '{"inputs":{}}', '{"inputs":[1]}'])(
-  "the offer %p of other work does not stop a purge",
-  async (payload) => {
-    using f = recoveryFixture();
-    const m = await startedHub(f);
-    using _hub = m.hub;
-    await say(m, terminal());
-    await say(m, terminal(BETA), BETA);
-    await m.settle();
-    f.db.run("UPDATE offer SET payload=? WHERE work_id='alpha'", [payload]);
-    await purge(m);
-    expect(kept(f)).toMatchObject([{ entity: "alpha" }]);
-  },
-);
+test("no offer of other work stops a purge, whatever it holds", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const cases = await startedCases(m, [
+    "{",
+    "",
+    "null",
+    '{"inputs":{}}',
+    '{"inputs":[1]}',
+  ]);
+  for (const [work] of cases) await say(m, terminal(work), work);
+  await say(m, terminal(BETA), BETA);
+  await m.settle();
+  for (const [{ workId }, payload] of cases)
+    f.db.run("UPDATE offer SET payload=? WHERE work_id=?", [payload, workId]);
+  await purge(m);
+  expect(kept(f).map(({ entity }) => entity)).toEqual(
+    cases.map(([{ workId }]) => workId),
+  );
+});
 
 test("what a purge has not removed yet is not taken up", async () => {
   using f = recoveryFixture();

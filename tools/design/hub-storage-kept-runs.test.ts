@@ -23,6 +23,7 @@ import {
   reportsOf,
   SAID,
   say,
+  startedCases,
   terminal,
 } from "./hub-kept-runs-fixture.ts";
 import { journalTracker, settleLaunch } from "./hub-launch-fixture.ts";
@@ -30,6 +31,7 @@ import {
   ALPHA,
   BETA,
   DAY,
+  type Delivery,
   digest,
   HOUR,
   type MeasuredHub,
@@ -257,67 +259,100 @@ test("a model of Jig's own catalog keeps its name, and any other name is not kep
 
 /** One statement of a run and another that contradicts it with an earlier end,
  * so a walk by the end of the runs meets the second one first. */
-const FIRST = terminal();
-const SECOND = terminal(ALPHA, {
-  usage: counts({ inputTokens: 1 }),
-  completedAtMs: NOON - HOUR,
-});
+const firstOf = (work: Delivery) => terminal(work);
+const secondOf = (work: Delivery) =>
+  terminal(work, {
+    usage: counts({ inputTokens: 1 }),
+    completedAtMs: NOON - HOUR,
+  });
+const FIRST = firstOf(ALPHA);
+const SECOND = secondOf(ALPHA);
 const OF_SECOND = {
   tokens: { [OPUS]: [1, 10, null, null, null] },
   disputed: "later",
 };
-const dropEvidence = ({ db }: Fixture) => {
-  db.run("DELETE FROM token_line");
-  db.run("DELETE FROM observation WHERE work_id='alpha'");
+const dropEvidence = ({ db }: Fixture, { workId } = ALPHA) => {
+  db.run(
+    "DELETE FROM token_line WHERE event_id IN (SELECT event_id FROM observation WHERE work_id=?)",
+    [workId],
+  );
+  db.run("DELETE FROM observation WHERE work_id=?", [workId]);
 };
 
-type Step = (f: Fixture, m: MeasuredHub) => unknown;
-const first: Step = (_f, m) => say(m, FIRST);
-const second: Step = (_f, m) => say(m, SECOND);
-const olderHub: Step = (f) => forgetRows(f);
-const isKept: Step = (f) =>
-  expect(reportsOf(f)).toMatchObject([{ disputed: "later" }]);
-const trimmed: Step = async (f, m) => {
-  m.clock.ms += 29 * DAY;
-  await m.settle();
-  expect(f.db.query("SELECT 1 FROM token_line").all()).toEqual([]);
-};
+type Step = (f: Fixture, m: MeasuredHub, work: Delivery) => unknown;
+const first: Step = (_f, m, work) => say(m, firstOf(work), work);
+const second: Step = (_f, m, work) => say(m, secondOf(work), work);
+const olderHub: Step = (f, _m, work) => forgetRows(f, work);
+const evidenceGone: Step = (f, _m, work) => dropEvidence(f, work);
+const isKept: Step = (f, _m, work) =>
+  expect(reportsOf(f, work)).toMatchObject([{ disputed: "later" }]);
+type Order = readonly [
+  name: string,
+  before: readonly Step[],
+  after: readonly Step[],
+  stands: object,
+];
 
-test.each<[name: string, steps: readonly Step[], stands: object]>([
-  ["heard in their order", [first, second], SAID],
-  ["heard with the first one again", [first, second, first], SAID],
-  ["taken up together", [first, second, olderHub], SAID],
+/** What is said before and after the evidence of the first part is trimmed. */
+const ORDERS: readonly Order[] = [
+  ["heard in their order", [], [first, second], SAID],
+  ["heard with the first one again", [], [first, second, first], SAID],
+  ["taken up together", [], [first, second, olderHub], SAID],
   [
     "the first one taken up after the second was heard",
+    [],
     [first, olderHub, second, isKept],
     SAID,
   ],
-  ["heard when the first one was trimmed", [first, trimmed, second], SAID],
+  ["heard when the first one was trimmed", [first], [second], SAID],
   [
     "heard when nothing tells of the first one any more",
-    [first, dropEvidence, second],
+    [],
+    [first, evidenceGone, second],
     SAID,
   ],
   [
     "heard when nobody has the first one any more",
-    [first, trimmed, olderHub, second],
+    [first],
+    [olderHub, second],
     OF_SECOND,
   ],
-])("the first statement of a run stands: %s", async (_name, steps, stands) => {
-  using f = recoveryFixture();
-  const m = await startedHub(f);
-  for (const step of steps) await step(f, m);
-  const next = await reopened(f, m);
-  using _next = next.hub;
-  await next.settle();
-  const row = kept(f);
-  expect(reportsOf(f)).toHaveLength(1);
-  expect(reportsOf(f)).toMatchObject([{ disputed: "first", ...stands }]);
-  // Nothing that is said again changes it.
-  await say(next, SECOND);
-  await next.settle();
-  expect(kept(f)).toEqual(row);
-});
+];
+const isTrimmed = ([, before]: Order) => before.length > 0;
+test.each([
+  ["with all evidence", ORDERS.filter((one) => !isTrimmed(one))],
+  ["after a part was trimmed", ORDERS.filter(isTrimmed)],
+])(
+  "the first statement of a run stands in every order, %s",
+  async (_name, orders) => {
+    using f = recoveryFixture();
+    const m = await startedHub(f);
+    const cases = await startedCases(m, orders);
+    for (const [work, [, before]] of cases)
+      for (const step of before) await step(f, m, work);
+    if (orders.some(isTrimmed)) {
+      m.clock.ms += 29 * DAY;
+      await m.settle();
+      expect(f.db.query("SELECT 1 FROM token_line").all()).toEqual([]);
+    }
+    for (const [work, [, , after]] of cases)
+      for (const step of after) await step(f, m, work);
+    const next = await reopened(f, m);
+    using _next = next.hub;
+    await next.settle();
+    const rows = kept(f);
+    expect(rows).toHaveLength(orders.length);
+    for (const [work, [name, , , stands]] of cases)
+      expect({ name, reports: reportsOf(f, work) }).toMatchObject({
+        name,
+        reports: [{ disputed: "first", ...stands }],
+      });
+    // Nothing that is said again changes them.
+    for (const [work] of cases) await say(next, secondOf(work), work);
+    await next.settle();
+    expect(kept(f)).toEqual(rows);
+  },
+);
 
 test("the first statement takes its place back when the second differs in what no row keeps", async () => {
   using f = recoveryFixture();
@@ -586,24 +621,27 @@ test("stored reports that no row holds are taken up after a start", async () => 
   expect(kept(f)).toEqual(live);
 });
 
-test.each([
-  "details='{'",
-  "details='null'",
-  // It is JSON, but no text that the Hub may store.
-  `details='{"outcome":"\\ud800","resultKind":"terminal"}'`,
-  "boundary='{'",
-  "attempt_no=-1",
-])("a stored report with %s stops no upkeep", async (damage) => {
+test("no stored report that cannot be read stops upkeep", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);
-  await say(m, terminal());
+  const cases = await startedCases(m, [
+    "details='{'",
+    "details='null'",
+    // It is JSON, but no text that the Hub may store.
+    `details='{"outcome":"\\ud800","resultKind":"terminal"}'`,
+    "boundary='{'",
+    "attempt_no=-1",
+  ]);
+  for (const [work, damage] of cases) {
+    await say(m, terminal(work), work);
+    f.db.run(`UPDATE observation SET ${damage} WHERE work_id=?`, [work.workId]);
+  }
   await say(m, terminal(BETA), BETA);
-  f.db.run(`UPDATE observation SET ${damage} WHERE work_id='alpha'`);
   forgetRows(f);
   const next = await reopened(f, m);
   using _next = next.hub;
   await next.settle();
-  expect(kept(f)).toMatchObject([{ entity: "beta" }]);
+  expect(kept(f).map(({ entity }) => entity)).toEqual(["beta"]);
 });
 
 test("launch and offer of the same attempt tell what a repair was for", async () => {
