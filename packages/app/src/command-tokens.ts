@@ -49,6 +49,11 @@ const sameTerms = (made: AgentTerms, asked: AgentTerms): boolean =>
   made?.createTopics === asked?.createTopics &&
   made?.namedTopics === asked?.namedTopics;
 
+/** An older Hub refuses a field it does not know, so a request for a program’s
+ * token names none. */
+const askedTerms = (terms: AgentTerms) =>
+  terms ? { forAgent: { createTopics: terms.createTopics } } : {};
+
 /** Who a listed token is for, unless an older Hub or front left it out. */
 function termsText(terms: AgentTerms): string {
   if (terms === undefined) return "";
@@ -361,11 +366,7 @@ export class CommandTokens {
                 this.#use.value === "human-mcp" ? "human-mcp" : "human-cli",
               capabilities: asked.filter((name) => granted.includes(name)),
               ttlMs: Number(this.#hours.value) * 3_600_000,
-              // An older Hub refuses a field it does not know, so a program’s
-              // token names none.
-              ...(terms
-                ? { forAgent: { createTopics: terms.createTopics } }
-                : {}),
+              ...askedTerms(terms),
             },
             signal,
           );
@@ -376,23 +377,13 @@ export class CommandTokens {
           return reply;
         },
       );
-      unconfirmed = sameTerms(issued.forAgent, terms)
-        ? undefined
-        : issued.tokenId;
-      if (!unconfirmed) {
-        this.#secret = issued.token;
-        this.#label.value = "";
-        this.#holder.value = "program";
-        this.#paintHolder();
-      }
+      if (sameTerms(issued.forAgent, terms)) this.#show(issued.token);
+      else unconfirmed = issued.tokenId;
     } catch (error) {
       if (error instanceof ViewerRefusal) {
         this.#removePending(clientCorrelationId);
-        if (terms && error.code === "invalid-request") {
-          this.#notice = NOT_KNOWN;
-          return;
-        }
-        throw error;
+        this.#explainRefusal(error, terms);
+        return;
       }
       signal.throwIfAborted();
       const lost = diagnostic(error, "Jig’s answer was lost.");
@@ -403,6 +394,21 @@ export class CommandTokens {
     await this.#load(signal);
     if (unconfirmed)
       await this.#endUnconfirmed(unconfirmed, clientCorrelationId, signal);
+  }
+
+  /** The panel shows every refusal but one: what an older Hub says to a request
+   * for an agent’s token doesn’t name the cause. */
+  #explainRefusal(error: ViewerRefusal, terms: AgentTerms): void {
+    if (!terms || error.code !== "invalid-request") throw error;
+    this.#notice = NOT_KNOWN;
+  }
+
+  /** Shows the new token, and starts the form over for the next one. */
+  #show(secret: string): void {
+    this.#secret = secret;
+    this.#label.value = "";
+    this.#holder.value = "program";
+    this.#paintHolder();
   }
 
   /** Ends a token that the Hub made on other terms than the person chose. */
