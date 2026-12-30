@@ -823,10 +823,12 @@ release, and then start the schema-13 release.
 
 On PostgreSQL, `provision --schema` is not supported and refuses; to keep a way
 back to schema 13, take a `pg_dump` before running `provision` for schema 14.
-While no topic or shelf write has been recorded, stop the Hub, load that
-pre-step `pg_dump` into an empty database, and run `restore` and `start` with
-the schema-13 release (which replays decisions recorded under schema 14 from
-the recovery log, including newly enrolled hosts). Once a later release writes
+While no topic or shelf write has been recorded, stop the Hub, make an empty
+database [as described above](#the-database-in-postgresql) (with the C locale;
+`restore` refuses any other), load the pre-step `pg_dump` into it, name it in
+`databaseUrlFile`, and run `restore` and `start` with the schema-13 release
+(which replays decisions recorded under schema 14 from the recovery log,
+including newly enrolled hosts). Once a later release writes
 a topic or shelf row to the recovery log, the schema-13 release cannot replay
 that entry; go on with this release or a newer one.
 
