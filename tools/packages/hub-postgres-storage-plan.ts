@@ -50,25 +50,43 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * `jira-keys-matrix`/`jira-keys` 68/32). `closing-unread` comes from 6
  * completed hosted runs (2026-12-28 to 2026-12-29); `older-base-conflict` from
  * hosted run 52469311966 on 2026-12-29, normalized to a 1.0x median runner.
- * Unmeasured files default to
- * `DEFAULT_SECONDS`. */
+ * `claim-facts`, `claim-purge` and `claim-values` are scaled from local runs beside
+ * `measurement-retention` on 2026-12-29. `jira-claim` (6 green `main` runs,
+ * 52612641340-52624884391), `held-dispatch` (5 green `main` runs,
+ * 52615403232-52624884391), and `teams` (12 hosted runs after `c652f51d1`,
+ * 52595366729-52624884391 and 52605922613) are 1.0x normalized medians from
+ * 2026-12-29.
+ * `jira-stop` and `jira-stop-full-list` share their parent's hosted time from
+ * job 162700568928 on 2026-12-29 (115.3 s, normalized to 1.0x) by their 50/50
+ * PostgreSQL split. Unmeasured files default to `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
+  "jira-awaited": 90,
+  "claim-purge": 84,
   "measurement-charges": 75,
   "jira-listing": 74,
+  "jira-awaited-links": 70,
+  "jira-claim": 70,
+  "held-dispatch": 66,
+  "claim-values": 62,
   "spend-cap": 60,
   "jira-sick-site": 59,
   "measurement-scope": 59,
   "jira-keys-matrix": 58,
+  "jira-stop-full-list": 58,
   "measurement-retention": 58,
+  "jira-stop": 57,
   outbound: 57,
   "measurement-day-pages": 56,
   "measurement-portions": 52,
   "measurement-portions-expiry": 52,
+  "claim-facts": 48,
   "approval-reads": 46,
   "returned-dispatch": 45,
   result: 44,
   "measurement-lineage": 42,
+  teams: 40,
   "older-base-conflict": 39,
+  payer: 37,
   clock: 32,
   "closing-unread": 31,
   "merged-hold-inbox": 31,
@@ -77,7 +95,6 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "standing-waits": 29,
   "jira-keys": 28,
   recovery: 28,
-  teams: 23,
   admission: 21,
   "prelaunch-base-move": 21,
   "run-out": 21,
@@ -88,6 +105,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "owner-duty": 15,
   "stop-follows": 15,
   "viewer-groups": 15,
+  "hub-export-usage": 13,
   "older-base-rounds": 12,
   shutdown: 12,
   "gathered-reads": 11,
@@ -214,10 +232,14 @@ export function formatUnmeasuredNotice(unmeasured: readonly string[]): string {
   return `unmeasured storage test files (counted at ${DEFAULT_SECONDS} s each; add hosted times to SECONDS in tools/packages/hub-postgres-storage-plan.ts): ${unmeasured.join(", ")}`;
 }
 
-/** After #5473 and #5277 rebalanced the PostgreSQL shards, Part 5's median
- * speed across 20 green `main` runs is 1.02x (matching Parts 2-4), so every
- * part deals with weight 1 by default. */
-export const defaultPartMultiplier = (_partNumber: number): number => 1;
+/** Parts 6 through 9 run sequentially in one half of `hub-storage` so two
+ * 3-worker storage runs never contend on a 4-core runner, while Parts 1
+ * through 5 each sit alone in their own shard. Weighting Parts 6+ at 1.25
+ * keeps `hub-storage`'s combined storage half under the 300 s cap while
+ * keeping every part within the 130 s slow-runner target (1.39x) and 160 s
+ * limit (1.7x). */
+export const defaultPartMultiplier = (partNumber: number): number =>
+  partNumber >= 6 ? 1.25 : 1;
 
 /** Deals the longest files first, weighted by any per-part multiplier. */
 export function dealt(
@@ -264,8 +286,9 @@ export function estimatedPartWallSeconds(
 export const storageParts: readonly (readonly string[])[] = dealt(
   [
     ...filesOf("tools/design/hub-storage*.test.ts"),
-    // A whole Hub on PostgreSQL, over its real listeners.
+    // Whole Hubs on PostgreSQL, over their real listeners.
     "tools/packages/hub-working-set.test.ts",
+    "tools/packages/hub-export-usage.test.ts",
   ],
   storagePartFiles.length,
 );

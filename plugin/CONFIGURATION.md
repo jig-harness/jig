@@ -193,6 +193,80 @@ field only to override the derivation:
 | Draft or Ready on opening | `drive.reviews_drafts: false` means Ready | How a pull request opens | `pull_requests.open_as` |
 | Agent runtime | The variables the runtime sets (`CLAUDECODE` for Claude Code, `CODEX_…` for Codex) | Which row of `routing.models` and `routing.efforts` a route is translated through | none |
 
+## Configuration a drive reads from the base branch
+
+The driver and its passes read the repository layer for these settings from
+`.config/jig.yaml` at the commit in `DRIVE_PR_POLICY_BASE`, the base of the
+pull request. When that base is not the integration branch (a stacked pull
+request), they read it from the integration branch, at the commit in
+`DRIVE_PR_POLICY_BOUND`. Nobody has reviewed the layer below yet, so it cannot
+drop a required check, name another reviewer or raise a limit for the layers
+above it. The user file, environment overrides and command-line options keep
+their usual precedence. Interactive sessions continue to use the working tree.
+
+`JIG_OVERLAY` still names another file. A file outside the checkout belongs to
+the host, where no pull request can edit it, and is read as it is. A file
+inside the checkout is read as the same commit holds it. A drive stops when the
+file that `JIG_OVERLAY` names does not exist there.
+
+A pull request that targets another long-lived branch, such as a release
+branch, is judged by the integration branch as well. To judge it by its own
+base, name that branch in `DRIVE_PR_BASE_BRANCH` for the run.
+
+- Reviewer identity and evidence come from `review.reviewer_app`,
+  `review.reviewer_check_pattern`, `review.reviewer_evidence`, `review.bots`,
+  `review.sticky_marker`, `review.reviewed_sha_marker`,
+  `review.skip_notice_marker` and `review.severity_formats`. The timing of the
+  Ready transition comes from `pull_requests.mark_ready`.
+- Code-scanning findings count as `review.code_scanning_severities` and
+  `review.scanner_apps` say.
+- CI certification uses `ci.required_checks` and `ci.hold_label` from the base.
+- The driver reads `drive.max_total_rounds` and `drive.max_wall_clock_hours`
+  from the base when it sets the launch's round and wall-clock limits, and
+  `drive.ci_repair_rounds`, `drive.pass_deadline_retries` and
+  `drive.pass_transport_retries` when it sets how often a pass may be tried
+  again.
+- The size budget (`pull_requests.size_budget`) and the growth signal
+  (`drive.growth_rounds`, `drive.growth_ratio`, `drive.growth_floor_lines`)
+  come from the same commit, always from `.config/jig.yaml` at the top of the
+  repository. They take no value from the host's files or from the environment.
+- A pass selects its local validation from `gates.command`,
+  `drive.validation_plan_command` and `drive.change_areas_catalog` on the base.
+  Commands run in the worktree so they can check the proposed changes.
+  The catalog setting selects the path. Catalog contents follow the reader's
+  own base lookup rules. The post-merge `followup` procedure reads its
+  validation-plan command from its working tree.
+
+The drive names a setting above once if the pull request proposes another value
+in the file that the drive reads. It does not name the size budget and the
+growth settings while `JIG_OVERLAY` names another file or `JIG_CONSUMER_ROOT` a
+folder below the top of the repository, nor any setting while the file lies
+outside the checkout. The new value takes effect once it lands
+on the branch that the drive reads. If the driver cannot read or validate the configuration of the base or,
+for a stacked pull request, of the integration branch, it stops and names the
+reason. It reads again for about 40 seconds first, so a short network failure
+does not end a drive. A spent GitHub rate limit is waited for between rounds
+when its reset is near, and otherwise stops the drive until the reset.
+A base that has no configuration file yet takes the ordinary defaults and the
+host's configuration layers. The drive stops instead when `.config/jig.yaml` is
+in the checkout but git does not track it there, or when its folder on the base
+is a link or a submodule (a link to a folder that the base holds without such a
+file is harmless). The drive would otherwise ask for no reviewer and no check.
+To drive such a repository, name a file outside it in `JIG_OVERLAY`, an empty
+one if nothing is to be set. A size budget behind such a link or submodule does
+not apply then, because the budget is only ever read from the repository.
+
+`drive.max_rounds` still supplies the checkout's default for `--max-rounds`.
+It sets the launch's budget within the base's total ceiling. Polling settings
+control how long or how often to look for evidence. `drive.reviews_drafts`
+supplies an explanation while waiting for the reviewer and helps choose how to
+open new pull requests. These settings use the checkout because they govern
+launch, timing or diagnostics. Configuration the gate command itself consumes,
+such as `gates.dispatch_fast`, is read by the command under its own rules.
+The review skill's `review.job_pattern` and `review.required_checks` describe
+its own publication checks and still use the checkout. The drive verifies its
+reviewer's evidence and the required CI checks independently.
+
 ## `gates`
 
 | Field | Type | When absent | Read by | What it does |
@@ -238,7 +312,7 @@ under the same key. The [epic closure sweep](skills/do-item/README.md#the-epic-c
 | `review.reviewer_check_pattern` | anchored regular expression | The known app's own (`^CodeRabbit$` for `coderabbitai`), else `^ai[ _-]?review(\s*\(.+\))?$`, used once a reviewer is expected | drive-pr, dispatch | Name of the posting reviewer's check run. Matched case-insensitively, so `^ai review$` also matches `AI Review`; POSIX classes such as `[[:space:]]` are accepted. Without `review.reviewer_app`, reviewer checks are recognised by name from any app and the summary comment is accepted only from `review.bots`. `DRIVE_PR_REVIEWER_CHECK` overrides it |
 | `review.reviewer_silent_pulls` | integer from 2 to 100 | 3 | hub | The number of distinct monitored heads on the managed base that must each have waited for the configured reviewer for at least 30 minutes. The hub monitors pull requests it opens or takes over, including those from configured authors. If GitHub shows no activity from that reviewer in the same interval, Jig holds new pickups and affected repair rounds until the reviewer reports again or no heads wait. Drafts count when `drive.reviews_drafts` is true or the reviewer has a pending check on the head. |
 | `review.reviewer_evidence` | `sticky` or `review_object` | The known app's own (`review_object` for `coderabbitai`), else `sticky` | drive-pr, dispatch | Where the reviewer records the commit it reviewed. `sticky`: a summary comment carrying `review.sticky_marker`, stamped with `review.reviewed_sha_marker`. `review_object`: the pull-request reviews `<app>[bot]` submits, each naming its commit, read with the reviewer's check run on the head: a review naming the head, or a run completed on the head with no later review, is a review of it, and the findings in those reviews' bodies that no thread carries (CodeRabbit's outside-diff, nitpick, duplicate and follow-up comments) are summary-only findings the drive answers before it converges (only for a reviewer whose built-in profile names a body format, today `coderabbitai`, whether it is the configured reviewer or a named draft-skipping reviewer; another review-object reviewer's bodies are not read); a run titled `Review paused…` or `Review skipped…` stops the drive with [`REVIEW_SKIPPED`](protocol/drive-exits.md), except a draft skip, which on a draft the drive marks Ready and waits on, and on a Ready PR waits on. With no check run, CodeRabbit's current skip comment from `<app>[bot]` is a draft skip only when it includes the `Draft PR not reviewed` heading. `review_object` needs `review.reviewer_app`, and where a reviewer is expected (`review.reviewer_app` or a check-run pattern is set), `arm-drive.ts` refuses it without an app, or `sticky` for an app known to submit reviews. `DRIVE_PR_REVIEWER_EVIDENCE` overrides it |
-| `review.draft_skipping_reviewers` | list of GitHub App slugs | none | drive-pr | Reviewers that skip draft pull requests. A drive that converges on a Ready pull request (one it just marked Ready included) waits until each has a check run on the head that started after the pull request was last marked Ready (the newest `ready_for_review` event on its timeline): a known app's run recognised by its check name, any other by its app. It then gates once more so what they posted is worked like any other round's findings, and only then reports convergence. The wait is bounded per head by `DRIVE_PR_READY_REVIEW_WAIT` (default 1800 seconds, `0` stops on the first reviewer that has not reported); when it is spent the drive exits `4`, or `1` when the forge could not be read. A reviewer that answers the Ready pull request with a run titled `Review paused…` or `Review skipped…` ends the drive at once with exit `4`. The wait comes before the CI hold is released and before a red final CI is repaired. Name only a reviewer that really runs on every Ready head: one that skips or pauses keeps the drive from converging. The merge-ready announcement (`announce-merge-ready.ts`) waits, exiting `4`, on the same condition. Listing the app that supplies the `review_object` evidence is redundant when convergence already waited for its run after the latest Ready mark. If the same commit is marked Ready again, a run after the new Ready mark is needed. Read only from the base branch's `.config/jig.yaml` (the commit in `$DRIVE_PR_POLICY_BASE`, which a standalone status gate, announcement or summary enumeration resolves itself), so the user file, `JIG_OVERLAY`, `JIG__` variables and the pull request's own file never set it; a stacked layer's list adds to the integration branch's. A drive that cannot read the base policy uses the list it last read there, or before that the list in its user or environment configuration (never the pull request's own checkout or an overlay), and says so; when neither names it, the drive fails closed (exit `1`) rather than converge without knowing which reviewers it must wait for. A named reviewer whose built-in profile names a review-body format has its review-body summary-only findings read beside the configured reviewer's. The first positive observation on a head gates once more, even when the drive had not waited, so findings posted between the converged gate and that check are read; the re-gate is bounded to one per head |
+| `review.draft_skipping_reviewers` | list of GitHub App slugs | none | drive-pr | Reviewers that skip draft pull requests. A drive that converges on a Ready pull request (one it just marked Ready included) waits until each has a check run on the head that started after the pull request was last marked Ready (the newest `ready_for_review` event on its timeline): a known app's run recognised by its check name, any other by its app. It then gates once more so what they posted is worked like any other round's findings, and only then reports convergence. The wait is bounded per head by `DRIVE_PR_READY_REVIEW_WAIT` (default 1800 seconds, `0` stops on the first reviewer that has not reported); when it is spent the drive exits `4`, or `1` when the forge could not be read. A reviewer that answers the Ready pull request with a run titled `Review paused…` or `Review skipped…` ends the drive at once with exit `4`. The wait comes before the CI hold is released and before a red final CI is repaired. Name only a reviewer that really runs on every Ready head: one that skips or pauses keeps the drive from converging. The merge-ready announcement (`announce-merge-ready.ts`) waits, exiting `4`, on the same condition. Listing the app that supplies the `review_object` evidence is redundant when convergence already waited for its run after the latest Ready mark. If the same commit is marked Ready again, a run after the new Ready mark is needed. Read only from the base branch's `.config/jig.yaml` (the commit in `$DRIVE_PR_POLICY_BASE`, which a standalone status gate, announcement or summary enumeration resolves itself), so the user file, `JIG_OVERLAY`, `JIG__` variables and the pull request's own file never set it; a stacked layer's list adds to the integration branch's. If the draft-skipping reviewer list cannot be read after the driver has validated its base configuration, the reader uses the list it last read there, or before that the list in its user or environment configuration (never the pull request's own checkout or an overlay), and says so; when neither names it, the drive fails closed (exit `1`) rather than converge without knowing which reviewers it must wait for. A named reviewer whose built-in profile names a review-body format has its review-body summary-only findings read beside the configured reviewer's. The first positive observation on a head gates once more, even when the drive had not waited, so findings posted between the converged gate and that check are read; the re-gate is bounded to one per head |
 | `review.reviewer_poll_max_seconds` | positive integer | `300` | drive-pr | Ceiling for the wait between polls on the same head in `AWAITING_REVIEWER` or `STALE_REVIEW`. It starts at `--interval` (30 seconds by default) and doubles after each poll until it reaches the ceiling. Set the ceiling at or below `--interval` to keep a fixed interval |
 | `review.sticky_marker` | text | The [reviewer markers](protocol/comment-markers.md#the-kinds-that-carry-markers) | drive-pr, dispatch | Text identifying the reviewer's summary comment. Read only when a reviewer is expected. `DRIVE_PR_STICKY_MARKER` overrides it |
 | `review.reviewed_sha_marker` | text | `ai-reviewed-sha` | drive-pr, dispatch | Marker for the commit the reviewer reviewed, inside that comment. Read only when a reviewer is expected. `DRIVE_PR_SHA_MARKER` overrides it |
@@ -981,7 +1055,8 @@ the base branch's commit at its start and before every round, so a pull
 request retargeted at another base is read from the new one at the next
 round. When that commit or its file cannot be read (the base is not in the
 clone, git fails, the file does not parse or names an invalid ceiling or
-class list), the policy fails closed: the ceiling is `attended`, the only
+class list), the [driver stops with the reason](#configuration-a-drive-reads-from-the-base-branch).
+A pass that meets such a policy fails closed: the ceiling is `attended`, the only
 park classes are `escalated`, `human-decision` and `human-thread`, and the
 printed line tells the pass to park every new decision under
 `human-decision` until the policy reads; a deferral already decided is carried
@@ -2020,7 +2095,7 @@ These are set per machine or per run, not committed:
 
 | Variable | What it does |
 |----------|--------------|
-| `JIG_OVERLAY` | Path of the configuration file to read instead of the repository's own |
+| `JIG_OVERLAY` | Path of the configuration file to read instead of the repository's own. For the settings a drive reads from the base branch, a file inside the checkout is read as [the base has it](#configuration-a-drive-reads-from-the-base-branch) |
 | `JIG_CONSUMER_ROOT` | The repository root, instead of the nearest folder holding `.git` |
 | `JIG_HOME` | The folder holding the user layer's `jig.yaml` and the host-local files beside it (the dispatcher's `dispatch.yaml`, orchestration notebooks under `orchestrate/`, the [standalone harness](README.md#the-standalone-harness) under `harness/`), instead of `~/.jig` |
 | `JIG_USER_LAYER` | `off` leaves the user layer out (see [configuration layers](#configuration-layers)) |
@@ -2043,8 +2118,9 @@ These are set per machine or per run, not committed:
 | `DRIVE_PR_ATTACH` | `off` makes `drive.ts` drive the working tree as it stands, without attaching the pull request to it first (for a harness that prepares its own trees), and `attach-pr.ts --place` choose the tree without attaching; `on` or unset attaches ([which tree drives a PR](skills/drive-pr/README.md#which-working-tree-drives-it)) |
 | `DRIVE_PR_HANDOFF_TELLS_REFUSED` | Set by the driver, never by a person: `1` makes `drive-state.ts handoff` exit `76` (`LEDGER_REFUSED_EXIT`) when its guards refused the ledger write (a lost acquisition, a newer takeover claim, a ledger that is not the stopped driver's) instead of `0`, so the drive labels its pull request's state only after a ledger write of its own; unset, a refused write exits `0` as a landed one does. A write that was attempted and did not land exits `75` (`LEDGER_NOT_WRITTEN_EXIT`) either way |
 | `DRIVE_PR_LEDGER` | `off` makes `drive.ts` drive without the drive ledger on the pull request: no seeding from it, no check for another clone's driver, no writes; `on` or unset uses it ([where its state lives](skills/drive-pr/README.md#where-its-state-lives)) |
-| `DRIVE_PR_POLICY_BASE` | Set by the driver, never by a person: the commit of the pull request's base branch whose `.config/jig.yaml` the driver and its passes read `autonomy.max_level` and `autonomy.park_classes` from ([`autonomy`](#autonomy)); empty when the base cannot be resolved, which fails closed. The driver overwrites any inherited value |
-| `DRIVE_PR_POLICY_BOUND` | Set by the driver, never by a person, only when the pull request's base is not the integration branch (a stacked layer): the integration branch's commit whose policy bounds the base's. Unset otherwise; the driver removes any inherited value |
+| `DRIVE_PR_POLICY_BASE` | Set by the driver, never by a person: the commit of the pull request's base branch whose `.config/jig.yaml` the driver and its passes read `autonomy.max_level` and `autonomy.park_classes` from ([`autonomy`](#autonomy)); empty when the base cannot be resolved, which fails closed. The driver overwrites any inherited value. See also [configuration a drive reads from the base branch](#configuration-a-drive-reads-from-the-base-branch). |
+| `DRIVE_PR_POLICY_INTEGRATION_BRANCH` | Set by the driver to the integration branch it verified when resolving the policy base. When checks are derived from branch protection, this bounds the walk down the stack. |
+| `DRIVE_PR_POLICY_BOUND` | Set by the driver, never by a person, only when the pull request's base is not the integration branch (a stacked layer): the integration branch's commit whose policy bounds the base's. Empty otherwise; the driver replaces any inherited value |
 | `DRIVE_PR_STATE_DIR` | State root: rounds, locks and leases live in its database, `state.sqlite`, keyed by clone, and each clone's log and kept files in its `<clone-key>/` subdirectory. An inherited resolved clone directory is also accepted. A root holding a drive's files directly refuses until they are relocated. |
 | `JIG_VERIFICATION_FIT_LOG` | Where verification-fit verdicts are logged |
 | `DEV_DASHBOARD_DIR` | Overrides `fleet_health.snapshot_dir` |

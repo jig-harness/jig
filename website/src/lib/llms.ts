@@ -106,7 +106,7 @@ const ROOT_PAGES: readonly Link[] = [
   {
     title: "What's new",
     route: "/whats-new/",
-    note: "the latest releases of the jig plugin, and the open roadmap",
+    note: "what changed in each part of Jig, the latest releases you can install, and the open roadmap",
   },
   {
     title: "Earlier releases",
@@ -160,6 +160,11 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
       note: "the stations every change passes from pickup to follow-up: what arrives at each, what it hands on and who acts",
     },
     {
+      title: "Safeguards",
+      route: "/factory/safeguards/",
+      note: "the mistakes an agent can make and which program, agent or person catches each, what a hub adds, and the practices a team can adopt against them",
+    },
+    {
       title: "With a hub",
       route: "/factory/unattended/",
       note: "a server the team runs starts the work: which issue starts next, what happens when a machine disappears, and what stays with a person",
@@ -182,7 +187,7 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
     {
       title: "Tests and proofs",
       route: "/docs/evidence/",
-      note: "the tests, proofs and documents that hold what the architecture page says",
+      note: "the tests, proofs and documents that hold what the pages on architecture, safeguards and security say",
     },
   ],
   adopt: [
@@ -246,10 +251,10 @@ export function render(file: LlmsFile): string {
 
 /** README's headline and what Jig is, as the root file's summary and opening. */
 export function readmeLead(readme: string): { summary: string; intro: string } {
-  const { headline, statement } = readmeOpening(readme);
+  const { headline, statement, available } = readmeOpening(readme);
   return {
     summary: plain(headline).replace(/\.$/, ""),
-    intro: plain(statement),
+    intro: plain(`${statement} ${available}`),
   };
 }
 

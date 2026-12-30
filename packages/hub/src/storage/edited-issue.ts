@@ -9,7 +9,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
 import {
   appliedSource,
-  type ClaimedField,
+  claimShownAt,
   type ClaimedTrackerFields,
   matchesTrackerEvidence,
   newerTrustedWatermark,
@@ -59,11 +59,7 @@ function editStop(
   holdLabels: readonly string[],
   pickupLabels: readonly string[],
 ): EditStop | undefined {
-  // A read older than a write of the claim shows the field before it.
-  const shown = (field?: ClaimedField) =>
-    field && field.revision <= readRevision ? field.value : undefined;
-  const stateMoved = shown(claims?.stateMoved);
-  const assignedTo = shown(claims?.assignedTo);
+  const { stateMoved, assignedTo } = claimShownAt(claims, readRevision);
   const admitted = observed(admittedRaw);
   const current = observed(currentRaw);
   if (!admitted || !current) return "issue-changed";

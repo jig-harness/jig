@@ -313,7 +313,7 @@ test("the package runner awaits both halves and rejects failure, omission and ti
   });
 }, 22_000);
 
-test("the hub-storage shard runs parts 6, 7 and 8 in one half and fails exit 1 when any fails", async () => {
+test("the hub-storage shard runs parts 6, 7, 8 and 9 in one half and fails exit 1 when any fails", async () => {
   const halves = planPackageHalves(phasesOf("hub-storage")).map((half) =>
     half.flatMap((batch) => batch.files),
   );
@@ -321,6 +321,7 @@ test("the hub-storage shard runs parts 6, 7 and 8 in one half and fails exit 1 w
     "tools/packages/hub-postgres-storage-6.test.ts",
     "tools/packages/hub-postgres-storage-7.test.ts",
     "tools/packages/hub-postgres-storage-8.test.ts",
+    "tools/packages/hub-postgres-storage-9.test.ts",
   ]);
   expect(
     halves[1]?.some((file) => file.includes("hub-postgres-storage-")),
@@ -339,6 +340,10 @@ test("the hub-storage shard runs parts 6, 7 and 8 in one half and fails exit 1 w
       [
         "tools/packages/hub-postgres-storage-8.test.ts",
         "every storage test of part 8 passes on PostgreSQL",
+      ],
+      [
+        "tools/packages/hub-postgres-storage-9.test.ts",
+        "every storage test of part 9 passes on PostgreSQL",
       ],
     ] as const;
     const passed = runFixture(root, "hub-storage");

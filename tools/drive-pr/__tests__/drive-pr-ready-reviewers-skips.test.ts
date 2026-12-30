@@ -49,9 +49,7 @@ describe("a drive that marks a draft Ready waits for the reviewers that skip dra
     });
     expectSpawnExit(result(r), 0);
     expect(r.stderr).not.toContain("re-run");
-    // The fixture's base policy cannot be read, which the drive says rather
-    // than let it pass for a policy that names nobody.
-    expect(r.stderr).toContain("names no reviewer to wait for");
+    expect(r.stderr).not.toContain("waiting for the reviewers");
   }, 120_000);
 
   it("converges as before on a draft the drive keeps", async () => {

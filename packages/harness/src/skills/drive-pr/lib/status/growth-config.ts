@@ -5,7 +5,8 @@
  *
  * A driver pass reads the base branch's snapshot, never the pull request's
  * own checkout, for the same reason `churn-brake.ts` does: the change being
- * driven must not turn off the signal that watches it. A person's session
+ * driven must not turn off the signal that watches it. For a stacked pull
+ * request that is the integration branch's snapshot. A person's session
  * reads the working tree. Every value is best-effort here: an unreadable or
  * invalid setting leaves the advisory unmeasured and never changes the
  * gate's state or its exit code.
@@ -17,7 +18,10 @@ import {
   type Outcome,
 } from "../../../../../../../plugin/shared/outcome.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
-import { readPolicySnapshot } from "../../../../../../../plugin/shared/autonomy.ts";
+import {
+  type PolicySnapshot,
+  readPolicySnapshot,
+} from "../../../../../../../plugin/shared/autonomy.ts";
 import { readOptionalOverlay } from "../../../../../../../plugin/shared/drive/overlay.ts";
 import { parsePrPolicy } from "../../../../../../../plugin/shared/drive/pr-policy.ts";
 import {
@@ -90,6 +94,13 @@ function settingsIn(
   return ok({ rounds, ratio, floorLines });
 }
 
+/** The integration branch's values for a stacked pull request, whose own base nobody has reviewed yet, else the base's. */
+function judgingValues(
+  policy: Extract<PolicySnapshot, { from: "base" }>,
+): Record<string, unknown> {
+  return policy.bound?.values ?? policy.values;
+}
+
 /**
  * The growth signal's settings from the policy snapshot when a driver pass
  * names one, else the working tree's configuration. On any unreadable or
@@ -104,7 +115,7 @@ export function growthSettings(
       "growth-config-invalid",
       `the base branch's policy cannot be read (${policy.reason}), so drive.growth_rounds cannot be trusted`,
     );
-  if (policy.from === "base") return settingsIn(policy.values);
+  if (policy.from === "base") return settingsIn(judgingValues(policy));
   return settingsIn(readOptionalOverlay());
 }
 
@@ -122,7 +133,8 @@ export function sizeBudgetSetting(
       "policy-unreadable",
       `the base branch's policy cannot be read (${policy.reason})`,
     );
-  const values = policy.from === "base" ? policy.values : readOptionalOverlay();
+  const values =
+    policy.from === "base" ? judgingValues(policy) : readOptionalOverlay();
   try {
     return ok(parsePrPolicy(values).sizeBudget);
   } catch (error) {

@@ -1,7 +1,9 @@
 // Scope: turn one Jira issue into the observation the contract can carry. A
 // value Jira did not state, or that does not fit, is left out.
 import type { IssueDependencyRef } from "@jig/protocol/contract";
+import { type ListedValues, listedValue } from "../core/listed-values.ts";
 import { object } from "../server/wire.ts";
+import { LISTED_PRIORITY, type PriorityGap } from "../storage/source-model.ts";
 import { isTracker } from "./github-facts.ts";
 import { type Members, members, named, wholeList } from "./graphql.ts";
 import type { TargetAnswer } from "./read.ts";
@@ -19,6 +21,10 @@ export interface JiraContext {
   /** The site as a source instance: `jira.<cloud ID>`. */
   readonly sourceInstanceId: string;
   readonly projects: readonly JiraProject[];
+  /** What a repository's configuration lists, as far as it is known. */
+  readonly listedValues?:
+    | ((repositoryId: string) => ListedValues | undefined)
+    | undefined;
 }
 
 type Found = Extract<TargetAnswer, { readonly kind: "found" }>;
@@ -95,6 +101,21 @@ function jiraPriority(value: unknown): number | null | undefined {
     const folded = fold(name);
     return folded ? (PRIORITIES.get(folded) ?? null) : undefined;
   });
+}
+
+/** A name that a site made up is no "none", so it is kept that there was one.
+ * The name itself is kept only if the configuration lists it. */
+function jiraPriorityGap(
+  value: unknown,
+  listedValues: () => ListedValues | undefined,
+): PriorityGap | null | undefined {
+  const rank = jiraPriority(value);
+  if (rank === undefined) return undefined;
+  if (rank !== null || value === null) return null;
+  const listed = listedValues();
+  if (!listed) return "unchecked";
+  const name = listedValue(listed, "priority", String(object(value)?.name));
+  return name === undefined ? "unlisted" : `${LISTED_PRIORITY}${name}`;
 }
 
 const projectKeyOf = (issueKey: unknown) =>
@@ -233,5 +254,11 @@ export function jiraFacts(
     ],
     links: [],
     ...stated("issueType", jiraIssueType(issue)),
+    ...stated(
+      "priorityGap",
+      jiraPriorityGap(object(issue.fields)?.priority, () =>
+        context.listedValues?.(project.repositoryId),
+      ),
+    ),
   };
 }

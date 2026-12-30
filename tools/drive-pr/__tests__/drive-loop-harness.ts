@@ -141,6 +141,13 @@ export const DRIVE_PACING_ENV: Record<string, string> = {
   DRIVE_PR_CHURN_ROUNDS: "0",
 };
 
+/** Local substitute for resolving the stand-in forge's base commit. */
+export const SCRATCH_POLICY_PRELOAD = join(
+  import.meta.dir,
+  "fixtures",
+  "scratch-policy-preload.ts",
+);
+
 /** Spawn a fixture driver and leave its lifetime under the test’s control. */
 export function spawnDriveIn(
   dir: string,
@@ -154,13 +161,27 @@ export function spawnDriveIn(
     pacing?: boolean;
     stdout?: "pipe" | "ignore";
     preload?: string;
+    /** Resolve the base through the fixture forge and Git. */
+    realPolicy?: boolean;
   } = {},
 ) {
   const script = join(SCRIPTS, "drive.ts");
+  const preloads = [
+    ...new Set([
+      ...(opts.realPolicy ? [] : [SCRATCH_POLICY_PRELOAD]),
+      ...(opts.preload === undefined ? [] : [opts.preload]),
+    ]),
+  ];
   const argv =
-    opts.preload === undefined
+    preloads.length === 0
       ? scriptArgv(script, "999", ...args)
-      : [process.execPath, "--preload", opts.preload, script, "999", ...args];
+      : [
+          process.execPath,
+          ...preloads.flatMap((file) => ["--preload", file]),
+          script,
+          "999",
+          ...args,
+        ];
   return Bun.spawn(argv, {
     cwd: cwd ?? scratchClean.dir,
     // gitCleanEnv, not process.env: a git hook exports GIT_DIR and
@@ -208,6 +229,8 @@ export async function runDriveIn(
     extraBinDir?: string;
     /** A module loaded before the driver, for a fixture's external-service seam. */
     preload?: string;
+    /** Resolve the base through the fixture forge and Git. */
+    realPolicy?: boolean;
   } = {},
 ) {
   const proc = spawnDriveIn(dir, stateDir, args, cwd, opts);
@@ -227,6 +250,8 @@ export async function runDrive(
     extraBinDir?: string;
     /** A module loaded before the driver, for a fixture's external-service seam. */
     preload?: string;
+    /** Resolve the base through the fixture forge and Git. */
+    realPolicy?: boolean;
   } = {},
 ) {
   const { dir, stateDir } = writeFixture(f, cwd ?? scratchClean.dir);

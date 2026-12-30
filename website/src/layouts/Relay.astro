@@ -4,8 +4,11 @@ import "../styles/motion.css";
 import FirstPaint from "../components/FirstPaint.astro";
 import Header from "../components/Header.astro";
 import Logo from "../components/Logo.astro";
+import { readme } from "../lib/data/index.ts";
+import { SITE_ORIGIN } from "../lib/origin.ts";
+import { PREVIEW } from "../lib/preview.ts";
 import { REPO_URL } from "../lib/routes.ts";
-import { installable, shownMenu } from "../lib/site.ts";
+import { shownMenu } from "../lib/site.ts";
 
 interface Props {
   title: string;
@@ -14,10 +17,13 @@ interface Props {
 
 const {
   title,
-  description = "Delivery practices for teams that build and maintain software with AI coding agents.",
+  description = "A system for running many coding agents on a team's repositories, from issue to merge.",
 } = Astro.props;
-const { version } = installable();
-const pageTitle = title === "Jig" ? "Jig Harness: from issue to merge" : `${title} · Jig Harness`;
+const headline = readme().opening.headline.replace(/\.$/, "");
+const pageTitle =
+  title === "Jig" ? `Jig Harness: ${headline[0]?.toLowerCase()}${headline.slice(1)}` : `${title} · Jig Harness`;
+/** The page for an address nobody has; it has no address of its own to share. */
+const lost = Astro.url.pathname.startsWith("/404");
 ---
 
 <!doctype html>
@@ -26,6 +32,16 @@ const pageTitle = title === "Jig" ? "Jig Harness: from issue to merge" : `${titl
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Jig Harness" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    {lost || <meta property="og:url" content={new URL(Astro.url.pathname, SITE_ORIGIN).href} />}
+    <meta property="og:image" content={`${SITE_ORIGIN}${PREVIEW.path}`} />
+    <meta property="og:image:width" content={String(PREVIEW.width)} />
+    <meta property="og:image:height" content={String(PREVIEW.height)} />
+    <meta property="og:image:alt" content={PREVIEW.alt} />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>{pageTitle}</title>
@@ -43,7 +59,7 @@ const pageTitle = title === "Jig" ? "Jig Harness: from issue to merge" : `${titl
       <div class="foot-row wrap">
         <a class="foot-home" href="/" aria-label="Jig home"><Logo width={88} height={44} /></a>
         {shownMenu().map((n) => <a href={n.href}>{n.label}</a>)}
-        <a href="/whats-new/">What's new in v{version}</a>
+        <a href="/whats-new/">What's new</a>
         <a href={`${REPO_URL}/blob/main/LICENSE`}>Apache License 2.0</a>
         <a href={REPO_URL}>GitHub ↗</a>
       </div>

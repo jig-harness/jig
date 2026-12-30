@@ -218,6 +218,7 @@ export class NotionApi {
     try {
       return await fetch(`${this.base}${path}`, {
         method,
+        keepalive: method === "GET",
         headers: {
           Authorization: `Bearer ${this.token}`,
           "Notion-Version": NOTION_VERSION,

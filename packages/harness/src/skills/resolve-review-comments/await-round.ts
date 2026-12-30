@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
+import { procedureReviewConfig } from "./lib/review-config.ts";
 import { argumentValue } from "./lib/argv.ts";
 import {
-  reviewConfig,
+  type ReviewConfig,
   reviewerSelection,
 } from "../../../../../plugin/shared/consumer.ts";
 
@@ -433,9 +434,9 @@ export async function main(): Promise<number> {
   const mainStartedAt = currentMs();
   let pr = "";
   let botsOnly = false;
-  let config: ReturnType<typeof reviewConfig>;
+  let config: ReviewConfig;
   try {
-    config = reviewConfig();
+    config = procedureReviewConfig();
   } catch (e) {
     fail(2, e instanceof Error ? e.message : String(e));
   }

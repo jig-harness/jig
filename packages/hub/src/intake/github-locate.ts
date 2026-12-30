@@ -2,6 +2,7 @@
 // repository, with its policy, priority and hold labels.
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
+import type { TrustedReadCommit } from "../storage/index.ts";
 import {
   issuePolicyBlob,
   locateHoldLabels,
@@ -27,6 +28,7 @@ export type Found = {
   readonly managedBase: string | undefined;
   readonly policy: unknown;
   readonly priority: number | null | undefined;
+  readonly priorityGap: TrustedReadCommit["priorityGap"] | undefined;
   readonly holdLabels: readonly string[] | null | undefined;
 };
 export type Located =
@@ -86,10 +88,9 @@ export function locate(
           repo,
           partial: errors.length > 0,
           managedBase: managedBaseOf(repository, enclosing),
-          priority:
-            field === "issue"
-              ? readIssuePriority(enclosing, item, optional)
-              : undefined,
+          ...(field === "issue"
+            ? readIssuePriority(enclosing, item, optional)
+            : { priority: undefined, priorityGap: undefined }),
           holdLabels: locateHoldLabels(enclosing, optional, field === "issue"),
           policy: policyOf(field, item, enclosing, optional),
         })

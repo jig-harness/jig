@@ -81,6 +81,10 @@ export async function settleOwnedDrive(
   } catch (error) {
     if (!(error instanceof ExitError))
       await settlement.done(recordDriverException(error));
+    // A step deep in the drive that met the forge's spent limit has recorded
+    // its reset: the stop is settled like one the drive returned.
+    else if (error.code === DRIVE_EXIT.FORGE_RATE_LIMITED)
+      return await settlement.done(error.code);
     throw error;
   }
   return await settlement.done(code);

@@ -162,6 +162,15 @@ export const EVENT_FAMILIES = {
     writers: [],
     readers: ["OP-VIEW-02", "OP-VIEW-03"],
   },
+  "awaited-issue": {
+    name: "awaited-issue",
+    entity: "Merged pull, in its repository partition",
+    binding: "The pull",
+    body: "The key of a known Jira issue that the merge names and Jira has not proven, the last result, and when the Hub asks again or null once a person follows up. Only the newest record is kept, and it is removed when the merge no longer waits.",
+    bodyFields: ["key", "result", "againAtMs"],
+    writers: [],
+    readers: ["OP-VIEW-02", "OP-VIEW-03"],
+  },
   "round-standing-wait": {
     name: "round-standing-wait",
     entity: "Managed pull, in its repository partition",
@@ -475,8 +484,15 @@ export const EVENT_FAMILIES = {
     name: "source-owner",
     entity: "Forge account or tracker workspace, in the directory partition",
     binding: "The owner's account or workspace, by its stable ID",
-    body: "The owner, the recovery epoch the operator last confirmed it in, the operating-system actor, whether the bindings went into a registry that alone answers for them, and by source the other hub that was seen there since the last confirmation",
-    bodyFields: ["owner", "recoveryEpoch", "actor", "inRegistry", "otherHubs"],
+    body: "The owner, the recovery epoch the operator last confirmed it in, the operating-system actor, whether the bindings went into a registry that alone answers for them, by source the other hub that was seen there since the last confirmation, and of a Jira project the evidence that stopped it, whether more came than is kept, and the evidence that a confirmation settled",
+    bodyFields: [
+      "owner",
+      "recoveryEpoch",
+      "actor",
+      "inRegistry",
+      "otherHubs",
+      "settled",
+    ],
     writers: ["OP-ID-11"],
     readers: ["OP-ID-11"],
   },
@@ -505,5 +521,36 @@ export const EVENT_FAMILIES = {
     ],
     writers: ["OP-EXT-02"],
     readers: ["OP-EXT-02"],
+  },
+  "host-packages": {
+    name: "host-packages",
+    entity:
+      "Host, in the directory partition, with one revision for each process, or for each new thing it said",
+    binding:
+      "The boot of that process, or nothing once a later word of it could not be kept, so that no later claim names the row",
+    body: "The packages the process said it runs: from version 2 of the hello its platform and the digests of dispatcher, harness, each of plugins and, where it has one, integration; from version 1 the dispatcher's alone. A platform that Jig is not built for stands as other, and tools that it does not start stand together as other among the plugins. No revision is removed",
+    bodyFields: ["packages"],
+    writers: ["OP-ID-06"],
+    readers: [],
+  },
+  "claim-facts": {
+    name: "claim-facts",
+    entity:
+      "Work ID, in the work partition, with the attempt's number as the revision",
+    binding:
+      "A list with the repository of the item at the claim, empty when none is known",
+    body: "What was in force at the claim: the package of the Hub that granted it, the revision of what the host's process had said it runs, and the item's type, size, areas, priority and parent, by its ID as work, with its repository where that is another one and whether it counted as an epic. A type, size, area or priority is kept only if the configuration on the managed base of the item's repository lists it, and otherwise as listed false, or listed null when that configuration was not known. A rank from 0 to 4 is kept without a listing, and listed true stands for the listed areas beyond the first eight. Null, or an empty list of areas, was read as none, and what was not known or could not be read is left out, also where a label states a value for a native field that a read could not see. Written once, but a claim that finds a row in its place writes its own facts and time over it and says replaced. A purge of a repository removes those of its work, and from other work the parent that is an item of it. A purge of any repository also takes a claim or a parent that cannot be read or that nothing gives a repository",
+    bodyFields: [
+      "hubDigest",
+      "hostPackages",
+      "type",
+      "size",
+      "areas",
+      "priority",
+      "parent",
+      "replaced",
+    ],
+    writers: ["OP-HOST-04"],
+    readers: [],
   },
 } as const satisfies Record<string, EventFamily>;

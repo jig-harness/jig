@@ -24,6 +24,7 @@ import {
   readPullOpenings,
 } from "./publication.ts";
 import { SETTLEMENT_FAMILY } from "./pull-settlement.ts";
+import { AWAITED_ISSUE } from "./awaited-issue.ts";
 import { TAKEOVER_FAMILY, takenPullIds } from "./pull-takeover.ts";
 import { SOURCE_INELIGIBLE_FAMILY } from "./repo-hold-labels.ts";
 import { PULL_READINESS } from "./round-waits.ts";
@@ -44,6 +45,7 @@ const FAMILIES: readonly SourceEventFamily[] = [
   SETTLEMENT_FAMILY,
   STANDING_WAIT,
   TAKEOVER_FAMILY,
+  AWAITED_ISSUE,
 ];
 
 /** How many items are read together. More would hold the loop for longer. */

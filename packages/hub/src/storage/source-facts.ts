@@ -57,6 +57,9 @@ export const EPIC_CHILD_FACET = "epic-work-child";
 export const EPIC_RETRY_FACET = "epic-work-retry";
 export const ISSUE_TYPE_FACET = "issue-type";
 export const ISSUE_TYPE_UNREAD_FACET = "issue-type-unread";
+/** A read said that the issue has no native type. */
+export const ISSUE_TYPE_NONE_FACET = "issue-type-none";
+export const PRIORITY_GAP_FACET = "issue-priority-gap";
 
 export type ItemFacet =
   | "issue-label"
@@ -67,6 +70,8 @@ export type ItemFacet =
   | typeof EPIC_RETRY_FACET
   | typeof ISSUE_TYPE_FACET
   | typeof ISSUE_TYPE_UNREAD_FACET
+  | typeof ISSUE_TYPE_NONE_FACET
+  | typeof PRIORITY_GAP_FACET
   | "pull-label"
   | "requested-reviewer"
   | "assignee";

@@ -24,6 +24,11 @@ import {
   scratchClean,
   writeFixture as rawFixture,
 } from "./drive-pr-harness.ts";
+import {
+  mergeLayers,
+  parseConfigText,
+} from "../../../plugin/shared/config-layers.ts";
+import { definedFields } from "../../../plugin/shared/defined-fields.ts";
 import { PASS_NOOP, pollUntil, spawnDriveIn } from "./drive-loop-harness.ts";
 
 export const writeFixture = (f: Fixture) => rawFixture(f, scratchClean.dir);
@@ -110,10 +115,13 @@ export interface Driven {
 export async function drive(
   f: Fixture,
   opts: {
-    apps?: unknown;
+    /** The base's `review.draft_skipping_reviewers`. */
+    apps?: string[];
     wait?: string;
     args?: string[];
     pass?: string[];
+    /** Resolve the base for real; the scratch clone has none. */
+    realPolicy?: boolean;
     /** Extra environment for the drive, replacing suite values of the same name. */
     env?: Record<string, string>;
     /** Runs on the written fixture before the drive starts. */
@@ -129,16 +137,25 @@ export async function drive(
   const env: Record<string, string> = {
     DRIVE_PR_READY_REVIEW_WAIT: opts.wait ?? "60",
   };
-  if (opts.apps === null) env.JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS = "";
-  else if (opts.apps !== undefined)
-    env.JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS = JSON.stringify(opts.apps);
+  if (opts.apps !== undefined) {
+    const suite = process.env.JIG_OVERLAY as string;
+    env.JIG_OVERLAY = join(dir, "base-policy.json");
+    writeFileSync(
+      env.JIG_OVERLAY,
+      JSON.stringify(
+        mergeLayers(parseConfigText(readFileSync(suite, "utf8"), suite), {
+          review: { draft_skipping_reviewers: opts.apps },
+        }),
+      ),
+    );
+  }
   Object.assign(env, opts.env ?? {});
   const proc = spawnDriveIn(
     dir,
     stateDir,
     ["--no-head-sync", ...(opts.args ?? []), "--", ...(opts.pass ?? PASS_NOOP)],
     undefined,
-    { env },
+    { env, ...definedFields({ realPolicy: opts.realPolicy }) },
   );
   const settled = Promise.all([new Response(proc.stderr).text(), proc.exited]);
   if (opts.during !== undefined) {

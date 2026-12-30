@@ -8,8 +8,10 @@ import type { RouteBinding } from "./contract/binding-runtime.ts";
 import { HEALTH_DELIVERIES_ROUTE } from "./delivered-usage.ts";
 import { HEALTH_TOTALS_ROUTE } from "./health-totals.ts";
 import { HEALTH_USE_ROUTE } from "./health-use.ts";
+import { EXPORT_ROUTES } from "./hub-export.ts";
 import { INBOX_ROUTES } from "./inbox-post.ts";
 import { PRIORITIES_STATUS_ROUTE } from "./priorities-status.ts";
+import { TEAM_ROUTES } from "./teams.ts";
 import { WORK_ROUNDS_ROUTE } from "./work-rounds.ts";
 
 /** The calls beside the frozen contract that a page and a token both make. */
@@ -25,6 +27,8 @@ export const BESIDE_ROUTES = {
 /** The calls beside the frozen contract that only a token makes. */
 export const TOKEN_ONLY_ROUTES = {
   [API_DESCRIBE_ROUTE.name]: API_DESCRIBE_ROUTE,
+  ...TEAM_ROUTES,
+  ...EXPORT_ROUTES,
 } as const;
 
 type Decision =
@@ -49,6 +53,8 @@ const DECISIONS = {
   "viewer.token.revoke": "any-token",
   "viewer.token.issue": "never",
   "viewer.token.refresh": "never",
+  "export.page": "by-capability",
+  "export.start": "by-capability",
   "health.check": "by-capability",
   "health.deliveries": "by-capability",
   "health.totals": "by-capability",
@@ -59,6 +65,11 @@ const DECISIONS = {
   "priorities.status": "by-capability",
   "receipt.get": "by-capability",
   "request.show": "by-capability",
+  "teams.create": "by-capability",
+  "teams.history": "by-capability",
+  "teams.list": "by-capability",
+  "teams.remove": "by-capability",
+  "teams.replace": "by-capability",
   "thread.get": "by-capability",
   "viewer.changes": "by-capability",
   "viewer.snapshot": "by-capability",

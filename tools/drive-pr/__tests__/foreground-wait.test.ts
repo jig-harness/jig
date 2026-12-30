@@ -41,6 +41,12 @@ import {
   capturedCommand,
   capturedRunner,
   installWindowsOutageFixture,
+  isSafeChildPid,
+  killVerifiedIdentityFile,
+  publishPid,
+  reparentedPipeFixture,
+  signalVerifiedRecordedTree,
+  waitForCommandAndPid,
   windowsOutageCommand,
 } from "./foreground-wait-observation.ts";
 
@@ -109,11 +115,9 @@ describe("foreground-wait.ts", () => {
     if (existsSync(stateRoot())) {
       // The whole tree, snapshotted before anything dies: killing only the
       // recorded parents would leave their descendants running, re-parented.
-      for (const name of ["runner.pid", "cmd.pid"]) {
-        const pid = pidOf(name);
-        const targets = pid === null ? null : await captureProcessTree(pid);
-        if (targets) await signalIdentityTargets(targets, "SIGKILL");
-      }
+      const dir = latestGen();
+      for (const name of ["runner.pid", "cmd.pid"] as const)
+        await signalVerifiedRecordedTree(dir, name);
     }
     rmSync(cwd, { recursive: true, force: true });
   });
@@ -344,6 +348,7 @@ describe("foreground-wait.ts", () => {
       const cmd = pidOf("cmd.pid") as number;
       await capturedCommand(ack, [cmd]);
       const runner = pidOf("runner.pid") as number;
+      expect(isSafeChildPid(runner)).toBe(true);
       const targets = await capturedRunner(runner, [cmd]);
       const root = targets?.find((target) => target.pid === runner);
       expect(root?.start).toBeTruthy();
@@ -368,22 +373,19 @@ describe("foreground-wait.ts", () => {
     async () => {
       const ack = join(cwd, "pass-capture.json");
       const bg = join(cwd, "pass-bg.pid");
+      const bgPid = publishPid(bg);
       const pass = Bun.spawn(
         [
           process.execPath,
           SCRIPT,
           "launch",
           "--",
-          ...bunCommand(
-            childTree(
-              `require("node:fs").writeFileSync(${JSON.stringify(bg)},String(process.pid));${busy}`,
-            ),
-          ),
+          ...bunCommand(childTree(`${bgPid.code}${busy}`)),
         ],
         {
           cwd,
           detached: true,
-          env: { ...hostEnv, ...PACING, ...captureEnv(ack) },
+          env: { ...hostEnv, ...PACING, ...captureEnv(ack), ...bgPid.env },
           stdout: "pipe",
           stderr: "pipe",
         },
@@ -396,23 +398,22 @@ describe("foreground-wait.ts", () => {
         },
         0,
       );
-      const ready = Date.now() + 20000;
-      while (
-        (pidOf("cmd.pid") === null || !existsSync(bg)) &&
-        Date.now() < ready
-      )
-        await sleepMs(20);
+      const { command, pid: descendant } = await waitForCommandAndPid(
+        latestGen(),
+        bg,
+      );
       const runner = pidOf("runner.pid") as number;
-      const command = pidOf("cmd.pid") as number;
-      const descendant = Number(readFileSync(bg, "utf8"));
       await capturedCommand(ack, [command, descendant]);
       const targets = await capturedRunner(runner, [command, descendant]);
       const cancellation = byPlatform(
         "Windows cancels a recorded tree; POSIX cancels a process group",
         { windows: "tree", posix: "group" },
       );
-      if (cancellation === "group") process.kill(-pass.pid, "SIGTERM");
-      else
+      if (cancellation === "group") {
+        expect(isSafeChildPid(pass.pid)).toBe(true);
+        expect(targets.some((target) => target.pgid === pass.pid)).toBe(true);
+        process.kill(-pass.pid, "SIGTERM");
+      } else
         expect(await forceIdentityTargetsAndWitness(targets ?? [])).toBe(true);
       const deadline = Date.now() + 30000;
       let gone = false;
@@ -460,11 +461,14 @@ describe("foreground-wait.ts", () => {
       const gate = join(cwd, "witness.gate");
       const capture = join(cwd, "stubborn-capture.json");
       const deadlineGate = join(cwd, "start-deadline");
+      const pidFile = join(cwd, "stubborn.pid");
+      const stubbornPid = publishPid(pidFile);
       writeFileSync(gate, "");
       expectSpawnExit(
         runWith(
           {
             ...captureEnv(capture),
+            ...stubbornPid.env,
             DRIVE_PR_FOREGROUND_WAIT_TIMEOUT: "2",
             DRIVE_PR_FOREGROUND_WAIT_WITNESS_GATE: gate,
             DRIVE_PR_FOREGROUND_WAIT_DEADLINE_GATE: deadlineGate,
@@ -473,22 +477,16 @@ describe("foreground-wait.ts", () => {
           "--",
           ...bunCommand(
             childTree(
-              `require("node:fs").writeFileSync("stubborn.pid",String(process.pid));process.on("SIGTERM",()=>{});${busy}`,
+              `${stubbornPid.code}process.on("SIGTERM",()=>{});${busy}`,
             ),
           ),
         ),
         0,
       );
-      const ready = Date.now() + 20000;
-      const pidFile = join(cwd, "stubborn.pid");
-      while (
-        (!existsSync(pidFile) || pidOf("cmd.pid") === null) &&
-        Date.now() < ready
-      )
-        await sleepMs(20);
-      expect(existsSync(pidFile)).toBe(true);
-      const stubborn = Number(readFileSync(pidFile, "utf8"));
-      const command = pidOf("cmd.pid") as number;
+      const { command, pid: stubborn } = await waitForCommandAndPid(
+        latestGen(),
+        pidFile,
+      );
       const captured = await capturedCommand(capture, [command, stubborn]);
       const identity = captured.find((target) => target.pid === stubborn);
       expect(identity?.start).toBeTruthy();
@@ -579,14 +577,13 @@ describe("foreground-wait.ts", () => {
     async () => {
       // The shell exits at once; its background child outlives it, inherits the
       // pipes, and is no longer under any pid the runner can discover.
+      const fx = reparentedPipeFixture(cwd, busy);
       expectSpawnExit(
         runWith(
-          { DRIVE_PR_FOREGROUND_WAIT_TIMEOUT: "2" },
+          { DRIVE_PR_FOREGROUND_WAIT_TIMEOUT: "2", ...fx.env },
           "launch",
           "--",
-          ...bunCommand(
-            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"inherit",stderr:"inherit"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)); child.unref(); process.exit(0)`,
-          ),
+          ...bunCommand(fx.parentScript),
         ),
         0,
       );
@@ -604,28 +601,17 @@ describe("foreground-wait.ts", () => {
         expect(out(w)).toContain(
           completion === "job-reaped" ? "command-exit: 0" : "command-exit: 124",
         );
-        const bg = Number.parseInt(
-          readFileSync(join(cwd, "bg.pid"), "utf8"),
-          10,
-        );
-        expect(Number.isInteger(bg)).toBe(true);
+        const bgText = readFileSync(fx.bgPidFile, "utf8").trim();
+        expect(bgText).toMatch(/^[1-9][0-9]*$/);
+        const bg = Number(bgText);
+        expect(isSafeChildPid(bg)).toBe(true);
         if (completion === "job-reaped") expect(await alive(bg)).toBe(false);
         exceptOnWindows(
           "POSIX inherited pipes keep the runner waiting until its deadline",
           () => expect(out(w)).toContain("deadline of 2s reached"),
         );
       } finally {
-        const bg = Number.parseInt(
-          readFileSync(join(cwd, "bg.pid"), "utf8"),
-          10,
-        );
-        if (Number.isInteger(bg)) {
-          try {
-            process.kill(bg, "SIGKILL");
-          } catch {
-            // already gone
-          }
-        }
+        await killVerifiedIdentityFile(fx.bgPidFile, fx.bgIdentityFile);
       }
     },
     T,
@@ -740,6 +726,7 @@ describe("foreground-wait.ts", () => {
           "utf8",
         ),
       ) as { pid: number; start: string };
+      expect(isSafeChildPid(recorded.pid)).toBe(true);
       expect(pidOf("runner.pid")).toBe(recorded.pid);
       expect(recorded.start).toBeTruthy();
       const readyDeadline = Date.now() + 20_000;
@@ -833,6 +820,7 @@ describe("foreground-wait.ts", () => {
         mkdirSync(dir, { recursive: true });
         mkdirSync(registry);
         beginProcessRegistration(registry, "fixture", join(dir, "result.json"));
+        const outage = windowsOutageCommand(marker);
         const args = [
           process.execPath,
           SCRIPT,
@@ -840,7 +828,7 @@ describe("foreground-wait.ts", () => {
           dir,
           "fixture",
           "--",
-          ...bunCommand(windowsOutageCommand(marker)),
+          ...bunCommand(outage.code),
         ];
         // Modeling the platform only in this subprocess exercises the native
         // Windows cancellation branch without changing the test worker's state.
@@ -855,6 +843,7 @@ describe("foreground-wait.ts", () => {
             env: {
               ...hostEnv,
               ...PACING,
+              ...outage.env,
               PATH: `${shim}${delimiter}${process.env.PATH}`,
               JIG_PROCESS_REGISTRY_DIR: registry,
               NODE_ENV: "test",
@@ -1237,13 +1226,11 @@ describe("foreground-wait.ts", () => {
             contender.kill("SIGKILL");
             await contender.exited;
           }
-          const unexpected = join(stateRoot(), "gen-2", "runner.pid");
-          if (existsSync(unexpected)) {
-            const targets = await captureProcessTree(
-              Number(readFileSync(unexpected, "utf8")),
-            );
-            if (targets) await forceIdentityTargetsAndWitness(targets);
-          }
+          await signalVerifiedRecordedTree(
+            join(stateRoot(), "gen-2"),
+            "runner.pid",
+            true,
+          );
           owner.kill("SIGKILL");
           launcher.kill("SIGKILL");
           await owner.exited;

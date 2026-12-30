@@ -9,6 +9,11 @@
  * and standing provisional ones removed), so the two facts are read over
  * the same set.
  */
+import {
+  isSevereSeverity,
+  readFindingGrounds,
+  type SevereFindingGrounds,
+} from "../../../../../../../plugin/shared/drive/finding-grounds.ts";
 import { type LabelledRecord, severityOfRecord } from "../record-labels.ts";
 import type { UnresolvedThread } from "./evidence.ts";
 
@@ -16,9 +21,42 @@ import type { UnresolvedThread } from "./evidence.ts";
 interface SummaryFindingLike {
   path: string;
   severity: string;
+  text?: string;
 }
 
-const SEVERE = new Set(["high", "blocker"]);
+/** The finding text a thread carries: its first comment's body, or `null` when unreadable. */
+function threadText(t: UnresolvedThread): string | null {
+  const comments = t.comments;
+  if (!Array.isArray(comments) || comments.length === 0) return null;
+  const first: unknown = comments[0];
+  if (typeof first !== "object" || first === null) return null;
+  const body = (first as { body?: unknown }).body;
+  return typeof body === "string" ? body : null;
+}
+
+/** The grounds reading of every severe finding in the round, in finding order. */
+function severeGrounds(
+  threads: readonly UnresolvedThread[],
+  summary: readonly SummaryFindingLike[],
+): SevereFindingGrounds[] {
+  const grounds: SevereFindingGrounds[] = [];
+  for (const t of threads) {
+    const severity = severityOfRecord(t as LabelledRecord);
+    if (!isSevereSeverity(severity)) continue;
+    grounds.push({
+      severity,
+      ...readFindingGrounds(threadText(t)),
+    });
+  }
+  for (const f of summary) {
+    if (!isSevereSeverity(f.severity)) continue;
+    grounds.push({
+      severity: f.severity,
+      ...readFindingGrounds(f.text),
+    });
+  }
+  return grounds;
+}
 
 /**
  * The paths and the severity fact of one round's live findings.
@@ -44,7 +82,11 @@ const SEVERE = new Set(["high", "blocker"]);
 export function roundEvidence(
   threads: readonly UnresolvedThread[],
   summary: readonly SummaryFindingLike[],
-): { paths: string[]; severe: boolean | null } {
+): {
+  paths: string[];
+  severe: boolean | null;
+  grounds: SevereFindingGrounds[];
+} {
   const paths = [
     ...new Set([
       ...threads
@@ -65,10 +107,28 @@ export function roundEvidence(
     ...threads.map((t) => severityOfRecord(t as LabelledRecord)),
     ...summary.map((f) => f.severity),
   ];
-  const severe = severities.some((v) => SEVERE.has(v))
-    ? true
-    : severities.some((v) => v === "unknown")
-      ? null
-      : false;
-  return { paths, severe };
+  const unknown = severities.includes("unknown");
+  const grounds = severeGrounds(threads, summary);
+  return {
+    paths,
+    severe: grounds.length > 0 ? true : unknown ? null : false,
+    grounds,
+  };
+}
+
+/**
+ * Copy a round's evidence onto the status report. A recorded observation
+ * only: the grounds beside a severe finding change no bucket, exit or brake.
+ */
+export function applyRoundEvidence(
+  report: {
+    openThreadPaths: string[] | null;
+    roundSevere: boolean | null;
+    roundGrounds: SevereFindingGrounds[] | null;
+  },
+  evidence: ReturnType<typeof roundEvidence>,
+): void {
+  report.openThreadPaths = evidence.paths;
+  report.roundSevere = evidence.severe;
+  report.roundGrounds = evidence.grounds;
 }

@@ -123,6 +123,7 @@ export function linearFiles(
         );
       const res = await fetchImpl(url, {
         method: "PUT",
+        keepalive: false,
         headers,
         body: new Uint8Array(bytes),
         redirect: "error",

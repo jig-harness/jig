@@ -795,7 +795,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
     });
   });
 
-  it("converges with unmeasured sizeBudget when base policy cannot be read, and fails closed when size_budget itself is invalid", async () => {
+  it("fails closed when the base policy cannot be read, and when size_budget itself is invalid", async () => {
     const { repo, base, overlayPath } = makeRepo("");
     const fx = writeFixture(
       { head: base, base, createdAt: "2026-01-01T00:00:00Z", threads: [] },
@@ -821,12 +821,12 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stdout: JSON.stringify(unreadable.json),
         stderr: unreadable.stderr,
       },
-      3,
+      1,
       "probe unreadable policy base",
     );
-    expect(unreadable.json.state).toBe("CONVERGED");
-    expect(unreadable.json.sizeBudget).toBeNull();
-    expect(unreadable.stderr).toContain("is unmeasured");
+    expect(unreadable.stderr).toContain(
+      "the driver named no base-branch commit",
+    );
 
     const bad = makeRepo("pull_requests:\n  size_budget: 0\n");
     const badFx = writeFixture(
@@ -861,5 +861,43 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
     expect(String(invalid.json.reason)).toContain(
       "cannot verify pull_requests.size_budget",
     );
+  });
+
+  it("judges a stacked pull request by the integration branch's budget, not the one a lower layer raised", async () => {
+    const { repo, base, overlayPath, git } = makeRepo(
+      "pull_requests:\n  size_budget: 200\n",
+    );
+    writeFileSync(
+      overlayPath,
+      `${BASE_OVERLAY}\npull_requests:\n  size_budget: 1000000\n`,
+    );
+    git(["commit", "-q", "-am", "layer"], "2026-01-01T01:00:00Z");
+    const layer = git(["rev-parse", "HEAD"]);
+    writeFileSync(join(repo, "a.ts"), "export const open = 1;\n".repeat(100));
+    git(["commit", "-q", "-am", "open"], "2026-01-01T02:00:00Z");
+    writeFileSync(join(repo, "b.ts"), "export const grow = 1;\n".repeat(150));
+    git(["add", "."], "2026-01-01T04:00:00Z");
+    git(["commit", "-q", "-m", "grow"], "2026-01-01T04:00:00Z");
+    const head = git(["rev-parse", "HEAD"]);
+    const fx = writeFixture(
+      { head, base: layer, createdAt: "2026-01-01T03:00:00Z", threads: [] },
+      repo,
+    );
+    writeFileSync(join(fx.dir, "timeline.json"), JSON.stringify([]));
+
+    const gate = await probeIn(fx.dir, fx.stateDir, head, ["--no-count"], {
+      cwd: repo,
+      env: {
+        JIG_OVERLAY: "",
+        DRIVE_PR_TARGET: "999",
+        DRIVE_PR_POLICY_BASE: layer,
+        DRIVE_PR_POLICY_BOUND: base,
+      },
+    });
+    expect(gate.json.sizeBudget).toMatchObject({
+      budget: 200,
+      action: "return-under-or-park",
+    });
+    expect(gate.json.state).toBe("ROUND_READY");
   });
 });
