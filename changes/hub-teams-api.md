@@ -12,8 +12,8 @@
   `teams.configure`, update their dashboard and their `jig hub`: earlier ones
   refuse the answer of a hub that names it. Before you go back to an earlier hub,
   `allow` them without it and revoke live tokens with it; if a token ever held
-  it, even revoked or expired, their dashboard token list fails there until the
-  next update.
+  it, even revoked or expired, they cannot see or revoke tokens in the dashboard
+  there until the next update.
 
 ### Changed
 

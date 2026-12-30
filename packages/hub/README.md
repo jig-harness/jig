@@ -3450,12 +3450,13 @@ with an error, as it does the Work page.
 **Before you go back to an earlier release,** take `hub.export` and
 `teams.configure` out of every grant with `allow` while this release still runs,
 and revoke any live tokens that have them. That release does not know the two
-rights: a person whose grant still holds one gets an error at every sign-in,
-while taking both out with `allow` restores their sign-in, and everybody else
-can work. If a viewer token for that person ever held either right, their list
-of tokens in the dashboard still fails on the earlier release, even after the
-token is revoked or expires; the rest of their dashboard and their other tokens
-go on working, and the list works again after the next update. The earlier
+rights: a person whose grant still holds one gets an error at every sign-in, and
+taking both out with `allow` restores their sign-in. If any viewer token for a
+person ever held either right, even if their grant no longer holds it and after
+the token is revoked or expires, their list of tokens in the dashboard still
+fails on the earlier release, so they cannot see or revoke tokens there; the
+rest of their dashboard and their other tokens go on working, and the list works
+again after the next update. Everybody else can work as before. The earlier
 release leaves the history of exports where it is.
 
 | On the server | What it does |
@@ -3707,14 +3708,15 @@ A team shows its members nothing by itself. The entry of the group in
 The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
-after the next update. If somebody holds `teams.configure`, also `allow` them
-again without it and revoke any live token that has it while this release still
-runs: the earlier one does not know that right, so a grant that still holds it
-causes an error at every sign-in. Taking it out with `allow` restores their
-sign-in, but if a viewer token for that person ever held `teams.configure`,
-their list of tokens in the dashboard still fails on the earlier release, even
-after the token is revoked or expires; the rest of their dashboard and their
-other tokens go on working, and the list works again after the next update.
+after the next update. Also take `teams.configure` out of every grant with
+`allow` and revoke any live token that has it while this release still runs: the
+earlier one does not know that right, so a grant that still holds it causes an
+error at every sign-in, and taking it out with `allow` restores their sign-in.
+For anyone whose viewer token ever held `teams.configure`, even if their grant
+no longer holds it and after the token is revoked or expires, their list of
+tokens in the dashboard still fails on the earlier release, so they cannot see
+or revoke tokens there; the rest of their dashboard and their other tokens go on
+working, and the list works again after the next update.
 
 ### Follow the work
 
