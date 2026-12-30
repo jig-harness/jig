@@ -13,6 +13,7 @@ import {
   type Json,
   textOf,
 } from "./jira-rest.ts";
+import { agentText } from "./jira-agent-text.ts";
 import type { JiraSiteSettings } from "./jira-settings.ts";
 import { RateLimited, Unanswered } from "./problem.ts";
 
@@ -154,7 +155,9 @@ const entryOf = (entry: Json): JiraHistoryEntry => ({
 
 const LINES = new Set(["paragraph", "heading", "codeBlock"]);
 
-/** The text of a document in Atlassian's format, a line for each paragraph. */
+/** The bare text of a document in Atlassian's format, a line for each paragraph.
+ * The proof of a claim and its undo read the marker by it, so what an agent has
+ * to see beside the text goes into `agentText` and never in here. */
 function plainText(document: unknown): string | null {
   if (json(document).type !== "doc") return null;
   const parts: string[] = [];
@@ -485,16 +488,18 @@ export function jiraClient(
           const { id, text, createdAtMs } = commentOf(row);
           const by = json(row.author);
           const accountId = textOf(by.accountId);
-          if (!text?.trim() || Number.isNaN(createdAtMs)) return undefined;
+          if (text === null || Number.isNaN(createdAtMs)) return undefined;
           if (!wants({ accountId, text })) return undefined;
+          const shown = agentText(row.body);
+          if (!shown.trim()) return undefined;
           const author = textOf(by.displayName) ?? "unknown";
-          return { id, author, text, createdAtMs };
+          return { id, author, text: shown, createdAtMs };
         },
         signal,
       );
       return {
         ...issueOf(answer, issueId, projectId),
-        description: plainText(json(answer.fields).description) ?? "",
+        description: agentText(json(answer.fields).description),
         // Jira does not say in which order it gives those of the same moment.
         comments: comments.toSorted(
           (one, other) =>

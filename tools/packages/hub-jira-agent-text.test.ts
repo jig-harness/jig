@@ -1,6 +1,6 @@
-// Scope: which comments of a Jira issue an agent is given, on the production
-// path of a host against a real Hub and a stand-in Jira: the newest ones, the
-// oldest first, or no agent when Jira does not show them.
+// Scope: what an agent is given of a Jira issue, on the production path of a
+// host against a real Hub and a stand-in Jira: the newest comments, the oldest
+// first, or no agent when Jira does not show them, and all that a text holds.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as F from "./hub-jira-fixture.ts";
@@ -19,8 +19,10 @@ const soon = async (ms: number, signal?: AbortSignal) => {
   await sleep(Math.min(ms, 5), undefined, signal ? { signal } : undefined);
 };
 
-async function comment({ jira }: JiraWorld, text: string) {
-  const content = [{ type: "paragraph", content: [{ type: "text", text }] }];
+async function comment({ jira }: JiraWorld, words: string | object[]) {
+  const inline =
+    typeof words === "string" ? [{ type: "text", text: words }] : words;
+  const content = [{ type: "paragraph", content: inline }];
   const url = `${jira.url}ex/jira/${F.CLOUD_ID}/rest/api/3/issue/${ISSUE}/comment`;
   const said = await fetch(url, {
     method: "POST",
@@ -126,3 +128,30 @@ test.each([
     expect(given(world)).toEqual(from(70, 119));
   },
 );
+
+test("smart links, mentions and addresses reach the agent, in the description and in a comment", async () => {
+  const text = (words: string, href?: string) => ({
+    ...{ type: "text", text: words },
+    ...(href ? { marks: [{ type: "link", attrs: { href } }] } : {}),
+  });
+  const content = [
+    text("Do what stands in "),
+    { type: "inlineCard", attrs: { url: "https://docs.example/plan" } },
+    text(" and ask "),
+    { type: "mention", attrs: { id: "person-7", text: "@Robin" } },
+    text(", see "),
+    text("here", "https://docs.example/more"),
+  ];
+  const description = {
+    ...{ type: "doc", version: 1 },
+    content: [{ type: "paragraph", content }],
+  };
+  await using world = await openJiraWorld({ description });
+  await comment(world, content);
+  const host = openAttempts(world, {}, {}, soon);
+  await host.takeNewest();
+  const words =
+    "Do what stands in https://docs.example/plan and ask @Robin, see here (https://docs.example/more)";
+  expect(world.snapshot().tracker.body).toBe(words);
+  expect(given(world)).toEqual([words]);
+});
