@@ -28,6 +28,13 @@ const change = (world: JiraWorld, statement: string) => {
 const moveEvidence = (world: JiraWorld, by: number) =>
   change(world, `UPDATE work_order SET evidence_rev=evidence_rev+(${by})`);
 
+const hasOpenAttempt = (world: JiraWorld) => {
+  using db = new Database(world.hub.config.databasePath, { readonly: true });
+  return (
+    db.query("SELECT 1 FROM attempt WHERE terminal IS NULL").get() !== null
+  );
+};
+
 /** A host whose undo loses Jira's answer to its last field, while `beside`
  * happens. */
 async function leaveAssigned(
@@ -153,4 +160,37 @@ test("a slot that waits takes no place, and the next claim asks a person", async
   await restart(host);
   expect(slotsOf(host)).toBe(0);
   expect(world.writes()).toEqual(writes);
+});
+
+test("a claim that wrote nothing keeps no slot, and the next one asks a person", async () => {
+  await using world = await openJiraWorld();
+  const host = await leaveAssigned(world, () => moveEvidence(world, 1));
+  await world.lapse();
+  await restart(host);
+  world.jira.change(ISSUE, { labels: ["ready-for-hub"] }, PERSON);
+  await world.offer();
+  // The Hub refuses the hold of the second claim, which finds the first one's
+  // marker and writes nothing.
+  let isMoved = false;
+  world.gate.onRequest = () => {
+    if (isMoved || !hasOpenAttempt(world)) return;
+    isMoved = true;
+    moveEvidence(world, 1);
+  };
+  const writes = world.writes();
+  await host.takeNewest();
+  expect(isMoved).toBe(true);
+  expect(host.events.at(-1)).toMatchObject({
+    event: "released",
+    details: { attempt: 2, reason: "source-ineligible" },
+  });
+  expect(world.work()?.refusalHold).toBeUndefined();
+  expect(slotsOf(host)).toBe(0);
+  await restart(host);
+  await world.offer();
+  await host.takeNewest();
+  expect(world.work()?.refusalHold?.attempt).toBe(3);
+  expect(world.writes()).toEqual(writes);
+  expect(world.agentRan()).toBe(false);
+  expect(slotsOf(host)).toBe(0);
 });

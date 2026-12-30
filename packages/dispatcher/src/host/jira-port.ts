@@ -218,13 +218,14 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
     held: Parameters<typeof refuse>[0],
     reason: string,
     signal: AbortSignal,
-    live: () => boolean,
+    canSettle: () => boolean,
   ) {
     if (signal.aborted && STOPS.has(signal.reason)) return "unsettled";
     if (await refuse(held, reason, signal)) return "refused";
-    // Nobody was told. The next process tells the Hub again. Once the lease is
-    // over no slot helps, and the next claim finds what this one left.
-    return live() ? "unsettled" : undefined;
+    // Nobody was told. The next process tells the Hub again. No slot helps once
+    // the lease is over, or if this claim wrote nothing: the next claim finds
+    // the marker that stands, and asks.
+    return canSettle() ? "unsettled" : undefined;
   }
 
   return {
@@ -292,7 +293,12 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       // An issue that somebody took over is theirs, and needs no other word.
       if (!reason || (!alone && left.every(({ isOthers }) => isOthers)))
         return undefined;
-      return await askPerson({ offer, grant }, reason, signal, live);
+      return await askPerson(
+        { offer, grant },
+        reason,
+        signal,
+        () => !alone && live(),
+      );
     },
   };
 }

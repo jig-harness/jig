@@ -290,6 +290,30 @@ export function moveLeftOutput(places: Places, leaseId: string) {
     moveOutput(places, leaseId);
 }
 
+/** How the attempt ends when the host stops before its result is published. */
+async function endAtShutdown(
+  ports: Pick<HostPorts, "outlives">,
+  {
+    offer,
+    grant,
+    answer,
+    signal,
+  }: Pick<Finished, "offer" | "grant" | "answer" | "signal">,
+  lease: KeptLease,
+  undoClaim: UndoClaim | undefined,
+): Promise<ReleaseReason | undefined> {
+  // The next process of this host finds the refusal of a claimed issue in the
+  // slot.
+  const isKept = answer.kind === "refused" && undoClaim !== undefined;
+  if (isKept || ports.outlives?.({ offer, grant })) return undefined;
+  const undone = await undoClaim?.(signal, {
+    holds: lease.live,
+    live: lease.live,
+    afterLaunch: "shutdown",
+  });
+  return undone ? endAfterUndo[undone] : "host-shutdown";
+}
+
 /** Save the proposal before reporting the worker exit, then hand it to
  * publication. Each step may be made again, so one that the disk refuses waits
  * for it, while the lease is renewed and the workspace stays. Return the pickup
@@ -363,14 +387,5 @@ export async function finishExecution(
     );
   if (!signal.aborted) return "completed";
   if (signal.reason !== "host-shutdown") return "stopped";
-  // The next process of this host finds the refusal of a claimed issue in the
-  // slot.
-  const isKept = answer.kind === "refused" && undoClaim !== undefined;
-  if (isKept || ports.outlives?.({ offer, grant })) return undefined;
-  const undone = await undoClaim?.(signal, {
-    holds: lease.live,
-    live: lease.live,
-    afterLaunch: "shutdown",
-  });
-  return undone ? endAfterUndo[undone] : "host-shutdown";
+  return await endAtShutdown(ports, result, lease, undoClaim);
 }
