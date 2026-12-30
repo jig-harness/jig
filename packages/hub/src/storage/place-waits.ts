@@ -10,7 +10,17 @@ import {
   safeInteger,
   unchanged,
 } from "./connection.ts";
-import { goesOn, keepEndedWait, type OpenWait } from "./ended-waits.ts";
+import {
+  goesOn,
+  inOrder,
+  keepEndedWait,
+  type OpenWait,
+} from "./ended-waits.ts";
+import {
+  coveredBy,
+  placeNames,
+  repositoriesNow,
+} from "./measurement/kept-names.ts";
 import { fields } from "./measurement/model.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -34,6 +44,7 @@ interface PlaceRow {
 /** What stands of a work's wait. */
 interface Standing extends OpenWait {
   readonly seenMs: number;
+  readonly names: readonly string[];
   /** The work found only paused hosts since its last offer. A person ends a
    * pause, so nothing is recorded until the next offer. */
   readonly paused?: true;
@@ -47,24 +58,28 @@ const openRows = (db: Queries) =>
 
 const noteAgainAt = ({ seenMs }: Standing) => seenMs + NOTE_MS;
 
-/** Undefined when nobody can say when the wait was last seen. The mark of a
- * pause speaks longer, because its look is rounded down by up to one note. */
+/** Undefined when nobody can say when the wait was last seen, or where. The mark
+ * of a pause speaks longer, because its look is rounded down by up to one note. */
 function waitOf(row: PlaceRow): Standing | undefined {
-  const { seenMs, paused } = fields(parseStoredJson(row.body)) ?? {};
-  return Number.isSafeInteger(seenMs)
+  const body = fields(parseStoredJson(row.body));
+  const { seenMs, paused } = body ?? {};
+  const names = placeNames(body);
+  return names && Number.isSafeInteger(seenMs)
     ? {
         sinceMs: Number(row.occurred_ms),
         untilMs:
           Number(seenMs) + SPEAKS_MS + (paused === undefined ? 0 : NOTE_MS),
         seenMs: Number(seenMs),
+        names,
         ...(paused === undefined ? {} : { paused: true }),
       }
     : undefined;
 }
 
 interface Note {
-  /** Undefined for work that found only paused hosts. */
-  readonly sinceMs: number | undefined;
+  readonly isPaused: boolean;
+  /** What the note goes on with. */
+  readonly wait?: Standing;
 }
 
 /** The mark of a pause has no start, and its look is rounded down, so the row
@@ -73,14 +88,21 @@ function note(
   tx: Queries,
   pass: PlacePass,
   workId: string,
-  { sinceMs }: Note,
+  { isPaused, wait }: Note,
+  names: readonly string[],
   nowMs: number,
 ) {
-  const isPaused = sinceMs === undefined;
   const seenMs = isPaused ? nowMs - (nowMs % NOTE_MS) : nowMs;
-  const body = { seenMs, version: 1, ...(isPaused ? { paused: true } : {}) };
+  const sinceMs = isPaused ? seenMs : (wait?.sinceMs ?? nowMs);
+  const repositories = inOrder([...(wait?.names ?? []), ...names]);
+  const body = {
+    seenMs,
+    version: 1,
+    ...(isPaused ? { paused: true } : {}),
+    ...(repositories.length ? { repositories } : {}),
+  };
   tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
-    VALUES ('work',${PLACE_WAIT},${workId},1,${pass},${sinceMs ?? seenMs},${canonicalJson(body)})
+    VALUES ('work',${PLACE_WAIT},${workId},1,${pass},${sinceMs},${canonicalJson(body)})
     ON CONFLICT(p,family,entity,revision) DO UPDATE SET binding=excluded.binding,
       occurred_ms=excluded.occurred_ms,body=excluded.body`);
 }
@@ -132,22 +154,58 @@ function stepsOf(
 ): PlaceSteps {
   const over: PlaceRow[] = [];
   const noted = new Map<string, Note>([
-    ...paused.map((workId) => [workId, { sinceMs: undefined }] as const),
-    ...waiting.map((workId) => [workId, { sinceMs: nowMs }] as const),
+    ...paused.map((workId) => [workId, { isPaused: true }] as const),
+    ...waiting.map((workId) => [workId, { isPaused: false }] as const),
   ]);
   for (const row of openRows(db)) {
     const wait = waitOf(row);
     const found = noted.get(row.entity);
     if (!goesOn(wait, nowMs)) over.push(row);
     else if (!found) continue;
-    else if (!wait.paused && found.sinceMs === undefined) over.push(row);
+    else if (!wait.paused && found.isPaused) over.push(row);
     else if (nowMs >= noteAgainAt(wait))
-      noted.set(row.entity, {
-        sinceMs: wait.paused ? undefined : wait.sinceMs,
-      });
+      noted.set(row.entity, { isPaused: wait.paused === true, wait });
     else noted.delete(row.entity);
   }
   return { over, noted };
+}
+
+/** Whether work has an offer that a host can claim, or an attempt that runs. */
+export type IsUnderWay = (
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+) => boolean;
+
+/** Write the notes of a look. Another loop or a person can have offered work
+ * since the look found no host for it, and then no wait begins. */
+function noteAll(
+  tx: Queries,
+  pass: PlacePass,
+  noted: PlaceSteps["noted"],
+  nowMs: number,
+  isUnderWay: IsUnderWay,
+): boolean {
+  if (!noted.size) return false;
+  const now = repositoriesNow(tx, [...noted.keys()]);
+  const covered = coveredBy(tx);
+  let hasNoted = false;
+  for (const [workId, { isPaused, wait }] of noted) {
+    const names = now(workId);
+    // What stood before a purge doesn't go on, so its names go too.
+    const isPurged = wait && covered([...wait.names, ...names], wait.sinceMs);
+    if (!wait && isUnderWay(tx, workId, nowMs)) continue;
+    note(
+      tx,
+      pass,
+      workId,
+      wait && !isPurged ? { isPaused, wait } : { isPaused },
+      names,
+      nowMs,
+    );
+    hasNoted = true;
+  }
+  return hasNoted;
 }
 
 /** Begin, go on with and end the waits that a look of one loop tells of. */
@@ -156,11 +214,11 @@ export function settlePlaceWaits(
   pass: PlacePass,
   look: PlaceLook,
   nowMs: number,
+  isUnderWay: IsUnderWay,
 ): boolean {
   const { over, noted } = stepsOf(tx, look, nowMs);
   for (const row of over) endRow(tx, row);
-  for (const [workId, found] of noted) note(tx, pass, workId, found, nowMs);
-  return over.length + noted.size > 0;
+  return noteAll(tx, pass, noted, nowMs, isUnderWay) || over.length > 0;
 }
 
 /** End the waits that no loop has seen for long, also when none runs. */
@@ -169,19 +227,26 @@ export function sweepPlaceWaits(
   partition: string,
   nowMs: number,
 ): void {
-  if (partition === "work")
-    settlePlaceWaits(tx, "pickups", placeNotes(), nowMs);
+  if (partition !== "work") return;
+  for (const row of stepsOf(tx, placeNotes(), nowMs).over) endRow(tx, row);
 }
 
 /** Keeps what one look of a loop over pull requests found. */
 export const placeWaitKeeper =
-  (mutate: RecoveryMutation, read: Queries, now: () => number) =>
+  (
+    mutate: RecoveryMutation,
+    read: Queries,
+    now: () => number,
+    isUnderWay: IsUnderWay,
+  ) =>
   (pass: Exclude<PlacePass, "pickups">, look: PlaceLook): Promise<Decision> => {
     const clock = () => safeInteger(now(), "Hub clock");
     // A look that changes nothing doesn't wait for the writer.
     const { over, noted } = readQuery(() => stepsOf(read, look, clock()));
     if (!over.length && !noted.size) return Promise.resolve(unchanged);
     return mutate("work", [], (tx) =>
-      settlePlaceWaits(tx, pass, look, clock()) ? changed : unchanged,
+      settlePlaceWaits(tx, pass, look, clock(), isUnderWay)
+        ? changed
+        : unchanged,
     );
   };

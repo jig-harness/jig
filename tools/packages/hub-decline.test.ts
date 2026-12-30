@@ -238,7 +238,7 @@ test("a declined dispatch keeps how long it waited for a free place", async () =
   });
   await hub.hub.keepPickups([], [], places);
   expect(kept("place-wait")).toEqual([
-    [WORK_ID, sinceMs, { seenMs: sinceMs, version: 1 }],
+    [WORK_ID, sinceMs, { repositories: ["1001"], seenMs: sinceMs, version: 1 }],
   ]);
   await other.poll(null);
   // The other host has room, but the Hub can't make the offer now.

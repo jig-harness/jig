@@ -6202,12 +6202,26 @@ A check that failed for a reason outside the change counts as a wait for checks.
   in between. The record then ends where the last look stopped to speak and is
   marked as cut, and what still waits begins anew. A check or a red base goes on
   if the same run stands in the same state.
+- A clock that steps back ends no wait by itself. If a wait is then found over at
+  a time before it began, the record ends where it began and is marked as cut. A
+  wait for a free slot that is found over at a time before its last note ends at
+  that note and is marked as cut too.
+- A pull request that conflicts with its present base doesn't wait for a check that
+  has not ended, because the conflict is work to do. So the conflict ends such a
+  wait, and if the check still runs once it is gone, another one begins.
+- After a time without reads, the wait for a check that has not ended goes on only
+  if nothing changed that can change the next round. That includes the review
+  comments, the reviewer and the answer on conflicts. Otherwise the record is cut.
 - Only an offer ends the wait for a free slot at a known time. A look that
   doesn't find the work waiting changes nothing, because it often can't tell why.
   The wait is noted every five minutes. When no look has found it for seven
   minutes after a note, it ends at that note and is marked as cut, up to five
   minutes early. So it does when the work was closed, withdrawn or left the
-  Hub's scope, and when no host was connected.
+  Hub's scope, and when no host was connected. A look that an offer overtook
+  begins no wait.
+- While a wait for a free slot stands, its row names the repositories that the
+  work was in, and so does the record once the wait is over. A purge of any of
+  them removes both.
 - A host also has no free slot while its disk or its accounts let it take
   nothing.
 - A pause is no wait for a free slot, because a person ends it. While each host
@@ -6264,10 +6278,12 @@ unless its first comment is deleted after the purge and the oldest one left is
 from after it: the thread then looks like a new comment of that reply's day.
 Nothing from before the purge comes back.
 
-It removes the waits that ended until the purge, by the same repositories. One
-that goes on leaves no record when it ends. Until then its start stays, because
-the Hub still decides by it or has to end it. Nothing removes these records, or
-those of runs and claims, by age yet.
+It removes the waits that ended until the purge, by the same repositories. It also
+removes the waits for a free slot that go on and the marks of a pause. What still
+waits then begins anew. A wait for a check or a red base that goes on leaves no
+record when it ends. Until then its start stays, because the Hub still decides by
+it or has to end it. Nothing removes these records, or those of runs and claims,
+by age yet.
 
 A purge does not reach these copies:
 

@@ -86,7 +86,8 @@ export function waitsBefore(
 export interface ChecksRead {
   /** Undefined when the read can't tell. */
   readonly awaited: boolean | undefined;
-  /** The same runs in the same state as in the read before. */
+  /** The read before found the same: the runs and their states, and also the
+   * review comments, the reviewer and the answer on conflicts. */
   readonly isUnchanged: boolean;
 }
 

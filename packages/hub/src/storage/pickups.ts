@@ -523,6 +523,10 @@ export function pickupReadOperations(read: Queries, now: () => number) {
   };
 }
 
+const isUnderWay = (db: Queries, workId: string, nowMs: number): boolean =>
+  openAttempt(db, workId).attempt !== undefined ||
+  openOffer(db, workId, nowMs).offer !== undefined;
+
 export function pickupOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -530,7 +534,7 @@ export function pickupOperations(
 ) {
   return {
     ...pickupReadOperations(read, now),
-    keepPlaceWaits: placeWaitKeeper(mutate, read, now),
+    keepPlaceWaits: placeWaitKeeper(mutate, read, now, isUnderWay),
 
     keepDispatchBaseRefusal(
       { workId, target }: Pick<KeptPickup, "workId" | "target">,
@@ -582,7 +586,13 @@ export function pickupOperations(
             THEN '{}' ELSE '' || json_object('dispatchBaseRefusal',json_extract(eligibility,'$.dispatchBaseRefusal')) END
             WHERE ${dropped}`);
         const nowMs = safeInteger(now(), "Hub clock");
-        const hasPlaces = settlePlaceWaits(tx, "pickups", places, nowMs);
+        const hasPlaces = settlePlaceWaits(
+          tx,
+          "pickups",
+          places,
+          nowMs,
+          isUnderWay,
+        );
         return moved || gone || hasPlaces ? changed : unchanged;
       });
     },

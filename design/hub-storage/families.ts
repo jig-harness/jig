@@ -576,8 +576,8 @@ export const EVENT_FAMILIES = {
     name: "place-wait",
     entity: "Work ID, in the work partition",
     binding: "The loop that looks for a host: pickups, rounds or followups",
-    body: "seenMs, the last noted look that found no host with a free slot for the work. The time of the row is the first one. A wait that goes on is noted again after five minutes, and a note speaks for seven. paused says that only paused hosts could take the work since its last offer: the row then has no start, its times are rounded down to five minutes, and no wait is recorded from it. Such a note speaks for twelve minutes, because the rounding takes up to five. The Hub removes this record at the offer of the work, or once its note no longer speaks",
-    bodyFields: ["seenMs", "paused"],
+    body: "seenMs, the last noted look that found no host with a free slot for the work. The time of the row is the first one. A wait that goes on is noted again after five minutes, and a note speaks for seven. paused says that only paused hosts could take the work since its last offer: the row then has no start, its times are rounded down to five minutes, and no wait is recorded from it. Such a note speaks for twelve minutes, because the rounding takes up to five. The Hub removes this record at the offer of the work, or once its note no longer speaks. repositories lists those that the work was in since the row began, as far as they were known, and it is left out when none was. A purge of one of them removes the row, also the mark of a pause",
+    bodyFields: ["seenMs", "paused", "repositories"],
     writers: ["OP-HOST-01"],
     readers: [],
   },
@@ -586,7 +586,7 @@ export const EVENT_FAMILIES = {
     entity:
       "Pull, in its repository partition, or work ID, in the work partition, with one revision for each wait that ended",
     binding:
-      "A list of the repositories of the pull or the work when the wait ended, as far as they were known, empty when none was or when they are too many for an index",
+      "A list of the repositories of the pull or the work when the wait ended, and of those that work was in while it waited for a place, as far as they were known, empty when none was or when they are too many for an index",
     body: "A wait that is over: its reason and sinceMs, when it began. The time of the row is its end. checks is a required check of the pull that had not ended or appeared, or one that failed for a reason outside the change, and base-red a check that also failed on the base branch, both in the repository partition. place is work that no host had a free slot for, in the work partition. It is no such wait while each host that could take the work is paused. Another commit, base commit or check did not end a wait. cut says that the end was not seen, or that a pause of the hosts ended the wait: the row ends where the last look stopped to speak, for place at the last noted look, and what still waited at the next look began anew. No check, branch, commit or person is named, and a wait for a person or a reviewer is never recorded. Nothing removes a row by age yet. A purge of a repository removes the waits that ended until then, and one that began before it leaves no row. A purge of any repository also takes a row that cannot be read or that nothing gives a repository",
     bodyFields: ["reason", "sinceMs", "cut"],
     writers: ["OP-SRC-03", "OP-HOST-01"],

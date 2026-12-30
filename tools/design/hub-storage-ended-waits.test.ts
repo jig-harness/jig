@@ -633,6 +633,7 @@ test("a pause of every machine cuts the wait where it was last noted, and nothin
       since: seen,
       seenMs: seen * MINUTE,
       paused: true,
+      repositories: ["repository"],
       version: 1,
     },
   ]);
@@ -712,4 +713,90 @@ test("a database that can't write the record refuses the read and the look", asy
     expect(answer.status === "fulfilled" && answer.value?.ok).toBeFalsy();
   // Both waits still stand, so a later look can end them.
   expect(f.db.query("SELECT * FROM event_record").all()).toEqual(before);
+});
+
+test("a note that an offer overtook begins no wait, and one after its attempt does", async () => {
+  using f = recoveryFixture();
+  const { on, minutes } = await dueRound(f);
+  using _on = on;
+  const settle = (found: PlaceLook) => on.hub().keepPlaceWaits("rounds", found);
+  const since = minutes();
+  await settle(look(WORK));
+  on.advance(MINUTE);
+  await on.ingest({ checks: [checkNode("FAILURE")] });
+  expect(await on.offer()).toMatchObject(accepted);
+  const ended = [["place", since, since + 1]];
+  // The loop looked before the offer, and writes what it found only now.
+  for (const late of [look(WORK), pause(WORK)])
+    expect(await settle(late)).toEqual(unchanged);
+  expect(standing(f.db)).toEqual([]);
+  // Other work of the same look is noted.
+  expect(await settle(look(WORK, OTHER))).toEqual(accepted);
+  expect(standing(f.db)).toMatchObject([{ entity: OTHER }]);
+  expect(waits(f.db)).toEqual(ended);
+  expect(await on.claim()).toMatchObject({ ok: true });
+  expect(await settle(look(WORK))).toEqual(unchanged);
+  // The attempt ends, and the work waits again at the next look.
+  f.db.run("UPDATE attempt SET terminal='released'");
+  expect(await settle(look(WORK))).toEqual(accepted);
+  expect(standing(f.db)).toMatchObject([
+    { entity: WORK, since: minutes() },
+    { entity: OTHER },
+  ]);
+  expect(waits(f.db)).toEqual(ended);
+});
+
+test.each(["declined", "expired"])(
+  "an offer that is %s keeps no wait from beginning",
+  async (how) => {
+    using f = recoveryFixture();
+    const { on, minutes } = await dueRound(f);
+    using _on = on;
+    await on.ingest({ checks: [checkNode("FAILURE")] });
+    expect(await on.offer()).toMatchObject(accepted);
+    expect(await on.hub().keepPlaceWaits("rounds", look(WORK))).toEqual(
+      unchanged,
+    );
+    if (how === "declined") f.db.run("UPDATE offer SET status='declined'");
+    else on.advance(MINUTE);
+    expect(await on.hub().keepPlaceWaits("rounds", look(WORK))).toEqual(
+      accepted,
+    );
+    expect(standing(f.db)).toMatchObject([{ entity: WORK, since: minutes() }]);
+  },
+);
+
+test.each<[string, Found]>([
+  ["checks", pending()],
+  ["base-red", baseRed],
+])(
+  "a wait for %s that a read finds over before it began is cut",
+  async (reason, found) => {
+    using f = recoveryFixture();
+    using on = await openPulls(f);
+    on.pass(10);
+    await on.read(7, found);
+    // A clock that steps back ends nothing by itself.
+    on.pass(-3);
+    await on.read(7, found);
+    expect(waits(f.db)).toEqual([]);
+    await on.read(7, passed);
+    expect(waits(f.db)).toEqual([[reason, 11, 11, "cut"]]);
+  },
+);
+
+test("a wait for a place that an offer ends before its last note is cut there", async () => {
+  using f = recoveryFixture();
+  const { on, minutes } = await dueRound(f);
+  using _on = on;
+  const settle = () => on.hub().keepPlaceWaits("rounds", look(WORK));
+  const since = minutes();
+  await settle();
+  on.advance(5 * MINUTE);
+  await settle();
+  on.advance(-2 * MINUTE);
+  expect(await settle()).toEqual(unchanged);
+  await on.ingest({ checks: [checkNode("FAILURE")] });
+  expect(await on.offer()).toMatchObject(accepted);
+  expect(waits(f.db)).toEqual([["place", since, since + 5, "cut"]]);
 });

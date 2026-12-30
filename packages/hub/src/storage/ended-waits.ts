@@ -17,6 +17,8 @@ export interface OpenWait {
   readonly untilMs: number;
   /** The last look that found it, where a look speaks for longer than itself. */
   readonly seenMs?: number;
+  /** The repositories its work was in so far, where the wait itself says so. */
+  readonly names?: readonly string[];
 }
 
 /** Whether a look at this time goes on with the wait that an earlier one found.
@@ -33,20 +35,32 @@ export interface Waited {
   readonly entity: string;
 }
 
-function namesOf(
-  tx: Queries,
-  { partition, entity }: Waited,
-): readonly string[] {
-  const names =
-    partition === "work"
-      ? repositoriesNow(tx, [entity])(entity)
-      : ofRepository(partition);
-  return [...new Set(names)].sort(byCodeUnit);
+const namesOf = (tx: Queries, { partition, entity }: Waited) =>
+  partition === "work"
+    ? repositoriesNow(tx, [entity])(entity)
+    : ofRepository(partition);
+
+/** Each name once. */
+export const inOrder = (names: readonly string[]): readonly string[] =>
+  [...new Set(names)].sort(byCodeUnit);
+
+/** When a wait ended, and whether this look saw it. A clock that stepped back can
+ * show a time at which the wait still stood, or had not begun. */
+function endOf(
+  { sinceMs, untilMs, seenMs }: OpenWait,
+  atMs: number | undefined,
+): { readonly endMs: number; readonly isSeen: boolean } {
+  const stoodMs = seenMs ?? sinceMs;
+  if (atMs !== undefined && atMs < stoodMs)
+    return { endMs: stoodMs, isSeen: false };
+  return atMs !== undefined && atMs <= untilMs
+    ? { endMs: atMs, isSeen: true }
+    : { endMs: Math.max(sinceMs, seenMs ?? untilMs), isSeen: false };
 }
 
 /** Keep a wait that this look found over. When it was last known too long ago,
  * or the look can't say when it ended, the row ends there and says so. Nothing
- * stays of a wait that began before a purge of its repository. */
+ * stays of a wait that began before a purge of a repository it was in. */
 export function keepEndedWait(
   tx: Queries,
   waited: Waited,
@@ -54,18 +68,15 @@ export function keepEndedWait(
   wait: OpenWait,
   atMs: number | undefined,
 ): void {
-  const names = namesOf(tx, waited);
+  const names = inOrder([...(wait.names ?? []), ...namesOf(tx, waited)]);
   if (coveredBy(tx)(names, wait.sinceMs)) return;
   const binding = canonicalJson(names);
-  const isSeen = atMs !== undefined && atMs <= wait.untilMs;
+  const { endMs, isSeen } = endOf(wait, atMs);
   appendEvent(tx, {
     ...waited,
     family: ENDED_WAIT,
     binding: Buffer.byteLength(binding) <= MAX_BINDING ? binding : "[]",
-    occurredAtMs: Math.max(
-      wait.sinceMs,
-      isSeen ? atMs : (wait.seenMs ?? wait.untilMs),
-    ),
+    occurredAtMs: endMs,
     body: { reason, sinceMs: wait.sinceMs, ...(isSeen ? {} : { cut: true }) },
   });
 }
