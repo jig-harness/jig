@@ -56,7 +56,8 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * other files of their parts (1.31x and 1.05x) and scaled to their later form by
  * local runs beside the earlier one on 2026-12-30 (0.89 and 0.77). `review-answers` and
  * `review-answers-purge` are scaled from local runs beside `kept-runs` and
- * `measurement-retention` on 2026-12-30. `jira-claim` (6 green `main` runs,
+ * `measurement-retention` on 2026-12-30, `ended-waits` and `kept-purge` from local
+ * runs beside `claim-purge` on the same day. `jira-claim` (6 green `main` runs,
  * 52612641340-52624884391), `held-dispatch` (5 green `main` runs,
  * 52615403232-52624884391), and `teams` (12 hosted runs after `c652f51d1`,
  * 52595366729-52624884391 and 52605922613) are 1.0x normalized medians from
@@ -82,6 +83,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "jira-keys-matrix": 58,
   "jira-stop-full-list": 58,
   "measurement-retention": 58,
+  "ended-waits": 58,
   "jira-stop": 57,
   outbound: 57,
   "measurement-day-pages": 56,
@@ -104,11 +106,11 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "jira-keys": 28,
   "review-answers": 28,
   recovery: 28,
+  "kept-purge": 23,
   admission: 21,
   "prelaunch-base-move": 21,
   "run-out": 21,
   "effect-outcomes": 20,
-  "kept-purge": 20,
   "hub-working-set": 20,
   inventory: 16,
   "older-base-moves": 15,

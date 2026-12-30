@@ -6055,7 +6055,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
-| What was in force at a claim, and what its runs used | Nothing removes it by age yet |
+| What was in force at a claim, what its runs used, and the waits that ended | Nothing removes it by age yet |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6249,6 +6249,64 @@ program raised it.
 - The first statement of an attempt stands. Another one only marks it.
 - Nothing removes these rows by age yet.
 
+The Hub also keeps one record of each wait that no person ends, once it is over:
+for a host with a free slot, for a required check of a pull request, and for a
+base branch on which the check fails too. The record holds the reason, the start,
+the end and the pull request or work ID, and no name of a check, branch or person.
+A check that failed for a reason outside the change counts as a wait for checks.
+
+- One stretch is one record. Another commit, base commit or check doesn't end it.
+- When the Hub was stopped or could not look, nobody knows whether the wait ended
+  in between. The record then ends where the last look stopped to speak and is
+  marked as cut, and what still waits begins anew. A check or a red base goes on
+  if the same run stands in the same state.
+- A clock that steps back ends no wait by itself. If a wait is then found over at
+  a time before it began, the record ends where it began and is marked as cut. A
+  wait for a free slot that is found over at a time before its last note ends at
+  that note and is marked as cut too.
+- A pull request that conflicts with its present base doesn't wait for a check that
+  has not ended, because the conflict is work to do. So the conflict ends such a
+  wait, and if the check still runs once it is gone, another one begins.
+- After a time without reads, the wait for a check that has not ended goes on only
+  if nothing changed that can change the next round. That includes the review
+  comments, the reviewer and the answer on conflicts. Otherwise the record is cut.
+- Only an offer ends the wait for a free slot at a known time. A look that
+  doesn't find the work waiting changes nothing, because it often can't tell why.
+  The wait is noted every five minutes. When no look has found it for seven
+  minutes after a note, it ends at that note and is marked as cut, up to five
+  minutes early. So it does when the work was closed, withdrawn or left the
+  Hub's scope, and when no host was connected. A look that an offer overtook
+  begins no wait.
+- While a wait for a free slot stands, its row names the repositories that the
+  work was in, and so does the record once the wait is over. A purge of any of
+  them removes both.
+- A host also has no free slot while its disk or its accounts let it take
+  nothing.
+- A pause is no wait for a free slot, because a person ends it. While each host
+  that could take the work is paused, no such wait begins. One that stood ends
+  where it was last noted and is marked as cut. After that nothing is recorded
+  for the work until its next offer, also when the pause ends and the host is
+  still full. So no record of a wait tells when a person paused a host or ended
+  the pause.
+  Until the offer a small row marks the work as paused, with the time of the last
+  look rounded down to five minutes. If no loop finds the work for 7 to 12
+  minutes after a look, the mark goes and a later wait counts again.
+  The recovery log keeps the mark until the Hub begins a new log. Where push
+  messages are set up, it also keeps the exact time of the decision that wrote
+  the mark.
+  If another host is only full, the work waits for a free slot.
+  An older host that doesn't say why it has no slot counts as full, and one whose
+  disk is full too says only that.
+- While each host is full, the Hub doesn't read a repository's settings again for
+  an issue with the pickup label. Whether the issue waits, and for which hosts,
+  goes by the settings that it read last. As long as it has read none since its
+  start, or can't honor them, no such wait begins, and one that stood ends as
+  one that no look has found.
+- A single host counts like several, because it says how many slots it can use.
+  One of an older release that doesn't say so is offered work at once and claims
+  it when it has room. That wait isn't recorded.
+- Waits for a reviewer or a person are never recorded.
+
 No fault in these facts refuses a claim. Facts that can't be written are left
 out. If the newest word of a host's process on its packages can't be kept, its
 later claims name no packages, not the older ones. If the database refuses even
@@ -6282,6 +6340,13 @@ comment or on which version. The next read of an old thread writes nothing again
 unless its first comment is deleted after the purge and the oldest one left is
 from after it: the thread then looks like a new comment of that reply's day.
 Nothing from before the purge comes back.
+
+It removes the waits that ended until the purge, by the same repositories. It also
+removes the waits for a free slot that go on and the marks of a pause. What still
+waits then begins anew. A wait for a check or a red base that goes on leaves no
+record when it ends. Until then its start stays, because the Hub still decides by
+it or has to end it. Nothing removes these records, or those of runs and claims,
+by age yet.
 
 A purge does not reach these copies:
 
