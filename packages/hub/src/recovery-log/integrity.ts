@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { isAsyncFunction } from "node:util/types";
 import {
+  parseEvidenceManifest,
+  validateAppendEvidence,
+} from "./evidence-list.ts";
+import {
   type AppendRecoveryEntry,
   EMPTY_RECOVERY_CHECKPOINT,
   type ReadRecoveryTail,
@@ -142,9 +146,7 @@ export function validateAppend(
   }
   if (digestBytes(request.payload) !== request.payloadDigest)
     return "payload-digest-mismatch";
-  return request.evidence === undefined
-    ? undefined
-    : validateEvidence(request.evidence);
+  return validateAppendEvidence(request);
 }
 
 export function validateEvidence(
@@ -299,6 +301,9 @@ export function verifyEntry(
   };
   if (!matchesEntry(request, previous, entry)) {
     return failure("entry-digest-mismatch", seq);
+  }
+  if (parseEvidenceManifest(entry.decidedTransition).kind === "invalid") {
+    return failure("invalid-anchor-evidence", seq);
   }
   return success(entry);
 }

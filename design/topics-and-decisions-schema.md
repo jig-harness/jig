@@ -35,8 +35,11 @@ for a shelf item with version, attach, citation and comment.
   by a digest. A mark of each erasure survives a restore
   ([`evidence.ts`](../packages/hub/src/storage/evidence.ts),
   [`purged.ts`](../packages/hub/src/storage/purged.ts)). Inbox messages work
-  this way already. One write to the log carries one such object at most
-  ([`port.ts`](../packages/hub/src/recovery-log/port.ts)).
+  this way already. One write to the log carries up to five such objects in one
+  transaction (`sqlite-redo-v2` in `decided_transition`,
+  [`port.ts`](../packages/hub/src/recovery-log/port.ts)); existing single-text
+  writes keep `sqlite-redo-v1` byte for byte, and no live operation writes the
+  new form yet.
 - `partition_head` allows five kinds of partition. A new kind means rebuilding
   that table, so topics use the existing `work` partition.
 
@@ -62,9 +65,15 @@ revisions. A `class` in the companion file is a code from the Hub's list of
 kinds, or `other`.
 
 **Five questions in one call are one write,** and each wording is its own
-evidence object, so one can be erased and the others keep their history. Today a
-write to the log carries one such object. Step 2 widens it to one for each
-question of a call, stored in one transaction. So all five exist or none.
+evidence object, so one can be erased and the others keep their history. Step 2
+widens a recovery-log write to carry up to five independently erasable texts in
+one transaction (`sqlite-redo-v2` manifest hashed in `entry_digest`, with no
+PostgreSQL routine or grant change), so all five exist or none and this release
+can replay them before the first asking operation ships. The operation that
+asks must put 16 random bytes into each text, because the digest of an erased
+text stays in the log and a short text could be guessed from it, and must read
+each text through `readVerifiedEvidence`
+([`evidence.ts`](../packages/hub/src/storage/evidence.ts)).
 
 **People** in the topic, decision, task and shelf tables appear as a Hub-local
 random 128-bit number `person:<32 lowercase hex>`, drawn from the operating

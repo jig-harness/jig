@@ -1084,6 +1084,79 @@ A release with schema 12 therefore repeats every log entry of this one, and
 `provision <configuration> --schema 12` gives it the database: it drops the
 table with what keeps it, and leaves every other row as it was.
 
+### Entries with several erasable texts
+
+One recovery-log entry can carry up to five independently erasable texts in one
+transaction (`MAX_ENTRY_EVIDENCE = 5`, `evidenceList`). Existing entries with
+zero or one erasable text keep `version = 1` and
+`{"kind":"sqlite-redo-v1","opId":...,"serial":N}` in `decided_transition` byte
+for byte.
+
+- **New entry form:** An entry carrying `evidenceList` (1 to 5 items) keeps
+  `recovery_entry.version = 1` and writes canonical JSON
+  `{"evidence":[{"digest":"sha256:...","objectId":"...","revision":1},...],"kind":"sqlite-redo-v2","opId":...,"serial":N}`
+  in `decided_transition`. Because `entry_digest` hashes `decided_transition`
+  verbatim on both engines, the log's hash chain covers every `(objectId,
+  revision, digest)` reference. Each text is stored in its own
+  `recovery_evidence` row in the same transaction as `recovery_entry` and
+  `anchor_head` (and `recovery_payload` on SQLite).
+- **Refusals before any write:** Before writing payload, evidence or entry on
+  either engine, validation refuses a sixth text, a repeated `objectId` within
+  one entry, a missing or malformed item (including an empty list or a mismatch
+  between the `sqlite-redo-v2` manifest and `evidenceList`), a list under any
+  other kind or spelling of the transition, which no start could decode, a
+  digest mismatch, or mixing `evidence` with `evidenceList`. It also refuses a
+  list of more than 64 MiB in total (`MAX_ENTRY_EVIDENCE_BYTES`) and an
+  `objectId` in a list of more than 1,024 UTF-8 bytes
+  (`MAX_EVIDENCE_OBJECT_ID_BYTES`, because PostgreSQL cannot index a much longer
+  one). The Hub's writer makes these checks before it calls the log, so the
+  decision is undone, nothing is written and the Hub goes on, alike on SQLite
+  and PostgreSQL. An entry with a single `evidence` keeps the rules it had.
+- **SQLite and PostgreSQL:** Neither `anchor.sql`, `payload.sql`, `sqlite.sql`
+  nor `postgres.sql` changes, so PostgreSQL operators need no routine update or
+  new grant. On PostgreSQL, after storing the payload, each
+  `recovery_store_evidence` call and `recovery_append` run inside one
+  `BEGIN ... COMMIT` transaction under `synchronous_commit = 'on'`, replicating
+  all five texts and the entry to the synchronous standby in one commit or
+  rolling back all of them on any refusal or kill. On SQLite, `file.write`
+  commits all rows together on the log and its synchronous copy.
+- **Erasing one of five:** `purgeEvidence` removes a single
+  `(object_id, revision)` row, writes its `purge_marker`, and empties SQLite's
+  write-ahead log (and synchronous copy). The other four texts stay readable
+  and the hash chain stays intact across live stores, copies, `rehearse-restore`,
+  restores from older backups (`applied_purge` and `repeatLostPurges`), and
+  database transfers (`transferDatabase`). On PostgreSQL an erased text can no
+  longer be read through the log, but its bytes stay in the server's table file
+  and write-ahead log, on the primary and the standby. `VACUUM` only frees their
+  place: they stay until other rows are written over them, or until
+  `VACUUM FULL` rewrites the table. The write-ahead log keeps them until the
+  server overwrites or removes those files; archives and backups keep their own
+  copies. This holds for every erasable text today, not only for these.
+- **Damage to one of five:** A `recovery_evidence` row whose bytes no longer
+  match its stored digest fails only reads of that key
+  (`payload-digest-mismatch`) on PostgreSQL and single-file SQLite, while replay
+  and the other four keep working. On SQLite with a synchronous copy, opening
+  after single-file damage catches the mismatch and directs `rebuild-log` from
+  the healthy copy. `readEvidence` compares a row only with the digest stored
+  beside it, so it cannot see that two whole texts were exchanged. A reader
+  must therefore compare the digest with the one in its own record, as
+  `readVerifiedEvidence` does. A missing text without a purge marker is damage,
+  not an erasure, although both read as absent.
+- **Serving order and way back:** This release reads and replays
+  `sqlite-redo-v2` mixed with `sqlite-redo-v1`, while no live Hub operation
+  writes `sqlite-redo-v2` yet, so it can serve before the first operation that
+  asks up to five questions. An earlier release accepts only `sqlite-redo-v1`,
+  and a start also reads the last entry that the database has applied in each
+  partition. So an earlier release refuses to start
+  (`recovery-unsafe`, `invalid-anchor-evidence`) while a `sqlite-redo-v2` entry
+  is the last one of its partition, and refuses every restore or rehearsal that
+  has to repeat one, on SQLite and PostgreSQL. It starts only when a later entry
+  of the old form stands above it in the same partition. A schema-13 release
+  opens a schema-14 database only after `provision <configuration> --schema 13`,
+  which SQLite alone has and which refuses once a topic or shelf row exists;
+  after it, that release behaves in the same way. Nothing is lost by any of
+  these refusals: go on with this release or a newer one.
+
 ### A recovery log in a file
 
 The log can be a second SQLite file instead of a PostgreSQL service. No server

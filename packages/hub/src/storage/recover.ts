@@ -13,11 +13,19 @@ import {
   validPurgeMarker,
 } from "../recovery-log/integrity.ts";
 import {
+  evidenceRefsOf,
+  parseEvidenceManifest,
+  validateEvidenceListItems,
+} from "../recovery-log/evidence-list.ts";
+import {
+  type AppendRecoveryEntry,
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
   type RecoveryCheckpoint,
   type RecoveryCoordinatorPort,
   type RecoveryEntry,
+  type RecoveryEvidence,
+  type RecoveryEvidenceRef,
   type RecoveryFence,
   type RecoveryPurgeMarker,
   type RecoveryResult,
@@ -79,6 +87,7 @@ export interface HubRecoveryOptions {
 interface SerialPosition {
   readonly serial: number;
   readonly opId: string | null;
+  readonly evidence?: readonly RecoveryEvidenceRef[];
 }
 
 export function checkpoint(
@@ -121,32 +130,105 @@ export function insertPartition(db: Queries, partition: string) {
 }
 
 export function encodeDecision(position: SerialPosition) {
-  return canonicalJson({ ...position, kind: "sqlite-redo-v1" });
+  if (position.evidence === undefined) {
+    return canonicalJson({
+      serial: position.serial,
+      opId: position.opId,
+      kind: "sqlite-redo-v1",
+    });
+  }
+  return canonicalJson({
+    serial: position.serial,
+    opId: position.opId,
+    kind: "sqlite-redo-v2",
+    evidence: position.evidence.map(({ objectId, revision, digest }) => ({
+      objectId,
+      revision,
+      digest,
+    })),
+  });
 }
 
-function decodeDecision(transition: string, seq?: number) {
+export function buildAppendRequest(input: {
+  readonly fence: RecoveryFence;
+  readonly partition: string;
+  readonly previous: RecoveryCheckpoint;
+  readonly opId: string;
+  readonly serial: number;
+  readonly priorOpId: string | null;
+  readonly retryKey: string | null;
+  readonly payload: Uint8Array;
+  readonly evidence?: RecoveryEvidence | undefined;
+  readonly evidenceList?: readonly RecoveryEvidence[] | undefined;
+}): AppendRecoveryEntry {
+  const { evidence, evidenceList } = input;
+  if (evidence !== undefined && evidenceList !== undefined) {
+    throw new HubStorageError(
+      "invalid-input",
+      "cannot pass both single evidence and an evidence list",
+    );
+  }
+  let refs: readonly RecoveryEvidenceRef[] | undefined;
+  if (evidenceList !== undefined) {
+    const fault = validateEvidenceListItems(evidenceList);
+    if (fault) {
+      throw new HubStorageError(
+        "invalid-input",
+        `invalid recovery evidence list: ${fault}`,
+      );
+    }
+    refs = evidenceRefsOf(evidenceList);
+  }
+  return {
+    ...input.fence,
+    partition: input.partition,
+    expectedPrevSeq: input.previous.seq,
+    expectedPrevDigest: input.previous.digest,
+    opId: input.opId,
+    version: 1,
+    retryKey: input.retryKey,
+    decidedTransition: encodeDecision({
+      serial: input.serial,
+      opId: input.priorOpId,
+      ...(refs ? { evidence: refs } : {}),
+    }),
+    payload: input.payload,
+    payloadDigest: digestBytes(input.payload),
+    ...(evidence ? { evidence } : {}),
+    ...(evidenceList ? { evidenceList } : {}),
+  };
+}
+
+function parseDecisionFields(transition: string, seq?: number): SerialPosition {
   const body = parseStoredJson(transition);
-  if (
-    typeof body !== "object" ||
-    !body ||
-    !("serial" in body) ||
-    !("opId" in body)
-  )
+  if (typeof body !== "object" || !body)
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
-  const { serial, opId } = body;
+  const record = body as Record<string, unknown>;
+  const { serial, opId, kind } = record;
   if (typeof serial !== "number" || !Number.isSafeInteger(serial) || serial < 1)
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
   if (opId !== null && typeof opId !== "string")
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
+  if (kind === "sqlite-redo-v1") return { serial, opId };
+  if (kind !== "sqlite-redo-v2")
+    throw new RecoveryStopped("invalid-anchor-evidence", seq);
+  const manifest = parseEvidenceManifest(transition);
+  if (manifest.kind !== "manifest")
+    throw new RecoveryStopped("invalid-anchor-evidence", seq);
+  return { serial, opId, evidence: manifest.refs };
+}
+
+function decodeDecision(transition: string, seq?: number): SerialPosition {
+  const position = parseDecisionFields(transition, seq);
   let encoded: string;
   try {
-    encoded = encodeDecision({ serial, opId });
+    encoded = encodeDecision(position);
   } catch {
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
   }
   if (encoded !== transition)
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
-  return { serial, opId };
+  return position;
 }
 
 export class RecoveryStopped extends Error {

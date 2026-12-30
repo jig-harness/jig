@@ -1,5 +1,10 @@
 import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import {
+  appendEvidenceItems,
+  cloneAppendEvidence,
+  totalEvidenceBytes,
+} from "./evidence-list.ts";
+import {
   addedPartitionKind,
   decodeHead,
   digestBytes,
@@ -260,17 +265,28 @@ export function openSqliteRecoveryLog(
   let evidenceIndexChecked = false;
   return {
     isStopped: file.isStopped,
-    async append(request) {
+    async append(input) {
+      // An entry without a list keeps the rules it had: no copy, no size limit.
+      const hasList = input.evidenceList !== undefined;
+      const request = hasList ? cloneAppendEvidence(input) : input;
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
-      const { instanceId, evidence } = request;
+      if (
+        hasList &&
+        (request.payload.byteLength > maxTailBytes ||
+          totalEvidenceBytes(request) > maxTailBytes)
+      )
+        return failure("tail-limit-exceeded");
+      const { instanceId } = request;
+      const items = appendEvidenceItems(request);
       return file.write(request, () => {
         const payload = storePayload(db, request);
         if (!payload.ok) return payload;
-        const stored = evidence
-          ? storeEvidence(db, instanceId, evidence)
-          : success(undefined);
-        return stored.ok ? storeEntry(db, request) : stored;
+        for (const item of items) {
+          const stored = storeEvidence(db, instanceId, item);
+          if (!stored.ok) return stored;
+        }
+        return storeEntry(db, request);
       });
     },
     async readTail(request) {

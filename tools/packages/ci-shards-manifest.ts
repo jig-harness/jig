@@ -401,6 +401,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         kind: "checkpoint",
         files: [
           "tools/packages/recovery-log/postgres-checkpoint.test.ts",
+          "tools/packages/recovery-log/multi-evidence.test.ts",
           "tools/packages/recovery-log/hub-start.test.ts",
           "tools/packages/hub-postgres-schema.test.ts",
           "tools/packages/hub-head-changes.test.ts",
@@ -413,6 +414,17 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "the chain below a checkpoint is refused for any column, payload or link that changed",
             "a chain check that cannot finish refuses the start",
             "a restore records its authority generation, and one that is not higher moves nothing",
+          ],
+          "tools/packages/recovery-log/multi-evidence.test.ts": [
+            "SQLite: writes five texts in one entry, binds all five in entry_digest, and mirrors to synchronous copy",
+            "SQLite: refuses sixth, repeated, missing, and oversized texts before writing anything",
+            "SQLite: five or none on mid-write refusal and real SIGKILL with synchronous copy",
+            "SQLite: erases one of five (live, copy, WAL, restored older backup, rehearse-restore) and replays mixed old/new entries",
+            "SQLite: one of five damaged hurts only that text on a single file and triggers copy rebuild with a sync copy",
+            "SQLite: repeatLostPurges re-erases 1 of 5 on an older log copy, and live Hub writes stay sqlite-redo-v1",
+            "SQLite: tampered v2 manifests are refused on a read and at a start",
+            "SQLite: the Hub's own writer keeps all five texts of a decision and refuses too large a list or too long a name without pausing",
+            "PostgreSQL 18: five texts, refusals, kills, erase 1 of 5, restore, transfer, mixed replay, and 1-of-5 damage isolation",
           ],
           "tools/packages/recovery-log/hub-start.test.ts": [
             "a start refuses a log that lost or changed anything below its checkpoint",

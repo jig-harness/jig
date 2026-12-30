@@ -9,7 +9,6 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
 import {
   addedPartitionKind,
-  digestBytes,
   entryDigest,
   failure,
   success,
@@ -99,9 +98,9 @@ import {
   advanceHead,
   applyPurgeMarkers,
   appliedEntry,
+  buildAppendRequest,
   checkpoint,
   diagnose,
-  encodeDecision,
   insertPartition,
   type FailureContext,
   type HubRecoveryOptions,
@@ -160,6 +159,8 @@ interface MutationConfig {
   readonly retryKey?: string;
   /** Evaluated after a decision that appends, so it can name what that created. */
   readonly evidence?: () => AppendRecoveryEntry["evidence"];
+  /** Up to five independently erasable texts committed with the decision. */
+  readonly evidenceList?: () => AppendRecoveryEntry["evidenceList"];
 }
 
 type Refused = Extract<Decision, { ok: false }>;
@@ -350,20 +351,18 @@ function coordinatorWriter(
           ? await transitionsAt(inspect, feedChange, atMs, entry)
           : [];
       if (hasPaused() || disposed) return refuse("recovery-paused");
-      const evidence = config?.evidence?.();
-      const request: AppendRecoveryEntry = {
-        ...fence,
+      const request = buildAppendRequest({
+        fence,
         partition,
-        expectedPrevSeq: previous.seq,
-        expectedPrevDigest: previous.digest,
+        previous,
         opId,
-        version: 1,
+        serial,
+        priorOpId: position.op_id,
         retryKey: config?.retryKey ?? null,
-        decidedTransition: encodeDecision({ serial, opId: position.op_id }),
         payload,
-        payloadDigest: digestBytes(payload),
-        ...(evidence ? { evidence } : {}),
-      };
+        evidence: config?.evidence?.(),
+        evidenceList: config?.evidenceList?.(),
+      });
       const expected = entryDigest({ ...request, seq });
       beginDurableWrite(entry);
       const confirmed = await observeLoopPass("storage.recovery-append", () =>
@@ -984,6 +983,7 @@ export async function recoverStorage(
   }
 }
 
+export { coordinatorWriter };
 export type RecoveredHubStorage = Extract<
   Awaited<ReturnType<typeof recoverHubStorage>>,
   { ok: true }
