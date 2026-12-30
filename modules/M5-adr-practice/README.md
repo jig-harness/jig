@@ -30,9 +30,10 @@ invariant:
 > contracts and are owned by people, from **tissue**, the implementation
 > agents may change freely. Skeleton files are listed in a machine-readable
 > inventory. A change to one merges only with recorded authority: the change
-> updates the inventory, or a commit trailer names an *approved* decision
-> record. The gate fails closed when the inventory is stale or a skeleton file
-> is renamed, and agents treat skeleton files as read-only.
+> updates the matching inventory entry, extends coverage to a previously
+> uncovered destination on a move, or names an *approved* decision record in
+> a commit trailer. The gate fails closed when the inventory is stale or a
+> move leaves a file unprotected, and agents treat skeleton files as read-only.
 
 ## Core pieces
 
@@ -56,8 +57,13 @@ invariant:
    machine-readable `adr-rules.yaml` (each rule links back to its ADR), and a
    checker applies them to changed code. Two rule shapes: **deny-on-match** (a
    forbidden construct) and **require-nearby** (a construct that must be
-   accompanied by a companion). The rest stay as prose (or as LLM-reviewed
-   "semantic" rules — the unproven tier, left out here).
+   accompanied by a companion). The checker fails closed (could-not-check)
+   on a catalog it cannot read or that has no rules, an unknown field or
+   severity, a missing or invalid pattern, or a missing file unless Git
+   confirms its deletion. Keep each pattern and exclusion on one line.
+   The authoring validator and the checker share catalog and pattern-rule
+   field names. A pass reports rule and file counts. Other decisions stay
+   in prose or in a separate list of semantic rules for review.
 5. **Skeleton files** — the inventory
    ([`templates/skeleton.yaml`](templates/skeleton.yaml)) names the files
    whose change needs a decision: each entry is a literal path or directory,
@@ -68,8 +74,13 @@ invariant:
    [M1](../M1-gates-enforcement-ladder/)'s commit-msg marker: where the marker
    asks for a tag, this asks for a `Decision-Record: ADR-NNNN` trailer, then
    resolves the record and reads its status. Only an approved (or amended)
-   record that nothing superseded counts. Run it as a `commit-msg` hook and as
-   the authoritative CI check on the pull request. Own the inventory and the
+   record that nothing superseded counts. An inventory edit authorizes a
+   skeleton file only when that file's own parsed entry was added, removed or
+   changed. A move can also be recorded by extending coverage to a
+   previously uncovered destination. Comments, reordering and another
+   file's entry authorize nothing.
+   Run it as a `commit-msg` hook and as the authoritative CI check on the pull
+   request. Own the inventory and the
    decision-record directory with the people who own the architecture: the
    gate checks that authority is recorded, not who recorded it.
 
@@ -84,8 +95,8 @@ invariant:
 - **Strict** — pattern-checkable decisions are extracted into `adr-rules.yaml`
   and enforced by a checker in pre-commit + CI, each rule citing its ADR; the
   numbering gate is mirrored client- and server-side. Contract files
-  are inventoried, and a change to one needs the inventory edit or an approved
-  record, checked in CI and in a `commit-msg` hook.
+  are inventoried. CI and a `commit-msg` hook check for a matching entry change,
+  new coverage of a move's destination or an approved record.
 
 ## Adoption steps
 
@@ -127,8 +138,8 @@ What this module provides:
   generic interpreter that applies the rules catalog to changed files.
 - [`templates/skeleton.yaml`](templates/skeleton.yaml) and
   [`reference/skeleton-gate/`](reference/skeleton-gate/) — the skeleton
-  inventory and the gate that requires an inventory edit or an approved
-  decision record for a change to a listed file. The practice of keeping a
+  inventory and gate require a matching entry change, new coverage of a
+  move's destination or an approved record. The practice of keeping a
   contract set that only people change is long established where it was
   observed; this blocking gate is young, so it is the Strict rung and its
   first weeks should be read as feedback on the inventory's breadth.
@@ -137,8 +148,9 @@ What this module provides:
 
 Each reference gate has a paired self-test beside it. The
 [`/jig:adr`](../../plugin/skills/adr/SKILL.md) skill is the runnable
-form of this practice: it writes a record, extracts its checkable rules into
-the rules catalog and validates them against the interpreter's format.
+form of this practice: it writes a record and extracts its checkable
+rules into the catalog. Use `interpreter: yaml` for the current checker. The
+validator also supports older copies that read rules line by line.
 [`/jig:decide`](../../plugin/skills/decide/SKILL.md) checks a new
 question against the existing records first, and hands a ruling that clears
 its bar to `/jig:adr`.
