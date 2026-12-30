@@ -32,41 +32,71 @@ async function pointsOf(world: JiraWorld, mode: "take" | "recover") {
   return points.map((point) => point.replace(/^point \d+ /, ""));
 }
 
-test("killed at any point of the claim and of the undo, the next process settles it once", async () => {
+async function settleKillPoints(
+  _phase: string,
+  group: 0 | 1 | 2,
+  expected: { free: number; held: number; locked: number },
+) {
   await using whole = await openJiraWorld();
   const names = await pointsOf(whole, "take");
   expect(whole.writes()).toEqual([...CLAIM, ...UNDO]);
+  const firstLaunchSave = names.indexOf("before save launched");
+  expect(firstLaunchSave).toBeGreaterThan(0);
+  // Recovery polls to its deadline at the next four points. Give those
+  // points their own case so the four waits run in parallel.
+  const pending = firstLaunchSave + 1;
+  const afterPending = pending + 4;
+  const points = names.map((_, at) => at + 1);
+  const groups = [
+    points.slice(0, pending),
+    points.slice(pending, afterPending),
+    points.slice(afterPending),
+  ] as const;
   const met = { free: 0, held: 0, locked: 0 };
-  await inLanes(
-    names.map((_, at) => at + 1),
-    async (killAt) => {
-      const at = `${killAt} ${names[killAt - 1]}`;
-      await using world = await openJiraWorld();
-      expect((await run(world, "take", killAt)).isKilled).toBe(true);
-      const before = world.writes().length;
-      const agentRan = world.agentRan();
-      await run(world, "recover");
-      const { isFree, isHeld, isLocked } = checkSettled(world, at);
-      // The claim is taken back or stays, and is never gone on with.
-      const after = world.writes().slice(before);
-      expect({ at, after }).toEqual({
-        at,
-        after: after.filter((write) => UNDO.includes(write)),
-      });
-      expect({ at, agentRan: world.agentRan() }).toEqual({ at, agentRan });
-      if (isLocked) met.locked += 1;
-      else if (isHeld) met.held += 1;
-      else if (isFree) met.free += 1;
-      // A write that Jira shows is settled, whoever sent it.
-      const shown = CLAIM.filter((write) => world.writes().includes(write));
-      expect(
-        world.effects().filter((state) => state === "confirmed-applied").length,
-      ).toBeGreaterThanOrEqual(shown.length);
-    },
-  );
+  await inLanes(groups[group], async (killAt) => {
+    const at = `${killAt} ${names[killAt - 1]}`;
+    await using world = await openJiraWorld();
+    expect((await run(world, "take", killAt)).isKilled).toBe(true);
+    const before = world.writes().length;
+    const agentRan = world.agentRan();
+    await run(world, "recover");
+    const { isFree, isHeld, isLocked } = checkSettled(world, at);
+    // The claim is taken back or stays, and is never gone on with.
+    const after = world.writes().slice(before);
+    expect({ at, after }).toEqual({
+      at,
+      after: after.filter((write) => UNDO.includes(write)),
+    });
+    expect({ at, agentRan: world.agentRan() }).toEqual({ at, agentRan });
+    if (isLocked) met.locked += 1;
+    else if (isHeld) met.held += 1;
+    else if (isFree) met.free += 1;
+    // A write that Jira shows is settled, whoever sent it.
+    const shown = CLAIM.filter((write) => world.writes().includes(write));
+    expect(
+      world.effects().filter((state) => state === "confirmed-applied").length,
+    ).toBeGreaterThanOrEqual(shown.length);
+  });
   expect(names.length).toBeGreaterThan(40);
-  expect(Math.min(...Object.values(met))).toBeGreaterThan(5);
-});
+  expect(met).toEqual(expected);
+}
+
+test.each([
+  [
+    "before the first launch save completes",
+    0,
+    { free: 15, held: 0, locked: 10 },
+  ],
+  ["while the launch is unresolved", 1, { free: 0, held: 0, locked: 4 }],
+  [
+    "from the next launch save through cleanup",
+    2,
+    { free: 0, held: 22, locked: 1 },
+  ],
+] as const)(
+  "killed at any point of the claim and of the undo, the next process settles it once (%s)",
+  settleKillPoints,
+);
 
 test("killed again at any point while it settles, the third process finishes", async () => {
   /** A claim that is proved, and no launch yet. */
