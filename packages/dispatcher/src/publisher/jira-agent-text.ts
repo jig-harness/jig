@@ -34,7 +34,7 @@ function nameOf(value: unknown): string | undefined {
 /** An address, with what no address may hold written as `%5B`. */
 function addressOf(value: unknown): string | undefined {
   const address = (textOf(value) ?? "").trim().toWellFormed();
-  const plain = address.replace(/[\p{Cc}\p{Cf}\s[\]]/gu, encodeURIComponent);
+  const plain = address.replace(/[\p{Cc}\p{Cf}\s[\]|]/gu, encodeURIComponent);
   return textOf(clip(plain, ADDRESS_LIMIT, "[address cut off]"));
 }
 
@@ -101,10 +101,17 @@ function leadOf(item: Json, list: Json, index: number): string {
 const touches = (before: string, words: string, was: boolean, is: boolean) =>
   (is && /[^\s(]/.test(before)) || (was && /^[^\s.,;:!?)]/u.test(words));
 
-/** Words in a cell of a table, on one line. A run of blanks is taken whole: a
- * pattern that looks for the line end in it takes ever longer on a long one. */
-const onOneLine = (words: string) =>
-  words.replace(/\s+/g, (run) => (run.includes("\n") ? " / " : run));
+/** Words in a cell of a table, on one line, and with no bar that looks like the
+ * end of the cell. A run of blanks is taken whole: a pattern that looks for the
+ * line end in it takes ever longer on a long one. */
+const inCell = (words: string) =>
+  words
+    .replace(/[\s\u0085]+/g, (run) =>
+      /[\n\v\f\r\u0085\u2028\u2029]/.test(run) ? " / " : run,
+    )
+    .replace(/https?:\/\/\S+|\|/g, (part) =>
+      part === "|" ? "\\|" : part.replaceAll("|", "%7C"),
+    );
 
 /** The text so far. Line ends wait for the next words. In a cell of a table
  * they become a slash, so that a row stays on its line. */
@@ -123,16 +130,19 @@ function openText() {
     if (cells === 0) return "\n".repeat(ends);
     return isCellNew ? "" : " / ";
   };
+  const add = (words: string, isApart: boolean) => {
+    if (!words) return;
+    if (ends > 0) parts.push(breaks());
+    else if (touches(parts.at(-1)?.slice(-1) ?? "", words, wasApart, isApart))
+      parts.push(" ");
+    parts.push(words);
+    set(false, isApart);
+  };
   return {
     /** Words that stand apart are not joined to those beside them. */
-    put(words: string, isApart = false) {
-      if (!words) return;
-      if (ends > 0) parts.push(breaks());
-      else if (touches(parts.at(-1)?.slice(-1) ?? "", words, wasApart, isApart))
-        parts.push(" ");
-      parts.push(cells > 0 ? onOneLine(words) : words);
-      set(false, isApart);
-    },
+    put: (words: string, isApart = false) =>
+      add(cells > 0 ? inCell(words) : words, isApart),
+    row: () => add("|", false),
     end(isLine: boolean) {
       ends = isLine ? ends + 1 : Math.max(ends, 1);
     },
@@ -214,7 +224,7 @@ function leavesOf(text: Text) {
 /** Writes what stands before the content of a node. */
 function begin(text: Text, type: string, attrs: Json) {
   if (CELLS.has(type)) text.cell(1);
-  else if (type === "tableRow") text.put("|");
+  else if (type === "tableRow") text.row();
   else if (type === "expand" || type === "nestedExpand") {
     text.put(marked("section", nameOf(attrs.title)));
     text.end(false);

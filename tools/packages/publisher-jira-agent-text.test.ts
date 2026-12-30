@@ -39,7 +39,10 @@ const URL_A = "https://docs.example/plan?a=1#top";
 const LINKED = { marks: [{ type: "link", attrs: { href: URL_A } }] };
 
 /** Everything that the client reads of one issue with this document. */
-async function readBoth(body: unknown) {
+async function readBoth(
+  body: unknown,
+  isLeftOut: (text: string) => boolean = () => false,
+) {
   const fields = {
     ...{ project: { id: F.PROJECT_ID }, summary: "x", assignee: null },
     ...{ status: { id: "1", name: "To Do", statusCategory: { key: "new" } } },
@@ -58,7 +61,10 @@ async function readBoth(body: unknown) {
   });
   const base = `${server.url.origin}/ex/jira/${F.CLOUD_ID}`;
   const client = jiraClient({ base, accountId: "hub" }, () => F.JIRA_TOKEN);
-  const shown = await client.readText(F.PROJECT_ID, ISSUE, { most: 50 });
+  const shown = await client.readText(F.PROJECT_ID, ISSUE, {
+    most: 50,
+    wants: ({ text: words }) => !isLeftOut(words),
+  });
   const { entries } = await client.comments(ISSUE);
   return {
     description: shown.description,
@@ -67,7 +73,53 @@ async function readBoth(body: unknown) {
   };
 }
 
+/** A table of one row. */
+const row = (...cells: unknown[]) =>
+  node("table", {}, node("tableRow", undefined, ...cells));
+const URL_BAR = "https://docs.example/a|b?c=d|e";
+
 const KINDS: readonly [name: string, content: unknown[], shown: string][] = [
+  ...["\n", "\r", "\r\n", "\v", "\f", "\u0085", "\u2028", "\u2029"].map(
+    (end): [string, unknown[], string] => [
+      `line end ${JSON.stringify(end)} in a cell`,
+      [row(cell(line(text(`a${end}b`))), cell(line(text("c"))))],
+      "| a / b | c |",
+    ],
+  ),
+  [
+    "bar in a cell",
+    [
+      row(
+        cell(line(text("a | b"))),
+        cell(line(node("status", { text: "c|d" }))),
+      ),
+      line(text("a | b")),
+    ],
+    "| a \\| b | [status: c\\|d] |\na | b",
+  ],
+  [
+    "table in a cell",
+    [row(cell(line(text("a")), row(cell(line(text("b|c"))))))],
+    "| a / | b\\|c | |",
+  ],
+  [
+    "bar in an address",
+    [
+      line(text("a", URL_BAR)),
+      row(
+        cell(line(text("a", URL_BAR))),
+        cell(line(text(URL_BAR, URL_BAR))),
+        cell(line(node("inlineCard", { url: URL_BAR }))),
+        cell(line(text(`See ${URL_BAR} | b`))),
+        cell(line(text("a", "mailto:a|b"))),
+      ),
+    ],
+    [
+      "a (https://docs.example/a%7Cb?c=d%7Ce)\n| a (https://docs.example/a%7Cb?c=d%7Ce)",
+      "https://docs.example/a%7Cb?c=d%7Ce | https://docs.example/a%7Cb?c=d%7Ce",
+      "See https://docs.example/a%7Cb?c=d%7Ce \\| b | a (mailto:a%7Cb) |",
+    ].join(" | "),
+  ],
   [
     "address behind a frame around a picture",
     [
@@ -624,6 +676,61 @@ function bareText(value: unknown): string {
   return own + inner + (isLine ? "\n" : "");
 }
 
+test("an address with a bar opens the same page", async () => {
+  const asked: string[] = [];
+  await using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: ({ url }) => {
+      const { pathname, searchParams } = new URL(url);
+      asked.push(`${decodeURIComponent(pathname)} ${searchParams.get("c")}`);
+      return new Response();
+    },
+  });
+  const url = `${server.url.origin}/a|b?c=d|e`;
+  const shown = agentText(doc(row(cell(line(node("inlineCard", { url }))))));
+  for (const one of [url, shown.slice(2, -2)]) await fetch(one);
+  expect(asked).toEqual(["/a|b d|e", "/a|b d|e"]);
+});
+
+test("Jig's own marker reaches no agent, and what stands beside one does", async () => {
+  const marker = markerText("hub-1", "a".repeat(32));
+  const [first = "", second = ""] = marker.split("\n");
+  const attrs = { localId: "x" };
+  const given = async (...content: unknown[]) => {
+    const { comment, proof } = await readBoth(doc(...content), isMarkerText);
+    return { shown: comment, isProof: isMarkerText(proof ?? "") };
+  };
+  // As Jig writes it, and in each shape in which the proof still knows it.
+  for (const content of [
+    [line(text(first)), line(text(second))],
+    [
+      node("paragraph", attrs, text(first)),
+      node("paragraph", attrs, text(second)),
+    ],
+    [line(text(first), node("hardBreak"), text(second))],
+    [
+      line(text(first.slice(0, 9)), text(first.slice(9))),
+      line(text(second)),
+      line(),
+    ],
+    [node("codeBlock", {}, text(marker))],
+  ])
+    expect(await given(...content)).toEqual({
+      shown: undefined,
+      isProof: true,
+    });
+
+  const beside = [
+    line(text(first)),
+    line(text(second), node("inlineCard", { url: URL_A })),
+  ];
+  expect(await given(...beside)).toEqual({
+    shown: `${marker} ${URL_A}`,
+    isProof: true,
+  });
+});
+
 test("the proof reads the marker by the bare text alone", async () => {
   const marker = markerText("hub-1", "a".repeat(32));
   const lines = marker.split("\n").map((words) => line(text(words)));
@@ -718,10 +825,13 @@ test("the indent of a list in a list ends somewhere", () => {
 /** Documents that grow with `size`: a long run of one sign wherever Jira can
  * put a text, many nodes beside each other, and nodes in each other. */
 function* hostile(): Generator<[name: string, of: (size: number) => unknown]> {
-  const row = (...cells: unknown[]) =>
-    node("table", {}, node("tableRow", undefined, ...cells));
   const signs = [
     " ",
+    "\r",
+    "\u2028",
+    "|",
+    "\\",
+    "https://",
     "\n",
     "\t",
     " \n",

@@ -489,9 +489,9 @@ export function jiraClient(
           const by = json(row.author);
           const accountId = textOf(by.accountId);
           if (text === null || Number.isNaN(createdAtMs)) return undefined;
-          if (!wants({ accountId, text })) return undefined;
           const shown = agentText(row.body);
           if (!shown.trim()) return undefined;
+          if (!wants({ accountId, text: shown })) return undefined;
           const author = textOf(by.displayName) ?? "unknown";
           return { id, author, text: shown, createdAtMs };
         },
