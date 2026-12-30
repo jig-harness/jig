@@ -2291,11 +2291,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "9161d20a30c59465a457cf701a797195f3ff969dc97a18d045e8fec2ab5b3b95",
+      "specSha256": "cc36ba0f5abb15d0c2fad9e3dd5ed5c8300db6c61e365fed1d7531864a576e51",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "No model covers this operation yet. The added text says who a token is for and that a refresh keeps it. Issue, refresh, revocation and the order of their writes stay as they were."
     },
     {
       "id": "OP-ID-14",
