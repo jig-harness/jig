@@ -7,6 +7,7 @@ import {
 } from "@jig/protocol/contract";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
+import type { DiskWaits } from "./disk-waits.ts";
 import { mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
 import { providerRoutes } from "./provider-routes.ts";
@@ -54,6 +55,7 @@ export function statusReport(
     accounts: Runners["accountBudgets"];
     blockedUntil: () => number | undefined;
     toolHolds?: Runners["toolHolds"];
+    diskWaits?: DiskWaits["waiting"];
   },
 ) {
   let paused = config.isPaused();
@@ -91,6 +93,38 @@ export function statusReport(
     });
   }
 
+  function stoppedCapacity(isDiskFull: boolean, isDraining: boolean) {
+    const draining = isDraining ? "draining" : "paused";
+    return {
+      availableSlots: 0,
+      usableSlots: 0,
+      limitedBy: isDiskFull ? "disk" : draining,
+      ...(seats.stageSlots === undefined ? {} : { stageSlots: noStageSlots() }),
+    };
+  }
+
+  function unplacedWork(
+    diskWaits: ReturnType<DiskWaits["waiting"]>,
+    accountWalls: NonNullable<Sample["accountWalls"]>,
+  ): Pick<Sample, "unplacedWork"> {
+    if (!diskWaits.length && !unplaced.size) return {};
+    return {
+      unplacedWork: [
+        // Its host holds the finished work, so these are named first.
+        ...diskWaits.map(({ workId, code }) => ({
+          workId,
+          reason: `The disk refuses to keep its result (${code})`,
+        })),
+        ...[...unplaced].map(([workId, { reason, accounts }]) => ({
+          workId,
+          reason: accounts
+            ? accountWallReason(reason, accountWalls, accounts)
+            : reason,
+        })),
+      ].slice(0, MOST_UNPLACED),
+    };
+  }
+
   function facts(): Omit<Sample, "hostSampleSeq" | "sampledAtMs"> {
     const counts = seats.counts();
     const quotaBlockedUntilMs = budgets?.blockedUntil();
@@ -103,22 +137,18 @@ export function statusReport(
         // No time ends a failed sign-in. Its owner does.
         resetsAtMs: why === "limit" ? untilMs : null,
       }));
-    const hasStages = seats.stageSlots !== undefined;
     const testPostgresMajors = harnessProvidesPostgres
       ? availableTestPostgres(config)
       : [];
-    const capacity = paused
-      ? {
-          availableSlots: 0,
-          usableSlots: 0,
-          limitedBy: counts.activeAttempts ? "draining" : "paused",
-          ...(hasStages ? { stageSlots: noStageSlots() } : {}),
-        }
+    const diskWaits = budgets?.diskWaits?.() ?? [];
+    const isStopped = paused || diskWaits.length > 0;
+    const capacity = isStopped
+      ? stoppedCapacity(diskWaits.length > 0, counts.activeAttempts > 0)
       : seats.capacity();
     return {
       ...counts,
       ...capacity,
-      degraded: paused || skipped.length > 0,
+      degraded: isStopped || skipped.length > 0,
       ...toolStatus(
         toolHolds(),
         skipped.length === 0 ? capacity.limitedBy : undefined,
@@ -136,18 +166,7 @@ export function statusReport(
       ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,
       ...(testPostgresMajors.length ? { testPostgresMajors } : {}),
-      ...(unplaced.size
-        ? {
-            unplacedWork: [...unplaced].map(
-              ([workId, { reason, accounts }]) => ({
-                workId,
-                reason: accounts
-                  ? accountWallReason(reason, accountWalls, accounts)
-                  : reason,
-              }),
-            ),
-          }
-        : {}),
+      ...unplacedWork(diskWaits, accountWalls),
     };
   }
 
@@ -217,6 +236,11 @@ export function statusReport(
     refresh() {
       if (clock.now() - sentAtMs < REPORT_MS) return;
       reported = undefined;
+      say(skipped);
+    },
+    /** A write began to wait for the disk, or none waits any more. */
+    diskChanged() {
+      paused = config.isPaused();
       say(skipped);
     },
     checkPause() {

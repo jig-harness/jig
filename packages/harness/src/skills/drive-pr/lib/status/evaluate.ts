@@ -55,6 +55,7 @@ import {
   unlistedParkDetails,
 } from "../provisional.ts";
 import {
+  reviewedShaMarker,
   reviewerApp,
   reviewerEvidence,
   reviewerExpected,
@@ -68,7 +69,6 @@ import {
   type ReviewerSticky,
   reviewerRun,
   reviewerStickyMarkers,
-  SHA_MARKER,
   type UnresolvedThread,
   unresolvedThreads,
 } from "./evidence.ts";
@@ -1068,7 +1068,7 @@ async function evaluateFresh(
       return terminal(
         report,
         "AWAITING_REVIEWER",
-        `${reviewerLabel()} completed on ${report.apiHead} but published no '${SHA_MARKER}' stamp; zero threads and zero summary findings are the same absence, so this is not convergence`,
+        `${reviewerLabel()} completed on ${report.apiHead} but published no '${reviewedShaMarker()}' stamp; zero threads and zero summary findings are the same absence, so this is not convergence`,
       );
     }
     const rc = await stillOnHead();
@@ -1102,9 +1102,9 @@ async function evaluateFresh(
     // unresolved thread is open work on any head), only what the pass should
     // expect to see after it pushes. Stated, not gated.
     if (report.reviewedSha === "") {
-      roundReadyReason += `. ${reviewerLabel()} has published no '${SHA_MARKER}' stamp on this PR at all, so these findings cannot be dated — triage them as open work regardless`;
+      roundReadyReason += `. ${reviewerLabel()} has published no '${reviewedShaMarker()}' stamp on this PR at all, so these findings cannot be dated — triage them as open work regardless`;
     } else if (report.reviewedSha === report.apiHead) {
-      roundReadyReason += `. ${reviewerLabel()} did review this exact head (${SHA_MARKER}=${report.reviewedSha}), so the findings are current`;
+      roundReadyReason += `. ${reviewerLabel()} did review this exact head (${reviewedShaMarker()}=${report.reviewedSha}), so the findings are current`;
     } else {
       roundReadyReason += `. ${reviewerLabel()} last recorded reviewing ${report.reviewedSha}, NOT this head — these findings predate ${report.apiHead} and it may never review a conflicting one, which is why this is reported rather than waited on`;
     }

@@ -8,7 +8,7 @@ after 28 days. With this built, a person reads one short page a week, opens
 the changes behind a number on it, and can try a new setting on every second
 piece of work before making it the rule.
 
-This is the design of [plan.md](plan.md) item 66
+This is the design of [plan.md](plan.md) item 67
 ([#3589](https://github.com/jig-harness/jig/issues/3589)). It decides what is
 built of [Seeing where the work went](hub-data.md#seeing-where-the-work-went)
 and of the operation

@@ -144,8 +144,7 @@ describe.skipIf(isSkipped)("a managed launch", () => {
       await eventually("the claimed work", () =>
         world.calls().find(({ call }) => call === "perform"),
       );
-      const port = Number(new URL(world.hub.pin.hubUrl).port);
-      await world.hub.restart(port, "reconcile", async () => {
+      await world.hub.restart(0, "reconcile", async () => {
         rmSync(busy);
         await eventually("the refused launch", () =>
           world.calls().find(({ call }) => call === "performed"),

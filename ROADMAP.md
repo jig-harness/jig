@@ -299,10 +299,8 @@ from them.
 ### 52. A website that follows a change from issue to merge
 
 The site follows a change from its issue to the merge, in your own session and
-with a hub. Next come a page on the architecture, one on the dashboard, and one
-on security for the people who must approve Jig.
-Each capability says whether it ships or is planned. The audit stays one step
-from home for a team that adopts one module at a time.
+with a hub. Each capability says whether it ships or is planned. The audit
+stays one step from home for a team that adopts one module at a time.
 
 ### 38. The same look for all of Jig's pages
 

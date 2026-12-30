@@ -2301,6 +2301,22 @@
         "const"
       ],
       "expectedInstancePath": "/payload/roundConflictGone"
+    },
+    {
+      "path": "accepted/work-result-review-answers.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A review-round proposal work result reports reviewAnswers without comment text or author login"
+    },
+    {
+      "path": "rejected/work-result-review-answers-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects extra text fields inside reviewAnswers on a work result",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/reviewAnswers/0"
     }
   ]
 }

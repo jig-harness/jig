@@ -57,25 +57,21 @@ describe("a drive that marks a draft Ready waits for the reviewers that skip dra
     expect(r.stderr).toContain("converged after");
   }, 120_000);
 
-  it("fails closed when the base policy cannot be read and no trusted list names the reviewers", async () => {
+  it("stops when the base policy that names the reviewers cannot be read", async () => {
     const r = await drive(
       converged({
         isDraft: false,
         checkRuns: runsWith(skipperRun(AFTER_READY)),
       }),
       {
-        apps: null,
+        realPolicy: true,
         wait: "1",
-        // The unreadable read retries at drive-status's poll interval; pace
-        // those retries so this case is not two 30-second sleeps.
-        args: ["--interval", "1"],
-        env: { DRIVE_PR_STATUS_MIN_INTERVAL: "1" },
         before: (dir) =>
           replace(dir, "timeline.json", JSON.stringify(readyEvent)),
       },
     );
     expectSpawnExit(result(r), 1);
-    expect(r.stderr).toContain("fails closed");
+    expect(r.stderr).toContain("cannot read the base configuration");
     expect(r.stderr).not.toContain("converged after");
   }, 120_000);
 

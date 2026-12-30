@@ -1,3 +1,4 @@
+import { SCRATCH_POLICY_PRELOAD } from "./scratch-policy.ts";
 import { describe, expect, it } from "bun:test";
 import {
   captureProcessTree,
@@ -144,6 +145,8 @@ describe("cooperative driver stop", () => {
     const driver = Bun.spawn(
       [
         process.execPath,
+        "--preload",
+        SCRATCH_POLICY_PRELOAD,
         "--preload",
         join(import.meta.dir, "fixtures", "stop-diagnostics.ts"),
         ...scriptArgv(

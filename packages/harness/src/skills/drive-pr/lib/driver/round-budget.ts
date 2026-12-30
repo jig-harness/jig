@@ -63,7 +63,7 @@ import { ciPolicy } from "../../../../../../../plugin/shared/drive/ci-policy.ts"
 
 import { measureStop } from "./stop-measure.ts";
 
-import { exportPolicyBase, policyBaseNotice } from "./policy-base.ts";
+import { announcePolicyBase } from "./policy-refresh.ts";
 
 import {
   currentAutonomy,
@@ -532,10 +532,8 @@ export async function readRoundBudget(
   console.error(
     `--- round ${round}/${context.maxRoundsN} on PR #${context.pr} ---`,
   );
-  const policyBase = await exportPolicyBase(context.pr);
+  await announcePolicyBase(context.pr);
   console.error(autonomyLine());
-  const policyNotice = policyBaseNotice(policyBase);
-  if (policyNotice !== null) console.error(policyNotice);
   console.error(reasonLine);
   process.stderr.write(await severityWarnings(context.pr));
 

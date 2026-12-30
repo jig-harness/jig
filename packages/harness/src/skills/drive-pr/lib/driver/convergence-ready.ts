@@ -2,6 +2,7 @@
 import { scriptArgv } from "../scripts.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { recordNotSettledStop } from "./not-settled-stop.ts";
+import { currentMarkReady } from "./round-ready.ts";
 
 import {
   run,
@@ -191,7 +192,7 @@ export async function settleConvergedReady(
   // `status.draft === true` still respects `--keep-draft`: that case is
   // the actual dispatch-capable call, which is exactly what the flag
   // exists to suppress.
-  if (!context.keepDraft || status.draft === false) {
+  if (status.draft === false || (await currentMarkReady(context)) !== "never") {
     {
       const stage = await markConvergedReady(status, context);
       if (stage !== null) return stage;

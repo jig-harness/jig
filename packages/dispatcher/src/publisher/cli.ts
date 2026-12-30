@@ -3,6 +3,7 @@
 // each, and a refusal goes to standard error as `code: reason`.
 import { parseArgs } from "node:util";
 import { defaultStateDirectory } from "../enrollment/state.ts";
+import { shownBy } from "./copy.ts";
 import {
   openPublications,
   publisherDirectory,
@@ -49,7 +50,10 @@ function perform(command: Command, args: string[]): object[] {
       ...prepared,
       approved,
       waiting,
-      inspect: `git --git-dir=${repositoryDirectory(directory, prepared.repo)} show ${prepared.round?.merges ? "--remerge-diff " : ""}${prepared.commit}`,
+      inspect: shownBy(
+        repositoryDirectory(directory, prepared.repo),
+        `${prepared.round?.merges ? "--remerge-diff " : ""}${prepared.commit}`,
+      ),
     }));
   }
   const [id, ...more] = positionals;

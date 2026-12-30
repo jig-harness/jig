@@ -3,9 +3,13 @@
  * `<outDir>/replies.json` (`reviewReplyArtifactContent`), checked against the
  * threads the order assigned, and one outcome per assigned thread.
  *
- * A reply that resolves its thread is `fixed` when the round committed and
- * `replied` when it did not; a reply that leaves its thread open is
- * `deferred`; a thread with no reply is `needs-human`.
+ * A reply with `rejected: true` becomes `rejected` (with non-blank reply text,
+ * never `fixed` even when the round committed); otherwise a reply that resolves
+ * its thread is `fixed` when the round committed and `replied` when it did not,
+ * a reply that leaves its thread open is `deferred`, and a thread with no reply
+ * is `needs-human`. Forge resolution does not change for `rejected`:
+ * `review-reply.json` keeps the same `resolve` flag without the draft-only
+ * `rejected` key.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +26,7 @@ import { writeArtifact } from "./workspace.ts";
 export const REPLIES_DRAFT = "replies.json";
 
 type Reply = ReviewReplyContent["replies"][number];
+type DraftReply = Reply & { rejected?: boolean };
 
 /** Whether `v` is one reply of a `review-reply` artifact. */
 export function isReply(v: unknown): v is Reply {
@@ -36,7 +41,17 @@ export function isReply(v: unknown): v is Reply {
   );
 }
 
-function readDraft(outDir: string): Reply[] | { refusal: string } {
+function isDraftReply(v: unknown): v is DraftReply {
+  if (!isRecord(v)) return false;
+  const { rejected } = v;
+  return (
+    isReply(v) &&
+    (rejected === undefined || typeof rejected === "boolean") &&
+    (rejected !== true || v.body.trim().length >= 1)
+  );
+}
+
+function readDraft(outDir: string): DraftReply[] | { refusal: string } {
   const path = join(outDir, REPLIES_DRAFT);
   if (!existsSync(path)) return [];
   let parsed: unknown;
@@ -47,7 +62,7 @@ function readDraft(outDir: string): Reply[] | { refusal: string } {
   }
   if (!isRecord(parsed) || !Array.isArray(parsed.replies))
     return { refusal: `${REPLIES_DRAFT} has no replies list` };
-  if (!parsed.replies.every(isReply))
+  if (!parsed.replies.every(isDraftReply))
     return { refusal: `${REPLIES_DRAFT} holds an ill-formed reply` };
   return parsed.replies;
 }
@@ -82,14 +97,23 @@ export function reviewProposal(
     const disposition =
       reply === undefined
         ? ("needs-human" as const)
-        : reply.resolve === true
-          ? committed
-            ? ("fixed" as const)
-            : ("replied" as const)
-          : ("deferred" as const);
+        : reply.rejected === true
+          ? ("rejected" as const)
+          : reply.resolve === true
+            ? committed
+              ? ("fixed" as const)
+              : ("replied" as const)
+            : ("deferred" as const);
     return { ...t, disposition };
   });
-  const content: ReviewReplyContent = { replies: draft };
+  const content: ReviewReplyContent = {
+    replies: draft.map(({ threadId, threadRevision, body, resolve }) => ({
+      threadId,
+      threadRevision,
+      body,
+      ...(resolve === undefined ? {} : { resolve }),
+    })),
+  };
   const artifact =
     draft.length === 0
       ? null

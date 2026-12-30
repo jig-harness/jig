@@ -313,25 +313,38 @@ test("the package runner awaits both halves and rejects failure, omission and ti
   });
 }, 22_000);
 
-test("the hub-storage shard runs parts 6, 7 and 8 in one half and fails exit 1 when any fails", async () => {
+test("the hub-storage shard runs parts 7, 8, 9 and 10 in one half and fails exit 1 when any fails", async () => {
   const halves = planPackageHalves(phasesOf("hub-storage")).map((half) =>
     half.flatMap((batch) => batch.files),
   );
   expect([...(halves[0] ?? [])].sort((a, b) => a.localeCompare(b))).toEqual([
-    "tools/packages/hub-postgres-storage-6.test.ts",
+    "tools/packages/hub-postgres-storage-10.test.ts",
     "tools/packages/hub-postgres-storage-7.test.ts",
     "tools/packages/hub-postgres-storage-8.test.ts",
+    "tools/packages/hub-postgres-storage-9.test.ts",
   ]);
   expect(
     halves[1]?.some((file) => file.includes("hub-postgres-storage-")),
   ).toBe(false);
 
+  const repairBaseStorageHalves = planPackageHalves(
+    phasesOf("repair-base"),
+  ).map((half) =>
+    half
+      .flatMap((batch) => batch.files)
+      .filter((file) => file.includes("hub-postgres-storage-"))
+      .sort((a, b) => a.localeCompare(b)),
+  );
+  expect(repairBaseStorageHalves).toEqual([
+    [
+      "tools/packages/hub-postgres-storage-2.test.ts",
+      "tools/packages/hub-postgres-storage-6.test.ts",
+    ],
+    [],
+  ]);
+
   await withFixture((root) => {
     const partCases = [
-      [
-        "tools/packages/hub-postgres-storage-6.test.ts",
-        "every storage test of part 6 passes on PostgreSQL",
-      ],
       [
         "tools/packages/hub-postgres-storage-7.test.ts",
         "every storage test of part 7 passes on PostgreSQL",
@@ -339,6 +352,14 @@ test("the hub-storage shard runs parts 6, 7 and 8 in one half and fails exit 1 w
       [
         "tools/packages/hub-postgres-storage-8.test.ts",
         "every storage test of part 8 passes on PostgreSQL",
+      ],
+      [
+        "tools/packages/hub-postgres-storage-9.test.ts",
+        "every storage test of part 9 passes on PostgreSQL",
+      ],
+      [
+        "tools/packages/hub-postgres-storage-10.test.ts",
+        "every storage test of part 10 passes on PostgreSQL",
       ],
     ] as const;
     const passed = runFixture(root, "hub-storage");
@@ -356,6 +377,18 @@ test("the hub-storage shard runs parts 6, 7 and 8 in one half and fails exit 1 w
       const failed = runFixture(root, "hub-storage", { PROBE_FAIL: name });
       expectSpawnExit(failed, 1);
       expect(failed.stderr).toContain("hub-storage half 1");
+      expect(failed.stderr).toContain(`case '${name}' failed`);
+    }
+
+    for (const [shard, name] of [
+      ["repair-base", "every storage test of part 2 passes on PostgreSQL"],
+      ["repair-base", "every storage test of part 6 passes on PostgreSQL"],
+      ["program", "every storage test of part 4 passes on PostgreSQL"],
+      ["program", "every storage test of part 11 passes on PostgreSQL"],
+    ] as const) {
+      const failed = runFixture(root, shard, { PROBE_FAIL: name });
+      expectSpawnExit(failed, 1);
+      expect(failed.stderr).toContain(`${shard} half 1`);
       expect(failed.stderr).toContain(`case '${name}' failed`);
     }
   });

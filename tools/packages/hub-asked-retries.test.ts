@@ -192,7 +192,7 @@ async function openRetries() {
       return (payload as unknown as { row: { reason: string } }).row.reason;
     },
     async restart() {
-      await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+      await hub.restart();
       retries = turnsOf();
       await on.feed.poll(null, { takenOverPulls: true });
     },

@@ -414,13 +414,12 @@ test("leases and their ends survive a restart of the Hub", async () => {
   await using hub = w.hub;
   await w.offer(w.host);
   const leaseId = leaseOf(await w.claim());
-  const port = Number(new URL(hub.pin.hubUrl).port);
-  await hub.restart(port);
+  await hub.restart();
   expect(await w.renew(leaseId)).toMatchObject({
     payload: { results: [{ status: "renewed" }] },
   });
   const released = await w.release(leaseId);
-  await hub.restart(port);
+  await hub.restart();
   expect((await w.release(leaseId)).payload).toEqual(released.payload);
 });
 

@@ -67,6 +67,12 @@ function reviewPattern(
   }
 }
 
+const reviewerLogins = (bots: readonly unknown[]) =>
+  bots.flatMap((bot) => {
+    const login = text(typeof bot === "string" ? bot : object(bot)?.login, 128);
+    return login ? [login.toLowerCase()] : [];
+  });
+
 function reviewWitness(
   review: Json | undefined,
   app: string | null,
@@ -92,16 +98,7 @@ function reviewWitness(
   )
     return undefined;
   const bots = Array.isArray(review?.bots) ? review.bots : [];
-  const logins =
-    app === null
-      ? bots.flatMap((bot: unknown) => {
-          const login = text(
-            typeof bot === "string" ? bot : object(bot)?.login,
-            128,
-          );
-          return login ? [login.toLowerCase()] : [];
-        })
-      : [app.toLowerCase()];
+  const logins = app === null ? reviewerLogins(bots) : [app.toLowerCase()];
   return { mode, stickyMarker, shaMarker, logins, requireBot: app !== null };
 }
 
@@ -213,8 +210,8 @@ export function managedReviewerPolicy(doc: unknown) {
     : undefined;
 }
 
-function readPolicy(value: unknown): MergePolicy | null {
-  if (value === null) return DEFAULT_POLICY;
+/** The configuration of the managed base, or null when it can't be read. */
+function readConfig(value: unknown) {
   const blob = object(value);
   const revision = commitSha(blob?.oid);
   if (
@@ -226,12 +223,31 @@ function readPolicy(value: unknown): MergePolicy | null {
   )
     return null;
   try {
-    const policy = settings(Bun.YAML.parse(blob.text));
-    return policy ? { ...policy, revision } : null;
+    return { revision, doc: Bun.YAML.parse(blob.text) };
   } catch (error) {
     if (error instanceof SyntaxError) return null;
     throw error;
   }
+}
+
+function readPolicy(value: unknown): MergePolicy | null {
+  if (value === null) return DEFAULT_POLICY;
+  const config = readConfig(value);
+  const policy = config && settings(config.doc);
+  return policy ? { ...policy, revision: config.revision } : null;
+}
+
+/** The accounts that the repository names as its reviewers, in lower case, or
+ * undefined when its configuration or any of them can't be read. */
+export function namedReviewers(value: unknown): readonly string[] | undefined {
+  if (value === null) return [];
+  const root = object(readConfig(value)?.doc);
+  const review = root?.review === undefined ? {} : object(root.review);
+  if (!root || !review) return undefined;
+  const { bots = [] } = review;
+  if (!Array.isArray(bots)) return undefined;
+  const logins = reviewerLogins(bots);
+  return logins.length === bots.length ? logins : undefined;
 }
 
 function pullCheck(check: Json): PullCheck | undefined {

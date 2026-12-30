@@ -34,6 +34,59 @@ import {
 } from "./hub-enrollment-fixture.ts";
 
 describe("what the host says of its slots", () => {
+  test("names the disk and the work it holds up, and room again after it", async () => {
+    const said: Parameters<HostHub["status"]>[0][] = [];
+    const waits = [{ workId: "issue:12", code: "ENOSPC" }];
+    const status = statusReport(
+      {
+        hub: {
+          status: async (sample: (typeof said)[number]) => {
+            said.push(sample);
+          },
+        } as unknown as HostHub,
+        clock: { now: () => 0 } as HostClock,
+        config: {
+          isPaused: () => waits.length > 0,
+          repositories: {},
+          runners: [],
+        } as unknown as HostConfig,
+        log: () => undefined,
+      },
+      {
+        counts: () => ({ totalSlots: 2, availableSlots: 1, activeAttempts: 1 }),
+        capacity: () => ({ usableSlots: 2 }),
+      },
+      new AbortController().signal,
+      {
+        accounts: () => [],
+        blockedUntil: () => undefined,
+        diskWaits: () => waits,
+      },
+    );
+    status.diskChanged();
+    await status.ended();
+    waits.pop();
+    status.diskChanged();
+    await status.ended();
+    expect(said).toMatchObject([
+      {
+        availableSlots: 0,
+        usableSlots: 0,
+        limitedBy: "disk",
+        degraded: true,
+        unplacedWork: [
+          {
+            workId: "issue:12",
+            reason: "The disk refuses to keep its result (ENOSPC)",
+          },
+        ],
+      },
+      { availableSlots: 1, usableSlots: 2, degraded: false },
+    ]);
+    expect(said[1]).not.toHaveProperty("limitedBy");
+    expect(said[1]).not.toHaveProperty("unplacedWork");
+  });
+
   test("is said again when the Hub refused it while the grant changed", async () => {
     const said: number[] = [];
     let isPaused = true;

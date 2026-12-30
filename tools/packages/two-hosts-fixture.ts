@@ -8,8 +8,8 @@ import { openFirstRun, REPO, type FirstRun } from "./first-run-fixture.ts";
 import { PRELOAD } from "./hub-sources-fixture.ts";
 import { openHostUnit, type Item, workIdOf } from "./first-run-host.ts";
 import { homeEnv, installInto, type Suite } from "./harness/suite.ts";
+import { openHostForwarder } from "./hub-enrollment-helpers.ts";
 import {
-  openHostForwarder,
   type Program,
   provisionAnchor,
   withProgram,
@@ -17,6 +17,7 @@ import {
 import {
   clockEffects,
   hasEffectInFlight,
+  hasHarnessProbe,
   stepWhileIdle,
 } from "./two-hosts-clock.ts";
 
@@ -97,9 +98,11 @@ export interface TwoHosts {
   readonly advance: (ms: number) => void;
   readonly now: () => number;
   /** Wait while a few minutes pass, so that what is tried again only after a
-   * minute is. Each step stays below a reservation and offer TTL. Use
-   * `reconciling` when the forge accepted a write before the host lost its
-   * connection to the Hub and needs time to retry reporting it. */
+   * minute is. Each step stays below the harness handshake and Hub read
+   * deadlines, and pauses while a host probes its harness or works on an
+   * attempt or publication. Use `reconciling` when the forge accepted a write
+   * before the host lost its connection to the Hub and needs time to retry
+   * reporting it. */
   readonly inMinutes: <T>(
     awaited: Promise<T>,
     options?: { readonly reconciling: Item },
@@ -122,9 +125,30 @@ export const withTwoHosts = (
     await using world = await openFirstRun(suite, program);
     // Outage walkthroughs keep the ordinary source-read collapse pause, as on main.
     world.apis.start.preload = PRELOAD;
+    const { apis, forge, sources } = world;
+    // Serve drafts opened on the loopback forge so Hub pull-readiness reads
+    // confirm their closing lists instead of recording a 60 s closing-unread
+    // hold that blocks later automatic pickups.
+    apis.showPulls(
+      (number) => {
+        const pull = forge.pulls.find((one) => one.number === number);
+        if (!pull) return undefined;
+        const headRefOid = forge.head(pull.head);
+        return {
+          state: "OPEN",
+          isDraft: pull.draft,
+          headRefOid,
+          headRefName: pull.head,
+          headRef: { target: { oid: headRefOid, statusCheckRollup: null } },
+          baseRefOid: forge.baseSha,
+          baseRefName: pull.base,
+          mergeable: "UNKNOWN",
+        };
+      },
+      () => forge.pulls.map(({ number }) => number),
+    );
     using second = await openSecondHost(suite, program);
     await using link = await openHostForwarder();
-    const { sources } = world;
     Object.assign(sources.github, { pickupLabel: PICKUP_LABEL });
     await using anchor = await provisionAnchor(postgres);
     writeFileSync(config.recoveryUrlFile, anchor.writer);
@@ -169,6 +193,7 @@ export const withTwoHosts = (
         return stepWhileIdle(awaited, {
           isBusy: () =>
             hosts.some(isAtWork) ||
+            hasHarnessProbe(suite.scratch) ||
             hasEffectInFlight(config.databasePath, clock.now(), existing),
           advance,
         });

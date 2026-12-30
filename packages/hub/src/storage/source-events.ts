@@ -1,7 +1,7 @@
 // Scope: versioned event_record entries of the source partitions, and of the
-// outbound calls in the work partition. Each family is registered in
-// design/hub-storage/families.ts and keeps one counter per entity, so the
-// highest revision is the current entry.
+// outbound calls and answers to reviews in the work partition. Each family is
+// registered in design/hub-storage/families.ts and keeps one counter per
+// entity, so the highest revision is the current entry.
 import { decoded, eventKey, itemFacts } from "./item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -33,6 +33,7 @@ export type SourceEventFamily =
   | "reviewer-health"
   | "pull-settlement"
   | "pull-takeover"
+  | "awaited-issue"
   | "merge-author-policy"
   | "owner-priorities"
   | "inbox-message"
@@ -42,7 +43,14 @@ export type SourceEventFamily =
   | "linear-listing"
   | "inventory-deletion"
   | "breaker"
-  | "outbound-budget";
+  | "outbound-budget"
+  | typeof ENDED_WAIT
+  | typeof REVIEW_ANSWERS;
+
+/** What the Hub keeps for good, beside what it keeps of claims and runs. Only a
+ * purge of the repository removes these rows. */
+export const ENDED_WAIT = "ended-wait";
+export const REVIEW_ANSWERS = "review-answers";
 
 export interface SourceEvent {
   readonly revision: number;

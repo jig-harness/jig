@@ -1,3 +1,4 @@
+import { claimRulesFor } from "../../packages/hub/src/program/claim-rules.ts";
 import { providerRefusalFor } from "../../packages/hub/src/program/provider-policy.ts";
 // Scope: a whole in-process Hub with one host that can join it, the governed
 // reads of one issue behind it, and what a host does with an offer.
@@ -122,6 +123,7 @@ export async function openOffers({
   dashboardApprovalHosts,
   agentQuestions,
   sourceInstanceClaimKeys = false,
+  payingAccounts,
   forgeId = FORGE,
   relay,
   pickupLabel,
@@ -143,6 +145,8 @@ export async function openOffers({
   agentQuestions?: (() => boolean) | undefined;
   /** Whether the stored claim keys name the source instance. */
   sourceInstanceClaimKeys?: boolean;
+  /** The accounts whose payers the administrator allowed. */
+  payingAccounts?: NonNullable<Parameters<typeof openHub>[2]>["payingAccounts"];
   /** The forge of the repository, where a test needs GitHub's own name. */
   forgeId?: string;
   /** The authors whose pull requests the Hub takes over. */
@@ -173,6 +177,7 @@ export async function openOffers({
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     ...(agentQuestions ? { agentQuestions } : {}),
     sourceInstanceClaimKeys,
+    payingAccounts,
     withoutDeclines,
     ...(checkProviderPolicy
       ? {
@@ -181,6 +186,10 @@ export async function openOffers({
           ) => providerRefusalFor(source)(...args),
         }
       : {}),
+    claimRules: {
+      isEpic: (...args) => claimRulesFor(sourceRef).isEpic(...args),
+      listedValues: (id) => claimRulesFor(sourceRef).listedValues(id),
+    },
     pickupLabels: ["ready"],
     githubParking: (repositoryId, scope) =>
       githubParkingFor(sourceRef)(repositoryId, scope),

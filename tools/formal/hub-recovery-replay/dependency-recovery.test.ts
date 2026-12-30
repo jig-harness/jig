@@ -2,16 +2,25 @@
 // transition of the model, an old success after a restart, a restore, a
 // replaced and an expired permit, and the proof that the replay notices each
 // broken guard.
-import { describe, expect, test } from "bun:test";
-import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { onPostgres } from "../../design/hub-storage-fixture.ts";
+import { recoveryFixture } from "../../design/hub-storage-recovery-fixture.ts";
 import { loadIndex } from "../hub-models/index-file.ts";
 import { sha256 } from "../hub-models/catalog-ops.ts";
 import {
+  type Action,
   coveringTraces,
+  openTraceStore,
+  prepareReplayTemplate,
   replay,
+  type ReplayTemplate,
   SEEDED_FAULTS,
   withBrokenGuard,
 } from "./dependency-recovery.ts";
+import * as production from "./hold-driver.ts";
 
 const root = resolve(import.meta.dir, "../../..");
 /** The model whose rules the adapter writes out. A changed model needs a look
@@ -36,6 +45,163 @@ test("the adapter follows the indexed model and seeds each of its faults", async
   );
 });
 
+let template: ReplayTemplate | undefined;
+
+beforeAll(() => {
+  template = prepareReplayTemplate();
+});
+
+afterAll(() => {
+  template?.[Symbol.dispose]();
+});
+
+test("prepareReplayTemplate skips the file template on PostgreSQL and falls back when absent", () => {
+  expect(prepareReplayTemplate(true)).toBeUndefined();
+
+  const existingDir = mkdtempSync(join(tmpdir(), "jig-dep-recovery-probe-"));
+  try {
+    const existingHubPath = join(existingDir, "hub.sqlite");
+    writeFileSync(existingHubPath, "");
+    const existingTemplate: ReplayTemplate = {
+      dir: existingDir,
+      hubPath: existingHubPath,
+      partitions: [],
+      [Symbol.dispose]() {
+        // Cleaned up by the surrounding try/finally block.
+      },
+    };
+    let postgresFallbackUsed = false;
+    using postgresStore = openTraceStore(
+      existingTemplate,
+      false,
+      (scratchRoot) => {
+        postgresFallbackUsed = true;
+        return recoveryFixture(scratchRoot);
+      },
+      true,
+    );
+    expect(postgresFallbackUsed).toBe(true);
+    expect(postgresStore.backup).toBeUndefined();
+  } finally {
+    rmSync(existingDir, { recursive: true, force: true });
+  }
+
+  const missingTemplate: ReplayTemplate = {
+    dir: join(root, "nonexistent-template-dir"),
+    hubPath: join(root, "nonexistent-template-dir", "hub.sqlite"),
+    partitions: [],
+    [Symbol.dispose]() {
+      // No directory is created for the missing-template probe.
+    },
+  };
+  let missingFallbackUsed = false;
+  using missingStore = openTraceStore(
+    missingTemplate,
+    false,
+    (scratchRoot) => {
+      missingFallbackUsed = true;
+      return recoveryFixture(scratchRoot);
+    },
+    false,
+  );
+  expect(missingFallbackUsed).toBe(true);
+  expect(missingStore.backup).toBeUndefined();
+});
+
+test("a failed backup removes its fallback fixture folder", () => {
+  let createdDir = "";
+  expect(() => {
+    openTraceStore(undefined, true, (scratchRoot) => {
+      const f = recoveryFixture(scratchRoot);
+      createdDir = f.dir;
+      return {
+        ...f,
+        db: {
+          query() {
+            return {
+              run() {
+                throw new Error("simulated backup failure");
+              },
+            };
+          },
+        } as unknown as typeof f.db,
+        [Symbol.dispose]: () => f[Symbol.dispose](),
+      };
+    });
+  }).toThrow("simulated backup failure");
+  expect(createdDir).not.toBe("");
+  expect(existsSync(createdDir)).toBe(false);
+});
+
+test("restart mode creates no backup database while restore mode prepares one", async () => {
+  const trace: readonly Action[] = ["placeHold", "restart"];
+  const sawBackupFile: boolean[] = [];
+  const sawRestorePath: (string | undefined)[] = [];
+  const spyDriver: Pick<typeof production, "startOwner"> = {
+    startOwner(fixture, clock, options) {
+      if (!onPostgres)
+        sawBackupFile.push(
+          existsSync(
+            join(dirname(fixture.config.databasePath), "backup.sqlite"),
+          ),
+        );
+      sawRestorePath.push(options?.databasePath);
+      return production.startOwner(fixture, clock, options);
+    },
+  };
+  expect(
+    await replay(trace, "restart", spyDriver, { template }),
+  ).toBeUndefined();
+  expect(sawRestorePath).toEqual([undefined, undefined]);
+  if (!onPostgres) expect(sawBackupFile).toEqual([false, false]);
+  sawBackupFile.length = 0;
+  sawRestorePath.length = 0;
+  expect(await replay(trace, "restart", spyDriver)).toBeUndefined();
+  expect(sawRestorePath).toEqual([undefined, undefined]);
+  if (!onPostgres) expect(sawBackupFile).toEqual([false, false]);
+  sawBackupFile.length = 0;
+  sawRestorePath.length = 0;
+  expect(
+    await replay(trace, "restore", spyDriver, { template }),
+  ).toBeUndefined();
+  expect(sawRestorePath).toEqual([
+    undefined,
+    expect.stringMatching(/backup\.sqlite$/),
+  ]);
+  if (!onPostgres) expect(sawBackupFile).toEqual([true, true]);
+
+  const vacuumTargets: string[] = [];
+  const spyFixture: typeof recoveryFixture = (scratchRoot) => {
+    const f = recoveryFixture(scratchRoot);
+    return {
+      ...f,
+      db: {
+        query(sql: string) {
+          const stmt = f.db.query(sql);
+          if (sql !== "VACUUM INTO ?") return stmt;
+          return {
+            run(target: string) {
+              vacuumTargets.push(target);
+              return stmt.run(target);
+            },
+          };
+        },
+      } as unknown as typeof f.db,
+      [Symbol.dispose]: () => f[Symbol.dispose](),
+    };
+  };
+  {
+    using noBackupStore = openTraceStore(undefined, false, spyFixture);
+    expect(noBackupStore.backup).toBeUndefined();
+    expect(vacuumTargets).toEqual([]);
+  }
+  {
+    using backupStore = openTraceStore(undefined, true, spyFixture);
+    expect(backupStore.backup).toMatch(/backup\.sqlite$/);
+    expect(vacuumTargets).toEqual([backupStore.backup as string]);
+  }
+});
+
 describe.each(["restart", "restore"] as const)("with a %s", (restart) => {
   test("every transition of the model leaves the store in the model's state", async () => {
     const traces = coveringTraces();
@@ -53,7 +219,10 @@ describe.each(["restart", "restore"] as const)("with a %s", (restart) => {
     ])
       expect(actions).toContain(JSON.stringify(action));
     for (const trace of traces)
-      expect({ trace, differs: await replay(trace, restart) }).toEqual({
+      expect({
+        trace,
+        differs: await replay(trace, restart, undefined, { template }),
+      }).toEqual({
         trace,
         differs: undefined,
       });
@@ -65,9 +234,11 @@ test.each(
 )(
   "the replay notices %s after a %s when its guard is broken",
   async (_, restart, { trace, delivered, replacements }) => {
-    expect(await replay(trace, restart)).toBeUndefined();
+    expect(
+      await replay(trace, restart, undefined, { template }),
+    ).toBeUndefined();
     const differs = await withBrokenGuard(root, replacements, (driver) =>
-      replay(trace, restart, driver),
+      replay(trace, restart, driver, { template }),
     );
     // The success that the model refuses closed the hold after the last action.
     expect(differs).toMatchObject({
@@ -89,7 +260,7 @@ test("each guard against an old success after a restore holds alone", async () =
     const differs = await withBrokenGuard(
       root,
       fault.replacements.filter((replacement) => replacement !== kept),
-      (driver) => replay(fault.trace, fault.restart, driver),
+      (driver) => replay(fault.trace, fault.restart, driver, { template }),
     );
     expect(differs).toBeUndefined();
   }

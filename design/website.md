@@ -20,17 +20,21 @@ moves.
 
 ### The message: the delivery line
 
-A coding agent takes an issue to a pull request that is ready to merge, or
-stops with a question. A person decides what to build, answers the question
-and merges. The site says so in these words, and the home page opens on
-them:
+Many changes go from issue to merge at the same time. A coding agent takes
+each one to a pull request that is ready to merge, or stops with a question. A
+person decides what to build, answers the question and merges. The home page
+opens on these words, and says beside them what a reader can install:
 
-> **From issue to merge.**
+> **Many changes at once, from issue to merge.**
 >
-> Jig is a plugin for Claude Code and Codex. With it, your coding agent can
-> take an issue to a pull request that is ready to merge. It brings your
-> team's rules, tests and review to every change. The agent fixes what fails,
-> or stops and asks you a question. You decide when to merge.
+> Jig is a system for running many coding agents on a team's repositories.
+> They build, check and repair several changes at the same time. A person
+> answers their questions and decides when to merge.
+>
+> You can install the part for your own session, a plugin for Claude Code and
+> Codex. The server that hands work to many machines has no public release.
+
+A page calls Jig a plugin only where it speaks of the part a reader installs.
 
 A team runs Jig in one of these ways, and the site keeps the order
 ([ADR-0016, v1.17](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
@@ -345,7 +349,7 @@ version.
 | `/protocol/`, `/protocol/<chapter>/` | the Jig Protocol's index and generated chapter Markdown in `plugin/protocol/`; existing chapter filename stems are the agreed slugs | reference under Docs: the index links to each chapter; each chapter has a status badge, prose and tables with a link target per value. Data is published at `/protocol/<chapter>/v<version>/data.json`, and schemas at `/protocol/<chapter>/v<version>/schemas/<filename>.json`, for the current version only (an earlier version is withdrawn), as the Protocol maintainer reference's rendering overview defines |
 | `/principles/`, `/principles/<n>/` | principles/ | the index shows each principle's statement and the first paragraph of its why, with a link to where it is visible on the site; each principle's page has its statement, why and consequences; principle 4 draws the ladder |
 | `/glossary/` | GLOSSARY.md | every term in its group, an anchor per term, a find filter |
-| `/whats-new/`, `/whats-new/earlier/` | CHANGELOG.md, ROADMAP.md | the latest releases, then the open roadmap with each item anchored (`#rm-item-<n>`), then every earlier version by month, linked to its notes on the second page |
+| `/whats-new/`, `/whats-new/earlier/` | changes/ and the commits that brought each note, CHANGELOG.md, ROADMAP.md | what changed in each part of Jig in the 14 days before the newest commit, the newest four of a part with a link to all notes, from the first sentence of each entry under Added (`website/src/lib/data/moving.ts` decides the part and leaves out code, internal names and what is switched off), then the latest releases, then the open roadmap with each item anchored (`#rm-item-<n>`), then every earlier version by month, linked to its notes on the second page |
 | `/stats/` | the code-stats skill's `--json` report, run by the build on the commit it builds | what Jig's own repository is made of, for transparency and as an example of the skill: headline figures (files, lines of code, the test-to-code ratio, the unclassified share), then a table per dimension with a bar per row: the areas in their rule order, the kinds, the languages with the most lines of code, and every module (each skill, plugin component, practice module and tool), sortable and filtered by the folder that holds it, a skill or a practice module linked to its page; the commit and date it counted. Totals only: no file path and no HTML report |
 | `/glossary.json`, `/search.json` | the same data | term definitions for the popovers, and the search index |
 
@@ -502,6 +506,11 @@ since. Whoever changes a pictured view looks at the pictures and remakes them
 where they no longer fit. Before changing what the page says a person can do,
 check the [operator guide](../packages/hub/README.md) and the views in
 `packages/app/src`.
+
+Every page names a picture for the chats and networks that show one beside a
+link: the home page's opening, without the menu and the buttons. `bun run
+preview-picture` in `website/` takes it from the built site. The site's tests
+fail when README.md no longer opens with the words the picture shows.
 
 ### Interactions
 

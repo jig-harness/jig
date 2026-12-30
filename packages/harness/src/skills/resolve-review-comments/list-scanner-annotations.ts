@@ -40,8 +40,8 @@
  * than GitHub lists check runs from; anything else is a failed `gh` call.
  */
 
+import { procedureReviewConfig } from "./lib/review-config.ts";
 import { runMain } from "../../../../../plugin/shared/cli.ts";
-import { reviewConfig } from "../../../../../plugin/shared/consumer.ts";
 import { attachedTreePr } from "../../../../../plugin/shared/proc.ts";
 import { ghOrExit, repoViewOrExit } from "../../shared/review-threads/gh.ts";
 import {
@@ -141,7 +141,7 @@ function configuredApps(): {
   configured: boolean;
 } | null {
   try {
-    const apps = reviewConfig().scanner_apps;
+    const apps = procedureReviewConfig().scanner_apps;
     return apps === undefined
       ? { apps: DEFAULT_SCANNER_APPS, configured: false }
       : { apps, configured: true };
