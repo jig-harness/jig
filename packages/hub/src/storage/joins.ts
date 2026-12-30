@@ -119,6 +119,14 @@ function nextGeneration(tx: Queries, hostId: string) {
   return prior && { hostId, generation: prior.generation + 1 };
 }
 
+/** Also those that ran out: a clock that is set back would open them again. */
+const unusedApprovals = (tx: Queries, hostId: string, recoveryEpoch: number) =>
+  latestEvents<StoredJoin>(
+    tx,
+    "join",
+    sql`json_extract(body,'$.status')='approved' AND json_extract(body,'$.approval.hostId')=${hostId}`,
+  ).filter((join) => join.recoveryEpoch === recoveryEpoch);
+
 /** What an approval would give, or why it cannot be given. */
 function approvalOf(
   tx: Queries,
@@ -141,9 +149,7 @@ function approvalOf(
   const { hostId, generation } = identity;
   // Two computers for one host: who revokes the one would end the other.
   if (
-    openJoins(tx, recoveryEpoch, nowMs).some(
-      ({ approval }) => approval?.hostId === hostId,
-    ) ||
+    unusedApprovals(tx, hostId, recoveryEpoch).length > 0 ||
     enrollmentConflict(
       tx,
       { hostId, generation, scope },
@@ -215,8 +221,7 @@ function saveJoin(
   });
 }
 
-/** Deny every join that was approved for this host and not redeemed yet, also
- * one that ran out: a clock that is set back would open it again. */
+/** Deny every join that was approved for this host and not redeemed yet. */
 export function withdrawApprovals(
   tx: Queries,
   hostId: string,
@@ -224,12 +229,7 @@ export function withdrawApprovals(
   recoveryEpoch: number,
   nowMs: number,
 ): boolean {
-  const approved = latestEvents<StoredJoin>(tx, "join").filter(
-    (join) =>
-      join.recoveryEpoch === recoveryEpoch &&
-      join.status === "approved" &&
-      join.approval?.hostId === hostId,
-  );
+  const approved = unusedApprovals(tx, hostId, recoveryEpoch);
   for (const { joinId } of approved) {
     const stored = readJoin(tx, joinId);
     if (stored)

@@ -898,13 +898,15 @@ to join again. `join-uncertain` means that the Hub may have enrolled the host,
 or may still do so, but the host has no credential. Revoke the host that the
 message names, also if `hosts` does not list it: that withdraws an approval
 that a request under way could still use. `not-found` means that there was
-nothing to end. Then join again. If the message says that the credential is
-saved, run `status` and do not join again.
+nothing to end. Then join again. Do not revoke the host if somebody has done so
+since and approved another computer for it with `--host`: you would end that
+one. If the message says that the credential is saved, run `status` and do not
+join again.
 
 | On the server | What it does |
 | --- | --- |
 | `joins hub.json` | Lists the joins that wait for an answer. |
-| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity, and answers `host-conflict` while another approval for that host is open: revoke the host first, or wait until the approval has run out. |
+| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity, and answers `host-conflict` while an earlier approval for that host is unused, also when it ran out. If `hosts` lists the host as revoked, revoke it once more and approve again: nobody works under it then. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
 | `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. The host's open effects then wait for [your decision](#decide-an-effect-that-nothing-settles), also when you revoke it again. |

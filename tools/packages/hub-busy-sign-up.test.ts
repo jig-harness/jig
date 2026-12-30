@@ -463,43 +463,75 @@ test("a revocation also ends an approval whose time had passed", async () => {
   expect(busy.hub.admin.hosts()).toEqual([]);
 });
 
-test("one host is never approved for two computers at once", async () => {
-  await using busy = await openBusy();
-  const { admin } = busy.hub;
-  const { hostId } = await busy.host.join();
-  const rejoin = { rejoinHostId: hostId };
-  await admin.revokeHost({ hostId, actor: "operator" });
-  busy.tap(async (path, send) => {
-    if (path === "join-redeem") throw new TypeError("connection lost");
-    return await send();
-  });
-  const first = busy.another("first").join(request, rejoin);
-  await expect(first).rejects.toEqual(refused("join-uncertain"));
-  await expect(first).rejects.toThrow(`revoke host ${hostId}`);
-  busy.tap((_path, send) => send());
-  // Else that revocation would end the second computer, which works.
-  await expect(busy.another("second").join(request, rejoin)).rejects.toEqual(
-    expect.objectContaining({
-      failure: expect.objectContaining({
-        code: "host-conflict",
-        reason: expect.stringContaining(
-          "another approval for the host is open",
-        ),
+test.each([
+  ["is open", 0],
+  ["ran out", 600_001],
+])(
+  "one host is not approved again while an approval that %s is unused",
+  async (_what, passed) => {
+    await using busy = await openBusy();
+    const { admin } = busy.hub;
+    const { hostId } = await busy.host.join();
+    const rejoin = { rejoinHostId: hostId };
+    await admin.revokeHost({ hostId, actor: "operator" });
+    busy.tap(async (path, send) => {
+      if (path === "join-redeem") throw new TypeError("connection lost");
+      return await send();
+    });
+    const first = busy.another("first").join(request, rejoin);
+    await expect(first).rejects.toEqual(refused("join-uncertain"));
+    await expect(first).rejects.toThrow(`revoke host ${hostId}`);
+    busy.tap((_path, send) => send());
+    busy.step(passed);
+    // Else that revocation would end the second computer, which works.
+    await expect(busy.another("second").join(request, rejoin)).rejects.toEqual(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          code: "host-conflict",
+          reason: expect.stringContaining(
+            "revoke it once more, then approve again",
+          ),
+        }),
       }),
-    }),
-  );
-  await admin.revokeHost({ hostId, actor: "operator" });
-  const [pending] = admin.joins().filter(({ status }) => status === "pending");
-  if (!pending) throw new Error("The second join is gone");
-  const approval = { ownerEligible: true, actor: "operator", ...rejoin };
-  expect(await admin.approve({ ...pending, ...approval })).toMatchObject({
-    status: "approved",
-    hostId,
+    );
+    await admin.revokeHost({ hostId, actor: "operator" });
+    const [pending] = admin
+      .joins()
+      .filter(({ status }) => status === "pending");
+    if (!pending) throw new Error("The second join is gone");
+    const approval = { ownerEligible: true, actor: "operator", ...rejoin };
+    expect(await admin.approve({ ...pending, ...approval })).toMatchObject({
+      status: "approved",
+      hostId,
+    });
+    // The same join is approved once, as ever.
+    await expect(admin.approve({ ...pending, ...approval })).rejects.toEqual(
+      expect.objectContaining({ failure: refused("not-found") }),
+    );
+  },
+);
+
+test("a revocation leaves an approval from before a recovery alone", async () => {
+  await using busy = await openBusy();
+  const { hub } = busy;
+  const late: Send[] = [];
+  busy.tap(async (path, send) => {
+    if (path !== "join-redeem") return await send();
+    late.push(send);
+    throw new TypeError("connection lost");
   });
-  // The same join is approved once, as ever.
-  await expect(admin.approve({ ...pending, ...approval })).rejects.toEqual(
-    expect.objectContaining({ failure: refused("not-found") }),
+  const error: Error = await busy.host.join().then(
+    () => new Error("it joined"),
+    (cause) => cause,
   );
+  const [, hostId = ""] = /revoke host (\w+)/.exec(error.message) ?? [];
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  // Nobody can redeem it any more, so there is nothing to end.
+  await expect(
+    hub.admin.revokeHost({ hostId, actor: "operator" }),
+  ).rejects.toEqual(expect.objectContaining({ failure: refused("not-found") }));
+  for (const send of late) expect((await send()).ok).toBe(false);
+  expect(hub.admin.hosts()).toEqual([]);
 });
 
 test("a redemption that the Hub refused for its rate leaves nothing to revoke", async () => {
