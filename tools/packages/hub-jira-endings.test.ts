@@ -46,14 +46,15 @@ const LEFT = {
 } as const;
 type Left = keyof typeof LEFT;
 /** What becomes of the word to the Hub that a person has to look. */
-const REPORT = [
-  "taken",
-  "taken, and the answer lost",
-  "refused for good",
-  "interrupted by a stop",
-  "without an answer until a stop",
-  "after the lease",
-] as const;
+const REPORT_GROUPS = {
+  "an accepted report": ["taken", "taken, and the answer lost"],
+  "a refusal or an interruption": ["refused for good", "interrupted by a stop"],
+  "silence or an expired lease": [
+    "without an answer until a stop",
+    "after the lease",
+  ],
+} as const;
+const REPORT = Object.values(REPORT_GROUPS).flat();
 type Report = (typeof REPORT)[number];
 const NEXT = ["the same host", "another host"] as const;
 const CELLS = (Object.keys(LEFT) as Left[]).flatMap((left) =>
@@ -235,16 +236,24 @@ const UNTOLD: Record<(typeof NEXT)[number], readonly Report[]> = {
   "another host": REPORT.filter((report) => !report.startsWith("taken")),
 };
 
-test.each(NEXT)(
-  "however a claim without an agent ends, a person is told or nothing of it stands: %s comes next",
-  async (next) => {
+test.each(
+  NEXT.flatMap((next) =>
+    Object.entries(REPORT_GROUPS).map(
+      ([group, reports]) => [next, group, reports] as const,
+    ),
+  ),
+)(
+  "however a claim without an agent ends, a person is told or nothing of it stands: %s comes next after %s",
+  async (next, _group, reports: readonly Report[]) => {
     const timer = globalThis.setTimeout;
     // A stopped host gives its last word 25 seconds.
     const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
       act: () => void,
       ms: number,
     ) => timer(act, ms === 25_000 ? 10 : ms)) as never);
-    const cells = CELLS.filter((cell) => cell.next === next);
+    const cells = CELLS.filter(
+      (cell) => cell.next === next && reports.includes(cell.report),
+    );
     const silent: string[] = [];
     const met = { told: 0, free: 0 };
     try {
@@ -266,12 +275,15 @@ test.each(NEXT)(
     expect(silent.toSorted()).toEqual(
       ["assignee", "status"].flatMap((part) =>
         UNTOLD[next]
+          .filter((report) => reports.includes(report))
           .map((report) => `the ${part} of a claim without a marker: ${report}`)
           .toSorted(),
       ),
     );
-    // Only where Jira refused nothing, or a person had taken over.
-    expect(met.free).toBe(2 * REPORT.length);
-    expect(met.told).toBe(cells.length - met.free - silent.length);
+    // Each of the two reports has two free endings: Jira refused nothing,
+    // or a person took over.
+    expect(met.free).toBe(4);
+    // The remaining nine endings per report are told or silent.
+    expect(met.told).toBe(18 - silent.length);
   },
 );

@@ -74,16 +74,20 @@ async function readJiraIssue(
     workId,
     repo,
   );
-  const issue = await client.readText(projectId, itemId, signal);
+  const issue = await client.readText(
+    projectId,
+    itemId,
+    {
+      most: COMMENTS,
+      // Jig's own marker tells an agent nothing. A person may quote one.
+      wants: ({ accountId, text }) =>
+        accountId !== site.accountId || !isMarkerText(text),
+    },
+    signal,
+  );
   if (openOnly && issue.statusCategory === "done")
     throw new IssueIneligible("The Jira issue is closed");
   const comments = issue.comments
-    // Jig's own marker tells an agent nothing. A person may quote one.
-    .filter(
-      ({ accountId, text }) =>
-        accountId !== site.accountId || !isMarkerText(text),
-    )
-    .slice(-COMMENTS)
     .flatMap(({ author, text, createdAtMs }) =>
       snapshotComment(author, text, createdAtMs, "unknown"),
     )

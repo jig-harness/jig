@@ -4470,8 +4470,8 @@ go on as before.
 
 - **Before an agent starts,** the dispatcher assigns the issue to the Hub's
   account, moves it to `inProgressStatus` and adds a short comment, its
-  marker. It starts the agent only once the issue's history shows all three and
-  nobody else's change beside them.
+  marker. It starts the agent only once the issue's history shows the first two,
+  its comments show the marker, and nobody else's change or marker is beside them.
 - **When no agent starts, or the agent refuses,** it takes all three back, each
   only while it is still its own. Jira cannot change a field on a condition, so a
   change that somebody makes in the very moment of the undo can be replaced; the
