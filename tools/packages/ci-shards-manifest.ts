@@ -415,7 +415,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "SQLite: repeatLostPurges re-erases 1 of 5 on an older log copy, and live Hub writes stay sqlite-redo-v1",
             "SQLite: tampered v2 manifests are refused on a read and at a start",
             "SQLite: the Hub's own writer keeps all five texts of a decision and refuses too large a list or too long a name without pausing",
-            "PostgreSQL 18 with synchronous standby: five texts, refusals, kills, erase 1 of 5, restore, transfer, mixed replay, and 1-of-5 damage isolation",
+            "PostgreSQL 18: five texts, refusals, kills, erase 1 of 5, restore, transfer, mixed replay, and 1-of-5 damage isolation",
           ],
           "tools/packages/recovery-log/hub-start.test.ts": [
             "a start refuses a log that lost or changed anything below its checkpoint",

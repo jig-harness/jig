@@ -225,12 +225,15 @@ export function openSqliteRecoveryLog(
   return {
     isStopped: file.isStopped,
     async append(input) {
-      const request = cloneAppendEvidence(input);
+      // An entry without a list keeps the rules it had: no copy, no size limit.
+      const hasList = input.evidenceList !== undefined;
+      const request = hasList ? cloneAppendEvidence(input) : input;
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
       if (
-        request.payload.byteLength > maxTailBytes ||
-        totalEvidenceBytes(request) > maxTailBytes
+        hasList &&
+        (request.payload.byteLength > maxTailBytes ||
+          totalEvidenceBytes(request) > maxTailBytes)
       )
         return failure("tail-limit-exceeded");
       const { instanceId } = request;

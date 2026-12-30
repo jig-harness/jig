@@ -1,5 +1,6 @@
-// Scope: PostgreSQL 18 (with synchronous standby) acceptance suite for recovery-log
-// entries carrying up to five independently erasable texts (`sqlite-redo-v2`).
+// Scope: PostgreSQL 18 acceptance suites for recovery-log entries carrying up to
+// five independently erasable texts (`sqlite-redo-v2`): one for the primary, and
+// one that also reads the synchronous standby and takes it away.
 import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
@@ -9,6 +10,7 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
+  type RecoveryCheckpoint,
   type RecoveryCoordinatorPort,
   type HostedRecoveryLog,
   type RecoveryEvidence,
@@ -44,6 +46,7 @@ import {
   readSerial,
   refusalCases,
   runKillRounds,
+  type StoredState,
   v1Transition,
   v2Transition,
 } from "./multi-evidence-fixture.ts";
@@ -139,12 +142,11 @@ async function assertStandbyReplicated(
   writerUrl: URL,
   standbyAddress: string,
   five: readonly RecoveryEvidence[],
+  head: RecoveryCheckpoint,
 ) {
-  const dbName = new URL(writerUrl).pathname.slice(1);
-  const standby = new SQL(
-    `postgresql://postgres@127.0.0.1:${new URL(standbyAddress).port}/${dbName}?sslmode=disable`,
-    { max: 1 },
-  );
+  const standbyUrl = new URL(standbyAddress);
+  standbyUrl.pathname = writerUrl.pathname;
+  const standby = new SQL(standbyUrl, { max: 1 });
   try {
     const [pos] = await rec.owner<
       { lsn: string }[]
@@ -160,10 +162,18 @@ async function assertStandbyReplicated(
     }
     const sbRows = await standby<{ object_id: string }[]>`
       SELECT object_id FROM public.recovery_evidence
-      WHERE instance_id = ${hubInstance} AND object_id LIKE 'pg1:%'
+      WHERE instance_id = ${hubInstance} AND object_id LIKE 'pg-sb:%'
       ORDER BY object_id COLLATE "C"
     `;
     expect(sbRows.map((r) => r.object_id)).toEqual(five.map((e) => e.objectId));
+    const sbHead = await standby<{ seq: string; digest: string }[]>`
+      SELECT head.seq, head.digest FROM public.anchor_head AS head
+      JOIN public.recovery_entry AS entry
+        ON entry.instance_id = head.instance_id AND entry.p = head.p
+        AND entry.seq = head.seq AND entry.entry_digest = head.digest
+      WHERE head.instance_id = ${hubInstance} AND head.p = 'work'
+    `;
+    expect(sbHead.map((r) => ({ ...r, seq: Number(r.seq) }))).toEqual([head]);
   } finally {
     await standby.close();
   }
@@ -281,12 +291,9 @@ async function assertDamageIsolation(
 }
 
 async function assertPostgresRestoreAndTransfer(
-  rec: RecoveryDb,
   log: HostedRecoveryLog,
   coord: RecoveryCoordinatorPort,
-  writerUrl: URL,
   postgresAddress: string,
-  standbyAddress: string | undefined,
   initialFence: RecoveryFence,
   five: readonly RecoveryEvidence[],
   dir: string,
@@ -390,10 +397,6 @@ async function assertPostgresRestoreAndTransfer(
     ),
   );
 
-  if (standbyAddress) {
-    await assertStandbyReplicated(rec, writerUrl, standbyAddress, five);
-  }
-
   const erased = itemAt(five, 2);
   expect(
     await log.purgeEvidence(fence, {
@@ -457,10 +460,69 @@ async function assertPostgresRestoreAndTransfer(
   return fence;
 }
 
-export async function runPostgresMultiEvidenceSuite(
-  postgresAddress: string,
-  standbyAddress: string | undefined,
-) {
+/** The five texts, their entry and its head reach the standby together, and with
+ * the standby away the primary keeps none of them. */
+export async function runPostgresStandbySuite(standbyAddress: string) {
+  await using rec = await recoveryDatabase(hubInstance, [...PARTITIONS]);
+  const writerUrl = rec.login("writer");
+  const log = rec.use(openPostgresRecoveryLog(writerUrl));
+  const fence: RecoveryFence = {
+    instanceId: hubInstance,
+    coordinatorFenceToken: 1,
+    recoveryEpoch: 0,
+  };
+  const five = makeBatch("pg-sb", 5);
+  const head = accepted(
+    await log.append(
+      appendInput(
+        fence,
+        EMPTY_RECOVERY_CHECKPOINT,
+        randomUUID(),
+        v2Transition(1, null, five),
+        emptyPayload(),
+        { evidenceList: five },
+      ),
+    ),
+  );
+  await assertStandbyReplicated(rec, writerUrl, standbyAddress, five, head);
+  await assertStandbyAwayRollsBack(rec, log, writerUrl, fence);
+}
+
+/** What the primary holds, in one snapshot: a killed writer's last commit may
+ * still be on its way. */
+function storedPostgresState(rec: RecoveryDb): Promise<StoredState> {
+  return rec.owner.begin("isolation level repeatable read", async (query) => {
+    const [head] = await query<{ seq: string; digest: string }[]>`
+      SELECT seq, digest FROM public.anchor_head
+      WHERE instance_id = ${hubInstance} AND p = 'work'
+    `;
+    if (!head) throw new HubFixtureError("no work head on the primary");
+    const entries = await query<
+      {
+        seq: string;
+        digest: string;
+        opId: string;
+        decidedTransition: string;
+      }[]
+    >`
+      SELECT seq, entry_digest AS digest, op_id AS "opId", decided_transition AS "decidedTransition"
+      FROM public.recovery_entry
+      WHERE instance_id = ${hubInstance} AND p = 'work' ORDER BY recovery_entry.seq
+    `;
+    const texts = await query<{ objectId: string; bytes: Uint8Array }[]>`
+      SELECT object_id AS "objectId", bytes FROM public.recovery_evidence
+      WHERE instance_id = ${hubInstance}
+    `;
+    return {
+      store: "primary",
+      head: { ...head, seq: Number(head.seq) },
+      entries: entries.map((row) => ({ ...row, seq: Number(row.seq) })),
+      texts,
+    };
+  });
+}
+
+export async function runPostgresMultiEvidenceSuite(postgresAddress: string) {
   await using rec = await recoveryDatabase(hubInstance, [...PARTITIONS]);
   const writerUrl = rec.login("writer");
   const operatorUrl = rec.login("operator");
@@ -566,20 +628,14 @@ export async function runPostgresMultiEvidenceSuite(
   const dir = mkdtempSync(join(tmpdir(), "jig-multi-ev-pg-"));
   try {
     fence = await assertPostgresRestoreAndTransfer(
-      rec,
       log,
       coord,
-      writerUrl,
       postgresAddress,
-      standbyAddress,
       fence,
       five,
       dir,
     );
     await assertDamageIsolation(rec, log, fence, five);
-    if (standbyAddress) {
-      await assertStandbyAwayRollsBack(rec, log, writerUrl, fence);
-    }
 
     const relay = rec.relay(15);
     const relayUrl = rec.login("writer", relay.port);
@@ -587,13 +643,7 @@ export async function runPostgresMultiEvidenceSuite(
       "postgres",
       relayUrl.toString(),
       undefined,
-      async (keys) => {
-        const rows = await rec.owner<{ n: string }[]>`
-          SELECT count(*) AS n FROM public.recovery_evidence
-          WHERE instance_id = ${hubInstance} AND object_id = ANY(${keys}::text[])
-        `;
-        return Number(rows[0]?.n ?? 0);
-      },
+      async () => [await storedPostgresState(rec)],
       async () => {
         const cur = accepted(await coord.readCoordinator(hubInstance));
         const tail = accepted(

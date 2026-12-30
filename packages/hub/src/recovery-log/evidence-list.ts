@@ -131,12 +131,9 @@ export function parseEvidenceManifest(
   return refs ? { kind: "manifest", refs } : { kind: "invalid" };
 }
 
-/** Validates an explicit multi-evidence list (1..5 items, unique `objectId` of
- * bounded length, bounded total size, valid keys, bytes, and SHA-256 digests).
- * Both bounds apply to a list only: a single `evidence` keeps its own rules. */
-export function validateEvidenceListItems(
-  items: unknown,
-): RecoveryFailureCode | undefined {
+/** The number and the total size of a list, read from its lengths alone. Both
+ * are refused before anything of the list is copied or hashed. */
+function listBoundsFault(items: unknown): RecoveryFailureCode | undefined {
   if (
     !Array.isArray(items) ||
     items.length < 1 ||
@@ -144,21 +141,57 @@ export function validateEvidenceListItems(
   ) {
     return "invalid-input";
   }
-  const seen = new Set<string>();
   let totalBytes = 0;
-  for (let i = 0; i < items.length; i += 1) {
-    if (!(i in items)) return "invalid-input";
-    const fault = validateEvidenceItem(items[i]);
+  for (const item of items as readonly (Partial<RecoveryEvidence> | null)[]) {
+    if (!(item?.bytes instanceof Uint8Array)) return "invalid-input";
+    totalBytes += item.bytes.byteLength;
+  }
+  return totalBytes > MAX_ENTRY_EVIDENCE_BYTES
+    ? "tail-limit-exceeded"
+    : undefined;
+}
+
+/** Validates an explicit multi-evidence list (1..5 items, unique `objectId` of
+ * bounded length, bounded total size, valid keys, bytes, and SHA-256 digests).
+ * Both bounds apply to a list only: a single `evidence` keeps its own rules. */
+export function validateEvidenceListItems(
+  items: unknown,
+): RecoveryFailureCode | undefined {
+  const outOfBounds = listBoundsFault(items);
+  if (outOfBounds) return outOfBounds;
+  const seen = new Set<string>();
+  for (const item of items as readonly RecoveryEvidence[]) {
+    const fault = validateEvidenceItem(item);
     if (fault) return fault;
-    const { objectId, bytes } = items[i] as RecoveryEvidence;
+    const { objectId } = item;
     if (seen.has(objectId)) return "invalid-input";
     if (Buffer.byteLength(objectId) > MAX_EVIDENCE_OBJECT_ID_BYTES)
       return "invalid-input";
     seen.add(objectId);
-    totalBytes += bytes.byteLength;
-    if (totalBytes > MAX_ENTRY_EVIDENCE_BYTES) return "tail-limit-exceeded";
   }
   return undefined;
+}
+
+/** Whether a start or a restore can decode the transition of an entry with a
+ * list. It takes `sqlite-redo-v2` in its canonical text and nothing else, so
+ * any other kind or spelling must never enter the log. */
+function isReplayableListForm(
+  decidedTransition: string,
+  refs: readonly RecoveryEvidenceRef[],
+): boolean {
+  const parsed = parseTransitionObject(decidedTransition);
+  if (!parsed.ok) return false;
+  const { kind, opId, serial } = parsed.value;
+  if (kind !== "sqlite-redo-v2" || !isRevision(serial)) return false;
+  if (opId !== null && !(typeof opId === "string" && opId.isWellFormed()))
+    return false;
+  // The keys stand in canonical order, as `encodeDecision` writes them.
+  const evidence = refs.map(({ digest, objectId, revision }) => ({
+    digest,
+    objectId,
+    revision,
+  }));
+  return JSON.stringify({ evidence, kind, opId, serial }) === decidedTransition;
 }
 
 function sameRef(
@@ -218,7 +251,11 @@ export function validateAppendEvidence(
 
   const listFault = validateEvidenceListItems(request.evidenceList);
   if (listFault) return listFault;
-  if (manifest.kind !== "manifest") return "invalid-input";
+  if (
+    manifest.kind !== "manifest" ||
+    !isReplayableListForm(request.decidedTransition, manifest.refs)
+  )
+    return "invalid-input";
   return matchManifest(manifest.refs, request.evidenceList);
 }
 
@@ -254,21 +291,18 @@ function cloneEvidenceItem(
 function cloneEvidenceList(
   list: readonly RecoveryEvidence[] | undefined,
 ): readonly RecoveryEvidence[] | undefined {
-  if (!Array.isArray(list)) return list;
-  const copy = new Array<RecoveryEvidence>(list.length);
-  for (let i = 0; i < list.length; i += 1) {
-    if (!(i in list)) continue;
-    copy[i] = cloneEvidenceItem(list[i]) as RecoveryEvidence;
-  }
-  return copy;
+  return list?.map((item) => cloneEvidenceItem(item) as RecoveryEvidence);
 }
 
 /** Copies mutable byte arrays synchronously so caller mutation after `append()`
  * cannot alter stored payloads or evidence, while preserving invalid shapes for
- * `validateAppend` to refuse. */
+ * `validateAppend` to refuse. A list out of bounds comes back uncopied: the
+ * caller validates it in the same turn, which refuses it for the same bounds. */
 export function cloneAppendEvidence(
   input: AppendRecoveryEntry,
 ): AppendRecoveryEntry {
+  if (input.evidenceList !== undefined && listBoundsFault(input.evidenceList))
+    return input;
   const payload =
     input.payload instanceof Uint8Array
       ? new Uint8Array(input.payload)

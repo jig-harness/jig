@@ -1,10 +1,13 @@
 // Scope: Hub `coordinatorWriter` hand-over (`evidenceList` in recovered.ts) and
 // polite pre-write refusal checks on both SQLite and PostgreSQL 18.
 import { expect } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm/sql";
-import { validateEvidenceListItems } from "../../../packages/hub/src/recovery-log/evidence-list.ts";
+import {
+  cloneAppendEvidence,
+  validateEvidenceListItems,
+} from "../../../packages/hub/src/recovery-log/evidence-list.ts";
 import {
   digestBytes,
   entryDigest,
@@ -44,11 +47,13 @@ import { hubFiles } from "../hub-restore-fixture.ts";
 import { damageLog } from "./local-anchor.ts";
 import {
   accepted,
+  appendInput,
   emptyPayload,
   itemAt,
   makeBatch,
   makeText,
   PARTITIONS,
+  v1Transition,
   v2Transition,
 } from "./multi-evidence-fixture.ts";
 
@@ -349,6 +354,93 @@ export async function assertHubWriterMultiEvidence(
   }
 
   return fence;
+}
+
+/** The number and the size of a list are refused before a byte of it is copied
+ * or hashed. A list within them is copied, so its caller may reuse its arrays. */
+export function assertBoundsBeforeCopies(fence: RecoveryFence) {
+  const share = Math.floor(MAX_ENTRY_EVIDENCE_BYTES / 5) + 1;
+  // No array matches its digest, so a refusal for the digest means it was hashed.
+  const unhashed = (count: number, bytes: Uint8Array) =>
+    makeBatch("bounds", count).map((item) => ({ ...item, bytes }));
+  const cloned = (evidenceList: readonly RecoveryEvidence[]) =>
+    cloneAppendEvidence(
+      appendInput(
+        fence,
+        EMPTY_RECOVERY_CHECKPOINT,
+        "op-bounds",
+        "bounds",
+        emptyPayload(),
+        { evidenceList },
+      ),
+    ).evidenceList;
+  for (const [label, list, code] of [
+    ["six texts", unhashed(6, new Uint8Array(8)), "invalid-input"],
+    ["over 64 MiB", unhashed(5, new Uint8Array(share)), "tail-limit-exceeded"],
+  ] as const) {
+    const copied = cloned(list)?.some(
+      (item, index) => item.bytes !== list[index]?.bytes,
+    );
+    expect({ label, copied, code: validateEvidenceListItems(list) }).toEqual({
+      label,
+      copied: false,
+      code,
+    });
+  }
+  const five = makeBatch("bounds", 5);
+  const copy = cloned(five);
+  expect(copy).toEqual(five);
+  expect(copy?.some((item, i) => item.bytes === five[i]?.bytes)).toBe(false);
+}
+
+/** The size limit is the list's alone. SQLite never had one for a single text or
+ * for the payload beside it, and a refusal there would pause a serving Hub. */
+export async function assertSingleTextUnlimited(
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+) {
+  const single = makeText("big-single", "z".repeat(1_200));
+  accepted(
+    await log.append(
+      appendInput(
+        fence,
+        EMPTY_RECOVERY_CHECKPOINT,
+        "op-big-single",
+        v1Transition(1, null),
+        new Uint8Array(1_200),
+        { evidence: single },
+      ),
+    ),
+  );
+  expect(
+    accepted(
+      await log.readEvidence(fence, {
+        objectId: single.objectId,
+        revision: single.revision,
+      }),
+    ),
+  ).toEqual(single);
+}
+
+/** None of a log's files holds the text of `erased`. Only a write-ahead log may
+ * be missing: SQLite removes it when the last connection closes. */
+export function expectTextGone(files: readonly string[], erased: string) {
+  for (const file of files) {
+    for (const path of [file, `${file}-wal`]) {
+      let bytes: Buffer;
+      try {
+        bytes = readFileSync(path);
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        if (path !== file && code === "ENOENT") continue;
+        throw error;
+      }
+      expect({ path, holds: bytes.includes(Buffer.from(erased)) }).toEqual({
+        path,
+        holds: false,
+      });
+    }
+  }
 }
 
 /** Builds a raw SQL insert for a tampered entry at seq 1 in a fresh SQLite log. */

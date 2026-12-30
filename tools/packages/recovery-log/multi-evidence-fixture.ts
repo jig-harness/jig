@@ -1,8 +1,12 @@
 // Scope: shared helpers for testing recovery-log entries that carry up to five
 // independently erasable texts (`sqlite-redo-v2`) across SQLite and PostgreSQL.
+import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { evidenceRefsOf } from "../../../packages/hub/src/recovery-log/evidence-list.ts";
+import {
+  evidenceRefsOf,
+  parseEvidenceManifest,
+} from "../../../packages/hub/src/recovery-log/evidence-list.ts";
 import { digestBytes } from "../../../packages/hub/src/recovery-log/integrity.ts";
 import {
   type AppendRecoveryEntry,
@@ -174,6 +178,16 @@ export function refusalCases(
     ...five.slice(0, 4),
     { ...fifth, bytes: new TextEncoder().encode("wrong-bytes") },
   ];
+  const good = v2Transition(1, null, five);
+  const undecodable: readonly [string, string][] = [
+    ["kind v3", good.replace("sqlite-redo-v2", "sqlite-redo-v3")],
+    ["no kind", good.replace('"kind":"sqlite-redo-v2",', "")],
+    ["one more field", good.replace(/\}$/, ',"zz":1}')],
+    ["serial 0", good.replace('"serial":1', '"serial":0')],
+    ["no opId", good.replace('"opId":null,', "")],
+    ["opId with half a character", good.replace("null", '"\\ud800"')],
+    ["one more space", good.replace(/\}$/, " }")],
+  ];
   return [
     [
       "sixth text",
@@ -305,6 +319,24 @@ export function refusalCases(
       ),
       "invalid-input",
     ],
+    ...undecodable.map(
+      ([label, decidedTransition]): [
+        string,
+        AppendRecoveryEntry,
+        RecoveryFailureCode,
+      ] => [
+        `a list under a transition that no start decodes: ${label}`,
+        appendInput(
+          fence,
+          EMPTY_RECOVERY_CHECKPOINT,
+          `${prefix}-form`,
+          decidedTransition,
+          payload,
+          { evidenceList: five },
+        ),
+        "invalid-input",
+      ],
+    ),
     [
       "bad digest on 1 of 5",
       appendInput(
@@ -516,14 +548,108 @@ export function refusalCases(
   ];
 }
 
+/** The log's `work` partition as one store holds it, read past the log's code. */
+export interface StoredState {
+  readonly store: string;
+  readonly head: RecoveryCheckpoint;
+  /** In the order of `seq`. */
+  readonly entries: readonly (RecoveryCheckpoint & {
+    readonly opId: string;
+    readonly decidedTransition: string;
+  })[];
+  readonly texts: readonly {
+    readonly objectId: string;
+    readonly bytes: Uint8Array;
+  }[];
+}
+
+/** Reads one SQLite log file as it stands. */
+export function storedSqliteState(path: string): StoredState {
+  using raw = new Database(path, { readonly: true });
+  const head = raw
+    .query<RecoveryCheckpoint, []>(
+      "SELECT seq,digest FROM anchor_head WHERE p='work'",
+    )
+    .get();
+  if (!head) throw new HubFixtureError(`no work head in ${path}`);
+  return {
+    store: path,
+    head,
+    entries: raw
+      .query<StoredState["entries"][number], []>(
+        "SELECT seq,entry_digest AS digest,op_id AS opId,decided_transition AS decidedTransition FROM recovery_entry WHERE p='work' ORDER BY seq",
+      )
+      .all(),
+    texts: raw
+      .query<StoredState["texts"][number], []>(
+        "SELECT object_id AS objectId,bytes FROM recovery_evidence",
+      )
+      .all(),
+  };
+}
+
+interface TriedBatch {
+  readonly opId: string;
+  readonly keys: readonly string[];
+}
+
+/** Each tried batch left its entry, the head that counts it and all five texts,
+ * or nothing at all. Returns how many batches are there. */
+export function expectWholeOrNothing(
+  state: StoredState,
+  tried: ReadonlyMap<number, TriedBatch>,
+  committed: ReadonlySet<number>,
+): number {
+  const { store, head, entries } = state;
+  const last = entries.at(-1);
+  expect({ store, head }).toEqual({
+    store,
+    head: last
+      ? { seq: last.seq, digest: last.digest }
+      : EMPTY_RECOVERY_CHECKPOINT,
+  });
+  expect(entries.map(({ seq }) => seq)).toEqual(entries.map((_, i) => i + 1));
+  let present = 0;
+  for (const [batch, { opId, keys }] of tried) {
+    const entry = entries.find((one) => one.opId === opId);
+    const manifest = entry && parseEvidenceManifest(entry.decidedTransition);
+    const named = manifest?.kind === "manifest" ? manifest.refs : [];
+    const stored = keys.flatMap((key) =>
+      state.texts
+        .filter(({ objectId }) => objectId === key)
+        .map(({ bytes }) => ({ objectId: key, digest: digestBytes(bytes) })),
+    );
+    expect({ store, batch, texts: stored }).toEqual({
+      store,
+      batch,
+      texts: named.map(({ objectId, digest }) => ({ objectId, digest })),
+    });
+    expect({ store, batch, count: stored.length }).toEqual({
+      store,
+      batch,
+      count: entry ? 5 : 0,
+    });
+    if (committed.has(batch))
+      expect({ store, batch, entry: entry !== undefined }).toEqual({
+        store,
+        batch,
+        entry: true,
+      });
+    if (entry) present += 1;
+  }
+  return present;
+}
+
 function parseKillMessage(line: string): {
   trying?: number;
+  opId?: string;
   committed?: number;
   keys?: string[];
 } {
   const obj = parseJsonObject(line);
-  const out: { trying?: number; committed?: number; keys?: string[] } = {};
+  const out: ReturnType<typeof parseKillMessage> = {};
   if (typeof obj.trying === "number") out.trying = obj.trying;
+  if (typeof obj.opId === "string") out.opId = obj.opId;
   if (typeof obj.committed === "number") out.committed = obj.committed;
   if (
     Array.isArray(obj.keys) &&
@@ -534,30 +660,14 @@ function parseKillMessage(line: string): {
   return out;
 }
 
-function applyKillLine(
-  line: string,
-  tried: Map<number, readonly string[]>,
-  committed: Set<number>,
+/** Runs the writer and kills it `share` of a write (0 to 1) after it announced
+ * batch number `killAfter`, by the time that its write before that one took. */
+async function runOneKillRound(
+  cmd: string[],
   killAfter: number,
-  alreadyKilled: boolean,
-  onKill: () => void,
-): boolean {
-  if (!line.trim()) return alreadyKilled;
-  const msg = parseKillMessage(line);
-  let killed = alreadyKilled;
-  if (msg.trying !== undefined && msg.keys) {
-    tried.set(msg.trying, msg.keys);
-    if (!killed && tried.size >= killAfter) {
-      killed = true;
-      onKill();
-    }
-  }
-  if (msg.committed !== undefined) committed.add(msg.committed);
-  return killed;
-}
-
-async function runOneKillRound(cmd: string[], killAfter: number) {
-  const tried = new Map<number, readonly string[]>();
+  share: number,
+) {
+  const tried = new Map<number, TriedBatch>();
   const committed = new Set<number>();
   const child = Bun.spawn({
     cmd,
@@ -569,6 +679,25 @@ async function runOneKillRound(cmd: string[], killAfter: number) {
   const decoder = new TextDecoder();
   let buf = "";
   let killed = false;
+  let announcedAt = 0;
+  let writeMs = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const kill = () => {
+    killed = true;
+    child.kill("SIGKILL");
+  };
+  const read = (line: string) => {
+    if (!line.trim()) return;
+    const msg = parseKillMessage(line);
+    if (msg.committed !== undefined) {
+      committed.add(msg.committed);
+      writeMs = performance.now() - announcedAt;
+    }
+    if (msg.trying === undefined || !msg.keys || msg.opId === undefined) return;
+    tried.set(msg.trying, { opId: msg.opId, keys: msg.keys });
+    announcedAt = performance.now();
+    if (tried.size === killAfter) timer = setTimeout(kill, writeMs * share);
+  };
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -576,13 +705,10 @@ async function runOneKillRound(cmd: string[], killAfter: number) {
       buf += decoder.decode(value, { stream: true });
       const lines = buf.split("\n");
       buf = lines.pop() ?? "";
-      for (const line of lines) {
-        killed = applyKillLine(line, tried, committed, killAfter, killed, () =>
-          child.kill("SIGKILL"),
-        );
-      }
+      lines.forEach(read);
     }
   } finally {
+    clearTimeout(timer);
     reader.releaseLock();
   }
   await child.exited;
@@ -593,7 +719,7 @@ export async function runKillRounds(
   mode: "sqlite" | "postgres",
   target: string,
   copyPath: string | undefined,
-  inspectBatch: (keys: readonly string[]) => Promise<number>,
+  readStores: () => Promise<readonly StoredState[]>,
   readHead: () => Promise<{
     head: RecoveryCheckpoint;
     opId: string | null;
@@ -623,16 +749,16 @@ export async function runKillRounds(
     ];
     const { tried, committed, killed } = await runOneKillRound(
       cmd,
-      1 + (round % 3),
+      2 + (round % 3),
+      (round + 0.5) / rounds,
     );
     if (killed) killedInFlight += 1;
-    for (const [b, keys] of tried) {
-      const present = await inspectBatch(keys);
-      // Five or none — NEVER 1, 2, 3 or 4.
-      expect(present === 0 || present === 5).toBe(true);
-      if (committed.has(b)) expect(present).toBe(5);
-      if (present === 5) totalCommitted += 1;
-    }
+    const present = (await readStores()).map((state) =>
+      expectWholeOrNothing(state, tried, committed),
+    );
+    // A log and its copy hold the same batches.
+    expect(new Set(present).size).toBe(1);
+    totalCommitted += itemAt(present, 0);
     batchNo += tried.size + 1;
   }
   expect(killedInFlight).toBe(rounds);

@@ -1006,14 +1006,15 @@ for byte.
 - **Refusals before any write:** Before writing payload, evidence or entry on
   either engine, validation refuses a sixth text, a repeated `objectId` within
   one entry, a missing or malformed item (including an empty list or a mismatch
-  between the `sqlite-redo-v2` manifest and `evidenceList`), a digest mismatch,
-  or mixing `evidence` with `evidenceList`. It also refuses a list of more than
-  64 MiB in total (`MAX_ENTRY_EVIDENCE_BYTES`) and an `objectId` in a list of
-  more than 1,024 UTF-8 bytes (`MAX_EVIDENCE_OBJECT_ID_BYTES`, because
-  PostgreSQL cannot index a much longer one). The Hub's writer makes these
-  checks before it calls the log, so the decision is undone, nothing is written
-  and the Hub goes on, alike on SQLite and PostgreSQL. An entry with a single
-  `evidence` keeps the rules it had.
+  between the `sqlite-redo-v2` manifest and `evidenceList`), a list under any
+  other kind or spelling of the transition, which no start could decode, a
+  digest mismatch, or mixing `evidence` with `evidenceList`. It also refuses a
+  list of more than 64 MiB in total (`MAX_ENTRY_EVIDENCE_BYTES`) and an
+  `objectId` in a list of more than 1,024 UTF-8 bytes
+  (`MAX_EVIDENCE_OBJECT_ID_BYTES`, because PostgreSQL cannot index a much longer
+  one). The Hub's writer makes these checks before it calls the log, so the
+  decision is undone, nothing is written and the Hub goes on, alike on SQLite
+  and PostgreSQL. An entry with a single `evidence` keeps the rules it had.
 - **SQLite and PostgreSQL:** Neither `anchor.sql`, `payload.sql`, `sqlite.sql`
   nor `postgres.sql` changes, so PostgreSQL operators need no routine update or
   new grant. On PostgreSQL, after storing the payload, each

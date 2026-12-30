@@ -93,7 +93,7 @@ async function run() {
         evidenceList: items,
       };
       process.stdout.write(
-        `${JSON.stringify({ trying: batch, keys: items.map((e) => e.objectId) })}\n`,
+        `${JSON.stringify({ trying: batch, opId, keys: items.map((e) => e.objectId) })}\n`,
       );
       const appended = await log.append(request);
       if (!appended.ok) {
