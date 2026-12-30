@@ -93,10 +93,13 @@ test("upkeep bounds settled merge reads and skips the finished scans on the next
   };
   const cycles = cycleUpkeep();
   const storage = measurementOperations(
-    async (_partition, _locks, decide) => decide(counted, "upkeep"),
+    {
+      mutate: async (_partition, _locks, decide) => decide(counted, "upkeep"),
+      purge: async () => ({ ok: true, changed: false }),
+    },
     db,
-    async () => ({ ok: true, changed: false }),
     () => now,
+    {},
     cycles,
   );
 

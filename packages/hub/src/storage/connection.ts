@@ -17,11 +17,11 @@ import { requireHubSchema } from "./schema.ts";
 import { endStatements } from "./statements.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
 
-/** What stands for a review thread, or for the version that a comment was
- * written on, in the rows that the Hub keeps for good: the same for the same one
- * of a repository's partition, and made by a key that no row holds. */
+/** What stands for a review thread, for its pull request, or for the version that
+ * a comment was written on, in the rows that the Hub keeps: the same for the same
+ * one of a repository's partition, and made by a key that no row holds. */
 export type ReviewDigest = (
-  kind: "thread" | "version",
+  kind: "thread" | "version" | "pull",
   partition: string,
   value: string,
 ) => string;

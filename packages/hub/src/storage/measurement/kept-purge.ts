@@ -1,21 +1,23 @@
-// Scope: ending what the Hub keeps for good of a purged repository: what claims
-// copied, what reports said of their runs, the waits that ended, those for a
-// place that stand, and the answers to reviews. No total and no evidence names
+// Scope: ending what the Hub keeps of a purged repository or pull request: what
+// claims copied, what reports said of their runs, the waits that ended, those for
+// a place that stand, and the answers to reviews. No total and no evidence names
 // these rows, so a purge looks for them on its own, in the partition of the work
 // and in each repository's own. How far it has come is held in memory: a Hub that
 // starts again looks once more, because a restored copy or an older Hub may have
 // left some of them.
 import { sql } from "drizzle-orm/sql";
 import { CLAIM_FACTS } from "../claim-facts.ts";
-import type { Queries } from "../connection.ts";
+import type { Queries, ReviewDigest } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import { ENDED_WAIT, PLACE_WAIT, REVIEW_ANSWERS } from "../source-events.ts";
 import type { SourceItemRef } from "../source-model.ts";
 import { sourceItemOf, workIdOf } from "../work-id.ts";
 import { ofRepository } from "./boundary.ts";
-import { measurementPurges } from "./erased.ts";
+import { measurementPurges, pullPurges } from "./erased.ts";
+import { lookAtPackagesAgain } from "./kept-packages.ts";
 import {
   coveredBy,
+  endedWithPull,
   isName,
   isNames,
   itemRepositories,
@@ -24,6 +26,7 @@ import {
   repositoriesNow,
 } from "./kept-names.ts";
 import { type Fields, fields } from "./model.ts";
+import { commentEndedWithPull } from "./review-answers.ts";
 import { RUN_RECORD, runRecordIn } from "./run-record.ts";
 
 /** How many rows one decision reads. */
@@ -48,7 +51,7 @@ function walksOf(tx: Queries): Map<string, Walk> {
 }
 
 function walkFor(tx: Queries, partition: string, nowMs: number): Walk {
-  const purges = canonicalJson(measurementPurges(tx));
+  const purges = canonicalJson([...measurementPurges(tx), ...pullPurges(tx)]);
   const held = walksOf(tx).get(partition);
   if (held?.purges === purges) return held;
   const walk: Walk = {
@@ -105,11 +108,23 @@ const workOf = ({ p, entity }: KeptRow): string =>
   (p === "work" ? undefined : workIdOf({ partition: p, item: entity })) ??
   entity;
 
+/** The attempt that a row is about. Waits are numbered by themselves. */
+const attemptOf = ({ family, revision }: KeptRow) =>
+  family === ENDED_WAIT || family === PLACE_WAIT ? undefined : Number(revision);
+
 /** Whether a purge ends a whole row: by the repositories it names, by where its
  * work is now and all it acted on, and by the partition it lies in. A row that
  * cannot be read may name the repository, and nobody can use it. */
-function wholeEnds(tx: Queries, page: readonly KeptRow[]) {
-  const now = repositoriesNow(tx, page.map(workOf));
+function wholeEnds(
+  tx: Queries,
+  page: readonly KeptRow[],
+  digest: ReviewDigest | undefined,
+) {
+  const works = page.map(workOf);
+  const now = repositoriesNow(tx, works);
+  const ended = endedWithPull(tx, works);
+  const partition = page[0]?.p ?? "work";
+  const commentEnded = commentEndedWithPull(tx, partition, digest);
   const covered = coveredBy(tx);
   const last = lastPurge(tx);
   return (row: KeptRow, body: Fields | undefined): boolean => {
@@ -120,15 +135,23 @@ function wholeEnds(tx: Queries, page: readonly KeptRow[]) {
         [...(names ?? []), ...now(workOf(row)), ...ofRepository(row.p)],
         atMs,
       ) ||
-      ((!names || !body) && atMs <= last)
+      ((!names || !body) && atMs <= last) ||
+      ended(workOf(row), atMs, attemptOf(row)) ||
+      (partition !== "work" &&
+        row.family === REVIEW_ANSWERS &&
+        commentEnded(row.entity, body, atMs))
     );
   };
 }
 
 /** Which rows a purge ends where nothing in the body has a repository or a time
  * of its own. */
-function endedWhole(tx: Queries, page: readonly KeptRow[]): Ended {
-  const ends = wholeEnds(tx, page);
+function endedWhole(
+  tx: Queries,
+  page: readonly KeptRow[],
+  digest: ReviewDigest | undefined,
+): Ended {
+  const ends = wholeEnds(tx, page, digest);
   return {
     gone: page.filter((row) => ends(row, fields(parseStoredJson(row.body)))),
     shorter: [],
@@ -138,7 +161,7 @@ function endedWhole(tx: Queries, page: readonly KeptRow[]): Ended {
 /** The waits for a place that a purge ends while they stand, and the marks of a
  * pause. Their binding names a loop, so the body has the repositories. */
 function endedPlaces(tx: Queries, page: readonly KeptRow[]): Ended {
-  const ends = wholeEnds(tx, page);
+  const ends = wholeEnds(tx, page, undefined);
   return {
     gone: page.filter((row) => {
       const body = fields(parseStoredJson(row.body));
@@ -156,7 +179,7 @@ function endedClaims(tx: Queries, page: readonly KeptRow[]): Ended {
     const body = fields(parseStoredJson(row.body));
     return { row, body, parent: parentIn(body) };
   });
-  const ends = wholeEnds(tx, page);
+  const ends = wholeEnds(tx, page, undefined);
   const ofParent = itemRepositories(
     tx,
     claims.flatMap(({ parent }) => parent?.ref ?? []),
@@ -183,22 +206,30 @@ function endedClaims(tx: Queries, page: readonly KeptRow[]): Ended {
 
 /** Which runs a purge ends. The reports of one attempt may lie on both sides of
  * it, so a row can keep the later one. Nobody can say when the reports of a row
- * that cannot be read ended, so any purge takes all of it. */
+ * that cannot be read ended, so any purge of a repository takes all of it. That
+ * of a pull request takes none of other work. */
 function endedRuns(tx: Queries, page: readonly KeptRow[]): Ended {
-  const now = repositoriesNow(
-    tx,
-    page.map(({ entity }) => entity),
-  );
+  const works = page.map(({ entity }) => entity);
+  const now = repositoriesNow(tx, works);
+  const ended = endedWithPull(tx, works);
   const covered = coveredBy(tx);
+  const last = lastPurge(tx);
   const gone: KeptRow[] = [];
   const shorter: { row: KeptRow; body: string }[] = [];
   for (const row of page) {
+    const endedAt = (atMs: number) =>
+      ended(row.entity, atMs, Number(row.revision));
     const kept = runRecordIn(row);
-    const names = [...(kept?.names ?? []), ...now(row.entity)];
-    const reports =
-      kept?.record.reports.filter(({ atMs }) => !covered(names, atMs)) ?? [];
+    if (!kept) {
+      if (last > 0 || endedAt(Number(row.occurred_ms))) gone.push(row);
+      continue;
+    }
+    const names = [...kept.names, ...now(row.entity)];
+    const reports = kept.record.reports.filter(
+      ({ atMs }) => !covered(names, atMs) && !endedAt(atMs),
+    );
     if (reports.length === 0) gone.push(row);
-    else if (reports.length !== kept?.record.reports.length)
+    else if (reports.length !== kept.record.reports.length)
       shorter.push({
         row,
         body: canonicalJson({ ...fields(parseStoredJson(row.body)), reports }),
@@ -221,12 +252,13 @@ function endPage(
   tx: Queries,
   partition: string,
   page: readonly KeptRow[],
+  digest: ReviewDigest | undefined,
 ): boolean {
   let hasChanged = false;
   for (const [name, endedOf] of FAMILIES) {
     const own = page.filter(({ family }) => family === name);
     if (own.length === 0) continue;
-    const { gone, shorter } = endedOf(tx, own);
+    const { gone, shorter } = endedOf(tx, own, digest);
     if (gone.length > 0)
       tx.run(sql`DELETE FROM event_record WHERE p=${partition} AND family=${name}
         AND (entity,revision) IN (SELECT CAST(json_extract(value,'$[0]') AS TEXT),
@@ -236,37 +268,40 @@ function endPage(
     for (const { row, body } of shorter)
       tx.run(sql`UPDATE event_record SET body=${body} WHERE p=${partition} AND family=${name}
         AND entity=${row.entity} AND revision=${row.revision}`);
+    if (gone.length > 0 && name === CLAIM_FACTS) lookAtPackagesAgain(tx);
     if (gone.length > 0 || shorter.length > 0) hasChanged = true;
   }
   return hasChanged;
 }
 
-/** Remove what is kept of the work of a purged repository. True while there may
- * be more. */
-export function forgetKept(tx: Queries, partition: string, nowMs: number) {
-  if (partition !== "work" && !partition.startsWith("repo:")) return false;
-  const walk = walkFor(tx, partition, nowMs);
-  if (!walk.after) return false;
-  const [family, workId, attempt] = walk.after;
-  const page = tx.all<KeptRow>(
-    sql`SELECT p,family,entity,revision,binding,occurred_ms,body FROM event_record
+/** Remove what is kept of the work of a purged repository or pull request. True
+ * while there may be more. */
+export const forgetKept =
+  (digest: ReviewDigest | undefined) =>
+  (tx: Queries, partition: string, nowMs: number): boolean => {
+    if (partition !== "work" && !partition.startsWith("repo:")) return false;
+    const walk = walkFor(tx, partition, nowMs);
+    if (!walk.after) return false;
+    const [family, workId, attempt] = walk.after;
+    const page = tx.all<KeptRow>(
+      sql`SELECT p,family,entity,revision,binding,occurred_ms,body FROM event_record
       WHERE p=${partition} AND family IN (${CLAIM_FACTS},${ENDED_WAIT},${PLACE_WAIT},${REVIEW_ANSWERS},${RUN_RECORD})
         AND (family,entity,revision)>(${family},${workId},${attempt})
       ORDER BY family,entity,revision LIMIT ${PAGE}`,
-  );
-  // The next step reads this page again, since the decision may be undone.
-  if (endPage(tx, partition, page)) return true;
-  const last = page.length === PAGE ? page.at(-1) : undefined;
-  if (last) {
-    walk.after = [last.family, last.entity, last.revision];
-    return true;
-  }
-  // A row may still get the very time that a purge reaches to. Until the
-  // clock is past it, the next upkeep looks again.
-  const isPast = measurementPurges(tx).every(
-    ({ throughMs }) => throughMs < walk.startedAtMs,
-  );
-  if (isPast) walk.after = undefined;
-  else walksOf(tx).delete(partition);
-  return false;
-}
+    );
+    // The next step reads this page again, since the decision may be undone.
+    if (endPage(tx, partition, page, digest)) return true;
+    const last = page.length === PAGE ? page.at(-1) : undefined;
+    if (last) {
+      walk.after = [last.family, last.entity, last.revision];
+      return true;
+    }
+    // A row may still get the very time that a purge reaches to. Until the
+    // clock is past it, the next upkeep looks again.
+    const isPast = [...measurementPurges(tx), ...pullPurges(tx)].every(
+      ({ throughMs }) => throughMs < walk.startedAtMs,
+    );
+    if (isPast) walk.after = undefined;
+    else walksOf(tx).delete(partition);
+    return false;
+  };

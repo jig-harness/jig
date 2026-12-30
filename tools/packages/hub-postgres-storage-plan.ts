@@ -57,8 +57,10 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * local runs beside the earlier one on 2026-12-30 (0.89 and 0.77). `review-answers` and
  * `review-answers-purge` are scaled from local runs beside `kept-runs` and
  * `measurement-retention` on 2026-12-30, `ended-waits` and `kept-purge` from local
- * runs beside `claim-purge` on the same day. `jira-claim` (6 green `main` runs,
- * 52612641340-52624884391), `held-dispatch` (5 green `main` runs,
+ * runs beside `claim-purge`, and `kept-removal`, `pull-purge`, `purged-totals` and
+ * `whole-purge` from local runs beside `kept-runs`, `measurement-retention`,
+ * `older-base-conflict` and `closing-unread` on the same day. `jira-claim` (6 green
+ * `main` runs, 52612641340-52624884391), `held-dispatch` (5 green `main` runs,
  * 52615403232-52624884391), and `teams` (12 hosted runs after `c652f51d1`,
  * 52595366729-52624884391 and 52605922613) are 1.0x normalized medians from
  * 2026-12-29.
@@ -95,7 +97,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-lineage": 42,
   teams: 40,
   "older-base-conflict": 39,
+  "purged-totals": 39,
   payer: 37,
+  "kept-removal": 33,
   clock: 32,
   "closing-unread": 31,
   "merged-hold-inbox": 31,
@@ -105,6 +109,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "jira-keys": 28,
   "review-answers": 28,
   recovery: 28,
+  "pull-purge": 27,
   "kept-purge": 23,
   admission: 21,
   "prelaunch-base-move": 21,
@@ -123,6 +128,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "gathered-reads": 11,
   "sent-text": 11,
   "source-reads": 10,
+  "whole-purge": 10,
   "gathered-crash": 9,
   "round-waits": 9,
   "viewer-working-set": 9,

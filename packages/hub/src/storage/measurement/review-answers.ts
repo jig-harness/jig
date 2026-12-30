@@ -10,12 +10,13 @@ import { byCodeUnit } from "../../core/source-bindings/checkpoint.ts";
 import { first, type Queries, type ReviewDigest } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import { REVIEW_ANSWERS } from "../source-events.ts";
-import type { ReadThread } from "../source-model.ts";
-import { sourceItemOf } from "../work-id.ts";
+import type { ReadThread, SourceItemRef } from "../source-model.ts";
+import { sourceItemOf, workIdOf } from "../work-id.ts";
 import { ofRepository } from "./boundary.ts";
-import { coveredBy, repositoriesNow } from "./kept-names.ts";
+import { pullPurges } from "./erased.ts";
+import { coveredBy, endedWithPull, repositoriesNow } from "./kept-names.ts";
 import { type Fields, fields } from "./model.ts";
-import { dayOf } from "./periods.ts";
+import { dayOf, keptAfter } from "./periods.ts";
 import type { WorkResult } from "./report.ts";
 
 type Proposal = Extract<WorkResult, { resultKind: "proposal" }>;
@@ -69,16 +70,52 @@ function raisedIn(value: Fields | undefined): Raised | undefined {
   return { ...(kind && { raisedBy: kind }), ...(seenOn && { seenOn }) };
 }
 
+/** What a comment's row says of its pull request. The comment is a part of it, so
+ * no two rows say the same, and only the Hub's key tells that they belong
+ * together. */
+const pullOf = (
+  digest: ReviewDigest,
+  { partition, item }: SourceItemRef,
+  thread: string,
+) => digest("pull", partition, canonicalJson([item, thread]));
+
+/** Whether the purge of a pull request ended the row of a comment. The row says
+ * which one it is of only to the Hub, and one that nobody can compare may be of
+ * the purged one. */
+export function commentEndedWithPull(
+  tx: Queries,
+  partition: string,
+  digest: ReviewDigest | undefined,
+) {
+  const purges = pullPurges(tx).flatMap(({ pullId, throughMs }) => {
+    const ref = sourceItemOf(pullId);
+    return ref?.partition === partition ? [{ ref, throughMs }] : [];
+  });
+  return (thread: string, row: Fields | undefined, dayMs: number): boolean =>
+    purges.some(
+      ({ ref, throughMs }) =>
+        dayMs <= throughMs &&
+        (!digest ||
+          typeof row?.pull !== "string" ||
+          row.pull === pullOf(digest, ref, thread)),
+    );
+}
+
 /** The rows of these comments that a repository's partition holds. One that a
- * purge ended tells nothing, also before upkeep comes to it. */
+ * purge ended or that has had its time tells nothing, also before upkeep comes to
+ * it. */
 function seenComments(
   tx: Queries,
   partition: string,
   threads: readonly string[],
+  digest: ReviewDigest,
+  nowMs: number,
 ) {
   if (threads.length === 0)
     return new Map<string, { dayMs: number; row: Fields | undefined }>();
   const covered = coveredBy(tx);
+  const ended = commentEndedWithPull(tx, partition, digest);
+  const after = keptAfter(nowMs);
   const names = ofRepository(partition);
   return new Map(
     tx
@@ -91,7 +128,10 @@ function seenComments(
         const row = held?.version === 1 ? held : undefined;
         return [entity, { dayMs: Number(occurred_ms), row }] as const;
       })
-      .filter(([, { dayMs }]) => !covered(names, dayMs)),
+      .filter(
+        ([thread, { dayMs, row }]) =>
+          dayMs > after && !covered(names, dayMs) && !ended(thread, row, dayMs),
+      ),
   );
 }
 
@@ -106,18 +146,25 @@ const canBe = (held: Raised, said: Raised) =>
  * whose first comment was deleted shows the next one as its first, and one that
  * differs in what the row holds tells nothing of it. Its day is the one on which
  * it was raised: it stays the same after a restore, and no later read makes an
- * old comment new.
+ * old comment new. One that was raised too long ago leaves nothing.
  * They are written in the order of the digests, since GitHub's order would tell
  * which comment is which. */
 export function keepSeenComments(
   tx: Queries,
-  { partition, observedAtMs }: { partition: string; observedAtMs: number },
+  {
+    partition,
+    binding,
+    observedAtMs,
+  }: { partition: string; binding: string; observedAtMs: number },
   threads: readonly ReadThread[],
   digest: ReviewDigest | undefined,
 ) {
   if (!digest || threads.length === 0) return;
   const names = ofRepository(partition);
   const covered = coveredBy(tx);
+  const pullId = workIdOf({ partition, item: binding }) ?? "";
+  const ended = endedWithPull(tx, []);
+  const after = keptAfter(observedAtMs);
   const shown = threads
     .flatMap(({ threadId, raisedBy, comments: [opener] }) => {
       if (!opener) return [];
@@ -128,7 +175,7 @@ export function keepSeenComments(
           seenOn: digest("version", partition, opener.headSha),
         }),
       };
-      return covered(names, dayMs)
+      return dayMs <= after || covered(names, dayMs) || ended(pullId, dayMs)
         ? []
         : [{ thread: digest("thread", partition, threadId), dayMs, said }];
     })
@@ -137,6 +184,8 @@ export function keepSeenComments(
     tx,
     partition,
     shown.map(({ thread }) => thread),
+    digest,
+    observedAtMs,
   );
   for (const { thread, dayMs, said } of shown) {
     const before = known.get(thread);
@@ -147,6 +196,7 @@ export function keepSeenComments(
       version: 1,
       ...said,
       ...held,
+      pull: pullOf(digest, { partition, item: binding }, thread),
       ...((row?.lost === true || (before && !held)) && {
         lost: true,
       }),
@@ -178,7 +228,12 @@ function offeredThreads(
 }
 
 /** The answers to threads of its own offer, each once. */
-function ownAnswers(tx: Queries, result: Proposal, digest: ReviewDigest) {
+function ownAnswers(
+  tx: Queries,
+  result: Proposal,
+  digest: ReviewDigest,
+  nowMs: number,
+) {
   const { reviewAnswers = [], workId } = result;
   const offered = offeredThreads(tx, result);
   const partition = sourceItemOf(workId)?.partition;
@@ -195,6 +250,8 @@ function ownAnswers(tx: Queries, result: Proposal, digest: ReviewDigest) {
     tx,
     partition,
     given.map(({ thread }) => thread),
+    digest,
+    nowMs,
   );
   const answers = given
     .map((one) => ({ ...one, ...raisedIn(known.get(one.thread)?.row) }))
@@ -237,7 +294,7 @@ const MAX_BINDING = 1_000;
 /** Keep how an attempt answered its review comments, in the decision that
  * stores its result. A result that says nothing of them leaves no row, which
  * means not known. Nothing in them refuses the result, and the first statement
- * stands. */
+ * stands. A round that ended too long ago leaves none. */
 export function keepReviewAnswers(
   tx: Queries,
   result: WorkResult,
@@ -250,8 +307,14 @@ export function keepReviewAnswers(
   const names = [...new Set(repositoriesNow(tx, [workId])(workId))].sort(
     byCodeUnit,
   );
-  if (coveredBy(tx)(names, atMs)) return;
-  const { answers, isWhole } = ownAnswers(tx, result, digest);
+  const after = keptAfter(receivedAtMs);
+  if (
+    atMs <= after ||
+    coveredBy(tx)(names, atMs) ||
+    endedWithPull(tx, [workId])(workId, atMs, attempt)
+  )
+    return;
+  const { answers, isWhole } = ownAnswers(tx, result, digest, receivedAtMs);
   const said: AttemptAnswers = {
     version: 1,
     hasCommit: patchDigest !== undefined,
@@ -261,7 +324,7 @@ export function keepReviewAnswers(
   const row = first<{ body: string }>(
     tx,
     sql`SELECT body FROM event_record WHERE p='work' AND family=${REVIEW_ANSWERS}
-      AND entity=${workId} AND revision=${attempt}`,
+      AND entity=${workId} AND revision=${attempt} AND occurred_ms>${after}`,
   );
   const held = row && answersIn(row.body);
   if (held && (held.disputed || saidIn(held) === saidIn(said))) return;

@@ -18,6 +18,7 @@ import {
 } from "./ended-waits.ts";
 import {
   coveredBy,
+  endedWithPull,
   placeNames,
   repositoriesNow,
 } from "./measurement/kept-names.ts";
@@ -77,6 +78,7 @@ function waitOf(row: PlaceRow): Standing | undefined {
 }
 
 interface Note {
+  /** What the look itself found. */
   readonly isPaused: boolean;
   /** What the note goes on with. */
   readonly wait?: Standing;
@@ -107,12 +109,19 @@ function note(
       occurred_ms=excluded.occurred_ms,body=excluded.body`);
 }
 
-/** Without a time, the wait ends where it was last noted. */
-function endRow(tx: Queries, row: PlaceRow, atMs?: number) {
+/** A wait whose end nobody saw ends where it was last noted. */
+function endRow(tx: Queries, row: PlaceRow, nowMs: number, isCut: boolean) {
   const { entity } = row;
   const wait = waitOf(row);
   if (wait && !wait.paused)
-    keepEndedWait(tx, { partition: "work", entity }, "place", wait, atMs);
+    keepEndedWait(
+      tx,
+      { partition: "work", entity },
+      "place",
+      wait,
+      nowMs,
+      isCut,
+    );
   tx.run(sql`DELETE FROM event_record WHERE p='work' AND family=${PLACE_WAIT}
     AND entity=${entity} AND revision=1`);
 }
@@ -123,7 +132,7 @@ export function endPlaceWait(tx: Queries, workId: string, nowMs: number) {
     sql`SELECT entity,binding,occurred_ms,body FROM event_record
       WHERE p='work' AND family=${PLACE_WAIT} AND entity=${workId}`,
   ))
-    endRow(tx, row, nowMs);
+    endRow(tx, row, nowMs, false);
 }
 
 /** What one look of a loop found. Work that it doesn't name may have been
@@ -164,7 +173,7 @@ function stepsOf(
     else if (!found) continue;
     else if (!wait.paused && found.isPaused) over.push(row);
     else if (nowMs >= noteAgainAt(wait))
-      noted.set(row.entity, { isPaused: wait.paused === true, wait });
+      noted.set(row.entity, { ...found, wait });
     else noted.delete(row.entity);
   }
   return { over, noted };
@@ -189,17 +198,23 @@ function noteAll(
   if (!noted.size) return false;
   const now = repositoriesNow(tx, [...noted.keys()]);
   const covered = coveredBy(tx);
+  const ended = endedWithPull(tx, [...noted.keys()]);
   let hasNoted = false;
   for (const [workId, { isPaused, wait }] of noted) {
     const names = now(workId);
-    // What stood before a purge doesn't go on, so its names go too.
-    const isPurged = wait && covered([...wait.names, ...names], wait.sinceMs);
+    // What stood before a purge doesn't go on, so its names and its pause go too.
+    const isPurged =
+      wait &&
+      (covered([...wait.names, ...names], wait.sinceMs) ||
+        ended(workId, wait.sinceMs));
     if (!wait && isUnderWay(tx, workId, nowMs)) continue;
     note(
       tx,
       pass,
       workId,
-      wait && !isPurged ? { isPaused, wait } : { isPaused },
+      wait && !isPurged
+        ? { isPaused: isPaused || wait.paused === true, wait }
+        : { isPaused },
       names,
       nowMs,
     );
@@ -217,7 +232,7 @@ export function settlePlaceWaits(
   isUnderWay: IsUnderWay,
 ): boolean {
   const { over, noted } = stepsOf(tx, look, nowMs);
-  for (const row of over) endRow(tx, row);
+  for (const row of over) endRow(tx, row, nowMs, true);
   return noteAll(tx, pass, noted, nowMs, isUnderWay) || over.length > 0;
 }
 
@@ -228,7 +243,8 @@ export function sweepPlaceWaits(
   nowMs: number,
 ): void {
   if (partition !== "work") return;
-  for (const row of stepsOf(tx, placeNotes(), nowMs).over) endRow(tx, row);
+  for (const row of stepsOf(tx, placeNotes(), nowMs).over)
+    endRow(tx, row, nowMs, true);
 }
 
 /** Keeps what one look of a loop over pull requests found. */

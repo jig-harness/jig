@@ -5997,7 +5997,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
-| What was in force at a claim, what its runs used, and the waits that ended | Nothing removes it by age yet |
+| What was in force at a claim, what its runs used and answered, a review comment, and a wait that ended | 180 days after it ended, whole |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6032,6 +6032,19 @@ again at each step. The Hub keeps its place in memory. It goes back when old
 evidence arrives late, and starts again after a purge, on the next day and after
 a restart.
 
+What was in force at a claim goes 180 days after the last end of its runs, or
+after the claim if no run of it said that it ended. A run, an answer, a comment
+and a wait each go by their own time. What a host said it runs goes with the last
+claim that names it, but the newest word of a running process stays. Nothing late
+comes back: a report on a run that ended longer ago, a comment that is read again
+and a wait that began longer ago leave no row. A decision removes at most 100
+rows.
+
+The Hub goes by the clock of its machine here, as it does for its facts and
+totals. After a jump of that clock upkeep waits a minute and then trusts the new
+time. So a clock that stays far ahead removes rows too early, and they do not
+come back.
+
 ### Reading measurements
 
 `measurementRows` answers the single facts of one partition,
@@ -6051,7 +6064,7 @@ they are now. A total has one of these values:
 | `measured` | A sum with its count. A measured zero is a value like any other. |
 | `absent` | Nobody stated the figure. `missing` says how many facts left it out. |
 | `withheld` | The figure would be incomplete, its period is no longer kept, or it also rests on work that the reader may not see. Money is withheld as soon as one charge behind it is disputed, and spend until a charge is confirmed. |
-| `withdrawn` | The total was taken back, because a fact behind it was purged, or changed after its 28 days. |
+| `withdrawn` | The total was taken back, because a fact behind it changed after its 28 days, or a repository that the reader sees was purged in that period or later. |
 
 The row of an item's whole report shows its measured facts only, such as its
 state, its size and its head commit. The rest of the report can name other
@@ -6079,11 +6092,26 @@ facts once it is restored. The removed rows are overwritten in the database file
 with [few exceptions](#back-up-and-restore). A backup from before the purge still
 holds them, so delete it when they must be gone.
 
+The repository's totals go too, so no row names it, its days or its models. A
+reader who sees it gets `withdrawn` for every figure of a day or month up to the
+purge. Where it shared work with another repository, a sum of that other one that
+has lost the work would look whole. So for each measure that the work counted in,
+the Hub keeps a mark for that day or month, and readers get `withheld` for this
+measure. Every other figure stays. The mark says that work was shared in this
+measure then. It names only the repositories that are left, and goes when they
+are purged too.
+
+`purgePullMeasurements` ends what the Hub keeps of the runs, claims, waits,
+answers and comments of one pull request, up to now, also in a restored backup.
+Of an issue it takes the attempts that opened that pull request, and those that
+opened none. The totals name no pull request, so they stay, and so do the single
+facts for their 28 days.
+
 Rows removed by a purge of a repository's measurements, and by the clean-up
 after 28 days, are gone from the recovery log and its copy once the Hub begins a
 new log. That is built together with shortening the recovery log
 ([#5485](https://github.com/jig-harness/jig/issues/5485)). Until that is built,
-no release has a command, route or page that starts such a purge. The accepted
+no release has a command, route or page that starts either purge. The accepted
 cost is that the Hub stands still once, estimated at half a minute to four
 minutes, and no older backup can be used after that. It does not erase a person:
 titles, authors and reviewers of current issues and pull requests stay on
@@ -6189,7 +6217,9 @@ program raised it.
   once. It drops anything else, marks the row and takes the result. An older
   host sends no answers, and then there is no row: not known, never "answered".
 - The first statement of an attempt stands. Another one only marks it.
-- Nothing removes these rows by age yet.
+- A comment's row also has a digest of the comment and its pull request together,
+  so that a purge of that one finds the row. No two rows share it, so without the
+  Hub's key it tells nobody which comments belong together.
 
 The Hub also keeps one record of each wait that no person ends, once it is over:
 for a host with a free slot, for a required check of a pull request, and for a
@@ -6221,7 +6251,12 @@ A check that failed for a reason outside the change counts as a wait for checks.
   begins no wait.
 - While a wait for a free slot stands, its row names the repositories that the
   work was in, and so does the record once the wait is over. A purge of any of
-  them removes both.
+  them removes both. The repositories are gathered at each note. If an issue
+  moves twice between two notes, the one in between is left out, and a purge of
+  it leaves the work ID, the reason and the times of the wait, but not the
+  purged repository's name. The same stays when the names take more than 1,000
+  bytes: the record then lists none, and a later purge of a repository that the
+  issue was in only while it waited doesn't find it.
 - A host also has no free slot while its disk or its accounts let it take
   nothing.
 - A pause is no wait for a free slot, because a person ends it. While each host
@@ -6233,6 +6268,8 @@ A check that failed for a reason outside the change counts as a wait for checks.
   Until the offer a small row marks the work as paused, with the time of the last
   look rounded down to five minutes. If no loop finds the work for 7 to 12
   minutes after a look, the mark goes and a later wait counts again.
+  A purge takes a mark that was written up to five minutes after it too, because
+  of the rounding, so a wait that follows such a pause can be recorded.
   The recovery log keeps the mark until the Hub begins a new log. Where push
   messages are set up, it also keeps the exact time of the decision that wrote
   the mark.
@@ -6287,8 +6324,12 @@ It removes the waits that ended until the purge, by the same repositories. It al
 removes the waits for a free slot that go on and the marks of a pause. What still
 waits then begins anew. A wait for a check or a red base that goes on leaves no
 record when it ends. Until then its start stays, because the Hub still decides by
-it or has to end it. Nothing removes these records, or those of runs and claims,
-by age yet.
+it or has to end it.
+
+A purge of one pull request does the same for the work on it, and takes no row of
+other work, readable or not. The row of a comment is the exception: one that
+can't be read or has no such digest could be of any, so it goes
+with the purge of any pull request in its repository.
 
 A purge does not reach these copies:
 
@@ -6333,10 +6374,10 @@ A purge does not reach these copies:
 - Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
-- A purge withdraws the whole day it falls in. Until shortening the recovery
+- A purge ends the whole day and month it falls in. Until shortening the recovery
   log ([#5485](https://github.com/jig-harness/jig/issues/5485)) is built, the
   log and its copy still hold the images of removed rows, and no command,
-  route or page starts such a purge.
+  route or page starts one.
 
 The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The

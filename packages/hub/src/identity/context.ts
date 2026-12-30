@@ -124,8 +124,8 @@ export function derivedKey(
   );
 }
 
-/** Stands for a review thread, or for the version that a comment was written
- * on, where the ID or the commit would lead to the account that wrote it. Only
+/** Stands for a review thread, its pull request, or the version that a comment
+ * was written on, where the ID or the commit would lead to the account that wrote it. Only
  * this instance can make it. With another signing key the same thread looks new,
  * and never like another one. */
 export function reviewDigestOf(
