@@ -31,15 +31,12 @@ const RECORD = s.object({
   cgroup: s.optional(s.string()),
   cgroupNamespace: s.optional(s.string()),
   reason: s.string(),
-  seq: s.optional(s.integer({ minimum: 1 })),
 });
 
 type PendingPassRecord = Infer<typeof RECORD>;
 
 /** The reason of a record written before its pass started. */
 export const RUNNING = "its driver ended while the pass was running";
-/** Orders this driver's records; every record of one acquisition is its. */
-let writes = 0;
 
 /**
  * A lock-detail write can fail while the lock row itself remains readable.
@@ -61,9 +58,6 @@ function writeFallback(
       const temporary = `${path}.${process.pid}.tmp`;
       writeFileSync(temporary, JSON.stringify(pass), { mode: 0o600 });
       renameSync(temporary, path);
-      // Read after publishing: a driver that takes the lock later finds the file.
-      const row = readLockRow(driveDb(lock.stateDir), lock.name);
-      if (row?.token !== lock.nonce) return false;
     }
     return true;
   } catch (error) {
@@ -131,15 +125,13 @@ function pendingPassOf(row: LockRow): PendingPassRecord | "unreadable" | null {
   }
 }
 
-/** The later write of the row and its fallback; two that cannot be ordered are `"unreadable"`. */
+/** The record of the row, or the fallback its pass got after the start; of two passes it is `"unreadable"`. */
 function recordedPass(row: LockRow, stateDir: string) {
   const stored = pendingPassOf(row);
   const fallback = fallbackPendingPass({ stateDir, nonce: row.token });
   if (stored === null || fallback === null) return stored ?? fallback;
   if (stored === "unreadable" || fallback === "unreadable") return "unreadable";
-  const lead = (stored.seq ?? NaN) - (fallback.seq ?? NaN);
-  if (!lead) return "unreadable";
-  return lead > 0 ? stored : fallback;
+  return stored.token === fallback.token ? fallback : "unreadable";
 }
 
 /** Update both exact acquisitions together, or preserve their existing records; `"lost"`: one is no longer this driver's. */
@@ -161,7 +153,6 @@ export function rememberPendingPass(
   const record: PendingPassRecord = {
     token: pass.token,
     reason,
-    seq: ++writes,
     ...(pass.pgid === undefined ? {} : { pgid: pass.pgid }),
     ...(pass.start === undefined ? {} : { start: pass.start }),
     ...(pass.ancestors === undefined ? {} : { ancestors: pass.ancestors }),
@@ -171,6 +162,7 @@ export function rememberPendingPass(
       : { cgroupNamespace: pass.cgroupNamespace }),
     ...(namespace === undefined ? {} : { namespace }),
   };
+  let refused: unknown;
   try {
     const drive = driveDb(stateDir);
     const recorded = inTransaction(drive.db, () => {
@@ -205,7 +197,13 @@ export function rememberPendingPass(
     if (recorded) for (const lock of held) removeFallbackPendingPass(lock);
     return recorded ? "recorded" : "lost";
   } catch (error) {
+    refused = error;
     swallow(error, "the pass recheck could not be recorded against its locks");
+  }
+  // Before the start only the database counts: no group yet, no file.
+  if (pass.pgid === undefined) {
+    console.error(`drive.ts: the drive database refused the pass: ${refused}.`);
+    return "failed";
   }
   // The database row can stay readable after an UPDATE failure (for example,
   // a transient SQLite write failure). In that case this token-bound file is

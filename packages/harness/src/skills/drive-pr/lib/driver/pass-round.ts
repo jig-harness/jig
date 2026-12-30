@@ -285,7 +285,7 @@ function recordPass(held: readonly DriveLock[], pending?: PendingPass) {
   if (pending === undefined || held.length === 0) return "recorded";
   const start = pending.start ?? passStartLowerBound();
   const wrote = rememberPendingPass(held, { ...pending, start }, RUNNING);
-  if (wrote !== "recorded") for (const lock of held) touchLock(lock);
+  if (wrote === "lost") for (const lock of held) touchLock(lock);
   return wrote;
 }
 
@@ -304,14 +304,14 @@ export async function runRoundPass(
   const output = observePassOutput(prepared.harness, options);
   // The prompt states the deadline this spawn runs under, after the cap's cut.
   const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
+  const wrote = recordPass(held, pending);
+  if (wrote !== "recorded")
+    fail(
+      wrote === "lost" ? 11 : 1,
+      `drive.ts: not starting the pass: ${wrote === "lost" ? "another driver recovered a drive lock" : "it could not be recorded against this drive's locks. Make the drive database writable, then re-arm"}.`,
+    );
   let result: RunResult;
   try {
-    const wrote = recordPass(held, pending);
-    if (wrote !== "recorded")
-      fail(
-        wrote === "lost" ? 11 : 1,
-        `drive.ts: not starting the pass: ${wrote === "lost" ? "another driver recovered a drive lock" : "it could not be recorded against this drive's locks. Make the drive state directory writable, then re-arm"}.`,
-      );
     result = await runObservedPass(passArgv, {
       ...options,
       env: prepared.installed.env,

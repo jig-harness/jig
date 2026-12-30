@@ -107,8 +107,8 @@ export function writeDriverHook(dir: string): string {
     "  Database.prototype.run = function (sql, ...rest) {",
     '    if (at === "before the record" && String(sql).includes("SET detail = ?") && JSON.stringify(rest).includes("pendingPass")) hold();',
     '    if (String(sql).includes("SET detail = ?") && JSON.stringify(rest).includes("pendingPass") && (broken === "record" || (broken === "group" && started))) {',
-    // Neither the row nor the fallback file of this lock can be written.
-    '      mkdirSync(process.env.DRIVE_PR_STATE_DIR + "/pending-pass-" + rest[0].at(-1) + ".json." + process.pid + ".tmp", { recursive: true });',
+    // After the start the fallback file of this lock cannot be written either.
+    '      if (started) mkdirSync(process.env.DRIVE_PR_STATE_DIR + "/pending-pass-" + rest[0].at(-1) + ".json." + process.pid + ".tmp", { recursive: true });',
     '      throw new Error("the storage is full");',
     "    }",
     "    return run.call(this, sql, ...rest);",

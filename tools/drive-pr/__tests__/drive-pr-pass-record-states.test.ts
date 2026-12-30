@@ -3,7 +3,7 @@
  * what a driver does when its pass cannot be put on record.
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -40,6 +40,8 @@ import { lockRow, putLock, removeLock } from "./state-rows.ts";
 useDrivePrSuite();
 
 const PASS = { token: "11111111-2222", pgid: undefined, start: undefined };
+/** The same pass once it runs: only then may its record go to the file. */
+const STARTED = { ...PASS, pgid: 999_999_999 };
 const NAMES = ["pr-drive-worktree-x", "pr-drive-999"];
 const dirs: string[] = [];
 afterEach(async () => {
@@ -134,59 +136,60 @@ describe("the record of a pass", () => {
     expect(lockRow(stateDir, other.name)?.detail).toBeNull();
   });
 
-  it("does not count as written beside a lost lock while the storage is busy", () => {
-    const { stateDir } = fixture("lost-busy");
-    const [lock, other] = taken(stateDir);
-    const { db } = driveDb(stateDir);
-    putLock(stateDir, other.name, { token: "another" });
-    const busy = spyOn(db, "transaction").mockImplementationOnce(() => {
-      throw new Error("database is locked");
-    });
-    try {
-      expect(rememberPendingPass([lock, other], PASS, RUNNING)).toBe("failed");
-      expect(busy).toHaveBeenCalledTimes(1);
-    } finally {
-      busy.mockRestore();
-    }
-    forgetPendingPass([lock, other]);
-    expect(fallbacks(stateDir)).toEqual([]);
-  });
+  it.each(["its own", "a lost"])(
+    "is written nowhere before the start beside %s lock while the storage is busy",
+    (whose) => {
+      const { stateDir } = fixture(`busy-${whose.replace(" ", "-")}`);
+      const [lock, other] = taken(stateDir);
+      const { db } = driveDb(stateDir);
+      if (whose === "a lost")
+        putLock(stateDir, other.name, { token: "another" });
+      const said = spyOn(console, "error").mockImplementation(() => undefined);
+      const busy = spyOn(db, "transaction").mockImplementationOnce(() => {
+        throw new Error("database is locked");
+      });
+      try {
+        expect(rememberPendingPass([lock, other], PASS, RUNNING)).toBe(
+          "failed",
+        );
+        expect(busy).toHaveBeenCalledTimes(1);
+        expect(String(said.mock.calls[0])).toContain("database is locked");
+      } finally {
+        busy.mockRestore();
+        said.mockRestore();
+      }
+      expect(fallbacks(stateDir)).toEqual([]);
+      expect(lockRow(stateDir, lock.name)?.detail).toBeNull();
+    },
+  );
 
-  it("is the later one of the lock row and the fallback file", () => {
+  it("is the fallback file's once its pass runs and the row cannot be written", () => {
     const { stateDir } = fixture("later");
     const locks = taken(stateDir);
     const [lock] = locks;
     rememberPendingPass(locks, PASS, "first");
     const allow = refuseWrites(stateDir, "locks", {}, ["detail"]);
-    expect(rememberPendingPass(locks, PASS, "second")).toBe("recorded");
+    expect(rememberPendingPass(locks, STARTED, "second")).toBe("recorded");
     expect(reasonOf(lock)).toBe("second");
-    const older = readFileSync(fallbackOf(lock), "utf8");
     allow();
-    expect(rememberPendingPass(locks, PASS, "third")).toBe("recorded");
+    expect(rememberPendingPass(locks, STARTED, "third")).toBe("recorded");
     expect(fallbacks(stateDir)).toEqual([]);
-    // A crash between the row's commit and the file's removal leaves both.
-    writeFileSync(fallbackOf(lock), older);
     expect(reasonOf(lock)).toBe("third");
     forgetPendingPass(locks);
     expect(fallbacks(stateDir)).toEqual([]);
     expect(reasonOf(lock)).toBeNull();
   });
 
-  it.each(["cut", "without a number", "of the same number"])(
+  it.each(["cut", "of another pass"])(
     "refuses beside a fallback file that is %s, until the host has restarted",
     async (how) => {
       const { stateDir } = fixture(`unreadable-${how.replaceAll(" ", "-")}`);
       const locks = taken(stateDir);
       const [lock] = locks;
       rememberPendingPass(locks, PASS, RUNNING);
-      const row = JSON.parse(lockRow(stateDir, lock.name)?.detail ?? "{}");
-      const seq =
-        how === "of the same number" ? { seq: row.pendingPass.seq } : {};
       writeFileSync(
         fallbackOf(lock),
-        how === "cut"
-          ? "{"
-          : JSON.stringify({ token: "old", reason: "old", ...seq }),
+        how === "cut" ? "{" : JSON.stringify({ token: "old", reason: "old" }),
       );
       await killHolder(stateDir);
       expect(await faultOf(lock)).toBe(
@@ -208,7 +211,7 @@ describe("the record of a pass", () => {
     const locks = taken(stateDir);
     const [lock, other] = locks;
     const allow = refuseWrites(stateDir, "locks", {}, ["detail"]);
-    rememberPendingPass(locks, PASS, RUNNING);
+    rememberPendingPass(locks, STARTED, RUNNING);
     allow();
     expect(fallbacks(stateDir)).toHaveLength(2);
     release(other);
@@ -261,10 +264,12 @@ describe.skipIf(process.platform !== "linux")(
         { preload: writeDriverHook(at.dir), env: { JIG_BREAK: how } },
       );
 
-    it("starts no pass when neither the row nor the file can be written", async () => {
+    it("starts no pass when the row cannot be written, though the file could be", async () => {
       const at = fixture("unwritable");
       const r = await breaking(at, "record");
       expectSpawnExit({ ...r, stdout: null }, 1);
+      expect(r.stderr).toContain("refused the pass: Error: the storage is");
+      expect(fallbacks(at.stateDir)).toEqual([]);
       expect(r.stderr).toContain("not starting the pass: it could not");
       expect(agentRuns(at.dir)).toEqual([]);
       expect(lockRow(at.stateDir, "pr-drive-999")).toBeNull();
