@@ -8,15 +8,15 @@
  * walkthroughs that lead it; the others fill it up:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
  * - `first-run`: an issue from its offer to one draft, also after a kill,
- *   the owners' first run, an agent question, and the Hub's dispatch, route and
+ *   the owners' first run, repairs against a changing base, and the Hub's dispatch, route and
  *   restore checks
  * - `repair-rounds`: review, checks and conflict rounds, the store's cases,
  *   and the full-disk walkthrough
- * - `repair-base`: repairs whose base changes, merge readiness, and storage-test
- *   parts 2 and 6 (kept in one half so two 3-worker runs never overlap)
+ * - `repair-base`: repairs whose base changes, merge readiness, the PostgreSQL
+ *   flush walkthrough, and storage-test parts 2, 6 and 12 in one half
  * - `after-merge`: what follows a merge, kept follow-up waits, the private
- *   connector walkthrough, and the retry cases
- * - `program`: the Hub's own walkthroughs, storage-test parts 4 and 11 (kept in
+ *   connector walkthrough, the retry cases, and storage-test parts 3 and 13
+ * - `program`: the Hub's own walkthroughs, an agent question, storage-test parts 4 and 11 (kept in
  *   one half too), and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: host outage recovery of kept results, kept follow-up
  *   refusals, the full-disk control walkthrough, the recovery checkpoint tests,
@@ -25,8 +25,7 @@
  * - `hub-storage`: the additional storage-test parts (`hub-postgres-storage-7`
  *   through `hub-postgres-storage-10`, kept in one half so two 3-worker runs
  *   never overlap), a host outage and host refusal, the SQLite kept follow-up
- *   kill walkthrough, the Hub program walkthrough, and the PostgreSQL pause and
- *   flush walkthroughs
+ *   kill walkthrough, the Hub program walkthrough, the follow-up deadline, and the PostgreSQL pause walkthrough
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so `planPackageHalves` keeps any shard's storage parts in one
@@ -87,13 +86,18 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/first-run-recovery.test.ts",
           "tools/packages/first-run-recovery-changes.test.ts",
           "tools/packages/first-run-owners.test.ts",
-          "tools/packages/agent-question.test.ts",
+          "tools/packages/repair-base.test.ts",
           "tools/packages/hub-dispatch-program.test.ts",
           "tools/packages/hub-shipped-routes.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
         ],
         requiredCases: {
+          "tools/packages/repair-base.test.ts": [
+            "review repair with a recorded base SHA: advance",
+            "review repair with a recorded base SHA: rewrite",
+            "review repair with a recorded base SHA: retarget",
+          ],
           "tools/packages/first-run.test.ts": [
             "take an issue from dispatch to one draft pull request, and then the next issue",
             "claim and publish from the configured base after it changes",
@@ -126,9 +130,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/first-run-owners.test.ts": [
             "take an issue of each owner to a draft with that owner's tokens alone",
-          ],
-          "tools/packages/agent-question.test.ts": [
-            "an agent asks, a person answers, and the next attempt has the answer",
           ],
           "tools/packages/hub-dispatch-program.test.ts": [
             "offer one issue to the enrolled host on the installed Hub, also after a restart",
@@ -207,10 +208,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     ],
   },
   walkthroughShard("repair-base", {
-    "tools/packages/repair-base.test.ts": [
-      "review repair with a recorded base SHA: advance",
-      "review repair with a recorded base SHA: rewrite",
-      "review repair with a recorded base SHA: retarget",
+    "tools/packages/hub-stop-flushes-postgres.test.ts": [
+      "a stop flushes only what records its end, and the next start folds, with the log in PostgreSQL",
+      "a kill at any flush of a stop or of the next start loses nothing, with the log in PostgreSQL",
+      "a power cut during a stop loses nothing, whatever reached the disk, with the log in PostgreSQL",
     ],
     "tools/packages/repair-base-held.test.ts": [
       "a round waits when the live policy newly protects its file during the agent run",
@@ -258,6 +259,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     "tools/packages/hub-postgres-storage-6.test.ts": [
       "every storage test of part 6 passes on PostgreSQL",
     ],
+    "tools/packages/hub-postgres-storage-12.test.ts": [
+      "every storage test of part 12 passes on PostgreSQL",
+    ],
   }),
   {
     name: "after-merge",
@@ -270,11 +274,11 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/after-merge-kills.test.ts",
           "tools/packages/after-merge-queue.test.ts",
           "tools/packages/after-merge-stops.test.ts",
-          "tools/packages/after-merge-limits.test.ts",
           "tools/packages/followup-kept.test.ts",
           "tools/packages/followup-kept-postgres.test.ts",
           "tools/packages/hub-connector-program.test.ts",
           "tools/packages/hub-postgres-storage-3.test.ts",
+          "tools/packages/hub-postgres-storage-13.test.ts",
         ],
         requiredCases: {
           "tools/packages/after-merge.test.ts": [
@@ -293,9 +297,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "leave the issue of a pull request closed without a merge to a person",
             "write nothing twice when the host dies, and nothing after a stop or a revert",
           ],
-          "tools/packages/after-merge-limits.test.ts": [
-            "a follow-up whose agent never answers ends at its deadline, and the next one writes once",
-          ],
           "tools/packages/followup-kept.test.ts": [
             "a result whose evidence cannot be read waits for the request budget and lands once, also when the Hub dies meanwhile (SQLite)",
             "a result lands once when gh takes one second a call, and when the Hub is silent for twelve seconds (SQLite)",
@@ -312,6 +313,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-postgres-storage-3.test.ts": [
             "every storage test of part 3 passes on PostgreSQL",
           ],
+          "tools/packages/hub-postgres-storage-13.test.ts": [
+            "every storage test of part 13 passes on PostgreSQL",
+          ],
         },
       },
       {
@@ -327,12 +331,16 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       {
         kind: "walkthrough",
         files: [
+          "tools/packages/agent-question.test.ts",
           "tools/packages/hub-sources-program.test.ts",
           "tools/packages/hub-sources-burst-program.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
           "tools/packages/hub-postgres-storage-11.test.ts",
         ],
         requiredCases: {
+          "tools/packages/agent-question.test.ts": [
+            "an agent asks, a person answers, and the next attempt has the answer",
+          ],
           "tools/packages/hub-sources-program.test.ts": [
             "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
             "read the bound repository's work with the installed client and no host",
@@ -457,6 +465,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     ],
   },
   walkthroughShard("hub-storage", {
+    "tools/packages/after-merge-limits.test.ts": [
+      "a follow-up whose agent never answers ends at its deadline, and the next one writes once",
+    ],
     "tools/packages/host-outage.test.ts": [
       "an issue whose host is away past its lease gets one draft, from the host that took it over",
     ],
@@ -479,11 +490,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     "tools/packages/hub-program.test.ts": [
       "open Relay, try login and work, stop during a held request and restart",
       "the installed Hub refuses a backup until the restore command has opened it",
-    ],
-    "tools/packages/hub-stop-flushes-postgres.test.ts": [
-      "a stop flushes only what records its end, and the next start folds, with the log in PostgreSQL",
-      "a kill at any flush of a stop or of the next start loses nothing, with the log in PostgreSQL",
-      "a power cut during a stop loses nothing, whatever reached the disk, with the log in PostgreSQL",
     ],
     "tools/packages/hub-postgres-storage-7.test.ts": [
       "every storage test of part 7 passes on PostgreSQL",
