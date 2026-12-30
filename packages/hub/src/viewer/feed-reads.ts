@@ -5,6 +5,7 @@
 import type {
   HostCapacityRequest,
   ViewerChangesRequest,
+  ViewerHealthSummary,
   ViewerRowUpdate,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
@@ -66,6 +67,8 @@ export interface FeedReads extends Disposable {
    * page: any other reader and the feed's end stop it, and a failure is the
    * viewer's own read's to meet. */
   readonly warmUp: () => Promise<boolean>;
+  /** Health as the viewer's page shows it. */
+  readonly healthOf: (access: ViewerAccess) => ViewerHealthSummary;
 }
 
 export function feedReads({
@@ -396,6 +399,8 @@ export function feedReads({
       },
     },
     warmUp,
+    healthOf: (access) =>
+      feed.health(access, { views: ["health"], repoId: null }),
     /** Refuse held polls so they cannot confirm rows as the Hub stops. */
     [Symbol.dispose]: () => ended.abort(),
   };

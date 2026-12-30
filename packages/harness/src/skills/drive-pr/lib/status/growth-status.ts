@@ -490,10 +490,8 @@ async function growthFieldsFor(
  * Enforce `pull_requests.size_budget` at the convergence boundary: returns the
  * updated exit code (`3` allowed, `0` routed to `ROUND_READY`, `1` withheld as
  * `INDETERMINATE`) and the measured `sizeBudget` (when any), mutating `report`
- * only when convergence is withheld. An unreadable base-branch policy leaves the
- * budget unmeasured without withholding convergence (matching the autonomy
- * policy), while a readable policy with an invalid `pull_requests.size_budget`
- * still withholds convergence as `INDETERMINATE`.
+ * only when convergence is withheld. A budget that cannot be read withholds
+ * convergence as `INDETERMINATE`.
  */
 export async function enforceConvergenceBudget(
   code: number,
@@ -507,12 +505,6 @@ export async function enforceConvergenceBudget(
   if (code !== 3) return { code, sizeBudget: null };
   const budgetRead = sizeBudgetSetting();
   if (!budgetRead.ok) {
-    if (budgetRead.failure.code === "policy-unreadable") {
-      process.stderr.write(
-        `drive-status: pull_requests.size_budget on #${pr} is unmeasured: ${budgetRead.failure.reason}\n`,
-      );
-      return { code: 3, sizeBudget: null };
-    }
     report.state = "INDETERMINATE";
     report.reason = `cannot verify pull_requests.size_budget before converging #${pr}: ${budgetRead.failure.reason}`;
     return { code: 1, sizeBudget: null };

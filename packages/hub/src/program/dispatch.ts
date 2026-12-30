@@ -100,6 +100,8 @@ export interface LinearKey {
 /** The command line stops waiting after 30 s. */
 export const READ_MS = 20_000;
 const REOFFER_RETRY_MS = 60_000;
+/** The rest of the held offers wait for the next look, a second later. */
+const HELD_READS = 10;
 /** A delivery can overtake the read that the offer rests on. */
 export const MAX_TRIES = 3;
 
@@ -537,6 +539,39 @@ async function readClosers(
       signal,
       "pickup",
     );
+}
+
+/** Read again each issue whose open offer waits only for that, one after the
+ * other and a few in a pass. A failed read stores nothing, so the wait after
+ * each, twice as long as the last, is kept here. */
+export function createHeldReads(
+  { storage, clock }: Pick<DispatchOptions, "storage" | "clock">,
+  { refresher }: IssueSource,
+) {
+  const tries = new Map<string, { untilMs: number; waitMs: number }>();
+  const waiting = () =>
+    storage.heldDispatches().map(({ dueAtMs, ...offer }) => {
+      const { untilMs = 0 } = tries.get(offer.offerId) ?? {};
+      return { ...offer, dueAtMs: Math.max(dueAtMs, untilMs) };
+    });
+  return async (stopping: AbortSignal): Promise<number | null> => {
+    const signal = AbortSignal.any([stopping, AbortSignal.timeout(READ_MS)]);
+    const held = waiting();
+    const open = new Set(held.map(({ offerId }) => offerId));
+    for (const id of tries.keys()) if (!open.has(id)) tries.delete(id);
+    const due = held.filter(({ dueAtMs }) => dueAtMs <= clock.wallMs());
+    for (const { offerId, workId } of due.slice(0, HELD_READS)) {
+      const issue = sourceItemOf(workId);
+      if (!issue || signal.aborted) break;
+      const waitMs = 2 * (tries.get(offerId)?.waitMs ?? REOFFER_RETRY_MS / 2);
+      tries.set(offerId, { untilMs: clock.wallMs() + waitMs, waitMs });
+      const { partition, item: target } = issue;
+      const done = await refresher.confirm?.({ partition, target }, signal);
+      if (done?.kind === "refreshed") tries.delete(offerId);
+    }
+    const next = Math.min(...waiting().map(({ dueAtMs }) => dueAtMs));
+    return Number.isFinite(next) ? next : null;
+  };
 }
 
 /** An explicit dispatch goes on waiting even without a pickup label. */

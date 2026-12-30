@@ -181,7 +181,8 @@ test.skipIf(!address)(
       const preload = join(cwd, "still.js");
       writeFileSync(preload, STANDS_STILL);
       const says = saying(program);
-      const other = { ...overrides, listeners: { ...config.listeners } };
+      // Its own free ports, not those that the first Hub gets.
+      const listeners = { ...config.listeners };
       clock.set(-360_000);
       await serve(
         async ({ host, feed }) => {
@@ -192,7 +193,7 @@ test.skipIf(!address)(
           const decision = dispatcher.host("restart");
           await until("a decision is open", () => existsSync(`${still}.now`));
           const second = runBeside("start", {
-            overrides: other,
+            overrides: { ...overrides, listeners },
             ...says,
           });
           await until("the second start waits", () =>
@@ -229,7 +230,8 @@ test.skipIf(!address)(
       const { config, runBeside, serve, enrollment, clock } = program;
       await provision(program, overrides);
       const says = saying(program);
-      const other = { ...overrides, listeners: { ...config.listeners } };
+      // Its own free ports, not those that the first Hub gets.
+      const listeners = { ...config.listeners };
       clock.set(-360_000);
       await serve(
         async ({ host, feed }) => {
@@ -241,7 +243,7 @@ test.skipIf(!address)(
           try {
             await Promise.race([held, session]);
             const second = runBeside("start", {
-              overrides: other,
+              overrides: { ...overrides, listeners },
               ...says,
             });
             await Promise.race([

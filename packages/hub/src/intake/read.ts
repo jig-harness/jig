@@ -21,6 +21,7 @@ import {
   type SourceCoverage,
   type SourceTarget,
   type TrustedRead,
+  type PriorityGap,
   type TrustedReadCommit,
   UNSENT_READ_REASONS,
 } from "../storage/source-model.ts";
@@ -168,6 +169,7 @@ export type TargetAnswer =
       readonly epicWork?: EpicWorkEvidence;
       readonly issueType?: string | null;
       readonly issueTypeUnread?: true;
+      readonly priorityGap?: PriorityGap | null;
       readonly closingUnread?: true;
       readonly closedBy?: readonly ClosingPull[] | null;
       readonly closedByShown?: readonly ClosingPull[];

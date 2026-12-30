@@ -12,6 +12,7 @@ import {
   fieldInMessage,
   isMapping,
   type LayeredConfig,
+  type RepositoryConfigSnapshot,
   loadLayeredConfig,
   OVERLAY_RELPATH,
   repositoryConfigPath,
@@ -186,15 +187,15 @@ const validatedRules = new WeakSet<LayeredConfig>();
 /**
  * Every configuration layer of the repository at `root`, merged (see
  * `config-layers.ts`), with the variables `env` sets. The only place a skill
- * reads the layers. `repositoryText` supplies the repository layer's content
- * instead of its file (see `loadLayeredConfig`).
+ * reads the layers. `repositoryInput` can supply a snapshot of the repository
+ * layer (see `loadLayeredConfig`).
  */
 export function layeredConfig(
   root = consumerRoot(),
   env: Record<string, string | undefined> = process.env,
-  repositoryText?: string | null,
+  repositoryInput?: string | RepositoryConfigSnapshot | null,
 ): LayeredConfig {
-  const config = loadLayeredConfig(root, env, repositoryText);
+  const config = loadLayeredConfig(root, env, repositoryInput);
   if (!validatedRules.has(config)) {
     refuseMalformedRules(config);
     loaded.set(config.values, config);

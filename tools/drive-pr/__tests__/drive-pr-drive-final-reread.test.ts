@@ -250,10 +250,8 @@ describe.skipIf(
     },
     {
       name: "continues convergence when a recovery snapshot fails after a timed-out proof",
-      signal: "recovery-snapshot-timeout",
+      signal: "timeline-timeout-after-unlabel",
       signalContent: "",
-      precedingSignal: "timeline-timeout-after-unlabel",
-      precedingSignalContent: "",
       env: { RECOVERY_SNAPSHOT_TIMEOUT: "1" },
       expectedExit: 0,
       expectedWaits: 2,
@@ -284,11 +282,6 @@ describe.skipIf(
           ]),
         );
         writeFileSync(join(dir, testCase.signal), testCase.signalContent);
-        if (testCase.precedingSignal)
-          writeFileSync(
-            join(dir, testCase.precedingSignal),
-            testCase.precedingSignalContent ?? "",
-          );
         const r = await driveUntilEnd(
           dir,
           stateDir,

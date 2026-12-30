@@ -773,13 +773,6 @@ export function mergeLayers(
   return merged;
 }
 
-/**
- * Every layer for the repository at `root`, read and merged. The repository
- * layer comes from its file, unless `repositoryText` supplies its content
- * (`null` for a file that does not exist): for a caller that reads the
- * repository's files from somewhere other than the working tree, such as the
- * git index.
- */
 function envLayerKey(env: Env): string {
   const keys = Object.keys(env)
     .filter((name) => name.startsWith(ENV_PREFIX) && env[name] !== undefined)
@@ -788,20 +781,31 @@ function envLayerKey(env: Env): string {
   return keys.map((name) => `${name}=${env[name]}`).join("\0");
 }
 
+/** A repository layer already read and parsed from an immutable snapshot. */
+export interface RepositoryConfigSnapshot {
+  values: Record<string, unknown>;
+  source: string;
+}
+
+/**
+ * Read and merge every layer. A caller can supply the repository layer as
+ * text, an already parsed snapshot, or null when the file is absent.
+ */
 export function loadLayeredConfig(
   root: string,
   env: Env = process.env,
-  repositoryText?: string | null,
+  repositoryInput?: string | RepositoryConfigSnapshot | null,
 ): LayeredConfig {
   const userPath = userConfigPath(env);
   const user = userLayerEnabled(env) ? readConfigFile(userPath) : null;
-  const repositoryPath = repositoryConfigPath(root, env);
+  const snapshot = typeof repositoryInput === "object" ? repositoryInput : null;
+  const repositoryPath = snapshot?.source ?? repositoryConfigPath(root, env);
   const repository =
-    repositoryText === undefined
+    repositoryInput === undefined
       ? readConfigFile(repositoryPath)
-      : repositoryText === null
-        ? null
-        : parseConfigText(repositoryText, repositoryPath);
+      : typeof repositoryInput === "string"
+        ? parseConfigText(repositoryInput, repositoryPath)
+        : (snapshot?.values ?? null);
   const cacheKey = `${user === null ? "" : userPath}\0${repositoryPath}\0${envLayerKey(env)}`;
   const hit = layeredCache.get(cacheKey);
   if (hit !== undefined && hit.user === user && hit.repository === repository) {

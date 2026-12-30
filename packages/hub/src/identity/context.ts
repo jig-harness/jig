@@ -22,6 +22,7 @@ import type {
   StoredJoin,
 } from "../storage/enrollment-records.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
+import type { ClaimRules } from "../storage/claim-item.ts";
 import type { OfferedWork } from "../storage/offers.ts";
 import { canonicalJson } from "../storage/records.ts";
 
@@ -67,6 +68,8 @@ export interface HubIdentityOptions {
   readonly providerRefusal?:
     | ((offer: OfferedWork, signal: AbortSignal) => Promise<string | undefined>)
     | undefined;
+  /** What a claim asks about a repository, as far as that is known. */
+  readonly claimRules?: ClaimRules | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
   readonly agentQuestions?: boolean;
   /** Cryptographically random bytes for names, codes and secrets. */

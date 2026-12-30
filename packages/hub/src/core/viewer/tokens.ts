@@ -22,7 +22,7 @@ import {
   type ViewerTokenRecord,
   type ViewerTokenTransaction,
 } from "./ports.ts";
-import { tokenMayHold } from "./token-rights.ts";
+import { isWholeRight, tokenMayHold } from "./token-rights.ts";
 import { makeTokenPageCursor, readTokenPageCursor } from "./token-page.ts";
 
 const DAY = 86_400_000;
@@ -234,6 +234,7 @@ export function createViewerTokens(
             !capabilities.every((one) =>
               tokenMayHold(grant.principalKind, one),
             ) ||
+            !isWholeRight(capabilities) ||
             repos === undefined
           )
             return refuse(

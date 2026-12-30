@@ -37,10 +37,7 @@ import {
 
 import { sleep } from "../../../../../../../plugin/shared/drive/cli.ts";
 
-import {
-  type MarkReady,
-  markReadyDueAfterRound,
-} from "../../../../../../../plugin/shared/drive/pr-policy.ts";
+import { markReadyDueAfterRound } from "../../../../../../../plugin/shared/drive/pr-policy.ts";
 
 import { readRoundStatus } from "./round-status.ts";
 import { verifyCarriedBacklog } from "./backlog-verification.ts";
@@ -57,7 +54,11 @@ import {
   prepareRoundPass,
 } from "./round-budget.ts";
 
-import { preparePassBoundary, markReadyAfterRound } from "./round-ready.ts";
+import {
+  currentMarkReady,
+  preparePassBoundary,
+  markReadyAfterRound,
+} from "./round-ready.ts";
 
 import { runReviewPassPhase } from "./review-pass.ts";
 
@@ -251,7 +252,6 @@ export async function runRoundIteration(
   forward: string[],
   probeFlags: string[],
   stallRounds: number,
-  markReadyPolicy: MarkReady,
 ): Promise<number | "continue" | null> {
   {
     const stage = await waitForRoundBoundary(context);
@@ -390,7 +390,7 @@ export async function runRoundIteration(
   //     --max-rounds while the PR remains draft" this once did. So the second
   //     consecutive one stops the drive and says which command to run by
   //     hand.
-  if (!context.keepDraft && markReadyDueAfterRound(markReadyPolicy, round)) {
+  if (markReadyDueAfterRound(await currentMarkReady(context), round)) {
     {
       const stage = await markReadyAfterRound(context, round);
       if (stage !== null) return stage;

@@ -42,6 +42,7 @@ import {
 } from "./issue-offers.ts";
 import { adoptProvider } from "./adopt-provider.ts";
 import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
+import { claimRulesFor } from "./claim-rules.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
   ADOPTION_LOG_EVENTS,
@@ -84,7 +85,7 @@ import { connectSources } from "./sources.ts";
 import {
   familyOf,
   faultFields,
-  logDeliveryRepair,
+  logStartSettings,
   SOURCE_LOG_EVENTS,
   sourceCredential,
   sourceDefect,
@@ -106,6 +107,9 @@ import { workDiffHandler } from "../viewer/work-diff.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
+import { hubExportHandlers } from "../viewer/hub-export.ts";
+import { EXPORT_LOG_EVENTS, logLeftOut } from "./export-log.ts";
+import { LOOP_STALL_LOG_EVENTS, loopStallLog } from "./loop-stall-log.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 import {
   type PushDeliveryHandle,
@@ -428,6 +432,7 @@ async function serve(
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     providerRefusal: providerRefusalFor(issueSource),
+    claimRules: claimRulesFor(issueSource),
     merge: { repositories, ...(intake ? { looked: intake.lookAtMerge } : {}) },
     ...pushCleanupHooks(pushStore, getPushDelivery),
   };
@@ -438,7 +443,7 @@ async function serve(
       return { identity, hostOffers: hostFeed(identityOptions) };
     },
   );
-  const { inTurn, priorities, reviewerHealth, feed, viewReads } =
+  const { inTurn, priorities, reviewerHealth, feed, viewReads, exported } =
     await startup.step("startup.handlers", () => {
       const views = {
         hub: authority,
@@ -470,13 +475,20 @@ async function serve(
         }),
         repoIcons,
       });
+      const workViews = {
+        ...views,
+        repositories: trackers.repositories(workRepositories),
+        roundRepositories: nativeRepositories,
+        pickupLabels,
+      };
+      const deciding = {
+        ...views,
+        repositoryOf,
+        verifiedHosts: identityOptions.dashboardApprovalHosts,
+        generation: identityOptions.instance.generation,
+      };
       const viewReads = {
-        ...workReadHandlers({
-          ...views,
-          repositories: trackers.repositories(workRepositories),
-          roundRepositories: nativeRepositories,
-          pickupLabels,
-        }),
+        ...workReadHandlers(workViews),
         ...rolloutStatusHandler({ ...views, rollout }),
         ...healthTotalsHandler(views),
         ...healthStallHandler({ ...views, worst: loopStalls.worst }),
@@ -497,19 +509,9 @@ async function serve(
           getDelivery: getPushDelivery,
         }),
         ...feed.handlers,
-        ...publicationActions({
-          ...views,
-          repositoryOf,
-          verifiedHosts: identityOptions.dashboardApprovalHosts,
-          generation: identityOptions.instance.generation,
-        }),
+        ...publicationActions(deciding),
         ...writeActions({ ...views, repositoryOf, forge }),
-        ...answerActions({
-          ...views,
-          repositoryOf,
-          verifiedHosts: identityOptions.dashboardApprovalHosts,
-          generation: identityOptions.instance.generation,
-        }),
+        ...answerActions(deciding),
         ...workDispatchActions({
           hub: authority,
           viewers: identity.viewers,
@@ -519,7 +521,12 @@ async function serve(
           inTurn,
         }),
       };
-      return { inTurn, priorities, reviewerHealth, feed, viewReads };
+      const exported = hubExportHandlers(
+        { ...workViews, onLeftOut: logLeftOut(logger) },
+        feed,
+        config.settings,
+      );
+      return { inTurn, priorities, reviewerHealth, feed, viewReads, exported };
     });
   using stop = termination(config.shutdownMs, clock, shutdown.arm);
   await using pause = watchPause({
@@ -563,6 +570,7 @@ async function serve(
           ...identity.handlers.feed,
           ...viewReads,
           ...consents.handlers,
+          ...exported,
         },
         auth: { ...identity.handlers.auth, ...viewReads },
         ...(intake ? { webhooks: intake.handlers } : {}),
@@ -834,7 +842,7 @@ async function serve(
     "shutdown.stop-viewer-row-check",
     startViewerRowCheck(authority, logger),
   );
-  logDeliveryRepair(logger, config);
+  logStartSettings(logger, config, authority, clock.wallMs());
   console.log(
     JSON.stringify({
       listeners: hub.listeners,
@@ -881,16 +889,11 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.delivery-repair": { state: { codes: ["on", "off"] } },
         "hub.stopped": {},
         ...STARTUP_LOG_EVENTS,
-        "hub.loop-stall": {
-          name: "identifier",
-          milliseconds: "finite",
-          rows: "finite",
-          bytes: "finite",
-        },
-        "hub.storage-wait": { name: "identifier", milliseconds: "finite" },
+        ...LOOP_STALL_LOG_EVENTS,
         ...WEBHOOK_LOG_EVENTS,
         ...SIGN_IN_LOG_EVENTS,
         ...RUN_OUT_LOG_EVENTS,
+        ...EXPORT_LOG_EVENTS,
         "hub.defect": {
           phase: {
             codes: [
@@ -964,20 +967,7 @@ export async function run(command: "start" | "provision", args: string[]) {
     const wait = { config, clock, startedAtMs, logger, isOver };
     await serveOnceAnswered(wait, async (wait) => {
       // Flush the last storage timings before reporting a clean stop.
-      using loopStalls = enableLoopStalls({
-        emit: (fields) =>
-          logger.log({
-            level: "warn",
-            event: "hub.loop-stall",
-            fields: { ...fields },
-          }),
-        emitWait: (fields) =>
-          logger.log({
-            level: "warn",
-            event: "hub.storage-wait",
-            fields: { ...fields },
-          }),
-      });
+      using loopStalls = enableLoopStalls(loopStallLog(logger));
       await serve(config, clock, logger, deadline, loopStalls, startup, wait);
     });
     logger.log({ level: "info", event: "hub.stopped" });

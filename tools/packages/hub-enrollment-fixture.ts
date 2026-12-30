@@ -1,8 +1,10 @@
 // Scope: whole Hubs for the enrollment tests, each with its own database,
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
+import { settingRows } from "../../packages/hub/src/program/setting-rows.ts";
+import { hubExportHandlers } from "../../packages/hub/src/viewer/hub-export.ts";
+import type { PayingAccounts } from "../../packages/hub/src/storage/launch-payer.ts";
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
-import { SQL } from "bun";
 import { strict as assert } from "node:assert";
 import {
   createHash,
@@ -55,8 +57,6 @@ import type {
   HubRecoveryOptions,
   RecoveredHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
-import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
-import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -83,13 +83,9 @@ import {
   pullReaderOf,
 } from "../../packages/hub/src/viewer/linked-pulls.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
-import { adoptProvider } from "../../packages/hub/src/program/adopt-provider.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
-import {
-  type PushDeliveryHandle,
-  pushTransitionKeysFor,
-} from "../../packages/hub/src/push/delivery.ts";
+import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
 import {
   openOptionalPushStore,
   optionalPushHandlers,
@@ -108,7 +104,18 @@ import {
   signHostRequest,
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
-import { databaseAt, onPostgres } from "../design/hub-storage-fixture.ts";
+import {
+  adoptedProvider,
+  endFirstStartHold,
+  fixturePushTransitions,
+  githubPolicy,
+  provisionStore,
+  type Rollout,
+  rolloutStart,
+  runCleanupStep,
+  throwCollected,
+  verifiedHostsOf,
+} from "./hub-enrollment-helpers.ts";
 import { openHostForwarder } from "./hub-program-install.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
@@ -176,118 +183,6 @@ export function enrollmentScratch({
 
 export type Scratch = ReturnType<typeof enrollmentScratch>;
 
-/** An empty store for the Hub, on the engine that these tests run on. */
-async function provisionStore(config: Parameters<typeof provision>[0]) {
-  if (!onPostgres) return provision(config);
-  const { storeUrl } = await import("./hub-postgres-engine.ts");
-  const { databasePath, instance } = config;
-  const url = storeUrl(databasePath);
-  await provisionPostgres({ url, instance, timeoutMs: 60_000 });
-}
-
-/** These cases start after a new Hub's first six minutes: a deadline long past
- * stands for a first start that is over. */
-async function endFirstStartHold(config: {
-  readonly databasePath: string;
-  readonly postgres?: { readonly url: string };
-}) {
-  if (config.postgres) {
-    const db = new SQL(config.postgres.url, { max: 1, connectionTimeout: 5 });
-    try {
-      await db`UPDATE instance_root SET quarantine_until=1`;
-    } finally {
-      await db.close({ timeout: 1 });
-    }
-    return;
-  }
-  using db = databaseAt(config.databasePath);
-  db.run("UPDATE instance_root SET quarantine_until=1");
-}
-
-type Rollout = NonNullable<Parameters<typeof createHubIdentity>[0]["rollout"]> &
-  Pick<NonNullable<HubRecoveryOptions["start"]>, "cleanStop">;
-
-/** What one start of a Hub does when it takes part in rolling upgrades. */
-function rolloutStart(rollout?: Rollout) {
-  return {
-    rollout,
-    recovery: rollout ? { start: rollout } : {},
-    async settle(hub: RecoveredHubStorage) {
-      if (rollout) assert((await hub.settleHubStart(rollout.hubDigest)).ok);
-    },
-  };
-}
-
-const verifiedHostsOf = (options: {
-  dashboardApprovalHosts?: readonly string[];
-}) => options.dashboardApprovalHosts ?? [];
-
-/** What the Hub reads of a repository's GitHub policy, as far as a test gives
- * it. */
-function githubPolicy({
-  githubParking,
-  githubCloseLabels,
-}: {
-  readonly githubParking?: HubIdentityOptions["githubParking"];
-  readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
-}) {
-  return {
-    ...(githubParking ? { githubParking } : {}),
-    ...(githubCloseLabels ? { githubCloseLabels } : {}),
-  };
-}
-
-function fixturePushTransitions(
-  options: {
-    readonly push?: PushRuntimeConfig;
-    readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
-  },
-  repositories: Parameters<typeof pushTransitionKeysFor>[0],
-) {
-  return (
-    options.pushTransitionKeys ??
-    (options.push ? pushTransitionKeysFor(repositories) : undefined)
-  );
-}
-
-/** The provider's settings of this start, with their mapping adopted as the
- * program does. */
-async function adoptedProvider(
-  hub: Pick<RecoveredHubStorage, "adoptGroupGrants">,
-  settings: (() => Omit<OidcAccess, "served"> | undefined) | undefined,
-  repositories: readonly { readonly repoId: string }[],
-  pushStore: Parameters<typeof adoptProvider>[2],
-): Promise<OidcAccess | undefined> {
-  const oidc = settings?.();
-  assert((await adoptProvider(hub, oidc, pushStore)).ok);
-  return (
-    oidc && { ...oidc, served: () => repositories.map(({ repoId }) => repoId) }
-  );
-}
-
-async function runCleanupStep(
-  done: boolean,
-  errors: unknown[],
-  step: () => unknown,
-): Promise<boolean> {
-  if (done) return true;
-  try {
-    await step();
-    return true;
-  } catch (error) {
-    errors.push(error);
-    return false;
-  }
-}
-
-function throwCollected(errors: readonly unknown[], message: string): void {
-  if (errors.length === 1) throw errors[0];
-  if (errors.length > 1)
-    throw new HubFixtureError(message, {
-      cause: new AggregateError(errors, message),
-    });
-}
-
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -324,6 +219,7 @@ export async function openHub(
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
+    readonly claimRules?: HubIdentityOptions["claimRules"];
     /** A private Unix socket for the `auth` listener, as behind a front. */
     readonly authSocket?: string;
     /** The address people open, when a test needs another than `ORIGIN`. */
@@ -340,10 +236,14 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** The pickup labels that the storage knows from the configuration. */
     readonly pickupLabels?: readonly string[];
+    /** The IDs of the Jira projects that the storage knows. */
+    readonly jiraProjects?: readonly string[];
     /** Whether the stored claim keys name the source instance. */
     readonly sourceInstanceClaimKeys?: boolean;
     /** The spend caps of metered accounts. */
     readonly spendCaps?: SpendCaps;
+    /** The accounts whose payers the administrator allowed. */
+    readonly payingAccounts?: PayingAccounts | undefined;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;
@@ -365,17 +265,30 @@ export async function openHub(
     readonly sources?: SourcesConfig;
     /** Optional repository icon store for browser viewer feeds. */
     readonly repoIcons?: FeedReadOptions["repoIcons"];
+    /** The configuration file whose settings an export may tell. */
+    readonly settings?: Readonly<Record<string, unknown>>;
+    /** What a damaged row kept out of an export. */
+    readonly onLeftOut?: Parameters<typeof hubExportHandlers>[0]["onLeftOut"];
   } = {},
 ) {
-  const { dashboardOrigin = ORIGIN, agentQuestions = () => false } = options;
+  const {
+    dashboardOrigin = ORIGIN,
+    agentQuestions = () => false,
+    settings = {},
+    onLeftOut = () => undefined,
+  } = options;
   const config = {
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
     pickupLabels: options.pickupLabels ?? [],
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
+    ...(options.jiraProjects ? { jiraProjects: options.jiraProjects } : {}),
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
     ...(options.postgres ? { postgres: options.postgres } : {}),
+    ...(options.payingAccounts
+      ? { payingAccounts: options.payingAccounts }
+      : {}),
   };
   const database = databaseOf(config);
   if (config.postgres) await database.provision();
@@ -464,9 +377,15 @@ export async function openHub(
       if (await runCleanupStep(!open.has(key), errors, step)) open.delete(key);
     }
     if (checkDefects) await runCleanupStep(false, errors, checkDefects);
-    const closeHub = () => target.hub && closeHubStorage(target.hub);
-    if (await runCleanupStep(!open.has("hub"), errors, closeHub))
+    if (
+      await runCleanupStep(
+        !open.has("hub"),
+        errors,
+        () => target.hub && closeHubStorage(target.hub),
+      )
+    ) {
       open.delete("hub");
+    }
     return open.size === 0;
   }
 
@@ -610,6 +529,7 @@ export async function openHub(
         ...(options.repositories ? { repositoryOf } : {}),
         offeredTarget: options.offeredTarget ?? hub.offeredTarget,
         providerRefusal: options.providerRefusal,
+        claimRules: options.claimRules,
         merge: {
           repositories,
           ...options.merge,
@@ -656,6 +576,12 @@ export async function openHub(
         getPushDelivery,
         feed,
       );
+      // Only a token exports, so the listener of a page has no such handler.
+      const exported = hubExportHandlers(
+        { ...views, roundRepositories: repositories, onLeftOut },
+        feed,
+        settingRows(settings),
+      );
       const head = EMPTY_RECOVERY_CHECKPOINT;
       const started = await startHub({
         instanceId,
@@ -694,7 +620,7 @@ export async function openHub(
             ...connectors.handlers,
             ...hostOverrides(identity.handlers.host),
           }),
-          feed: { ...identity.handlers.feed, ...viewReads },
+          feed: { ...identity.handlers.feed, ...viewReads, ...exported },
           auth: { ...identity.handlers.auth, ...viewReads },
         },
         onDefect: ({ cause }) => {
@@ -755,19 +681,24 @@ export async function openHub(
     throwCollected(errors, "Hub stop failed");
   }
 
-  const forwarder = await openHostForwarder().catch((error) => {
+  let forwarder: Awaited<ReturnType<typeof openHostForwarder>>;
+  try {
+    forwarder = await openHostForwarder();
+  } catch (error) {
     anchor[Symbol.dispose]();
     throw error;
-  });
+  }
   const outerClosed = { forwarder: false, anchor: false };
   async function disposeAll(errors: unknown[]) {
     await runCleanupStep(!running, errors, stop);
-    const closeFwd = () => forwarder[Symbol.asyncDispose]();
-    const closeAnchor = () => anchor[Symbol.dispose]();
-    if (await runCleanupStep(outerClosed.forwarder, errors, closeFwd))
-      outerClosed.forwarder = true;
-    if (await runCleanupStep(outerClosed.anchor, errors, closeAnchor))
-      outerClosed.anchor = true;
+    outerClosed.forwarder = await runCleanupStep(
+      outerClosed.forwarder,
+      errors,
+      () => forwarder[Symbol.asyncDispose](),
+    );
+    outerClosed.anchor = await runCleanupStep(outerClosed.anchor, errors, () =>
+      anchor[Symbol.dispose](),
+    );
   }
   try {
     running = await start();
@@ -785,13 +716,16 @@ export async function openHub(
       return active().hub;
     },
     get push() {
-      const { pushStore: store, pushDelivery: delivery } = active();
-      if (!store || !delivery) return undefined;
-      return {
-        store,
-        flush: () => delivery.flush(),
-        stop: (budgetMs?: number) => delivery.stop(budgetMs),
-      };
+      const current = active();
+      const store = current.pushStore;
+      const delivery = current.pushDelivery;
+      return store && delivery
+        ? {
+            store,
+            flush: () => delivery.flush(),
+            stop: (budgetMs?: number) => delivery.stop(budgetMs),
+          }
+        : undefined;
     },
     get admin() {
       return active().identity.administration;

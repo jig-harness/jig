@@ -443,6 +443,9 @@ export const ViewerCapability = Type.Union([
   Type.Literal("fleet.read"),
   Type.Literal("work.operate"),
   Type.Literal("fleet.admin"),
+  Type.Literal("work.merge"),
+  Type.Literal("hub.export"),
+  Type.Literal("teams.configure"),
 ]);
 
 export const ActorAttribution = Type.Object(

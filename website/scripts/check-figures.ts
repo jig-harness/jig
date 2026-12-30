@@ -40,6 +40,7 @@ const PAGES: Readonly<Record<string, number>> = {
   "/factory/": 2,
   "/factory/why/": 1,
   "/factory/line/": 1,
+  "/factory/safeguards/": 1,
   "/factory/unattended/": 2,
   "/factory/architecture/": 3,
   "/security/": 2,

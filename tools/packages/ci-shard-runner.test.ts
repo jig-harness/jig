@@ -312,3 +312,56 @@ test("the package runner awaits both halves and rejects failure, omission and ti
     }
   });
 }, 22_000);
+
+test("the hub-storage shard runs parts 6, 7, 8 and 9 in one half and fails exit 1 when any fails", async () => {
+  const halves = planPackageHalves(phasesOf("hub-storage")).map((half) =>
+    half.flatMap((batch) => batch.files),
+  );
+  expect([...(halves[0] ?? [])].sort((a, b) => a.localeCompare(b))).toEqual([
+    "tools/packages/hub-postgres-storage-6.test.ts",
+    "tools/packages/hub-postgres-storage-7.test.ts",
+    "tools/packages/hub-postgres-storage-8.test.ts",
+    "tools/packages/hub-postgres-storage-9.test.ts",
+  ]);
+  expect(
+    halves[1]?.some((file) => file.includes("hub-postgres-storage-")),
+  ).toBe(false);
+
+  await withFixture((root) => {
+    const partCases = [
+      [
+        "tools/packages/hub-postgres-storage-6.test.ts",
+        "every storage test of part 6 passes on PostgreSQL",
+      ],
+      [
+        "tools/packages/hub-postgres-storage-7.test.ts",
+        "every storage test of part 7 passes on PostgreSQL",
+      ],
+      [
+        "tools/packages/hub-postgres-storage-8.test.ts",
+        "every storage test of part 8 passes on PostgreSQL",
+      ],
+      [
+        "tools/packages/hub-postgres-storage-9.test.ts",
+        "every storage test of part 9 passes on PostgreSQL",
+      ],
+    ] as const;
+    const passed = runFixture(root, "hub-storage");
+    expectSpawnExit(passed, 0);
+    const ran = readFileSync(join(root, "cases.ndjson"), "utf8")
+      .trim()
+      .split("\n");
+    for (const { files } of phasesOf("hub-storage"))
+      for (const file of files)
+        expect(ran).toContain(JSON.stringify([file, NEW_CASE]));
+    for (const [file, name] of partCases)
+      expect(ran).toContain(JSON.stringify([file, name]));
+
+    for (const [, name] of partCases) {
+      const failed = runFixture(root, "hub-storage", { PROBE_FAIL: name });
+      expectSpawnExit(failed, 1);
+      expect(failed.stderr).toContain("hub-storage half 1");
+      expect(failed.stderr).toContain(`case '${name}' failed`);
+    }
+  });
+}, 20_000);

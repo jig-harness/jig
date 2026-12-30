@@ -81,6 +81,10 @@ const UNSERVED = "404 not-found";
 const TOLD: Readonly<Record<string, string>> = {
   "viewer.hello 0": "200",
   "api.describe 0": "200",
+  // This person may not export. hub-export.test.ts has who may.
+  "export.start 0": "403 outside-scope",
+  "export.start 1": "403 outside-scope",
+  "export.page 0": "403 outside-scope",
   "health.use 0": "200",
   "health.stall 0": UNSERVED,
   "health.totals 0": "200 repository",
@@ -123,6 +127,11 @@ const TOLD: Readonly<Record<string, string>> = {
   "thread.get 0": UNSERVED,
   "working-set 0": "200",
   "working-set 1": "200 repository",
+  "teams.list 0": "200",
+  "teams.create 0": "403 outside-scope",
+  "teams.replace 0": "403 outside-scope",
+  "teams.remove 0": "403 outside-scope",
+  "teams.history 0": "403 outside-scope",
 };
 
 /** Where one way differs: a token starts no session and issues no token, and

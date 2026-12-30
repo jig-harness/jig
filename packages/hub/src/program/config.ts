@@ -14,6 +14,7 @@ import {
 } from "../server/startup.ts";
 import type { HubAddress, HubListener } from "../server/types.ts";
 import { readRunOutLeads } from "./run-out-watch.ts";
+import { readPayer } from "./payer.ts";
 import { readSpendCaps } from "./spend-caps.ts";
 import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
@@ -21,6 +22,7 @@ import { readConnectors } from "./connectors-config.ts";
 import { clientSecret, readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
+import { settingRows, trustsFrontIn } from "./setting-rows.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
   configuredSubjects,
@@ -30,6 +32,7 @@ import {
   typedSources,
   readSourceSecrets,
   type SourceSecrets,
+  jiraSubjects,
   registrySources,
 } from "./sources-config.ts";
 import { breakerRegistry } from "./source-breakers.ts";
@@ -210,6 +213,7 @@ function splitFields(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    payer,
     runOutWarning,
     backupMiBPerSecond,
     oidc,
@@ -219,7 +223,7 @@ function splitFields(value: unknown) {
     sourceFields === undefined ? undefined : readSources(sourceFields);
   if (sources) breakerRegistry(sources);
   // Only a Hub that trusts a front needs the secret that proves it.
-  const trustsFront = "authMode" in input && input.authMode !== "hub";
+  const trustsFront = trustsFrontIn(input);
   return {
     sources,
     connectors: readConnectors(connectors, readRepositories(sources)),
@@ -235,6 +239,7 @@ function splitFields(value: unknown) {
       sources ? configuredSubjects(sources) : [],
     ),
     spendCaps: readSpendCaps(spendCaps),
+    payingAccounts: readPayer(payer),
     runOutLeads: readRunOutLeads(runOutWarning),
     backupBytesPerSecond: backupRate(backupMiBPerSecond),
     oidc: readOidc(oidc, input),
@@ -286,6 +291,7 @@ function readBase(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    payingAccounts,
     runOutLeads,
     backupBytesPerSecond,
     oidc,
@@ -346,12 +352,14 @@ function readBase(value: unknown) {
         manifestDigest: expectedManifestDigest,
       },
       registrySources: registrySources(sources),
+      ...jiraSubjects(sources),
       pickupLabels: typedSources(sources ?? {}).flatMap(
         ({ pickupLabel = [] }) => pickupLabel,
       ),
       repositories: mergeRepositories(sources),
       sourceInstanceClaimKeys,
       spendCaps,
+      ...(payingAccounts ? { payingAccounts } : {}),
     },
     recoveryLogPath,
     recoveryCopyPath,
@@ -370,6 +378,8 @@ function readBase(value: unknown) {
     rollout,
     oidc,
     connectors,
+    /** What an export of the settings may tell. */
+    settings: settingRows(value as Readonly<Record<string, unknown>>),
     server: {
       instanceId,
       authMode,

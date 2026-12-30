@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { scratchPolicyCommit } from "../../../drive-pr/__tests__/scratch-policy-commit.ts";
 
 const SCRIPT = join(
   import.meta.dir,
@@ -23,7 +24,7 @@ afterEach(() => {
   rmSync(repo, { recursive: true, force: true });
 });
 
-function runConfig(overlay: string) {
+function runConfig(overlay: string, base?: string) {
   mkdirSync(join(repo, ".config"), { recursive: true });
   writeFileSync(join(repo, ".config", "jig.yaml"), overlay);
   const env: Record<string, string> = {};
@@ -32,6 +33,17 @@ function runConfig(overlay: string) {
       env[k] = v;
   env.JIG_CONSUMER_ROOT = repo;
   env.JIG_USER_LAYER = "off";
+  for (const name of Object.keys(env))
+    if (name.startsWith("DRIVE_PR_") || name.startsWith("GIT_"))
+      delete env[name];
+  if (base !== undefined) {
+    expectSpawnExit(
+      Bun.spawnSync(["git", "init", "-q", repo], { env, stderr: "pipe" }),
+      0,
+    );
+    env.DRIVE_PR_TARGET = "999";
+    env.DRIVE_PR_POLICY_BASE = scratchPolicyCommit(repo, env, base);
+  }
   const r = spawnSync(process.execPath, [SCRIPT], {
     cwd: repo,
     env,
@@ -64,4 +76,39 @@ test("a configuration without the gate command is refused", () => {
   const result = runConfig('review:\n  bots: ["example-review[bot]"]\n');
   expectSpawnExit(result, 2);
   expect(result.stderr).toContain("lacks required values: gates.command\n");
+});
+
+const GATES = "gates:\n  command: make check\n";
+
+test("a drive pass uses the base's bots while the pull request proposes a malformed list", () => {
+  const result = runConfig(
+    `${GATES}review:\n  bots: 7\n`,
+    `${GATES}review:\n  bots: ["example-review[bot]"]\n`,
+  );
+  expectSpawnExit(result, 0);
+  expect(result.stdout).toContain("review.bots: example-review[bot]\n");
+});
+
+test("a drive pass refuses a malformed bots list on the base", () => {
+  const result = runConfig(
+    `${GATES}review:\n  bots: ["example-review[bot]"]\n`,
+    `${GATES}review:\n  bots: 7\n`,
+  );
+  expectSpawnExit(result, 2);
+  expect(result.stderr).toContain("review.bots must be a list");
+});
+
+test("a drive pass still refuses a malformed field that it reads from the checkout", () => {
+  const result = runConfig(
+    `${GATES}review:\n  bots: 7\n  required_checks: 7\n`,
+    GATES,
+  );
+  expectSpawnExit(result, 2);
+  expect(result.stderr).toContain("review.required_checks");
+});
+
+test("an interactive session refuses a malformed bots list in the checkout", () => {
+  const result = runConfig(`${GATES}review:\n  bots: 7\n`);
+  expectSpawnExit(result, 2);
+  expect(result.stderr).toContain("review.bots must be a list");
 });

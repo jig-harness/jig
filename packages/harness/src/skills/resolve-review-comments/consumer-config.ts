@@ -11,19 +11,23 @@
  * Exit codes: 0 configuration usable; 2 configuration missing or invalid.
  */
 
+import { procedureReviewConfig } from "./lib/review-config.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import {
   botEntries,
   consumerRoot,
   overlayPath,
   readOverlay,
-  reviewConfig,
+  type ReviewConfig,
   reviewerSelection,
   sourceIn,
   withSource,
 } from "../../../../../plugin/shared/consumer.ts";
+import {
+  gatesCommand,
+  reviewBotEntries,
+} from "../../../../../plugin/shared/drive/overlay.ts";
 import { parseTrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
-import { reviewerProfile } from "../../../../../plugin/shared/reviewer-profiles.ts";
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
@@ -35,27 +39,17 @@ function section(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function effectiveBotLogins(
-  review: ReturnType<typeof reviewConfig>,
-  app: unknown,
-): string[] {
-  if (review.bots?.length)
-    return botEntries(review.bots).map((bot) => bot.login);
-  if (review.bots !== undefined) return [];
-  const login = reviewerProfile(text(app) ?? "")?.botLogin;
-  return login === undefined ? [] : [login];
-}
-
 export async function main(): Promise<number> {
   let overlay: Record<string, unknown>;
-  let review: ReturnType<typeof reviewConfig>;
+  let review: ReviewConfig;
+  let gates: string | undefined;
   try {
     overlay = readOverlay();
-    review = reviewConfig();
+    review = procedureReviewConfig();
+    gates = gatesCommand();
   } catch (err) {
     fail(2, `consumer-config: ${err instanceof Error ? err.message : err}`);
   }
-  const gates = text(section(overlay.gates).command);
   // The only value the procedure cannot run without: a fix is pushed only
   // after the repository's checks pass. Threads are worked whoever wrote
   // them, and the deferral team is read only when a finding is deferred.
@@ -70,7 +64,7 @@ export async function main(): Promise<number> {
 
 function validate(
   overlay: Record<string, unknown>,
-  review: ReturnType<typeof reviewConfig>,
+  review: ReviewConfig,
 ): void {
   // The same validation await-round.ts applies, before any work starts.
   try {
@@ -95,13 +89,12 @@ function validate(
 
 function printValues(
   overlay: Record<string, unknown>,
-  review: ReturnType<typeof reviewConfig>,
+  review: ReviewConfig,
   gates: string,
 ): number {
   const tracker = section(overlay.issue_tracker);
-  const effectiveBots = effectiveBotLogins(
-    review,
-    section(overlay.review).reviewer_app,
+  const effectiveBots = botEntries(reviewBotEntries() ?? []).map(
+    (bot) => bot.login,
   );
   const lines: [string, string][] = [
     ["repository", consumerRoot()],

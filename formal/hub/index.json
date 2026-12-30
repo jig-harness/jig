@@ -1597,7 +1597,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "e0cc7f56030481a75a77f8f5e8cc85db2cf2a06536f16394c48e48bf716ddaf2",
+      "specSha256": "c94baf1f800983e96858fb7517bf920bf17fd867123d6369bd9f778978103265",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1606,7 +1606,7 @@
         "recovery",
         "review-pages"
       ],
-      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The added text states which facts the publisher rechecks at their sources before a conflict round's push (head, hold labels, protected paths, base ancestry) and lets that round reserve after a base advance that keeps its merged base commit. The model abstracts source rechecks into the host precondition and binds the effect to the same attempt, lease, target and admission transitions, with the same recovery transitions. A spend cap only refuses more reservations; an admitted one takes the same transitions."
+      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The added text states which facts the publisher rechecks at their sources before a conflict round's push (head, hold labels, protected paths, base ancestry) and lets that round reserve after a base advance that keeps its merged base commit. The model abstracts source rechecks into the host precondition and binds the effect to the same attempt, lease, target and admission transitions, with the same recovery transitions. A spend cap only refuses more reservations; an admitted one takes the same transitions. So does the setting that names whose accounts may pay."
     },
     {
       "id": "OP-EFF-02",
@@ -1614,7 +1614,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "b59251c88c1f0ccb63c8d77e23ac8a49f7a092be6007082f70390fc9e25171e3",
+      "specSha256": "fb0b4839249b5c31122d539ba92dada1277a7c143d79e2bcddb6fb0c384d034e",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1623,7 +1623,7 @@
         "review-pages",
         "source-intake"
       ],
-      "unchangedReason": "The added text lets a conflict round consume its push after a base advance that keeps its merged base commit, once the publisher rechecked the head and gating policy facts at their sources. The model abstracts those source rechecks and keeps the same consume, admission and recovery transitions."
+      "unchangedReason": "The added text lets a conflict round consume its push after a base advance that keeps its merged base commit, once the publisher rechecked the head and gating policy facts at their sources. The model abstracts those source rechecks and keeps the same consume, admission and recovery transitions. A launch on an account that may no longer pay is refused before the consume commits, like any other failed check, and its reservation stays unconsumed."
     },
     {
       "id": "OP-EFF-03",
@@ -1929,7 +1929,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "dd7b5ee8d06477ab163ead07db694ca5858a176bdfc45fdc5383ad0f9299f7c3",
+      "specSha256": "de3f501dcd44a0db4f43cd3accc9aa88f7d5a30a17974f499a0a45c09f5072f9",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1937,7 +1937,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts; the same holds for a follow-up and the hosts that carry its questions. Eligibility, generations and offers keep their transitions. The negotiated follow-up fields describe the labels the publisher can remove. Offer eligibility, offer order, claims and grants keep their existing transitions."
+      "unchangedReason": "Adds optional host.feed capability flag conflictPrecheck; feed cursor, grant, and lease invariants are unchanged."
     },
     {
       "id": "OP-HOST-02",
@@ -2001,10 +2001,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "e3dd5da6408174548debcafa6d4c36b1c9f87184eeb3f37cb99b5824056d5906",
+      "specSha256": "90fd3c456f7f84ac0abb61cfbfe4bd4e160e95b66fb60e0c725acd1a78aa34ac",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question, also that of a follow-up, closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
+      "unchangedReason": "Adds optional terminal work.result flag roundConflictGone; effect admission, terminal idempotency, and lease closure invariants are unchanged."
     },
     {
       "id": "OP-HOST-08",
@@ -2267,12 +2267,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "a7a98607add580a29ec0504fb14fc6aa0408c3b8fa96200762506ab8b38d7e8c",
+      "specSha256": "af254193660e1e54294b81e2ca5ba559536475616a9342001ab847e3751f162b",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The section now says that a repository being given back to another dispatcher keeps its binding, gets nothing new and loses the binding once nothing is open. No model covers mode.verify or source bindings, so there is no transition to update."
+      "unchangedReason": "The routes, their fields and their decisions are as before; the text names which confirmation of the operator the time belongs to."
     },
     {
       "id": "OP-ID-12",
@@ -2402,10 +2402,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "b5707bc9ffe151b4402c46a9ab4df2377b3c6e5fb59b086c4576e0733852c3fb",
+      "specSha256": "c431b0f69816ba9353588f89b85bd49ccb015a2e08245c597f8d81c52e1c24ba",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The hello may also name, to a page that asks, the repositories where its person both reads and operates. It is read from the grant and changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
+      "unchangedReason": "The greeting names one more capability that a grant may carry; no state, transition or guard of the modelled greeting changes."
     },
     {
       "id": "OP-VIEW-02",

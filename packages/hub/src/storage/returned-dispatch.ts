@@ -1,12 +1,19 @@
 // Scope: the issue that a person dispatched and whose try came back. It is up
 // for pickup again without the pickup label, until an attempt spends its try or
 // somebody closes the issue.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { LAPSED } from "./lapse.ts";
 import { ASKED } from "./question-record.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
-import { closedSinceDispatch } from "./source.ts";
+import {
+  type ClaimedField,
+  type ClaimedTrackerFields,
+  closedSinceDispatch,
+  observed,
+  trackerFacts,
+} from "./source.ts";
 import { appliedClaimFields, decodeOffer } from "./work.ts";
 
 /** The ends that can give the try of an issue back. The stored budget says
@@ -84,23 +91,80 @@ export function returnedDispatch(
     : undefined;
 }
 
-/** Whether every read since this write shows what it wrote. */
-const unchangedSince = (
+/** Whether every read after this revision, and up to `until`, shows one of these
+ * values. */
+const showsOnly = (
   db: Queries,
   { partition, item }: SourceItemRef,
   field: "state" | "assigneeId",
-  { value, revision }: { readonly value: string; readonly revision: number },
+  values: readonly unknown[],
+  after: number,
+  until = Number.MAX_SAFE_INTEGER,
 ) => {
   const path = sql.raw(`'$.observation.${field}'`);
   return !first(
     db,
     sql`SELECT 1 FROM observation WHERE p=${partition} AND source='tracker'
-      AND binding=${item} AND revision>${revision}
+      AND binding=${item} AND revision>${after} AND revision<=${until}
       AND substr(event_id,1,10)<>'connector:'
       AND json_type(details,${path}) IS NOT NULL
-      AND json_extract(details,${path}) IS NOT ${value} LIMIT 1`,
+      AND ${sql.join(
+        values.map((one) => sql`json_extract(details,${path}) IS NOT ${one}`),
+        sql` AND `,
+      )} LIMIT 1`,
   );
 };
+
+interface AttemptClaim {
+  readonly attempt: number;
+  readonly fields: ClaimedTrackerFields;
+}
+
+/** Whether Jira's times leave this field to the attempt that wrote it. Jira may
+ * date the write later than the read that shows it, and such a read counts as
+ * older, as it does while the attempt runs. Jira may also date a person's later
+ * change before the write. So every read between the admission and the write may
+ * show only what the issue had at the admission, or what the attempt wrote. */
+function ownInJiraTime(
+  db: Queries,
+  workId: string,
+  item: SourceItemView,
+  field: "state" | "assigneeId",
+  { value, revision }: ClaimedField,
+  { attempt, fields }: AttemptClaim,
+): boolean {
+  if ((item.families[field]?.revision ?? 0) < revision) return false;
+  const offer = first<{ payload: string }>(
+    db,
+    sql`SELECT o.payload FROM attempt_recovery AS r
+    JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+    WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
+  );
+  const { partition, item: target } = item;
+  const read =
+    offer &&
+    decodeOffer(offer.payload).inputs.find(
+      (one) => one.partition === partition && one.target === target,
+    );
+  const admitted = read && trackerFacts(db, partition, target, read.watermark);
+  if (!admitted) return false;
+  const before = observed(admitted.facts)?.[field] ?? null;
+  // The status that the claim wrote stands between the two moves.
+  const claimed =
+    (field === "state" ? fields.stateMoved : undefined) ??
+    ({ value, revision } satisfies ClaimedField);
+  const own = [value, claimed.value];
+  return (
+    showsOnly(
+      db,
+      item,
+      field,
+      [before, ...own],
+      admitted.revision,
+      claimed.revision,
+    ) && showsOnly(db, item, field, own, claimed.revision, revision)
+  );
+}
 
 /** Whether the issue looks taken only because an attempt of this dispatch
  * claimed it and its host could not take the claim back. Nobody else holds it,
@@ -116,19 +180,24 @@ export function ownClaimStands(
     sql`SELECT DISTINCT attempt_no FROM effect WHERE p='work' AND work_id=${workId}
       AND attempt_no>=${since} AND effect_kind='tracker.write' ORDER BY attempt_no DESC`,
   );
-  const claims = attempts.flatMap(({ attempt_no }) => {
+  const claims = attempts.flatMap(({ attempt_no }): AttemptClaim[] => {
     const attempt = storedInteger(attempt_no, "effect.attempt_no", 1);
-    return appliedClaimFields(db, workId, attempt) ?? [];
+    const fields = appliedClaimFields(db, workId, attempt);
+    return fields ? [{ attempt, fields }] : [];
   });
+  const isJira = issueSourceKind(workId) === "jira";
   const isOwn = (
     field: "state" | "assigneeId",
-    written: "stateMoved" | "assignedTo",
+    written: (one: ClaimedTrackerFields) => ClaimedField | undefined,
   ) => {
-    const claim = claims.find((one) => one[written])?.[written];
+    const by = claims.find(({ fields }) => written(fields));
+    const claim = by && written(by.fields);
     return (
+      by !== undefined &&
       claim !== undefined &&
+      (!isJira || ownInJiraTime(db, workId, item, field, claim, by)) &&
       item[field] === claim.value &&
-      unchangedSince(db, item, field, claim)
+      showsOnly(db, item, field, [claim.value], claim.revision)
     );
   };
   const { workflow, assignee, assigneeId, presence } = item;
@@ -136,7 +205,9 @@ export function ownClaimStands(
   const isFree =
     assignee === null && assigneeId === null && presence.assignee === "null";
   return (
-    (inQueue || (workflow === "in-progress" && isOwn("state", "stateMoved"))) &&
-    (isFree || isOwn("assigneeId", "assignedTo"))
+    (inQueue ||
+      (workflow === "in-progress" &&
+        isOwn("state", (one) => one.movedAgain ?? one.stateMoved))) &&
+    (isFree || isOwn("assigneeId", (one) => one.assignedTo))
   );
 }

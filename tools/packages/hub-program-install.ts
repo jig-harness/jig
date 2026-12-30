@@ -512,14 +512,10 @@ Object.defineProperty(performance, "now", { value: () => {
   ): Promise<LogRow[]> {
     const before = clock.now();
     const { overrides, preload } = options;
-    const configured = { ...config, ...overrides } as {
-      readonly databasePath?: string;
-      readonly databaseUrlFile?: string;
-    };
+    // A store on PostgreSQL names no file and is this program's own.
+    const served: { databasePath?: string } = { ...config, ...overrides };
     const primary =
-      configured.databasePath === config.databasePath ||
-      (configured.databasePath === undefined &&
-        configured.databaseUrlFile !== undefined);
+      (served.databasePath ?? config.databasePath) === config.databasePath;
     const child = Bun.spawn(command("start", overrides, preload), {
       cwd,
       env: { ...env, ...options.env },

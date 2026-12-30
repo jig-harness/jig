@@ -6,11 +6,14 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
+import { diskRefusal } from "../disk-refusal.ts";
+import { removePrivate, writePrivate } from "../private-file.ts";
 import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import { cutOffEnd } from "./cut-off.ts";
+import { diskWaits } from "./disk-waits.ts";
 import { pickupRefusalRelease } from "./finished.ts";
 import {
   type CancelReason,
@@ -42,6 +45,8 @@ import { hostPreparations } from "./workspace.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
+/** More than a full disk still takes into a file. */
+const TRIAL_BYTES = 16 << 10;
 /** When a harness that did not say whether it takes questions is asked again. */
 const PROBE_MS = 600_000;
 /** What a renewal says while no other attempt may take the work. The Hub fences
@@ -64,7 +69,7 @@ const stillOurs = (renewal: Renewal, nowMs: number) => {
 
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
-export interface LoopPorts extends HostPorts {
+export interface LoopPorts extends Omit<HostPorts, "disk"> {
   /** Become the host's one process: the hub fences every earlier one. */
   readonly takeOver: () => Promise<unknown>;
   readonly resume?: ResumePublication;
@@ -111,14 +116,24 @@ export async function runHost(
 ): Promise<boolean> {
   const { hub, slots, clock, log, reload } = ports;
   let listed = ports.config.runners;
+  const stopped = new AbortController();
+  const ending = AbortSignal.any([shutdown, stopped.signal]);
+  const disk = diskWaits(
+    log,
+    () => {
+      poll.abort();
+      status.diskChanged();
+    },
+    ending,
+  );
   const config: HostConfig = {
     ...ports.config,
+    // What it could not keep would only be more.
+    isPaused: () => ports.config.isPaused() || disk.waiting().length > 0,
     get runners() {
       return listed;
     },
   };
-  const stopped = new AbortController();
-  const ending = AbortSignal.any([shutdown, stopped.signal]);
   /** Ends the held poll when more can be taken. */
   let poll = new AbortController();
   const runners = openRunners({
@@ -163,12 +178,14 @@ export async function runHost(
     accounts: runners.accountBudgets,
     blockedUntil,
     toolHolds: runners.toolHolds,
+    diskWaits: disk.waiting,
   });
   const preparing = ports.preparing ?? hostPreparations(config);
   const openAttempts = () =>
     hostAttempts(
       {
         ...ports,
+        disk,
         preparing,
         config: { ...config },
         testPostgresReady: status.providesTestPostgres,
@@ -362,18 +379,25 @@ export async function runHost(
       try {
         {
           await using kept = lease;
-          const over = await resume({
-            proposed() {
-              isProposed = true;
-              place.proposed();
-              renewNow();
+          await disk.until(
+            grant,
+            async (noted) => {
+              const over = await resume({
+                proposed() {
+                  isProposed = true;
+                  place.proposed();
+                  renewNow();
+                },
+                signal,
+                obstacle: kept.obstacle,
+                recheck: kept.renewNow,
+                leaseWake: kept.wakeSignal,
+                noted,
+              });
+              if (!signal.aborted) reason = over ?? reason;
             },
             signal,
-            obstacle: kept.obstacle,
-            recheck: kept.renewNow,
-            leaseWake: kept.wakeSignal,
-          });
-          if (!signal.aborted) reason = over ?? reason;
+          );
         }
         if (!ending.aborted)
           await attempts.release(slot, offer, grant, reason, false);
@@ -402,8 +426,12 @@ export async function runHost(
         seats.open() !== "" &&
         missed.unless !== seats.open()));
 
-  /** What this host cannot account for ends every attempt of it. */
+  /** What this host cannot account for ends every attempt of it. A write that
+   * the disk refused does not: what it leaves open is on disk for the next
+   * process. */
   function fail(error: unknown) {
+    const code = diskRefusal(error);
+    if (code) return log("disk-refused", { code, reason: String(error) });
     failure ??= { error };
     stopped.abort();
   }
@@ -453,8 +481,29 @@ export async function runHost(
     }
   }
 
+  /** Nothing is claimed when the disk refuses what goes before the claim. The
+   * host then waits until it takes a file, and looks at the offers again. */
+  async function takeWithRoom(offer: Offer) {
+    try {
+      return await attempts.take(offer);
+    } catch (error) {
+      const code = diskRefusal(error);
+      if (!code) throw error;
+      log("not-claimed", {
+        workId: offer.workId,
+        reason: `The disk refuses writes (${code})`,
+      });
+      const trial = join(config.state, `${config.instance}.disk-trial`);
+      await disk.until(offer, () => {
+        writePrivate(trial, "-".repeat(TRIAL_BYTES));
+        removePrivate(trial);
+      });
+      return "refused-for-now";
+    }
+  }
+
   async function takeOne(offer: Offer): Promise<boolean> {
-    const answer = await attempts.take(offer);
+    const answer = await takeWithRoom(offer);
     const free = seats.open();
     const refusal =
       typeof answer === "object" && "reason" in answer ? answer : undefined;
@@ -692,7 +741,8 @@ export async function runHost(
     log("following", { paused: config.isPaused(), limit: config.limit });
     await follow();
   } catch (error) {
-    if (ending.aborted && mayAnswerLater(error)) return true;
+    if (ending.aborted && (mayAnswerLater(error) || diskRefusal(error)))
+      return true;
     failure ??= { error };
   } finally {
     reload?.events.removeEventListener("reload", requestReload);

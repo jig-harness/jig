@@ -387,7 +387,7 @@ const timedOutJob = `{name:"tests",checkRunId:11,limitMs:1800000,ranMs:1800000,r
 /** Module paths reach the probe through its environment, never spliced into its source. */
 const staleEnv = {
   PROBE_LIVE: join(SCRIPTS, "lib/cancelled-recovery-live.ts"),
-  PROBE_POLICY_BASE: join(SCRIPTS, "lib/driver/policy-base.ts"),
+  PROBE_POLICY_BASE: join(SCRIPTS, "lib/driver/policy-refresh.ts"),
   PROBE_FAILED_RUNS: join(SCRIPTS, "lib/driver/failed-runs.ts"),
   PROBE_REPAIR: join(SCRIPTS, "lib/driver/repair.ts"),
   PROBE_CONVERGENCE: convergence,

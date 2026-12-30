@@ -1,5 +1,12 @@
+import { strict as assert } from "node:assert";
+import type { SQLQueryBindings } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import type { SQL } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { openHubStorage } from "../../packages/hub/src/storage/index.ts";
+import { sourceItemOperations } from "../../packages/hub/src/storage/source-items.ts";
 import { accepted, fixture, onPostgres } from "./hub-storage-fixture.ts";
 import {
   approvedBy,
@@ -716,5 +723,132 @@ test("refuses a damaged projection instead of guessing", () => {
     f.db.exec(
       `UPDATE source_item SET family_revision='{}',presence='{}',source_state='Todo'`,
     );
+  }
+});
+
+/** Rows taken by table or index scans in a PostgreSQL EXPLAIN ANALYZE plan. */
+function rowsRead(plan: readonly string[]): number {
+  let rows = 0;
+  let loops = 0;
+  for (const line of plan) {
+    const actual = /\(actual rows=([\d.]+) loops=(\d+)\)/.exec(line);
+    if (actual) {
+      loops = / Scan .*\bon \w/.test(line) ? Number(actual[2]) : 0;
+      rows += loops * Number(actual[1]);
+    } else if (line.includes("(never executed)")) loops = 0;
+    const removed = /Rows Removed by .*: (\d+)/.exec(line);
+    if (removed) rows += loops * Number(removed[1]);
+  }
+  return rows;
+}
+
+test("issueKeysRead steps walk observation indexes without sorting remaining rows", () => {
+  using f = fixture();
+  const trustedRows = 8_000;
+  const extraRows = 2_000;
+  f.db.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${trustedRows})
+    INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+    SELECT 'tracker:tracker','tracker','trusted:["10001","'||CAST(100000+n.i AS TEXT)||'"]',1,
+      '["10001","'||CAST(100000+n.i AS TEXT)||'"]',1000+n.i,'complete',
+      '{"trust":"trusted","observation":{"issueKey":"KEY-'||CAST(n.i AS TEXT)||'"}}'
+    FROM n`);
+  f.db.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${extraRows})
+    INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+    SELECT 'tracker:tracker','tracker','connector:["10001","'||CAST(100000+n.i AS TEXT)||'"]',1,
+      '["10001","'||CAST(100000+n.i AS TEXT)||'"]',1000+n.i,'complete','{}'
+    FROM n`);
+  f.db.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${extraRows})
+    INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+    SELECT 'work','host-status','ev-'||CAST(n.i AS TEXT),1,'b-'||CAST(n.i AS TEXT),1000+n.i,'complete','{}'
+    FROM n`);
+  f.db.run("ANALYZE observation");
+
+  const db: Queries = drizzle(f.db);
+  const dialect = new SQLiteSyncDialect();
+  const plans: string[][] = [];
+  const explained: Queries = {
+    all<Row>(query: SQL) {
+      if (onPostgres) {
+        const { sql, params } = dialect.sqlToQuery(query);
+        const lines = f.db
+          .query<Record<string, string>, SQLQueryBindings[]>(
+            `EXPLAIN (ANALYZE, TIMING OFF) ${sql}`,
+          )
+          .all(...(params as SQLQueryBindings[]))
+          .flatMap((row) => Object.values(row));
+        plans.push(lines);
+      }
+      return db.all<Row>(query);
+    },
+    run: db.run.bind(db),
+  };
+  const ops = sourceItemOperations(explained);
+  const takePlans = () => plans.splice(0, plans.length);
+  const expectIndexed = (plan: readonly string[], maxRows: number) => {
+    const read = rowsRead(plan);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThanOrEqual(maxRows);
+    expect(plan.join("\n")).not.toMatch(/Seq Scan|\bSort\b/);
+  };
+
+  // Full pass step 1 runs TOP_OBSERVATION and the PK-ordered full-pass step.
+  const full1 = ops.issueKeysRead("tracker:tracker", {
+    eventId: "",
+    revision: 0,
+  });
+  expect(full1.keys).toHaveLength(1_000);
+  assert(full1.mark, "full pass step 1 must return a top mark");
+  assert(full1.next, "full pass step 1 must return a next cursor");
+  if (onPostgres) {
+    const [topPlan = [], full1Plan = []] = takePlans();
+    expectIndexed(topPlan, 5);
+    expectIndexed(full1Plan, 1_050);
+  }
+
+  // Full pass step 2 continues from the cursor without scanning remaining rows.
+  const full2 = ops.issueKeysRead("tracker:tracker", full1.next);
+  expect(full2.keys).toHaveLength(1_000);
+  expect(full2.next).toBeDefined();
+  if (onPostgres) {
+    const [full2Plan = []] = takePlans();
+    expectIndexed(full2Plan, 1_050);
+  }
+
+  // Incremental pass at the saved top mark reads only the anchor row.
+  const idle = ops.issueKeysRead("tracker:tracker", { after: full1.mark });
+  expect(idle.keys).toEqual([]);
+  expect(idle.reset).toBeUndefined();
+  expect(idle.next).toBeUndefined();
+  if (onPostgres) {
+    const [idlePlan = []] = takePlans();
+    expectIndexed(idlePlan, 5);
+  }
+
+  // Incremental pass from an earlier anchor pages by rowid and caps with TOP_OBSERVATION.
+  const anchor = f.db
+    .query<{ rowid: number; mark: string }, []>(
+      `SELECT rowid,json_array(rowid,p,source,event_id,revision) AS mark
+       FROM observation WHERE p='tracker:tracker' AND source='tracker'
+       ORDER BY rowid LIMIT 1 OFFSET 500`,
+    )
+    .get();
+  assert(anchor, "expected an observation anchor row");
+  const inc1 = ops.issueKeysRead("tracker:tracker", { after: anchor });
+  expect(inc1.keys).toHaveLength(1_000);
+  expect(inc1.reset).toBeUndefined();
+  assert(inc1.next, "incremental step 1 must return a next cursor");
+  if (onPostgres) {
+    const [inc1Plan = [], capPlan = []] = takePlans();
+    expectIndexed(inc1Plan, 1_050);
+    expectIndexed(capPlan, 5);
+  }
+
+  const inc2 = ops.issueKeysRead("tracker:tracker", inc1.next);
+  expect(inc2.keys).toHaveLength(1_000);
+  expect(inc2.reset).toBeUndefined();
+  expect(inc2.next).toBeDefined();
+  if (onPostgres) {
+    const [inc2Plan = []] = takePlans();
+    expectIndexed(inc2Plan, 1_050);
   }
 });

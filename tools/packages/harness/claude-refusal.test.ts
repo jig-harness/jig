@@ -162,6 +162,47 @@ describe("claudeAccountRefusal", () => {
     });
   });
 
+  test.each([
+    [
+      "You've hit your weekly limit · resets Jan 3, 2027, 10am (Europe/Amsterdam)",
+      Date.parse("2026-12-29T11:30:00Z"),
+      Date.parse("2027-01-03T09:00:00Z"),
+    ],
+    [
+      "You've hit your weekly limit · resets Jan 3, 2027 10am (Europe/Amsterdam)",
+      Date.parse("2026-12-29T11:30:00Z"),
+      Date.parse("2027-01-03T09:00:00Z"),
+    ],
+    [
+      "You've hit your weekly limit · resets Jan 3, 2027, 10:30am (Europe/Amsterdam)",
+      Date.parse("2027-01-01T11:30:00Z"),
+      Date.parse("2027-01-03T09:30:00Z"),
+    ],
+  ])(
+    "reads a weekly limit notice carrying a four-digit year: %s",
+    (text, atMs, expectedMs) => {
+      expect(
+        claudeAccountRefusal(result({ is_error: true, result: text }), atMs),
+      ).toEqual({ kind: "limit", resetsAtMs: expectedMs });
+    },
+  );
+
+  test.each([
+    "You've hit your weekly limit · resets Jan 3, 2025, 10am (Europe/Amsterdam)",
+    "You've hit your weekly limit · resets Jan 3, 2028, 10am (Europe/Amsterdam)",
+    "You've hit your weekly limit · resets Jan 3, 27, 10am (Europe/Amsterdam)",
+  ])(
+    "leaves resetsAtMs unknown for a past, far-future, or two-digit year weekly notice: %s",
+    (text) => {
+      expect(
+        claudeAccountRefusal(
+          result({ is_error: true, result: text }),
+          Date.parse("2026-12-29T11:30:00Z"),
+        ),
+      ).toEqual({ kind: "limit", resetsAtMs: undefined });
+    },
+  );
+
   test("takes a session reset more than six hours ahead as unknown", () => {
     // At 17:01 a notice saying 5pm resolves to the next day: not this window.
     expect(

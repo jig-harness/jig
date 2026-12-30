@@ -16,6 +16,7 @@ import { object } from "../../packages/hub/src/server/wire.ts";
 import type { CredentialChange } from "../../packages/hub/src/program/credential-refusals.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import {
+  jiraSubjects,
   readSources,
   readSourceSecrets,
 } from "../../packages/hub/src/program/sources-config.ts";
@@ -543,6 +544,7 @@ export async function openLinearHub(
   const scratch = enrollmentScratch({ parent: memoryScratchRoot() });
   const hub = await openHub(scratch, INSTANCE, {
     repositories: served,
+    ...jiraSubjects(parsed),
   });
   const clock = createScriptedClock({ wallMs: scratch.clock.now() });
   const defects: IntakeDefect[] = [];

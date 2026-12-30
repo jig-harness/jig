@@ -45,6 +45,8 @@ export function viewerAdministration(
   }
 
   return {
+    /** Who began an export, when, with which token and of what. */
+    exports: () => hub.exports(),
     viewers: () =>
       hub.viewers().map((viewer) => ({
         ...view(viewer),

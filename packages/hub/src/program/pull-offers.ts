@@ -53,6 +53,7 @@ interface PullWork {
   readonly pass: "rounds" | "followups";
   due: RecoveredHubStorage["roundsToOffer"];
   stage: (workId: string) => HostStage;
+  conflictPrecheck?: (workId: string) => boolean;
   /** Reads the work again before an offer that a host has room for. False
    * makes no offer. */
   reread?: (workId: string, signal: AbortSignal) => Promise<boolean>;
@@ -61,7 +62,7 @@ interface PullWork {
 
 async function offerPull(
   options: PullOfferOptions,
-  { stage, reread, offer }: PullWork,
+  { stage, conflictPrecheck, reread, offer }: PullWork,
   { repo, repositoryId }: { repo: string; repositoryId: string },
   workId: string,
   allowedProviders: AllowedProviders | null | undefined,
@@ -74,6 +75,7 @@ async function offerPull(
     allowedProviders,
     ...hostPreference(storage, workId),
     takenOver: storage.isTakenOver(workId),
+    ...(conflictPrecheck?.(workId) ? { conflictPrecheck: true } : {}),
     stage: stage(workId),
   };
   const toHost = () =>
