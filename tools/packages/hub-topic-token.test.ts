@@ -634,38 +634,50 @@ test("a token stored before the change is a program's, and unreadable terms give
   await using opened = await openTopics("SQLite", scratch);
   const { hub } = opened;
   const alice = { ...(await browser(hub)), ...asks };
-  const made = await tokens(hub, alice, "issue", issue("first", NAMED));
-  const { tokenId } = made.payload;
-  // As an earlier Hub wrote it, and as no Hub does.
-  const damaged = [
+  // As an earlier Hub wrote it, as no Hub does, and with a term that a later
+  // one may add as a limit.
+  const bodies = [
     undefined,
     null,
     true,
     { createTopics: true },
     { topics: [MINE] },
+    { createTopics: true, topics: [MINE], operations: ["topic.read"] },
   ];
-  for (const forAgent of damaged) {
-    await hub.restart(0, "reconcile", async () => {
-      using db = new Database(hub.config.databasePath);
+  const rows: { readonly tokenId: string; readonly forAgent: unknown }[] = [];
+  for (const [n, forAgent] of bodies.entries()) {
+    const made = await tokens(hub, alice, "issue", issue(`row-${n}`, NAMED));
+    rows.push({ tokenId: made.payload.tokenId, forAgent });
+  }
+  await hub.restart(0, "reconcile", async () => {
+    using db = new Database(hub.config.databasePath);
+    for (const { tokenId, forAgent } of rows) {
       const { terms: body } = db
         .query(
           "SELECT scope_body AS terms FROM credential WHERE credential_id=?",
         )
         .get(tokenId) as { terms: string };
-      const { forAgent: _was, ...rest } = JSON.parse(body);
       db.run("UPDATE credential SET scope_body=? WHERE credential_id=?", [
-        JSON.stringify({
-          ...rest,
-          ...(forAgent === undefined ? {} : { forAgent }),
-        }),
+        JSON.stringify({ ...JSON.parse(body), forAgent }),
         tokenId,
       ]);
-    });
+    }
+  });
+  const again = { ...(await browser(hub)), ...asks };
+  for (const { tokenId } of rows) {
     expect(stored(hub, tokenId).forAgent).toBeUndefined();
     expect(reachOf(hub, tokenId)).toBe("closed");
     expect(reachOf(hub, tokenId, tokenId)).toBe("closed");
-    const again = { ...(await browser(hub)), ...asks };
     expect(await listed(hub, again, tokenId)).toHaveProperty("forAgent", null);
+    // Nor does a refresh, which writes the row without what it can't read.
+    const next = await tokens(
+      hub,
+      again,
+      "refresh",
+      refreshOf(tokenId, `next-${tokenId}`),
+    );
+    expect(next.status).toBe(200);
+    expect(reachOf(hub, next.payload.tokenId, tokenId)).toBe("closed");
   }
 });
 

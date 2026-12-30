@@ -391,9 +391,9 @@ export class CommandTokens {
       if (await this.#revokeOrphan(clientCorrelationId, signal))
         this.#notice = `${lost} The token it made was revoked, so you can try again.`;
     }
-    await this.#load(signal);
     if (unconfirmed)
       await this.#endUnconfirmed(unconfirmed, clientCorrelationId, signal);
+    else await this.#load(signal);
   }
 
   /** The panel shows every refusal but one: what an older Hub says to a request
@@ -411,10 +411,16 @@ export class CommandTokens {
     this.#paintHolder();
   }
 
-  /** Ends a token that the Hub made on other terms than the person chose. */
+  /** Ends a token that the Hub made on other terms than the person chose. It
+   * comes before any read, which could fail and leave the token alive. */
   async #endUnconfirmed(tokenId: string, id: string, signal: AbortSignal) {
     this.#notice = `${NOT_CONFIRMED} It still works: revoke ${tokenId.slice(0, 8)} below.`;
-    await this.#revoke(tokenId, signal);
+    try {
+      await this.#revoke(tokenId, signal);
+    } catch (error) {
+      await this.#load(signal);
+      throw error;
+    }
     this.#removePending(id);
     this.#notice = `${NOT_CONFIRMED} It is revoked. Jig needs an update first. Ask whoever runs it.`;
     await this.#load(signal);

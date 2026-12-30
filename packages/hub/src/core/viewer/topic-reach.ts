@@ -61,14 +61,21 @@ export const mayCreateTopic = ({
   grant.principalKind === "human" &&
   tokenProblem(token, grant, nowMs) === undefined;
 
+const TERMS: readonly string[] = [
+  "createTopics",
+  "topics",
+] satisfies (keyof AgentTerms)[];
+
 /** The terms of a stored token. What cannot be read gives nothing, as in a
- * token from before there were any. */
+ * token from before there were any. Nor does an unknown field: a later version
+ * may have stored a limit there. */
 export function storedAgentTerms(value: unknown): AgentTerms | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { createTopics, topics } = value as Partial<
     Record<keyof AgentTerms, unknown>
   >;
-  return typeof createTopics === "boolean" &&
+  return Object.keys(value).every((key) => TERMS.includes(key)) &&
+    typeof createTopics === "boolean" &&
     Array.isArray(topics) &&
     topics.every((one): one is string => typeof one === "string")
     ? { createTopics, topics }

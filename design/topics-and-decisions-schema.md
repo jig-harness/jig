@@ -334,8 +334,9 @@ and links to a version all make this one test.
 holds its terms in one field, `forAgent`: the right to create topics and the
 identifiers of the topics the person named for it. That the field is there is
 the mark of a token for an agent. Without it the token is a program's and
-reaches no topic. A refresh copies the field to the new row, whose `predecessor`
-names the token it replaced. The first
+reaches no topic, and neither does one whose field holds a term that this
+version does not know: it may be a limit. A refresh copies the field to the new
+row, whose `predecessor` names the token it replaced. The first
 `topic-event` of a topic names the token that created it. A topic is open to a
 token when it is among the named ones, or when it was created by this token or
 by one it replaced, directly or through others. Each request also tests that the

@@ -22,19 +22,23 @@ async function openForm(made: (asked: unknown) => Terms, revokes = true) {
   const fixture = await writesFixture();
   const sent: Sent[] = [];
   const items: Record<string, unknown>[] = [];
+  const hub = { revokes, lists: true };
   Object.defineProperties(fixture.viewer, {
     tokens: {
-      value: async () => ({
-        items: [...items],
-        page: snapshot.page,
-        serverTimeMs: NOW,
-      }),
+      value: async () => {
+        if (!hub.lists) throw new ViewerRefusal("hub-busy");
+        return {
+          items: [...items],
+          page: snapshot.page,
+          serverTimeMs: NOW,
+        };
+      },
     },
     change: {
       value: async (kind: string, payload: Record<string, unknown>) => {
         sent.push({ kind, payload });
         if (kind === "viewer.token.revoke") {
-          if (!revokes) throw new ViewerRefusal("hub-busy");
+          if (!hub.revokes) throw new ViewerRefusal("hub-busy");
           items.length = 0;
           return {};
         }
@@ -70,7 +74,21 @@ async function openForm(made: (asked: unknown) => Terms, revokes = true) {
     holder.dispatchEvent(new Event("change"));
   };
   const text = () => root.textContent ?? "";
-  return { tokens, root, holder, topics, choose, sent, text };
+  /** Whether this browser still has to revoke the token that was asked for. */
+  const noted = () =>
+    fixture.storage.text.includes(String(sent[0]?.payload.clientCorrelationId));
+  return {
+    ...fixture,
+    tokens,
+    root,
+    holder,
+    topics,
+    choose,
+    sent,
+    text,
+    noted,
+    hub,
+  };
 }
 
 const honest = (asked: unknown): Terms =>
@@ -157,6 +175,37 @@ test("one that could not be revoked is named, and its secret stays hidden", asyn
     form.root.querySelector('[aria-label="Revoke token abababab"]'),
   ).not.toBe(null);
   form.tokens.dispose();
+});
+
+test("a token is revoked though the list can't be read", async () => {
+  const form = await openForm(() => undefined);
+  form.choose("agent");
+  form.hub.lists = false;
+  submit(form.root);
+  await until(() => form.text().includes("It is revoked."));
+  expect(form.sent.map(({ kind }) => kind)).toEqual([
+    "viewer.token.issue",
+    "viewer.token.revoke",
+  ]);
+  expect(form.noted()).toBe(false);
+  form.tokens.dispose();
+});
+
+test("the browser revokes later what it could not revoke now", async () => {
+  const form = await openForm(() => undefined, false);
+  form.choose("agent");
+  submit(form.root);
+  await until(() => form.text().includes("It still works: revoke abababab"));
+  expect(form.noted()).toBe(true);
+  form.tokens.dispose();
+  // The page opens again, and the Hub answers.
+  form.hub.revokes = true;
+  const next = new CommandTokens(form.viewer, form.storage, locks(true));
+  next.update(form.state);
+  await until(() => !!next.root.textContent?.includes("was revoked"));
+  expect(form.sent.at(-1)?.payload.tokenId).toBe("ab".repeat(16));
+  expect(form.noted()).toBe(false);
+  next.dispose();
 });
 
 test("a Hub that refuses the question made nothing, and the page says why", async () => {

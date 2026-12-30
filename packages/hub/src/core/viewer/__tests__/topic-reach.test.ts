@@ -142,6 +142,10 @@ test("stored terms that cannot be read give nothing", () => {
     { createTopics: 1, topics: [] },
     { createTopics: true, topics: TOPIC },
     { createTopics: true, topics: [1] },
+    // What a later version may add, perhaps as a limit.
+    { ...good, operations: ["topic.read"] },
+    { ...good, kind: "program" },
+    { ...good, endsAtMs: undefined },
   ])
     expect(storedAgentTerms(bad)).toBeUndefined();
 });
