@@ -743,7 +743,7 @@ export async function recoverStorage(
     );
     const sources = Object.assign(
       intake,
-      sourceReadOperations(read, mutate, now),
+      sourceReadOperations(read, mutate, now, config),
       Object.assign(
         sourceItemOperations(read),
         Object.assign(
@@ -964,7 +964,7 @@ export async function recoverStorage(
               ) => T,
             ): T {
               return writer.together((gathered) =>
-                build(sourceReadOperations(read, gathered, now)),
+                build(sourceReadOperations(read, gathered, now, config)),
               );
             },
             addPartition: writer.addPartition,

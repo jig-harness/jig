@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
+import { reviewDigestOf } from "../identity/context.ts";
 import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
@@ -236,7 +237,14 @@ async function serve(
 ) {
   const track = (step: string) => shutdown.step(step);
   const { server, expectedManifestDigest, expectedPackageDigest } = config;
-  const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
+  const storage = {
+    ...config.storage,
+    openWaitMs: START_WAIT_MS,
+    reviewDigest: reviewDigestOf({
+      instance: config.storage.instance,
+      signingKey: config.signingKey,
+    }),
+  };
   await startup.step("startup.verify", () =>
     observeLoopPass("startup.verify", () =>
       explainingCutOff(config, () => requireProvisioned(storage)),

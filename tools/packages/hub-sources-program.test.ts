@@ -181,6 +181,39 @@ const facts = (db: Database) => {
   return rows.length === 2 && rows;
 };
 
+/** The review threads of the pull request: one that an app raised. */
+const REVIEW = {
+  totalCount: 1,
+  pageInfo: { hasNextPage: false, endCursor: null },
+  nodes: [
+    {
+      id: "PRRT_sample",
+      isResolved: false,
+      comments: {
+        totalCount: 1,
+        nodes: [
+          {
+            id: "comment",
+            createdAt: "2026-12-20T12:00:00Z",
+            reviewActor: { __typename: "Bot", login: "review-app" },
+            pullRequestReview: { state: "COMMENTED", commit: { oid: BASE } },
+          },
+        ],
+      },
+    },
+  ],
+};
+
+/** What stands for the review comments that the Hub has read. */
+const keptComments = (db: Database) => {
+  const rows = db
+    .query(
+      "SELECT entity,body FROM event_record WHERE p=? AND family='review-answers'",
+    )
+    .all(REPO_PARTITION) as { entity: string; body: string }[];
+  return rows.length > 0 && rows;
+};
+
 const caughtUp = (db: Database) => {
   const { fences, work } = written(db);
   return (
@@ -218,6 +251,7 @@ test.skipIf(!postgres)(
       await using apis = await openSources(config.instanceId);
       const sources = sourcesConfig(cwd, apis.registry);
       const { github, linear } = sources;
+      apis.state.pull = { ...apis.state.pull, reviewThreads: REVIEW };
       await using anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
@@ -236,6 +270,7 @@ test.skipIf(!postgres)(
           );
 
       let known: unknown[] = [];
+      let comments: ReturnType<typeof keptComments> = false;
       const first = await serve(
         async ({ webhooks }) => {
           const send = sender(webhooks);
@@ -355,6 +390,13 @@ test.skipIf(!postgres)(
             { p: REPO_PARTITION, title: "Add a sample" },
             { p: LINEAR_PARTITION, title: "Sample issue" },
           ]);
+          comments = read(keptComments);
+          expect(comments).toEqual([
+            {
+              entity: expect.stringMatching(/^[0-9a-f]{64}$/),
+              body: expect.stringContaining('"raisedBy":"automatic"'),
+            },
+          ]);
         },
         { ...start, crash: true },
       );
@@ -377,6 +419,9 @@ test.skipIf(!postgres)(
             status,
             result: "recorded",
           });
+        await until("the new deliveries", () => read(caughtUp));
+        // The same Hub makes the same digest of the same thread.
+        expect(read(keptComments)).toEqual(comments);
       }, start);
 
       // The rotation is over, and what the Hub sent before its crash and its
