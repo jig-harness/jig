@@ -4,6 +4,7 @@
 // this read alone: without an answer, or after any change, there is no offer.
 // A read that fails keeps back its own issue only, for longer each time.
 import type { HubClock } from "../core/clock.ts";
+import { compareStrings } from "../core/viewer/sorted.ts";
 import type { SourceRefresher } from "../intake/index.ts";
 import type {
   PickupIssue,
@@ -45,7 +46,7 @@ const judgedBy = (item: SourceItemView | undefined) =>
     item.state,
     item.workflow,
     item.closedAtMs,
-    item.labels.toSorted(),
+    item.labels.toSorted(compareStrings),
     item.assignee,
     item.assigneeId,
     item.repositoryId,

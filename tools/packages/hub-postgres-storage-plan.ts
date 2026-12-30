@@ -51,7 +51,12 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * completed hosted runs (2026-12-28 to 2026-12-29); `older-base-conflict` from
  * hosted run 52469311966 on 2026-12-29, normalized to a 1.0x median runner.
  * `claim-facts`, `claim-purge` and `claim-values` are scaled from local runs beside
- * `measurement-retention` on 2026-12-29. `jira-claim` (6 green `main` runs,
+ * `measurement-retention` on 2026-12-29. `kept-runs` and `kept-runs-purge` have
+ * their times of hosted run 52637110351 (86.3 s and 83.5 s), normalized by the
+ * other files of their parts (1.31x and 1.05x) and scaled to their later form by
+ * local runs beside the earlier one on 2026-12-30 (0.89 and 0.77). `review-answers` and
+ * `review-answers-purge` are scaled from local runs beside `kept-runs` and
+ * `measurement-retention` on 2026-12-30. `jira-claim` (6 green `main` runs,
  * 52612641340-52624884391), `held-dispatch` (5 green `main` runs,
  * 52615403232-52624884391), and `teams` (12 hosted runs after `c652f51d1`,
  * 52595366729-52624884391 and 52605922613) are 1.0x normalized medians from
@@ -68,7 +73,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "jira-claim": 70,
   "held-dispatch": 66,
   "claim-values": 62,
+  "kept-runs-purge": 62,
   "spend-cap": 60,
+  "kept-runs": 59,
   "jira-sick-site": 59,
   "measurement-scope": 59,
   "jira-keys-matrix": 58,
@@ -94,15 +101,18 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-old-work": 30,
   "standing-waits": 29,
   "jira-keys": 28,
+  "review-answers": 28,
   recovery: 28,
   admission: 21,
   "prelaunch-base-move": 21,
   "run-out": 21,
   "effect-outcomes": 20,
+  "kept-purge": 20,
   "hub-working-set": 20,
   inventory: 16,
   "older-base-moves": 15,
   "owner-duty": 15,
+  "review-answers-purge": 15,
   "stop-follows": 15,
   "viewer-groups": 15,
   "hub-export-usage": 13,
@@ -234,11 +244,11 @@ export function formatUnmeasuredNotice(unmeasured: readonly string[]): string {
 
 /** Parts 7 through 10 run sequentially in one half of `hub-storage` so two
  * 3-worker storage runs never contend on a 4-core runner, while Parts 1
- * through 6 run in the other storage-carrying shards (`repair-base`
- * runs Parts 2 and 6 sequentially in one half). Weighting Parts 7+ at 1.25
- * keeps `hub-storage`'s combined storage half under the 300 s cap while
- * keeping every part within the 130 s slow-runner target (1.39x) and 160 s
- * limit (1.7x). */
+ * through 6 and Part 11 run in the other storage-carrying shards (`repair-base`
+ * runs Parts 2 and 6 sequentially in one half, `program` Parts 4 and 11).
+ * Weighting Parts 7+ at 1.25 keeps the combined storage halves of `hub-storage`
+ * and `program` under the 300 s cap while keeping every part within the 130 s
+ * slow-runner target (1.39x) and 160 s limit (1.7x). */
 export const defaultPartMultiplier = (partNumber: number): number =>
   partNumber >= 7 ? 1.25 : 1;
 

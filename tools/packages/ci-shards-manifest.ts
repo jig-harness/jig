@@ -8,15 +8,16 @@
  * walkthroughs that lead it; the others fill it up:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
  * - `first-run`: an issue from its offer to one draft, also after a kill,
- *   the owners' first run, and an agent question
+ *   the owners' first run, an agent question, and the Hub's dispatch, route and
+ *   restore checks
  * - `repair-rounds`: review, checks and conflict rounds, the store's cases,
  *   and the full-disk walkthrough
- * - `repair-base`: repairs whose base changes, and storage-test parts 2 and 6
- *   (kept in one half so two 3-worker runs never overlap)
- * - `after-merge`: what follows a merge, kept follow-up waits, and the private
- *   connector walkthrough
- * - `program`: the Hub's own walkthroughs and retry cases, and every other
- *   PostgreSQL test file that no shard names
+ * - `repair-base`: repairs whose base changes, merge readiness, and storage-test
+ *   parts 2 and 6 (kept in one half so two 3-worker runs never overlap)
+ * - `after-merge`: what follows a merge, kept follow-up waits, the private
+ *   connector walkthrough, and the retry cases
+ * - `program`: the Hub's own walkthroughs, storage-test parts 4 and 11 (kept in
+ *   one half too), and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: host outage recovery of kept results, kept follow-up
  *   refusals, the full-disk control walkthrough, the recovery checkpoint tests,
  *   and every `hub-postgres-*` and
@@ -87,6 +88,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/first-run-recovery-changes.test.ts",
           "tools/packages/first-run-owners.test.ts",
           "tools/packages/agent-question.test.ts",
+          "tools/packages/hub-dispatch-program.test.ts",
+          "tools/packages/hub-shipped-routes.test.ts",
+          "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
         ],
         requiredCases: {
@@ -125,6 +129,16 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/agent-question.test.ts": [
             "an agent asks, a person answers, and the next attempt has the answer",
+          ],
+          "tools/packages/hub-dispatch-program.test.ts": [
+            "offer one issue to the enrolled host on the installed Hub, also after a restart",
+            "a Hub killed in its first sweep reads every open pull request after its restart",
+          ],
+          "tools/packages/hub-shipped-routes.test.ts": [
+            "the installed Hub serves the registry's routes, tools and handlers and no others",
+          ],
+          "tools/packages/hub-restore-bindings.test.ts": [
+            "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
           ],
           "tools/packages/hub-postgres-storage-1.test.ts": [
             "every storage test of part 1 passes on PostgreSQL",
@@ -225,6 +239,19 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       "a round killed at every step after its agent pushes, replies and resolves once (reserve)",
       "a round killed at every step after its agent pushes, replies and resolves once (consume)",
     ],
+    "tools/packages/hub-merge-readiness.test.ts": [
+      "readiness follows the tip of the base branch",
+      "a check that is not required withholds nothing",
+      "a head moving between pages retires the earlier readiness",
+      "a rerun turning red changes readiness at the same head",
+      "a newly unresolved thread blocks readiness",
+      "a cut-short check page cannot keep a ready verdict",
+      "GitHub returning 403 retires readiness",
+      "GitHub returning null retires readiness",
+      "a green reviewer check needs a witness for this head",
+      "readiness keeps a complete pinned comparison including previous paths",
+      "a Hub restart keeps the comparison and original readiness expiry",
+    ],
     "tools/packages/hub-postgres-storage-2.test.ts": [
       "every storage test of part 2 passes on PostgreSQL",
     ],
@@ -287,6 +314,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
         },
       },
+      {
+        kind: "retry",
+        files: ["tools/packages/hub-retry.test.ts"],
+      },
     ],
   },
   {
@@ -298,11 +329,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         files: [
           "tools/packages/hub-sources-program.test.ts",
           "tools/packages/hub-sources-burst-program.test.ts",
-          "tools/packages/hub-dispatch-program.test.ts",
-          "tools/packages/hub-shipped-routes.test.ts",
-          "tools/packages/hub-restore-bindings.test.ts",
-          "tools/packages/hub-merge-readiness.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
+          "tools/packages/hub-postgres-storage-11.test.ts",
         ],
         requiredCases: {
           "tools/packages/hub-sources-program.test.ts": [
@@ -313,37 +341,13 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "installed Hub recovers a GitHub burst, downtime and an interrupted repair",
             "installed Hub without an App key says so and finds a pull whose delivery was lost",
           ],
-          "tools/packages/hub-dispatch-program.test.ts": [
-            "offer one issue to the enrolled host on the installed Hub, also after a restart",
-            "a Hub killed in its first sweep reads every open pull request after its restart",
-          ],
-          "tools/packages/hub-shipped-routes.test.ts": [
-            "the installed Hub serves the registry's routes, tools and handlers and no others",
-          ],
-          "tools/packages/hub-restore-bindings.test.ts": [
-            "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
-          ],
-          "tools/packages/hub-merge-readiness.test.ts": [
-            "readiness follows the tip of the base branch",
-            "a check that is not required withholds nothing",
-            "a head moving between pages retires the earlier readiness",
-            "a rerun turning red changes readiness at the same head",
-            "a newly unresolved thread blocks readiness",
-            "a cut-short check page cannot keep a ready verdict",
-            "GitHub returning 403 retires readiness",
-            "GitHub returning null retires readiness",
-            "a green reviewer check needs a witness for this head",
-            "readiness keeps a complete pinned comparison including previous paths",
-            "a Hub restart keeps the comparison and original readiness expiry",
-          ],
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
           ],
+          "tools/packages/hub-postgres-storage-11.test.ts": [
+            "every storage test of part 11 passes on PostgreSQL",
+          ],
         },
-      },
-      {
-        kind: "retry",
-        files: ["tools/packages/hub-retry.test.ts"],
       },
     ],
   },

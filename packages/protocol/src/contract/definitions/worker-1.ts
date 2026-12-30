@@ -392,7 +392,7 @@ export const workerPart1 = {
                 threadId: Type.Ref("common.schema.json#/$defs/subjectId"),
                 threadRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
                 disposition: Type.Enum(
-                  ["fixed", "replied", "deferred", "needs-human"],
+                  ["fixed", "replied", "deferred", "needs-human", "rejected"],
                   { type: "string" },
                 ),
               },

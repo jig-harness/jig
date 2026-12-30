@@ -38,13 +38,18 @@ export interface PostgresSession {
 /** A session with the server's own limits, for the case that the Hub is gone:
  * it then ends an open transaction by itself. */
 export function openSession(
-  server: PostgresServer,
+  { url, ca, timeoutMs }: PostgresServer,
   waits: Standstill,
 ): PostgresSession {
-  const { timeoutMs } = server;
   const { port1: port, port2 } = new MessageChannel();
   const flag = new Int32Array(new SharedArrayBuffer(4));
-  const setup: SessionSetup = { port: port2, flag, server };
+  // Only these three: a caller's configuration can hold a function, and nothing
+  // that has one can be handed to a worker.
+  const setup: SessionSetup = {
+    port: port2,
+    flag,
+    server: { url, ca, timeoutMs },
+  };
   const worker = new Worker(new URL("./session-worker.ts", import.meta.url), {
     workerData: setup,
     transferList: [port2],

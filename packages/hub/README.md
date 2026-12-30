@@ -5999,6 +5999,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
+| What was in force at a claim, and what its runs used | Nothing removes it by age yet |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6129,6 +6130,69 @@ platform as `other`. The host is served as before. This holds for what claims
 name; during a rolling upgrade the Hub also stores each host's newest report as
 it was sent.
 
+Each attempt also keeps one row of what its reports said of their runs, because
+the reports go after 28 days. It is written in the decision that stores the
+report: the end, outcome, stage and billing, how long the run took, its model
+calls and its tokens by model. Input, output, cache reads, cache writes and
+reasoning stay apart. Reasoning is a part of the output. The part of the cache
+writes that is kept for longer is one sum for the report, as the host states it.
+The model that was chosen, the purpose of the run and its start are not copied:
+its launch and its offer hold them under the same attempt.
+
+- What nobody stated is left out or null, never zero. A sum too large to be
+  stored is not known, and the row says why.
+- The first statement of a run stands. Another one only marks it, also when
+  upkeep takes the reports up later. After a start, upkeep takes up stored
+  reports that no row holds, such as those of a time under an older release.
+- A host chooses the names of its models and stages. A model keeps its name if
+  Jig's own catalog of models has it, and a stage if it is an order of the
+  harness. All others stand together as `other`. The name that a host gives a
+  run is not kept, only a number inside the attempt: 1 for the attempt's own run,
+  and 52 bits of a digest of any other name.
+- No state of the row refuses a report. One that can't be read is begun again
+  and says so. A database that can't write still refuses the report whole.
+
+An attempt that answered review comments keeps one row of its answers, written
+in the decision that stores its proposal: for each comment whether it was fixed,
+answered, deferred, left to a person or rejected, and once whether a commit came
+with them. Each comment that the Hub reads on a pull request also keeps a small
+row, whether a run answers it or not. It has the day on which the comment was
+raised, what stands for the version it was written on, and whether a person or a
+program raised it.
+
+- A program is an app of GitHub, or an account that `review.bots` in
+  `.config/jig.yaml` names. An account that posts for a program and isn't named
+  there counts as a person. The Hub reads that file only for a pull request
+  that it drives. Without it the row says who raised a comment only for an app.
+  The same holds when an entry of that list can't be read, because it could be
+  anyone. What the Hub knew first stands.
+- A comment gets its row when a read shows its whole thread, also beside others
+  that it doesn't show whole. One that has more than 50 comments when the Hub
+  first reads it gets none.
+- The first comment of a thread can be deleted. The next one is then the first,
+  and adds nothing to the row if it is of another day, on another version or
+  from the other kind of account. If the row lacks one of these facts, a reply of
+  the same day can still fill it in.
+- A comment is found by a digest of its thread's ID and its repository. The Hub
+  makes it with a key derived from its signing key, because the ID itself leads
+  to the account that raised the comment. The version is a digest of the same
+  kind, because a commit and a day usually lead to one comment on GitHub's
+  pages. Two comments on one version have the same one. No row has a login, a
+  commit, a text or a path.
+  Whoever can also read the Hub's offers can still tell which comment is meant
+  if a round had a single one. The rows of one read stand in the order of the
+  digests. Comments that were read at different times still stand in the order
+  in which they came.
+- The digest is the same in every round, after a restore, and after a move that
+  takes `instanceId` and the signing key along. With another of either, a comment
+  that is still open looks new and is counted twice. It never looks like another
+  one.
+- The Hub keeps only answers to comments that the attempt's own offer named, each
+  once. It drops anything else, marks the row and takes the result. An older
+  host sends no answers, and then there is no row: not known, never "answered".
+- The first statement of an attempt stands. Another one only marks it.
+- Nothing removes these rows by age yet.
+
 No fault in these facts refuses a claim. Facts that can't be written are left
 out. If the newest word of a host's process on its packages can't be kept, its
 later claims name no packages, not the older ones. If the database refuses even
@@ -6145,6 +6209,23 @@ that can't be read or that nothing gives a repository. An earlier claim whose
 item moves into the purged repository after the purge goes at the next start of
 the Hub at the latest. So does a field that a newer release added, once that
 release starts.
+
+It removes the reports of runs that ended, or that the Hub heard of, until the
+purge, by the same repositories. A row about two repositories goes with a purge
+of either one. A repository that nobody could name when the run was reported is
+found only if the Hub knows it by the time of the purge. An issue that moved
+twice within one attempt can leave a run behind after a purge of the repository
+in between, while the report of its end is still stored. A row that can't be read
+goes with any purge, and so do the reports of one that nothing gives a
+repository. A report from before the purge that arrives later leaves nothing.
+
+It removes the answers of runs that ended until the purge, and the comments
+raised up to the end of that day, because their rows have no time. A run that
+answers an old comment after the purge keeps its answer, without who raised the
+comment or on which version. The next read of an old thread writes nothing again,
+unless its first comment is deleted after the purge and the oldest one left is
+from after it: the thread then looks like a new comment of that reply's day.
+Nothing from before the purge comes back.
 
 A purge does not reach these copies:
 
