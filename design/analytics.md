@@ -13,8 +13,9 @@ This is the design of [plan.md](plan.md) item 67
 built of [Seeing where the work went](hub-data.md#seeing-where-the-work-went)
 and of the operation
 [`OP-EXT-14`](hub-protocol/catalog-effects-and-extensions.md). Where they
-differ, this design wins once it is accepted. None of it is in Jig yet. What
-exists already is under [What the hub records today](#what-the-hub-records-today).
+differ, this design wins once it is accepted. The first steps of its
+[build order](#build-order) are in Jig: they record, and nothing shows it yet.
+What existed before them is under [What the hub records today](#what-the-hub-records-today).
 
 In this text a *change* is one pull request that Jig opened or took over, from
 the first start of an agent to its merge or close, or an item on which an agent
@@ -71,7 +72,8 @@ Never total line counts across changes or compute a cost per line.
 
 ## What the hub records today
 
-This is read from the code, field by field. The [fact matrix](hub-storage/fact-matrix.md)
+This was read from the code, field by field, before the first step of the
+[build order](#build-order) went in. The [fact matrix](hub-storage/fact-matrix.md)
 says "Stored" for several facts that have a place in the database, and code that
 would write them, while no host or reader of ours sends them today.
 
@@ -183,8 +185,8 @@ from them one for each change when it ends.
   same purge and way back. The release before deletes a wait when it ends and
   keeps no outcome, so what falls into its time stays unknown.
 
-A first version of the row of a run does this. It is tested, not merged, and
-removes nothing by age yet.
+A first version of the row of a run is in Jig and does this. It removes nothing
+by age yet.
 
 **The row of a change** holds:
 
@@ -616,7 +618,7 @@ Rights are applied before anything is read, joined, counted or sorted.
 | May read work in a repository (`work.read`) | Its changes, times, rounds, findings, what came back, and the model |
 | May also read its costs (a new right, `costs.read`, for each repository) | Tokens, money, the month, and trials that are decided by use |
 | May see the whole fleet (`health.read` or `fleet.read` for the whole fleet) | Also the accounts' budget windows and limits, in Health as today. The use of a whole host is shown only when those whole-fleet grants together cover every configured repository without doubt |
-| May export (`hub.export`, planned) | The rows of what they may read, as a file |
+| May export (`hub.export`) | The rows of what they may read, as a file |
 
 ### Costs
 
@@ -626,7 +628,7 @@ Rights are applied before anything is read, joined, counted or sorted.
   count as costs, because anyone can multiply them by a public price.
 - **It holds everywhere,** in a filter, an order, an export and the second measure
   of a trial decided by time: for the use of merged changes and the tokens of a
-  host that Health shows today, and for the `usage` part of the planned export.
+  host that Health shows today, and for the `usage` part of the export.
 - **Who loses something:** today `health.read` or `fleet.read` opens the use of
   merged changes, where every repository behind a change is covered by one of
   these or by `work.read`. The tokens of a single host need access to the whole
@@ -638,8 +640,11 @@ Rights are applied before anything is read, joined, counted or sorted.
   sorted or added up. That a reader may see the pull request isn't enough.
 - **With the right for some repositories,** a figure about use counts those and
   names them. An order by use has the others at its end, by number.
-- Model, time and rounds still allow a rough guess. That is accepted, and the
-  settings say so.
+- **What the right doesn't hide.** The model and the running time of a run stay
+  visible without it. Together they let a reader guess the use of a run, and so
+  which work, and in a small team which person, uses more. That is accepted. The
+  settings say so beside the right, in these words, and so does the release
+  that brings it.
 
 ### Hidden repositories
 
@@ -658,10 +663,11 @@ Rights are applied before anything is read, joined, counted or sorted.
   repositories. A team is therefore a filter over repositories, never a row in
   a table, and has no list of members here.
 - **A very small team gets no total.** The hub doesn't know today how many people
-  a team has, and may not show it. Until it can tell without naming anybody, no
-  team gets one. This keeps a figure from carrying the name of a team that is
-  really a person. It hides nothing from somebody who may read the same
-  repositories, and the settings say so.
+  a team has. An owner may enter a team's size in the settings: a number, no
+  names. A team without that number, or with a number below the smallest size
+  that step 10a sets, gets no total. This keeps a figure from
+  carrying the name of a team that is really a person. It hides nothing from
+  somebody who may read the same repositories, and the settings say so.
 
 ### People
 
@@ -738,10 +744,14 @@ not. The tools for the Model Context Protocol (MCP) come from the same contract
 and the same rights.
 
 **One export.** The rows are one more collection, `changes`, of the
-[export](hub-two-people.md#the-export) that is planned already
+[export](hub-two-people.md#the-export)
 ([#5124](https://github.com/jig-harness/jig/issues/5124)), with its rights,
 limits and closing line. `--format csv` writes the same rows for a spreadsheet.
 A value that a spreadsheet would run as a formula is written as text.
+**It gives days, not times:** the start, the end and the merge of a change are
+dates in UTC, and how long something took stands beside them as a duration. An
+exact time could be matched with public pages, and the hours of a day show who
+works when.
 
 ## Where it is computed
 
@@ -787,10 +797,12 @@ the number of groups, so the database was free to leave out the medians that
 nobody read. So the figures may be too low. A measurement that counts returns the
 values and keeps the query's plan.
 
-**Not measured at all:** the row of a run and what it adds to a report; reports,
+**Not measured then:** the row of a run and what it adds to a report; reports,
 claims and renewals at the same time; the way through rights to the finished
-answer; and the disk that run rows and claim facts need. The programs
-were for one use and aren't in the repository, so steps 1, 8 and 10 bring their
+answer; and the disk that run rows and claim facts need. Step 1 has since
+measured its row and what that adds to a report
+([#5591](https://github.com/jig-harness/jig/pull/5591)). The programs
+were for one use and aren't in the repository, so steps 8 and 10 bring their
 own measurement with the load test.
 
 ### The present window first
@@ -815,8 +827,8 @@ held it for seconds. So:
 
 - The row of a run is one read and one write more in the decision that stores
   its report, with no flush of its own. A renewal
-  can wait behind it as behind any report. Step 1 measures how much and sets the
-  limit.
+  can wait behind it as behind any report. Step 1 measured what it adds to a
+  report, not how long a renewal waits. The limit for both isn't set yet.
 - The row of a change is written by the upkeep that runs every ten minutes,
   **before** it removes old facts, one change in each step. To settle before
   step 8: how short such a step must be. Today's upkeep lets a writer pass between
@@ -849,7 +861,7 @@ Each step is one pull request. S is under 200 lines of product code, M under
 | 3 | **The end of a wait** | — | S | — |
 | 4 | **Review answers** by thread or, for a finding in a summary, by its own identity, with opening version, source kind and responding attempt. Add explicit rejection. Preserve compatibility and count the latest answer once | — | M | — |
 | 5 | **Removal after 180 days, and purge** of one repository and of one pull request, in the hub's code: no command, route or page starts it before the hub can begin a new log ([#5485](https://github.com/jig-harness/jig/issues/5485)). It covers rows of runs, facts of starts, closed waits and answers, in the database, in answers kept in memory and after a restore. What the hub keeps elsewhere is named under [The kept row](#the-kept-row); exports already sent can also survive. Tested with a change and an epic still open on the day, and by trying to match what is left with the launches | — | M | 1, 2, 3, 4 |
-| 6 | **The right to costs**, on what Health shows today too | — | M | — |
+| 6 | **The right to costs**, on what Health shows today too. The settings and the release say that model and running time together still let a reader without the right guess who uses more | — | M | — |
 | 7 | **First reader**. Join offer and launch to the run. Show assignments, coding tool, model, checks, result and permitted links. Gate tokens on the right to costs | Which changes took most? (1, 2) | M | 1, 5, 6 |
 | 8 | **The row of a change**, merged ones first. Keep touched area sets, catalogue revision, size at each observed version and the qualifying epic. Use the same removal rules for these additions | — | M | 1, 2, 5 |
 | 9 | **Other ends and time in parts**. Handle replacement and reopening. Record when named check times cannot be assigned uniquely | Where did work stand still? (3) | M | 3, 8 |
@@ -862,7 +874,7 @@ Each step is one pull request. S is under 200 lines of product code, M under
 | 15 | **Dealing a trial**: first the written rule of who belongs to it and what counts, with the simulation that is owed; then the entry in the dispatch file, the side at the choice of a runner, the item in the offer of a repair | — | M | 2 |
 | 16 | **The verdict**, for trials and for before and after | "Helped?", "Different?" (6, 7) | M | 9, 11, 14, 15 |
 | 17 | **Waiting for people**, off until turned on | Where does work wait for us? (3) | S | 12 |
-| 18 | **The export** and the spreadsheet, with the given-up, reopened and replaced changes | — | M | 5, 6, 8, 9, #5124 |
+| 18 | **The export** and the spreadsheet, with days instead of times, and with the given-up, reopened and replaced changes | — | M | 5, 6, 8, 9, #5124 |
 | 19 | **The page to hand over** to a works council or a data protection officer | — | S | 18 |
 | 20 | **Health's 7 and 14 days from the kept rows**, then the daily totals that nothing reads any more | — | M | 9 |
 
@@ -892,7 +904,7 @@ What every step's tests show, on both databases:
 - **Speed.** The load test's store, with reports, claims, renewals and webhooks
   running, on both databases and with the answer's real values returned: no part
   of a read holds the thread for more than 10 ms, four weeks take under 300 ms,
-  and a report and a renewal stay within the limits that step 1 sets.
+  and a report and a renewal stay within the limits set for them.
 - **Nothing refused.** A damaged row or a missing fact never refuses a claim or a
   report, and both stay within a fixed number of statements.
 - **The rules for small numbers** at 0, 5, 6, 19 and 20 changes. Trials of two
@@ -984,8 +996,8 @@ owner sees before it is merged.
 and say how many rows did (step 18), in place of the earlier text's fixed set of
 revisions. With it goes whether this design replaces that text as a whole.
 
-**Still to settle in the work:** which team is very small and how the hub learns
-it (10a), how the median is computed without holding the thread (10), and the
+**Still to settle in the work:** from which size on a team gets a total
+(10a), how the median is computed without holding the thread (10), and the
 rule and simulation of a trial (15).
 
 ## Review
