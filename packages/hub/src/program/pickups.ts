@@ -55,6 +55,7 @@ import {
   isReturnedLinearDispatch,
   keptPickup,
   linearIssueNames,
+  mayBePickedUp,
   notForPickupText,
   refusedPickup,
   type PickupCandidate,
@@ -544,9 +545,31 @@ export function createPickups(options: PickupOptions) {
     const refused: KeptPickup[] = [];
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
-    function waitForRoom(offer: (typeof offers)[number], skipped: boolean) {
+    /** Whether the issue waits for a host with room, by the settings read last:
+     * while none has room, they aren't read again. */
+    function noteRoom({ names, issue }: PickupCandidate) {
+      const { repository } = names.resolve(issue.item);
+      const known = source.reader.knownSettings?.(repository);
+      if (!known || !mayBePickedUp(issue, known)) return;
+      const picked = choice.pick(
+        repoName(repository),
+        undefined,
+        issue.workId,
+        false,
+        "pickup",
+        known.allowedProviders,
+        known.testPostgres,
+      );
+      if (!picked.host && picked.lacks) places[picked.lacks].push(issue.workId);
+    }
+    function waitForRoom(
+      offer: (typeof offers)[number],
+      candidate: PickupCandidate,
+      skipped: boolean,
+    ) {
       const host = skipped && choice.pick(offer.repo, undefined, offer.workId);
       if (!host || host.host) return withoutBase(offer);
+      noteRoom(candidate);
       hostRefusals.set(offer.workId, host.why);
       retries?.tried({ repo: offer.repo, workId: offer.workId }, host.why);
       return withoutHost(offer);
@@ -560,7 +583,7 @@ export function createPickups(options: PickupOptions) {
       if (!candidate || target.targetKind !== "pickup") continue;
       const base = answers.bases.get(repositoryOf(candidate));
       if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
-        waiting.push(waitForRoom(offer, base === undefined));
+        waiting.push(waitForRoom(offer, candidate, base === undefined));
         failed = true;
         continue;
       }

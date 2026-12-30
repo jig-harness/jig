@@ -15,8 +15,10 @@ import type { IssueSource } from "../../packages/hub/src/program/issue-offers.ts
 import { startFollowups } from "../../packages/hub/src/program/followups.ts";
 import { startRounds } from "../../packages/hub/src/program/rounds.ts";
 import { databaseAt } from "../design/hub-storage-fixture.ts";
+import { policyBlob } from "../design/hub-storage-older-base-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { request, signedBy } from "./hub-enrollment-fixture.ts";
+import { BASE } from "./hub-intake-fixture.ts";
 import {
   claim,
   openOffers,
@@ -24,6 +26,7 @@ import {
   SCOPE,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
+import { baseAnswer, outage } from "./hub-read-fixture.ts";
 import { pullOnHub, ROUND } from "./hub-rounds-fixture.ts";
 import { pickupsOf, twoHosts, unreadable } from "./hub-two-hosts-fixture.ts";
 
@@ -393,6 +396,151 @@ test.each([
     expect(standing(on.offers)).toEqual([]);
   },
 );
+
+type Provider = "openai" | "anthropic";
+
+/** Two hosts with a runner of one provider each, and issue 14, marked for
+ * pickup, in a repository with these settings. */
+async function mixedHosts(settings: string, labels: readonly string[] = []) {
+  const { offers, hosts } = await twoHosts();
+  const { hub, scratch, source, reads } = offers;
+  const states: [[Provider, Capacity], [Provider, Capacity]] = [
+    ["openai", { usableSlots: 0 }],
+    ["anthropic", { usableSlots: 0 }],
+  ];
+  let sample = 0;
+  const present = async (ms = 60_000) => {
+    scratch.advance(ms);
+    sample += 1;
+    for (const [index, { host, feed }] of hosts.entries()) {
+      const [provider, slots] = states[index] ?? states[0];
+      await feed.poll(null);
+      const report = signedBy(
+        host.state.current(),
+        hub.pin,
+        scratch.clock,
+        "/v1/status",
+        {
+          kind: "host.status",
+          v: 1,
+          id: `mixed-${index}-${sample}`,
+          payload: {
+            hostSampleSeq: sample,
+            sampledAtMs: scratch.clock.now(),
+            availableSlots: 1,
+            activeAttempts: 0,
+            degraded: false,
+            accountWalls: [],
+            ...slots,
+            stageSlots: { pickup: 1, repair: 1, followup: 1, review: 1 },
+            runnerProviderRoutes: [
+              {
+                repo: REPO,
+                pickup: [provider],
+                repair: [provider],
+                followup: [provider],
+                review: [provider],
+              },
+            ],
+          },
+        },
+      );
+      expect(await report()).toMatchObject({ status: 200 });
+    }
+  };
+  const [repository] = source.repositories;
+  if (!repository) throw new Error("no repository");
+  const evaluate = await pickupsOf(offers, [14], labels);
+  return {
+    offers,
+    says(index: 0 | 1, capacity: Capacity) {
+      states[index][1] = capacity;
+    },
+    settings(text: string) {
+      reads.answer("JigBase", () => baseAnswer(BASE, policyBlob(text)));
+    },
+    /** Any loop's read of the settings, as before an offer. */
+    async read(text = settings) {
+      this.settings(text);
+      return (await source.reader.base(repository)).ok;
+    },
+    async look(ms?: number) {
+      await present(ms);
+      await evaluate();
+    },
+    [Symbol.asyncDispose]: () => offers[Symbol.asyncDispose](),
+  };
+}
+const MARKED = WORK_ID.replace(/12$/, "14");
+
+test.each(["epic", "hitl", "hitl:legal", "manual-ops"])(
+  "an issue marked %s waits for no place while every host is full",
+  async (label) => {
+    await using on = await mixedHosts("{}", [label]);
+    expect(await on.read()).toBe(true);
+    await on.look();
+    await on.look();
+    expect(standing(on.offers)).toEqual([]);
+    // Nor afterwards, once a host has room and it still gets no offer.
+    on.says(0, { usableSlots: 1 });
+    await on.look();
+    await on.look(480_000);
+    expect(placeWaits(on.offers)).toEqual([]);
+    expect(standing(on.offers)).toEqual([]);
+  },
+);
+
+test("work that no connected host is allowed to do waits for no place", async () => {
+  await using on = await mixedHosts("dispatch: {allowed_providers: [google]}");
+  expect(await on.read()).toBe(true);
+  await on.look();
+  await on.look();
+  expect(standing(on.offers)).toEqual([]);
+});
+
+test("a pause of the only host that may do the work is no wait, though another one is full", async () => {
+  await using on = await mixedHosts("dispatch: {allowed_providers: [openai]}");
+  expect(await on.read()).toBe(true);
+  await on.look();
+  const since = on.offers.scratch.clock.now();
+  expect(standing(on.offers)).toEqual([[MARKED, since]]);
+  on.says(0, { usableSlots: 0, limitedBy: "paused" });
+  await on.look();
+  // The pause ends the wait that stood, where it was noted.
+  expect(placeWaits(on.offers)).toEqual([[MARKED, 0, "cut"]]);
+  await on.look();
+  on.says(0, { usableSlots: 1 });
+  await on.look();
+  expect(placeWaits(on.offers)).toEqual([[MARKED, 0, "cut"]]);
+  expect(standing(on.offers)).toEqual([]);
+});
+
+test("settings that can't be honored, or that nobody read yet, begin no wait", async () => {
+  await using on = await mixedHosts("{}");
+  // Every host has been full since the Hub started.
+  await on.look();
+  expect(standing(on.offers)).toEqual([]);
+  expect(await on.read()).toBe(true);
+  await on.look();
+  const before = [[MARKED, on.offers.scratch.clock.now()]];
+  expect(standing(on.offers)).toEqual(before);
+  expect(await on.read("dispatch: {allowed_providers: openai}")).toBe(false);
+  // Nobody sees it wait any more, so the wait ends where it was last noted.
+  await on.look(480_000);
+  expect(placeWaits(on.offers)).toEqual([[MARKED, 0, "cut"]]);
+  expect(standing(on.offers)).toEqual([]);
+  // What only fails to be read changes nothing of what is known.
+  expect(await on.read()).toBe(true);
+  on.offers.reads.answer("JigBase", () => outage);
+  const [repository] = on.offers.source.repositories;
+  expect(
+    repository && (await on.offers.source.reader.base(repository)).ok,
+  ).toBe(false);
+  await on.look();
+  expect(standing(on.offers)).toEqual([
+    [MARKED, on.offers.scratch.clock.now()],
+  ]);
+});
 
 /** What a look finds that a retry which nobody looked at yet keeps back, or
  * not, with two hosts without a free slot in these states. */

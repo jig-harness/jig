@@ -52,7 +52,8 @@ export async function twoHosts(
   return { offers, hosts, idOf, byOffer };
 }
 
-/** The pickup of issues with the label, of which the Hub has read these. */
+/** The pickup of issues with the label, and these others, of which the Hub has
+ * read these. */
 export async function pickupsOf(
   {
     reads,
@@ -62,13 +63,14 @@ export async function pickupsOf(
     inTurn,
   }: Awaited<ReturnType<typeof openOffers>>,
   numbers: readonly number[],
+  others: readonly string[] = [],
 ) {
   const label = "pickup";
   reads.answer("JigIssue", ({ variables }) =>
     issueAnswer({
       number: Number(variables.number),
       url: `https://forge.example/${REPO}/issues/${variables.number}`,
-      labels: list([{ name: label }]),
+      labels: list([label, ...others].map((name) => ({ name }))),
     }),
   );
   for (const number of numbers)

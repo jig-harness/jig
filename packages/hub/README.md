@@ -6239,6 +6239,11 @@ A check that failed for a reason outside the change counts as a wait for checks.
   If another host is only full, the work waits for a free slot.
   An older host that doesn't say why it has no slot counts as full, and one whose
   disk is full too says only that.
+- While each host is full, the Hub doesn't read a repository's settings again for
+  an issue with the pickup label. Whether the issue waits, and for which hosts,
+  goes by the settings that it read last. As long as it has read none since its
+  start, or can't honor them, no such wait begins, and one that stood ends as
+  one that no look has found.
 - A single host counts like several, because it says how many slots it can use.
   One of an older release that doesn't say so is offered work at once and claims
   it when it has room. That wait isn't recorded.
