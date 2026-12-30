@@ -86,6 +86,10 @@ test("the reviewers are those that the configuration names, in every form of it"
   // One entry that can't be read could be anyone, so the others don't tell.
   for (const entry of ["{ name: second }", "7", '""', "[second]"])
     expect(named(`review:\n  bots: [ci-reviewer, ${entry}]\n`)).toBeUndefined();
+  // A login of blanks is no account's, so the others still tell.
+  const blank = named('review:\n  bots: [ci-reviewer, "  "]\n');
+  expect(raisedBy(blank, user("CI-Reviewer"))).toBe("automatic");
+  expect(raisedBy(blank, user("octocat"))).toBe("person");
   expect(named("review:\n  bots: []\n")).toEqual([]);
   for (const blob of [
     undefined,
@@ -219,6 +223,11 @@ test("a thread that isn't shown whole hides no other one from the kept comments"
   expect(await shown([one], 2)).toEqual({ whole: null, shown: ["thread-0"] });
   // Two pages between which the list moved show a thread twice.
   expect(await shown([one, one], 2)).toEqual({
+    whole: null,
+    shown: ["thread-0"],
+  });
+  // Also when the count is that of the threads without the second one.
+  expect(await shown([one, one], 1)).toEqual({
     whole: null,
     shown: ["thread-0"],
   });
