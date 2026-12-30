@@ -71,7 +71,7 @@ is why the shelf belongs here: people decide on what they saw.
 | `inbox.post` with kind `question` | Goes. It has no options and no answer. Kind `message` stays. |
 | The notebook's lists of what waits and of links | Go. They are produced from the records. The rest of the state becomes the topic's brief. |
 | Living reports in [the notebook design](post-hub-experience.md#read-a-living-report) | Become shelf items. |
-| The notebook's journal | Becomes entries in the topic's timeline that only the owner sees, unless they share it. Giving somebody *May lead* is how they do. |
+| The notebook's journal | Becomes entries in the topic's timeline that only the owner sees, unless they share it. Giving somebody *May lead* is how they do, as [ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#before-sharing-is-built) reads it. |
 | An epic's shared notebook | Becomes a topic tied to that epic. |
 
 **The brief** has four parts: next act, owed, running and cautions. It holds at
@@ -128,7 +128,9 @@ before anything is counted, sorted or paged.
   A token that an administrator's command made never reaches a topic. When a
   refresh replaces a token, the new one keeps the right, the named topics and
   those its predecessor created. A token issued separately has only what the
-  person names for it.
+  person names for it. The person also says whether a token is for an agent or
+  for a program. Without an answer it counts as a program's
+  ([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#how-the-hub-tells-who-reports)).
 - **An owner cannot leave without a successor.** When an owner's access ends
   first, the topic is frozen. An administrator then names a new owner. They see
   that a topic has none, not what it is called or holds.
@@ -324,8 +326,10 @@ and when the topic is frozen. Every write of the lead checks the term, the role
 and the access again, and writes still waiting are then refused.
 
 - **The owner's next session** takes the lead of the owner's own topic with one
-  command, when its token is marked for an agent and may use that topic. This
-  happens whenever an agent's context fills up, so it is in the first release.
+  command, when its token is
+  [marked for an agent](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#how-the-hub-tells-who-reports)
+  and may use that topic. This happens whenever an agent's context fills up, so
+  it is in the first release.
 - **Another person** with the role *May lead* can take over, also while the
   first machine is off. The new session runs on that person's machine, accounts
   and rights. It receives the brief, the open questions, answers since the last
@@ -709,7 +713,7 @@ Each line names the test that would catch its breach.
 
 | Document | Change |
 | --- | --- |
-| A new decision record | Topic membership is a second source of access beside repository rights, and enough to sign in. Who may answer what. Why an ordinary choice is safe where agents can reach the dashboard. |
+| [ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md), a new decision record | Topic membership is a second source of access beside repository rights, and enough to sign in. Who may answer what. Why an ordinary choice is safe where agents can reach the dashboard. |
 | [ADR-0036](../docs/adr/ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md) | Unchanged for runs the Hub started. A topic's question is another kind: its answer can be changed, and an ordinary one can be reported. |
 | [ADR-0014](../docs/adr/ADR-0014-addresses-are-derived-and-requests-are-records.md), [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md) and [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md) | A topic's ordinary question is a new path beside the ones they allow. Their paths stay. |
 | [ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md) and [chat](chat.md) | A question in a topic may be answered by a linked Jig sign-in without a login at the forge. |

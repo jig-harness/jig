@@ -87,8 +87,11 @@ is how they share it.
 - **A person issues, in the dashboard, a token that lets an agent create
   topics.** It uses only the topics it created and those the person named for
   it. Every other private topic stays closed to it. A program can get a token
-  too, for topics that the person names. Each request also tests that the token
-  is live and that its person still has access to the topic.
+  too, for topics that the person names. The design also limits such a token to
+  operations that the person names. The token's terms do not hold that limit
+  yet. It is [open](#other-points), and due before a program gets a token for a
+  topic. Each request also tests that the token is live and that its person still
+  has access to the topic.
 - **A token that an administrator made for somebody never reaches a topic.**
 - **No token can answer, share, change an audience or hand over the lead.**
 
@@ -173,7 +176,7 @@ hub tells them apart by what it wrote down itself:
 
 The right to create topics stays a right of its own and is not needed to lead a
 topic that the person named. The maintainer ruled on that right on 2026-12-29.
-The mark is the choice of this record, and approving the record confirms it.
+The mark is the choice of this record.
 
 A name, a label or a client type that the caller states counts for nothing. What
 the hub cannot see is who holds a token. A person who gives an agent's token to
@@ -240,7 +243,9 @@ Each of these has a dated entry that links back here.
 
 ### Costs
 
-- The form for a token has one more choice, and the token one more field.
+- The form for a token has one more choice, and the token one more field. A
+  person who overlooks the choice gets an agent that cannot lead, ask or report.
+  They have to issue a new token and name older topics again.
 - Access has two sources, so every read has to check both, and a test has to
   show that no reply gives a private topic away.
 - "Can be undone" stays the agent's claim. The hub cannot check it, and the card
@@ -255,9 +260,11 @@ Each of these has a dated entry that links back here.
 
 ### Before sharing is built
 
-The first storage and the first release do not need these points: there each
-topic has one owner and is private. **Sharing is not built before each of them is
-settled.** The recommendations are not decisions.
+**Sharing is not built before each of these points is settled.** Only the point on
+notices can already touch the first release: an owner who can read no repository
+any more. It is settled before the first notice about a topic is sent. The first
+storage and the first release do not need the other points: there each topic has
+one owner and is private. The recommendations are not decisions.
 
 - **Whether an invited person is a second tenant.**
   [ADR-0016 v1.14](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--one-persons-several-github-owners-are-one-hubs-scope-v114)
@@ -296,6 +303,9 @@ settled.** The recommendations are not decisions.
 
 ### Other points
 
+- **How a program's token is limited to operations that the person names.** The
+  design has this limit, and the token's terms do not hold it yet. It is due
+  before a program gets a token for a topic.
 - **Which kinds of question may be ordinary.** The design does not name them. A
   kind that is not on the list is protected.
 - **How Jig proves that no agent reaches a browser,** and what the passkey step
