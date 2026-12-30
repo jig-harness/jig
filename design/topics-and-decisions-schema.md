@@ -286,7 +286,7 @@ wrong index and needed 10 ms. A test has to hold the index each query uses.
 | What did they see when they chose? | The keys of `ask_answer`, `citation` and `shelf_version` |
 | May I open this page version? | `shelf_topics`, the member key, `cited_by` |
 
-The reader stands inside the query, before anything is counted or paged. This
+The reader stands inside the query, before anything is counted or paged. Bounded list readers without a separate count or cursor (`topicShelfItems`, `openAsksForSubject`, `answerEffects`, `answerEvidence`) read one row past their limit and report whether more rows exist rather than cutting in silence; release 2's writer enforces a refusing limit on links and citations. This
 one lists what waits:
 
 ```sql
@@ -380,6 +380,10 @@ No table is rebuilt and nothing is written twice. `event_record`, `replay` and
   SQLite and 189 to 214 ms on PostgreSQL 18, and start verification (which
   checks whole-number columns of the existing tables on PostgreSQL) took about
   39 ms on SQLite and 227 ms on PostgreSQL 18.
+- **Open for release 2's writers:** nothing specifies yet when a task is
+  `protected` (the ordinary answer check excludes `policy='protected'` for both
+  decisions and tasks), and the writer must refuse any link by which an ordinary
+  answer would close a protected question.
 
 ## Growth
 

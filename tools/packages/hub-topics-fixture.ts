@@ -1,7 +1,7 @@
-import { expect } from "bun:test";
 // Shared fixtures, refusal cases, filled v13 seeds, and cross-engine snapshot
 // helpers for the schema-14 (topics, decisions, tasks and shelf) tests.
 import { Database } from "bun:sqlite";
+import { expect } from "bun:test";
 import type { SQL } from "bun";
 import { type SQL as DrizzleSQL, sql } from "drizzle-orm/sql";
 import { migrations } from "../../packages/hub/src/storage/schema.ts";
@@ -345,20 +345,34 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
       .map((e) => e.revision),
     timelineAsked: reads.topicPageTimeline("u-asked", "t-active", 0),
     timelineOutsider: reads.topicPageTimeline("u-outsider", "t-active", 0),
-    shelfMember: reads
-      .topicShelfItems("u-member", "t-active")
-      .map((s) => `${s.shelfId}@${s.latest}`),
+    shelfMember: (() => {
+      const r = reads.topicShelfItems("u-member", "t-active");
+      return {
+        items: r.items.map((s) => `${s.shelfId}@${s.latest}`),
+        more: r.more,
+      };
+    })(),
+    shelfMemberLimit1: (() => {
+      const r = reads.topicShelfItems("u-member", "t-active", 1);
+      return {
+        items: r.items.map((s) => `${s.shelfId}@${s.latest}`),
+        more: r.more,
+      };
+    })(),
     shelfAsked: reads.topicShelfItems("u-asked", "t-active"),
     shelfOutsider: reads.topicShelfItems("u-outsider", "t-active"),
-    subjectOwner: reads
-      .openAsksForSubject("u-owner", "repo:r1", "pr:99")
-      .map((a) => a.askId),
-    subjectMember: reads
-      .openAsksForSubject("u-member", "repo:r1", "pr:99")
-      .map((a) => a.askId),
-    subjectAsked: reads
-      .openAsksForSubject("u-asked", "repo:r1", "pr:99")
-      .map((a) => a.askId),
+    subjectOwner: (() => {
+      const r = reads.openAsksForSubject("u-owner", "repo:r1", "pr:99");
+      return { items: r.items.map((a) => a.askId), more: r.more };
+    })(),
+    subjectMember: (() => {
+      const r = reads.openAsksForSubject("u-member", "repo:r1", "pr:99");
+      return { items: r.items.map((a) => a.askId), more: r.more };
+    })(),
+    subjectAsked: (() => {
+      const r = reads.openAsksForSubject("u-asked", "repo:r1", "pr:99");
+      return { items: r.items.map((a) => a.askId), more: r.more };
+    })(),
     subjectOutsider: reads.openAsksForSubject("u-outsider", "repo:r1", "pr:99"),
     effectsMember: reads.answerEffects("u-member", "a-stop-due", "o1"),
     effectsMemberLimit2: reads.answerEffects("u-member", "a-stop-due", "o1", 2),
@@ -382,29 +396,55 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
       "decision",
       41,
     )?.askId,
-    evidenceAsked: reads
-      .answerEvidence("u-asked", "a-d41", 1)
-      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
-    evidenceAskedLimit1: reads
-      .answerEvidence("u-asked", "a-d41", 1, 1)
-      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
-    evidenceAskedOldByOwner: reads
-      .answerEvidence("u-asked", "a-asked-open", 1)
-      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
-    evidenceMemberOldByOwner: reads
-      .answerEvidence("u-member", "a-asked-open", 1)
-      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
-    evidenceAskedCurrentByOwner: reads
-      .answerEvidence("u-asked", "a-asked-open", 2)
-      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+    evidenceAsked: (() => {
+      const r = reads.answerEvidence("u-asked", "a-d41", 1);
+      return {
+        items: r.items.map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+        more: r.more,
+      };
+    })(),
+    evidenceAskedLimit1: (() => {
+      const r = reads.answerEvidence("u-asked", "a-d41", 1, 1);
+      return {
+        items: r.items.map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+        more: r.more,
+      };
+    })(),
+    evidenceAskedOldByOwner: (() => {
+      const r = reads.answerEvidence("u-asked", "a-asked-open", 1);
+      return {
+        items: r.items.map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+        more: r.more,
+      };
+    })(),
+    evidenceMemberOldByOwner: (() => {
+      const r = reads.answerEvidence("u-member", "a-asked-open", 1);
+      return {
+        items: r.items.map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+        more: r.more,
+      };
+    })(),
+    evidenceAskedCurrentByOwner: (() => {
+      const r = reads.answerEvidence("u-asked", "a-asked-open", 2);
+      return {
+        items: r.items.map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+        more: r.more,
+      };
+    })(),
     evidenceOutsider: reads.answerEvidence("u-outsider", "a-d41", 1),
     // Point 5: duplicate subject_link roles (about + holds-up) + limit
-    subjectDupAll: reads
-      .openAsksForSubject("u-owner", "repo:r1", "pr:dup", 10)
-      .map((a) => a.askId),
-    subjectDupLimit2: reads
-      .openAsksForSubject("u-owner", "repo:r1", "pr:dup", 2)
-      .map((a) => a.askId),
+    subjectDupAll: (() => {
+      const r = reads.openAsksForSubject("u-owner", "repo:r1", "pr:dup", 10);
+      return { items: r.items.map((a) => a.askId), more: r.more };
+    })(),
+    subjectDupLimit1: (() => {
+      const r = reads.openAsksForSubject("u-owner", "repo:r1", "pr:dup", 1);
+      return { items: r.items.map((a) => a.askId), more: r.more };
+    })(),
+    subjectDupLimit2: (() => {
+      const r = reads.openAsksForSubject("u-owner", "repo:r1", "pr:dup", 2);
+      return { items: r.items.map((a) => a.askId), more: r.more };
+    })(),
     // Point 7: cross-topic subject_link must never leak another topic ask
     subjectCrossMember: reads.openAsksForSubject(
       "u-member",
@@ -553,75 +593,135 @@ export function assertReaderResults(result: ReturnType<typeof runAllReaders>) {
   expect(result.timelineMember).toEqual([]);
   expect(result.timelineAsked).toEqual([]);
   expect(result.timelineOutsider).toEqual([]);
-  expect(result.shelfMember).toEqual(["sh-pinned@1", "sh-shared@3"]);
-  expect(result.shelfAsked).toEqual([]);
-  expect(result.shelfOutsider).toEqual([]);
+  expect(result.shelfMember).toEqual({
+    items: ["sh-pinned@1", "sh-shared@3"],
+    more: false,
+  });
+  expect(result.shelfMemberLimit1).toEqual({
+    items: ["sh-pinned@1"],
+    more: true,
+  });
+  expect(result.shelfAsked).toEqual({ items: [], more: false });
+  expect(result.shelfOutsider).toEqual({ items: [], more: false });
 
   // Subject links, effects, D41, answer evidence
-  expect(result.subjectOwner).toEqual(["a-priv", "a-stop-due", "a-asked-open"]);
-  expect(result.subjectMember).toEqual(["a-stop-due", "a-asked-open"]);
-  expect(result.subjectAsked).toEqual(["a-asked-open"]);
-  expect(result.subjectOutsider).toEqual([]);
-  expect(result.effectsMember).toEqual([
-    {
-      relation: "affects",
-      peerId: "a-asked-open",
-      optionId: "o1",
-      closes: true,
-    },
-    { relation: "affects", peerId: "a-due-none", optionId: "o1", closes: true },
-    { relation: "blocks", peerId: "a-blocked", optionId: "", closes: false },
-  ]);
-  expect(result.effectsMemberLimit2).toEqual([
-    {
-      relation: "affects",
-      peerId: "a-asked-open",
-      optionId: "o1",
-      closes: true,
-    },
-    { relation: "affects", peerId: "a-due-none", optionId: "o1", closes: true },
-  ]);
+  expect(result.subjectOwner).toEqual({
+    items: ["a-priv", "a-stop-due", "a-asked-open"],
+    more: false,
+  });
+  expect(result.subjectMember).toEqual({
+    items: ["a-stop-due", "a-asked-open"],
+    more: false,
+  });
+  expect(result.subjectAsked).toEqual({
+    items: ["a-asked-open"],
+    more: false,
+  });
+  expect(result.subjectOutsider).toEqual({ items: [], more: false });
+  expect(result.effectsMember).toEqual({
+    items: [
+      {
+        relation: "affects",
+        peerId: "a-asked-open",
+        optionId: "o1",
+        closes: true,
+      },
+      {
+        relation: "affects",
+        peerId: "a-due-none",
+        optionId: "o1",
+        closes: true,
+      },
+      { relation: "blocks", peerId: "a-blocked", optionId: "", closes: false },
+    ],
+    more: false,
+  });
+  expect(result.effectsMemberLimit2).toEqual({
+    items: [
+      {
+        relation: "affects",
+        peerId: "a-asked-open",
+        optionId: "o1",
+        closes: true,
+      },
+      {
+        relation: "affects",
+        peerId: "a-due-none",
+        optionId: "o1",
+        closes: true,
+      },
+    ],
+    more: true,
+  });
   // Asked cannot probe links of an ask addressed to someone else, nor see peers addressed to others
-  expect(result.effectsAskedOnOwnerAsk).toEqual([]);
-  expect(result.effectsAskedOnOwnAsk).toEqual([
-    { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
-  ]);
-  expect(result.effectsMemberOnAskedAsk).toEqual([
-    { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
-    {
-      relation: "affects",
-      peerId: "a-stop-due",
-      optionId: "o1",
-      closes: false,
-    },
-  ]);
-  expect(result.effectsOutsider).toEqual([]);
+  expect(result.effectsAskedOnOwnerAsk).toEqual({ items: [], more: false });
+  expect(result.effectsAskedOnOwnAsk).toEqual({
+    items: [
+      { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
+    ],
+    more: false,
+  });
+  expect(result.effectsMemberOnAskedAsk).toEqual({
+    items: [
+      { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
+      {
+        relation: "affects",
+        peerId: "a-stop-due",
+        optionId: "o1",
+        closes: false,
+      },
+    ],
+    more: false,
+  });
+  expect(result.effectsOutsider).toEqual({ items: [], more: false });
   expect(result.d41Member).toBe("a-d41");
   expect(result.d41Asked).toBe("a-d41");
   expect(result.d41OtherAsked).toBeUndefined();
   expect(result.d41Outsider).toBeUndefined();
-  expect(result.evidenceAsked).toEqual(["sh-shared@1:o1", "sh-shared@1:o2"]);
-  expect(result.evidenceAskedLimit1).toEqual(["sh-shared@1:o1"]);
-  expect(result.evidenceAskedOldByOwner).toEqual([]);
-  expect(result.evidenceMemberOldByOwner).toEqual(["sh-private@1:"]);
-  expect(result.evidenceAskedCurrentByOwner).toEqual(["sh-pinned@1:"]);
-  expect(result.evidenceOutsider).toEqual([]);
+  expect(result.evidenceAsked).toEqual({
+    items: ["sh-shared@1:o1", "sh-shared@1:o2"],
+    more: false,
+  });
+  expect(result.evidenceAskedLimit1).toEqual({
+    items: ["sh-shared@1:o1"],
+    more: true,
+  });
+  expect(result.evidenceAskedOldByOwner).toEqual({ items: [], more: false });
+  expect(result.evidenceMemberOldByOwner).toEqual({
+    items: ["sh-private@1:"],
+    more: false,
+  });
+  expect(result.evidenceAskedCurrentByOwner).toEqual({
+    items: ["sh-pinned@1:"],
+    more: false,
+  });
+  expect(result.evidenceOutsider).toEqual({ items: [], more: false });
 
   // Subject link deduplication across roles and cross-topic guard (a.topic_id = sl.topic_id)
-  expect(result.subjectDupAll).toEqual(["a-stop-due", "a-due-early"]);
-  expect(result.subjectDupLimit2).toEqual(["a-stop-due", "a-due-early"]);
-  expect(result.subjectCrossMember).toEqual([]);
-  expect(result.subjectCrossOwner).toEqual([]);
+  expect(result.subjectDupAll).toEqual({
+    items: ["a-stop-due", "a-due-early"],
+    more: false,
+  });
+  expect(result.subjectDupLimit1).toEqual({
+    items: ["a-stop-due"],
+    more: true,
+  });
+  expect(result.subjectDupLimit2).toEqual({
+    items: ["a-stop-due", "a-due-early"],
+    more: false,
+  });
+  expect(result.subjectCrossMember).toEqual({ items: [], more: false });
+  expect(result.subjectCrossOwner).toEqual({ items: [], more: false });
 
   // Deleted topic hidden across all 9 readers; owner still opens own shelf item; archived stays readable
   expect(result.deletedPageMember).toEqual([]);
   expect(result.deletedCountAsked).toBe(0);
   expect(result.deletedTimelineOwner).toEqual([]);
-  expect(result.deletedShelfMember).toEqual([]);
-  expect(result.deletedSubjectOwner).toEqual([]);
-  expect(result.deletedEffectsOwner).toEqual([]);
+  expect(result.deletedShelfMember).toEqual({ items: [], more: false });
+  expect(result.deletedSubjectOwner).toEqual({ items: [], more: false });
+  expect(result.deletedEffectsOwner).toEqual({ items: [], more: false });
   expect(result.deletedByNumberOwner).toBeUndefined();
-  expect(result.deletedEvidenceAsked).toEqual([]);
+  expect(result.deletedEvidenceAsked).toEqual({ items: [], more: false });
   expect(result.deletedShelfOpenMember).toBeUndefined();
   expect(result.deletedShelfOpenAsked).toBeUndefined();
   expect(result.deletedShelfOpenOwner).toBe("m-d1");
@@ -645,4 +745,56 @@ export function assertReaderResults(result: ReturnType<typeof runAllReaders>) {
   expect(result.openAskedSharedUncited).toBeUndefined();
   expect(result.openOutsiderShared).toBeUndefined();
   expect(result.openOutsiderCited).toBeUndefined();
+}
+
+/** Seed one ask with 100 `affects` links, 1 `blocks` link and 1 `replaces`
+ * link that closes a peer, proving default limit=100 marks `more: true`
+ * instead of silently dropping the `blocks` and `replaces` rows. */
+export function effectsOverflowSeed(): string {
+  const stmts = [
+    `INSERT INTO topic VALUES ('work','t-ov','active','off',1,1,103,0,1,'td-ov',100,NULL);`,
+    `INSERT INTO topic_member VALUES ('work','u-owner','t-ov','owner');`,
+    `INSERT INTO ask VALUES ('work','a-ov-src','t-ov','decision',1,1,'ov-src','open','ordinary','o1','b-ov','phone','u-owner',0,1,0,100,NULL,NULL,NULL);`,
+  ];
+  for (let i = 1; i <= 100; i++) {
+    const id = `a-ov-${String(i).padStart(3, "0")}`;
+    stmts.push(
+      `INSERT INTO ask VALUES ('work','${id}','t-ov','decision',${i + 1},1,'cd-${i}','open','ordinary',NULL,'b-ov','phone','u-owner',0,1,0,${100 + i},NULL,NULL,NULL);`,
+    );
+    stmts.push(
+      `INSERT INTO ask_link VALUES ('work','t-ov','a-ov-src','affects','${id}','o1',0);`,
+    );
+  }
+  stmts.push(
+    `INSERT INTO ask VALUES ('work','a-ov-blk','t-ov','decision',102,1,'cd-blk','open','ordinary',NULL,'b-ov','phone','u-owner',0,1,0,201,NULL,NULL,NULL);`,
+    `INSERT INTO ask_link VALUES ('work','t-ov','a-ov-src','blocks','a-ov-blk','',0);`,
+    `INSERT INTO ask VALUES ('work','a-ov-rep','t-ov','decision',103,1,'cd-rep','open','ordinary',NULL,'b-ov','phone','u-owner',0,1,0,202,NULL,NULL,NULL);`,
+    `INSERT INTO ask_link VALUES ('work','t-ov','a-ov-src','replaces','a-ov-rep','',1);`,
+  );
+  return stmts.join("\n");
+}
+
+export function assertEffectsOverflowMarked(
+  reads: ReturnType<typeof topicReadOperations>,
+) {
+  const cut = reads.answerEffects("u-owner", "a-ov-src", "o1");
+  expect(cut.items).toHaveLength(100);
+  expect(cut.items.every((e) => e.relation === "affects")).toBe(true);
+  expect(cut.more).toBe(true);
+
+  const full = reads.answerEffects("u-owner", "a-ov-src", "o1", 102);
+  expect(full.items).toHaveLength(102);
+  expect(full.more).toBe(false);
+  expect(full.items).toContainEqual({
+    relation: "blocks",
+    peerId: "a-ov-blk",
+    optionId: "",
+    closes: false,
+  });
+  expect(full.items).toContainEqual({
+    relation: "replaces",
+    peerId: "a-ov-rep",
+    optionId: "",
+    closes: true,
+  });
 }

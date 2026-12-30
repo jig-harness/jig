@@ -66,6 +66,13 @@ export interface TopicTimelineEvent {
   readonly body: string;
 }
 
+/** Bounded list result: `more` is true when at least one more row exists past
+ * the requested limit, so callers never observe a silent cut. */
+export interface TopicBoundedList<T> {
+  readonly items: readonly T[];
+  readonly more: boolean;
+}
+
 export interface TopicShelfRow {
   readonly shelfId: string;
   readonly fromVersion: number;
@@ -283,6 +290,20 @@ const toShelfAccess = (
   banned: storedInteger(row.banned, "shelf_banned", 0) === 1,
 });
 
+function readLimit(limit: number): number {
+  const max = safeInteger(limit, "limit", 1);
+  if (max >= Number.MAX_SAFE_INTEGER) {
+    return safeInteger(max + 1, "limit", 1);
+  }
+  return max;
+}
+
+function bounded<T>(rows: readonly T[], max: number): TopicBoundedList<T> {
+  return rows.length > max
+    ? { items: rows.slice(0, max), more: true }
+    : { items: rows, more: false };
+}
+
 /** Storage readers for topics, decisions, tasks and the shelf. */
 export function topicReadOperations(db: Queries) {
   return {
@@ -440,26 +461,29 @@ export function topicReadOperations(db: Queries) {
       principal: string,
       topicId: string,
       limit = 100,
-    ): readonly TopicShelfRow[] {
+    ): TopicBoundedList<TopicShelfRow> {
       const me = identifier(principal);
       const topic = identifier(topicId);
-      const max = safeInteger(limit, "limit", 1);
+      const max = readLimit(limit);
       return readQuery(() =>
-        db
-          .all<RawShelfRow>(sql`
-            SELECT ts.shelf_id,ts.from_version,ts.pinned,ts.changed_ms,si.latest,
-              si.owner,si.name_digest,si.series_digest,sv.media,sv.manifest_digest,
-              sv.still_digest,sv.bytes,sv.text_digest,sv.finding,sv.made_ms,
-              sv.kept_by,sv.expires_ms,sv.removed_ms,sv.removed_why
-            FROM topic_shelf ts
-            JOIN topic t ON t.p=ts.p AND t.topic_id=ts.topic_id AND t.state<>'deleted'
-            JOIN topic_member m ON m.p=ts.p AND m.principal=${me} AND m.topic_id=ts.topic_id
-            JOIN shelf_item si ON si.p=ts.p AND si.shelf_id=ts.shelf_id
-            JOIN shelf_version sv ON sv.p=si.p AND sv.shelf_id=si.shelf_id AND sv.version=si.latest
-            WHERE ts.p='work' AND ts.topic_id=${topic}
-              AND m.role IN ('owner','may-lead','member') AND si.latest>=ts.from_version
-            ORDER BY ts.pinned DESC,ts.changed_ms DESC,ts.shelf_id LIMIT ${max}`)
-          .map(toShelfRow),
+        bounded(
+          db
+            .all<RawShelfRow>(sql`
+              SELECT ts.shelf_id,ts.from_version,ts.pinned,ts.changed_ms,si.latest,
+                si.owner,si.name_digest,si.series_digest,sv.media,sv.manifest_digest,
+                sv.still_digest,sv.bytes,sv.text_digest,sv.finding,sv.made_ms,
+                sv.kept_by,sv.expires_ms,sv.removed_ms,sv.removed_why
+              FROM topic_shelf ts
+              JOIN topic t ON t.p=ts.p AND t.topic_id=ts.topic_id AND t.state<>'deleted'
+              JOIN topic_member m ON m.p=ts.p AND m.principal=${me} AND m.topic_id=ts.topic_id
+              JOIN shelf_item si ON si.p=ts.p AND si.shelf_id=ts.shelf_id
+              JOIN shelf_version sv ON sv.p=si.p AND sv.shelf_id=si.shelf_id AND sv.version=si.latest
+              WHERE ts.p='work' AND ts.topic_id=${topic}
+                AND m.role IN ('owner','may-lead','member') AND si.latest>=ts.from_version
+              ORDER BY ts.pinned DESC,ts.changed_ms DESC,ts.shelf_id LIMIT ${max + 1}`)
+            .map(toShelfRow),
+          max,
+        ),
       );
     },
 
@@ -470,22 +494,25 @@ export function topicReadOperations(db: Queries) {
       sourcePartition: string,
       item: string,
       limit = 100,
-    ): readonly TopicAskRow[] {
+    ): TopicBoundedList<TopicAskRow> {
       const me = identifier(principal);
       const sourceP = identifier(sourcePartition);
       const target = identifier(item);
-      const max = safeInteger(limit, "limit", 1);
+      const max = readLimit(limit);
       return readQuery(() =>
-        db
-          .all<RawAskRow>(sql`
-            SELECT DISTINCT ${ASK_COLUMNS} FROM subject_link sl
-            JOIN ask a ON a.p=sl.p AND a.ask_id=sl.entry_id AND a.topic_id=sl.topic_id
-            JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
-            JOIN topic_member m ON m.p=sl.p AND m.principal=${me} AND m.topic_id=sl.topic_id
-            WHERE sl.p='work' AND sl.source_p=${sourceP} AND sl.item=${target}
-              AND a.closed_ms IS NULL AND (m.role<>'asked' OR a.assignee=${me})
-            ORDER BY a.stopped DESC,a.due_ms NULLS LAST,a.asked_ms,a.ask_id LIMIT ${max}`)
-          .map(toAsk),
+        bounded(
+          db
+            .all<RawAskRow>(sql`
+              SELECT DISTINCT ${ASK_COLUMNS} FROM subject_link sl
+              JOIN ask a ON a.p=sl.p AND a.ask_id=sl.entry_id AND a.topic_id=sl.topic_id
+              JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
+              JOIN topic_member m ON m.p=sl.p AND m.principal=${me} AND m.topic_id=sl.topic_id
+              WHERE sl.p='work' AND sl.source_p=${sourceP} AND sl.item=${target}
+                AND a.closed_ms IS NULL AND (m.role<>'asked' OR a.assignee=${me})
+              ORDER BY a.stopped DESC,a.due_ms NULLS LAST,a.asked_ms,a.ask_id LIMIT ${max + 1}`)
+            .map(toAsk),
+          max,
+        ),
       );
     },
 
@@ -496,29 +523,32 @@ export function topicReadOperations(db: Queries) {
       askId: string,
       optionId = "",
       limit = 100,
-    ): readonly TopicAnswerEffect[] {
+    ): TopicBoundedList<TopicAnswerEffect> {
       const me = identifier(principal);
       const ask = identifier(askId);
       const option = optionId === "" ? "" : identifier(optionId);
-      const max = safeInteger(limit, "limit", 1);
+      const max = readLimit(limit);
       return readQuery(() =>
-        db
-          .all<RawEffectRow>(sql`
-            SELECT l.relation,l.peer_id,l.option_id,l.closes FROM ask_link l
-            JOIN topic t ON t.p=l.p AND t.topic_id=l.topic_id AND t.state<>'deleted'
-            JOIN topic_member m ON m.p=l.p AND m.principal=${me} AND m.topic_id=l.topic_id
-            JOIN ask src ON src.p=l.p AND src.ask_id=l.ask_id
-            JOIN ask peer ON peer.p=l.p AND peer.ask_id=l.peer_id
-            WHERE l.p='work' AND l.ask_id=${ask}
-              AND (l.option_id='' OR l.option_id=${option})
-              AND (m.role<>'asked' OR (src.assignee=${me} AND peer.assignee=${me}))
-            ORDER BY l.relation,l.peer_id,l.option_id LIMIT ${max}`)
-          .map((row) => ({
-            relation: row.relation,
-            peerId: row.peer_id,
-            optionId: row.option_id,
-            closes: storedInteger(row.closes, "ask_link.closes", 0) === 1,
-          })),
+        bounded(
+          db
+            .all<RawEffectRow>(sql`
+              SELECT l.relation,l.peer_id,l.option_id,l.closes FROM ask_link l
+              JOIN topic t ON t.p=l.p AND t.topic_id=l.topic_id AND t.state<>'deleted'
+              JOIN topic_member m ON m.p=l.p AND m.principal=${me} AND m.topic_id=l.topic_id
+              JOIN ask src ON src.p=l.p AND src.ask_id=l.ask_id
+              JOIN ask peer ON peer.p=l.p AND peer.ask_id=l.peer_id
+              WHERE l.p='work' AND l.ask_id=${ask}
+                AND (l.option_id='' OR l.option_id=${option})
+                AND (m.role<>'asked' OR (src.assignee=${me} AND peer.assignee=${me}))
+              ORDER BY l.relation,l.peer_id,l.option_id LIMIT ${max + 1}`)
+            .map((row) => ({
+              relation: row.relation,
+              peerId: row.peer_id,
+              optionId: row.option_id,
+              closes: storedInteger(row.closes, "ask_link.closes", 0) === 1,
+            })),
+          max,
+        ),
       );
     },
 
@@ -552,54 +582,57 @@ export function topicReadOperations(db: Queries) {
       askId: string,
       answerNo: number,
       limit = 100,
-    ): readonly TopicAnswerEvidence[] {
+    ): TopicBoundedList<TopicAnswerEvidence> {
       const me = identifier(principal);
       const ask = identifier(askId);
       const no = safeInteger(answerNo, "answerNo", 1);
-      const max = safeInteger(limit, "limit", 1);
+      const max = readLimit(limit);
       return readQuery(() =>
-        db
-          .all<RawEvidenceRow>(sql`
-            SELECT c.shelf_id,c.version,c.option_id,sv.media,sv.manifest_digest,
-              sv.still_digest,sv.bytes,sv.text_digest,sv.removed_ms,sv.removed_why
-            FROM ask_answer aa
-            JOIN ask a ON a.p=aa.p AND a.ask_id=aa.ask_id
-            JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
-            JOIN topic_member m ON m.p=a.p AND m.principal=${me} AND m.topic_id=a.topic_id
-            JOIN citation c ON c.p=aa.p AND c.ask_id=aa.ask_id AND c.revision=aa.revision
-            JOIN shelf_version sv ON sv.p=c.p AND sv.shelf_id=c.shelf_id AND sv.version=c.version
-            WHERE aa.p='work' AND aa.ask_id=${ask} AND aa.answer_no=${no}
-              AND (
-                m.role<>'asked'
-                OR (
-                  a.assignee=${me}
-                  AND (
-                    aa.revision=a.revision
-                    OR EXISTS (
-                      SELECT 1 FROM ask_answer mine
-                      WHERE mine.p=aa.p AND mine.ask_id=aa.ask_id
-                        AND mine.revision=aa.revision AND mine.actor=${me}
+        bounded(
+          db
+            .all<RawEvidenceRow>(sql`
+              SELECT c.shelf_id,c.version,c.option_id,sv.media,sv.manifest_digest,
+                sv.still_digest,sv.bytes,sv.text_digest,sv.removed_ms,sv.removed_why
+              FROM ask_answer aa
+              JOIN ask a ON a.p=aa.p AND a.ask_id=aa.ask_id
+              JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
+              JOIN topic_member m ON m.p=a.p AND m.principal=${me} AND m.topic_id=a.topic_id
+              JOIN citation c ON c.p=aa.p AND c.ask_id=aa.ask_id AND c.revision=aa.revision
+              JOIN shelf_version sv ON sv.p=c.p AND sv.shelf_id=c.shelf_id AND sv.version=c.version
+              WHERE aa.p='work' AND aa.ask_id=${ask} AND aa.answer_no=${no}
+                AND (
+                  m.role<>'asked'
+                  OR (
+                    a.assignee=${me}
+                    AND (
+                      aa.revision=a.revision
+                      OR EXISTS (
+                        SELECT 1 FROM ask_answer mine
+                        WHERE mine.p=aa.p AND mine.ask_id=aa.ask_id
+                          AND mine.revision=aa.revision AND mine.actor=${me}
+                      )
                     )
                   )
                 )
-              )
-            ORDER BY c.shelf_id,c.version,c.option_id LIMIT ${max}`)
-          .map((row) => ({
-            shelfId: row.shelf_id,
-            version: storedInteger(row.version, "citation.version", 1),
-            optionId: row.option_id,
-            media: row.media,
-            manifestDigest: row.manifest_digest,
-            stillDigest: row.still_digest,
-            bytes: storedInteger(row.bytes, "shelf_version.bytes", 0),
-            textDigest: row.text_digest,
-            removedMs: optionalInteger(
-              row.removed_ms,
-              "shelf_version.removed_ms",
-              0,
-            ),
-            removedWhy: row.removed_why,
-          })),
+              ORDER BY c.shelf_id,c.version,c.option_id LIMIT ${max + 1}`)
+            .map((row) => ({
+              shelfId: row.shelf_id,
+              version: storedInteger(row.version, "citation.version", 1),
+              optionId: row.option_id,
+              media: row.media,
+              manifestDigest: row.manifest_digest,
+              stillDigest: row.still_digest,
+              bytes: storedInteger(row.bytes, "shelf_version.bytes", 0),
+              textDigest: row.text_digest,
+              removedMs: optionalInteger(
+                row.removed_ms,
+                "shelf_version.removed_ms",
+                0,
+              ),
+              removedWhy: row.removed_why,
+            })),
+          max,
+        ),
       );
     },
 

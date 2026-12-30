@@ -74,11 +74,14 @@ import {
   buildInsert,
   CHAPTER_REFUSALS,
   deriveStep14CheckViolations,
+  EXPECTED_STEP14_CHECKS,
   VALID_CHECK_BASE_ROWS,
 } from "./hub-topics-checks.ts";
 import {
   ALL_SIXTEEN_WRITES,
+  assertEffectsOverflowMarked,
   assertReaderResults,
+  effectsOverflowSeed,
   FILLED_V13_SEED,
   pgDump,
   READER_DATASET,
@@ -151,7 +154,7 @@ test("SQLite refuses every forbidden topic, decision and shelf insert", () => {
   using db = new Database(":memory:");
   migrateHub(db);
   expect(HUB_SCHEMA_VERSION).toBe(14);
-  expect(DERIVED_CHECKS.checkCount).toBeGreaterThanOrEqual(40);
+  expect(DERIVED_CHECKS.actualChecks).toEqual(EXPECTED_STEP14_CHECKS);
   db.exec(TOPIC_SEED);
 
   // Prove each template row is accepted on its own before mutating CHECK columns.
@@ -605,9 +608,12 @@ test.skipIf(!address)(
       )
       .simple();
     using store = await openPostgresStorage(config);
-    const postgresResult = runAllReaders(topicReadOperations(store.db));
+    const pgReads = topicReadOperations(store.db);
+    const postgresResult = runAllReaders(pgReads);
     assertReaderResults(postgresResult);
     expect(postgresResult).toEqual(sqliteResult);
+    await database.owner.unsafe(effectsOverflowSeed()).simple();
+    assertEffectsOverflowMarked(pgReads);
   },
   60_000,
 );

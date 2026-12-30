@@ -2,6 +2,72 @@
 import { strict as assert } from "node:assert";
 import { migrations } from "../../packages/hub/src/storage/schema.ts";
 
+/** Complete list of all 49 CHECK constraints expected in Step 14 (`migrations[13]`),
+ * held in the test so removing, weakening or adding any CHECK fails both ways. */
+export const EXPECTED_STEP14_CHECKS: readonly (readonly [string, string])[] = [
+  ["topic", "p='work'"],
+  ["topic", "state IN ('active','archived','frozen','deleted')"],
+  ["topic", "chat IN ('off','notice','full')"],
+  ["topic", "audience_rev>0"],
+  ["topic", "seq>0"],
+  ["topic", "last_decision>=0"],
+  ["topic", "last_task>=0"],
+  ["topic", "text_rev>0"],
+  ["topic_member", "role IN ('owner','may-lead','member','asked')"],
+  ["topic_lead", "term>0"],
+  ["topic_lead", "seen_seq>=0"],
+  [
+    "topic_lead",
+    "ended_why IN ('handed-over','taken-over','released','removed','frozen')",
+  ],
+  ["topic_lead", "(ended_ms IS NULL)=(ended_why IS NULL)"],
+  ["ask", "kind IN ('decision','task')"],
+  ["ask", "number>0"],
+  ["ask", "revision>0"],
+  [
+    "ask",
+    "state IN ('open','answered','checking','done','replaced','withdrawn','expired')",
+  ],
+  ["ask", "policy IN ('ordinary','protected')"],
+  ["ask", "device IN ('phone','computer','unstated')"],
+  ["ask", "stopped IN (0,1)"],
+  ["ask", "answer_no>=0"],
+  ["ask", "(closed_ms IS NULL)=(state IN ('open','checking'))"],
+  [
+    "ask",
+    "kind='task' OR CASE state WHEN 'answered' THEN answer_no>0 WHEN 'withdrawn' THEN answer_no=0 ELSE TRUE END",
+  ],
+  [
+    "ask",
+    "CASE kind WHEN 'task' THEN state NOT IN ('answered','replaced') ELSE state NOT IN ('checking','done') END",
+  ],
+  ["ask_revision", "revision>0"],
+  ["ask_answer", "answer_no>0"],
+  ["ask_answer", "how IN ('browser','chat','reported','machine')"],
+  ["ask_answer", "outcome IN ('confirmed','not-done','on-word')"],
+  ["ask_answer", "(how='reported')=(reporter IS NOT NULL)"],
+  ["ask_link", "relation IN ('blocks','replaces','affects')"],
+  ["ask_link", "closes IN (0,1)"],
+  ["ask_link", "ask_id<>peer_id"],
+  ["ask_link", "relation='affects' OR option_id=''"],
+  ["ask_cause", "cause IN ('answer','merged','closed')"],
+  ["subject_link", "role IN ('about','holds-up')"],
+  ["subject_link", "ends_on IN ('merged','closed')"],
+  ["shelf_item", "p='work'"],
+  ["shelf_item", "latest>0"],
+  ["shelf_banned", "p='work'"],
+  ["shelf_version", "version>0"],
+  ["shelf_version", "media IN ('page','picture','pdf','video','folder')"],
+  ["shelf_version", "finding IN (0,1)"],
+  ["shelf_version", "removed_why IN ('expired','deleted','erased','secret')"],
+  ["shelf_version", "(removed_ms IS NULL)=(removed_why IS NULL)"],
+  ["shelf_version", "kept_by IS NULL OR expires_ms IS NULL"],
+  ["topic_shelf", "from_version>0"],
+  ["topic_shelf", "pinned IN (0,1)"],
+  ["entry_comment", "to_agent IN (0,1)"],
+  ["topics_used", "singleton=1"],
+];
+
 /** Non-CHECK chapter refusals (partial unique indexes and composite foreign
  * keys). CHECK constraints are derived mechanically from Step 14 SQL below. */
 export const CHAPTER_REFUSALS: readonly {
@@ -389,11 +455,11 @@ function singleColumnMutation(expr: string): RowRecord | undefined {
 
 /** Derive a violating INSERT for every CHECK constraint in Step 14 directly
  * from `migrations[13]`, asserting that no schema CHECK goes unhandled. */
-export function deriveStep14CheckViolations(): {
-  readonly checkCount: number;
+export function deriveStep14CheckViolations(stepSql = migrations[13] ?? ""): {
+  readonly actualChecks: readonly (readonly [string, string])[];
   readonly cases: readonly { readonly label: string; readonly sql: string }[];
 } {
-  const checks = extractChecksFromStepSql(migrations[13] ?? "");
+  const checks = extractChecksFromStepSql(stepSql);
   const seenMulti = new Set<string>();
   const cases: { label: string; sql: string }[] = [];
 
@@ -426,5 +492,8 @@ export function deriveStep14CheckViolations(): {
       `unused MULTI_COLUMN_CHECK_MUTATIONS entry: ${key}`,
     );
   }
-  return { checkCount: checks.length, cases };
+  return {
+    actualChecks: checks.map(({ table, expr }) => [table, expr] as const),
+    cases,
+  };
 }
