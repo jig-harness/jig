@@ -8,6 +8,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SQL as DrizzleSQL, sql } from "drizzle-orm/sql";
+import { byCodeUnit } from "../../packages/hub/src/core/source-bindings/checkpoint.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import type {
   HostedRecoveryLog,
@@ -441,8 +442,12 @@ async function assertAllTwelveTopicViewerReaders(
     ok: true,
     value: map.get(p),
   }));
-  expect(Object.keys(reads).sort()).toEqual([...ALL_TOPIC_VIEWER_READERS]);
-  expect(Object.keys(low).sort()).toEqual([...ALL_TOPIC_VIEWER_READERS]);
+  expect(Object.keys(reads).sort(byCodeUnit)).toEqual([
+    ...ALL_TOPIC_VIEWER_READERS,
+  ]);
+  expect(Object.keys(low).sort(byCodeUnit)).toEqual([
+    ...ALL_TOPIC_VIEWER_READERS,
+  ]);
   await assertOwnerReadsVisible(reads);
 
   const emptyBounded = { ok: true, value: { items: [], more: false } };
@@ -545,7 +550,7 @@ async function assertAllTwelveTopicViewerReaders(
       { ok: true, value: undefined },
     ],
   ];
-  expect(cases.map(([name]) => name).sort()).toEqual([
+  expect(cases.map(([name]) => name).sort(byCodeUnit)).toEqual([
     ...ALL_TOPIC_VIEWER_READERS,
   ]);
   for (const [name, hiddenP, absentP, missingP, expected] of cases) {
@@ -605,9 +610,9 @@ export async function runTopicViewerReadersPostgres(
   await assertAllTwelveTopicViewerReaders(conn.db, ownerNum);
 }
 
-// ── Point 1: missing entry never reuses a number ────────────────────────────
+// ── Point 1: a missing entry frees no number ────────────────────────────────
 
-async function assertVictimNeverReused(
+async function assertVictimNotReused(
   hub: RecoveredHubStorage,
   ownerNum: string,
   victimNum: string,
@@ -682,7 +687,7 @@ async function runOneNoReuseSqlite(
       },
     );
     try {
-      await assertVictimNeverReused(
+      await assertVictimNotReused(
         second.hub,
         ownerNum,
         victimNum,
@@ -737,12 +742,7 @@ async function runOneNoReusePostgres(
       undefined,
       freshDb ? freshDb.url.href : env.hubDb.url.href,
     );
-    await assertVictimNeverReused(
-      hub,
-      ownerNum,
-      victimNum,
-      `pg-${mode}-${kind}`,
-    );
+    await assertVictimNotReused(hub, ownerNum, victimNum, `pg-${mode}-${kind}`);
     await hub.stop();
   } finally {
     await freshDb?.[Symbol.asyncDispose]();
@@ -765,7 +765,7 @@ export async function runNoReuseOnMissingEvidencePostgres(
 function assertRandomDistribution(numbers: readonly string[]): void {
   expect(numbers).toHaveLength(32);
   expect(new Set(numbers).size).toBe(32);
-  const asc = [...numbers].sort();
+  const asc = [...numbers].sort(byCodeUnit);
   expect(numbers).not.toEqual(asc);
   expect(numbers).not.toEqual([...asc].reverse());
   const firstBytes = new Set(numbers.map((n) => n.slice(7, 9)));

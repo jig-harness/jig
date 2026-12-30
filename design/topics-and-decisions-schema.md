@@ -47,7 +47,7 @@ for a shelf item with version, attach, citation and comment.
 | Topics, members, lead, questions, answers, links, shelf, comments | New tables | Lists join, filter and sort them, and the database itself can refuse a second owner or lead. |
 | Every word somebody wrote | Evidence, by digest | It can be erased. It is read only with its entry. |
 | Timeline and change feed | `event_record`, new family `topic-event` | One entity per topic, one revision per event. The existing key and index serve both reads. |
-| Topic person numbers | Erasable `recovery_evidence` (`topic-person:<num>`, revision 1) bound directly to a fresh 128-bit CSPRNG `person:<32-hex>`, with zero `event_record` or `recovery_entry` rows | Keeps person identifiers out of the permanent log through topic columns, writes zero binding data to the permanent log, survives backup/restore and synchronous standby, never reuses a number even when its joining entry is missing, and lets `#5705` erase the joining entry cleanly. |
+| Topic person numbers | Erasable `recovery_evidence` (`topic-person:<num>`, revision 1) bound directly to a fresh random 128-bit `person:<32-hex>`, with zero `event_record` or `recovery_entry` rows | Keeps person identifiers out of the permanent log through topic columns, writes zero binding data to the permanent log, survives backup/restore and synchronous standby, does not free a number when its joining entry is missing (this rests on its 128 random bits, not on a list), and lets `#5705` erase the joining entry cleanly. |
 | Text for lists and search, read positions, pauses | A companion file outside log and backup, as [Web Push](../packages/hub/src/push/store.ts) has | Personal or short-lived. It can be rebuilt, except for pauses, their totals and a person's own figures. |
 | Weekly totals of pauses | The same companion file | They must go when the switch is turned off. `period_summary`, the Hub's place for totals, is copied into the permanent log. |
 | Bytes of shelf pages | Files beside the database, named by SHA-256 | See [growth](#growth). |
@@ -67,17 +67,19 @@ write to the log carries one such object. Step 2 widens it to one for each
 question of a call, stored in one transaction. So all five exist or none.
 
 **People** in the topic, decision, task and shelf tables appear as a Hub-local
-128-bit CSPRNG number `person:<32 lowercase hex>` (and sessions in `session_id`
-or `reporter` as `session:<32 lowercase hex>`), never derived from a name,
-address or account. Each person is bound directly to a fresh 128-bit CSPRNG
-number by writing `{ v: 1, personNumber, principalId, salt }` (16 random salt
-bytes) only to erasable `recovery_evidence` under `topic-person:<num>` revision
-1 (`storeEvidence`, zero `recovery_entry` and zero `event_record` rows appended
-at binding time). Because there is no reusable pool of pre-allocated numbers, a
-missing joining entry never causes an existing number to be given to another
-person; a person bound afresh after their own entry is genuinely gone gets a
-new number and has lost access to the old number's topics, whereas an unreadable
-or late joining-entry store refuses and binds nothing. Sign-in writes zero
+random 128-bit number `person:<32 lowercase hex>`, drawn from the operating
+system (and sessions in `session_id` or `reporter` as
+`session:<32 lowercase hex>`), never derived from a name, address or account.
+Each person is bound directly to a fresh random number by writing
+`{ v: 1, personNumber, principalId, salt }` (16 random salt bytes) only to
+erasable `recovery_evidence` under `topic-person:<num>` revision 1
+(`storeEvidence`, zero `recovery_entry` and zero `event_record` rows appended at
+binding time). Because there is no reusable pool of pre-allocated numbers, a
+missing joining entry does not free its number for another person. No list of
+given numbers is kept, so for a missing entry this rests on the 128 random bits
+of each number. A person bound afresh after their own entry is genuinely gone
+gets a new number and has lost access to the old number's topics, whereas an
+unreadable or late joining-entry store refuses and binds nothing. Sign-in writes zero
 evidence; the first lookup after a start reads all live joining entries in one
 prefix read and all `topic-person:` purge markers in one range read. On SQLite,
 the first prefix read after a start checks `recovery_evidence` and its index

@@ -554,6 +554,84 @@ function makeLateLog(inner: HostedRecoveryLog) {
   };
 }
 
+/** One read that never ends: it and those who waited behind it are refused
+ * after one limit, nothing is bound, and the next look-up reads again. */
+async function assertHungReadEnds(
+  db: Queries,
+  inner: HostedRecoveryLog,
+  fence: RecoveryFence,
+  aliceNum: string,
+): Promise<void> {
+  let reads = 0;
+  let stored = 0;
+  const hung =
+    Promise.withResolvers<
+      Awaited<ReturnType<HostedRecoveryLog["readEvidencePrefix"]>>
+    >();
+  const log: HostedRecoveryLog = {
+    ...inner,
+    readEvidencePrefix(expected, prefix) {
+      reads += 1;
+      return reads === 1
+        ? hung.promise
+        : inner.readEvidencePrefix(expected, prefix);
+    },
+  };
+  const ops = topicPersonOperations(
+    db,
+    log,
+    fence,
+    async () => {
+      stored += 1;
+      return { ok: false, code: "recovery-paused" };
+    },
+    async () => ({ ok: false, code: "recovery-paused" }),
+    () => true,
+    undefined,
+    300,
+  );
+  const answers = await Promise.race([
+    Promise.all([
+      ops.findTopicPerson(ALICE_PRINCIPAL),
+      ops.ensureTopicPerson("front:hung:40example.com"),
+      ops.findTopicPrincipal(aliceNum),
+    ]),
+    Bun.sleep(3_000).then(() => "still waiting"),
+  ]);
+  expect(answers).toEqual([
+    { ok: false, code: "unavailable" },
+    { ok: false, code: "recovery-paused" },
+    { ok: false, code: "unavailable" },
+  ]);
+  expect({ reads, stored }).toEqual({ reads: 1, stored: 0 });
+  expect(await ops.findTopicPerson(ALICE_PRINCIPAL)).toEqual({
+    ok: true,
+    value: aliceNum,
+  });
+  // What the first read brings now is dropped.
+  hung.resolve({ ok: true, value: [] });
+  await Bun.sleep(0);
+  expect(await ops.findTopicPerson(ALICE_PRINCIPAL)).toEqual({
+    ok: true,
+    value: aliceNum,
+  });
+  expect({ reads, stored }).toEqual({ reads: 2, stored: 0 });
+}
+
+/** A number whose entry is lost can still be erased while topics hold it. */
+async function assertLostNumberRemovable(
+  hub: RecoveredHubStorage,
+  lost: string,
+): Promise<void> {
+  expect(
+    await hub.removeTopicPerson(generateTopicPersonId(randomBytes)),
+  ).toEqual({ ok: false, code: "not-found" });
+  expect(await hub.removeTopicPerson(lost)).toEqual({
+    ok: true,
+    changed: true,
+  });
+}
+
 async function assertFlakyThenReadable(
   hub: RecoveredHubStorage,
   flaky: ReturnType<typeof makeFlakyLog>,
@@ -608,6 +686,7 @@ export async function runUnreadableStoreBindsNothingSqlite(): Promise<void> {
           aliceNum,
           generateTopicSessionId(randomBytes),
         );
+        await assertHungReadEnds(db, log, fence, aliceNum);
       } finally {
         sqlite.close();
       }
@@ -646,6 +725,7 @@ export async function runUnreadableStoreBindsNothingSqlite(): Promise<void> {
     const fourth = await openSqliteAt(env.config, env.logPath, { now: 4_000 });
     try {
       expect(await ensureOne(fourth.hub, ALICE_PRINCIPAL)).not.toBe(aliceNum);
+      await assertLostNumberRemovable(fourth.hub, aliceNum);
       const { sqlite, db } = connect(env.config);
       try {
         const reads = topicViewerReads(db, (p) =>
@@ -699,6 +779,14 @@ export async function runUnreadableStoreBindsNothingPostgres(
   }
   await writePostgresTopicRowsFor(env, fence, aliceNum);
   {
+    using conn = await openPostgresStorage({
+      url: env.hubDb.url.href,
+      instance,
+      timeoutMs: 5_000,
+    });
+    await assertHungReadEnds(conn.db, env.log, fence, aliceNum);
+  }
+  {
     const flaky = makeFlakyLog(env.log);
     using hub = await openPgWithLog(env, flaky.log, 2_000);
     await assertFlakyThenReadable(hub, flaky, aliceNum);
@@ -714,6 +802,7 @@ export async function runUnreadableStoreBindsNothingPostgres(
     .owner`DELETE FROM public.recovery_evidence WHERE object_id=${topicPersonObject(aliceNum)}`;
   using hub = await openPgReconcile(env);
   expect(await ensureOne(hub, ALICE_PRINCIPAL)).not.toBe(aliceNum);
+  await assertLostNumberRemovable(hub, aliceNum);
   using conn = await openPostgresStorage({
     url: env.hubDb.url.href,
     instance,
@@ -813,6 +902,16 @@ export function assertStrictTopicSchemaCases(): void {
       withTables("topic_mute"),
     ],
     [
+      "CREATE TABLE IF NOT EXISTS over a recorded table",
+      "CREATE TABLE IF NOT EXISTS topic_member (p TEXT);",
+      withTables(),
+    ],
+    [
+      "a second CREATE TABLE in other letters",
+      'CREATE TABLE "Topic_Member" (p TEXT);',
+      withTables(),
+    ],
+    [
       "ALTER TABLE RENAME TO",
       "ALTER TABLE topic RENAME TO topic_v2;",
       withTables(),
@@ -854,6 +953,12 @@ export function assertStrictTopicSchemaCases(): void {
       RECORDED_TABLES,
     ),
   ).toThrow();
+  expect(() =>
+    topicPersonGuardFromMigrations(
+      [...baseSteps, "CREATE TABLE IF NOT EXISTS topic_member (p TEXT);"],
+      RECORDED_TABLES,
+    ),
+  ).toThrow("second time");
   for (const honestSql of [
     "UPDATE topic SET chat='off' WHERE chat='';",
     "DROP INDEX topic_state;",

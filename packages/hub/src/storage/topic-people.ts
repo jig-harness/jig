@@ -1,10 +1,13 @@
-// Scope: Hub-local CSPRNG person numbers for topics, decisions, tasks and the
-// shelf (#5702). Each person is bound directly to a fresh 128-bit CSPRNG
-// `person:<32-hex>` stored only in erasable `recovery_evidence` outside
-// `recovery_entry` (zero permanent-log entries, zero reusable pool so a missing
-// joining entry can never cause a number to be given to a second person).
+// Scope: Hub-local random person numbers for topics, decisions, tasks and the
+// shelf (#5702). Each person is bound directly to a fresh `person:<32-hex>`,
+// 128 random bits from the operating system, stored only in erasable
+// `recovery_evidence` outside `recovery_entry` (zero permanent-log entries). No
+// pool of numbers waits for reuse, and no list of given numbers is kept: that a
+// number whose joining entry is missing is not drawn again rests on its 128
+// random bits alone.
 import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
+import { byCodeUnit } from "../core/source-bindings/checkpoint.ts";
 import { digestBytes, failure, success } from "../recovery-log/integrity.ts";
 import type {
   HostedRecoveryLog,
@@ -39,6 +42,9 @@ const REVISION = 1;
 const MAX_COLLISION_DRAWS = 8;
 const MAX_REPORTED_DAMAGED = 5;
 const HYDRATE_CHUNK = 256;
+/** Longer than the 5 s after which the PostgreSQL log gives up by itself, so
+ * this ends only a read that its log never ends. */
+const READ_DEADLINE_MS = 10_000;
 const TOPIC_PERSON_OBJECT_UPPER = "topic-person;";
 const HEX_32_RE = /^[0-9a-f]{32}$/;
 
@@ -163,7 +169,7 @@ function damagedLookupCode(
 }
 
 function formatDamagedEntries(keys: readonly string[]): string {
-  const sorted = [...keys].sort();
+  const sorted = [...keys].sort(byCodeUnit);
   const shown = sorted
     .slice(0, MAX_REPORTED_DAMAGED)
     .map((num) => `${TOPIC_PERSON_OBJECT_PREFIX}${num}`)
@@ -235,16 +241,29 @@ export function topicPersonOperations(
   purge: RecoveryPurge,
   serving: () => boolean,
   random: (size: number) => Uint8Array = (size) => randomBytes(size),
+  readDeadlineMs: number = READ_DEADLINE_MS,
 ) {
   const byPrincipal = new Map<string, string>();
   const byNumber = new Map<string, string>();
   const damagedNumbers = new Map<string, DamagedEntry>();
   const conflictedPrincipals = new Map<string, Set<string>>();
   let hydrated = false;
+  let expiredReads = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
-  function runQueued<T>(task: () => Promise<T>): Promise<T> {
-    const next = queue.then(task, task);
+  /** Runs one task at a time. A task that already waited when a read ran out
+   * of time shares that refusal, so a queue never waits once per caller. */
+  function runQueued<T>(
+    task: (load: () => Promise<RecoveryResult<void>>) => Promise<T>,
+  ): Promise<T> {
+    const expiredBefore = expiredReads;
+    const run = () =>
+      task(async () =>
+        !hydrated && expiredReads !== expiredBefore
+          ? failure("unavailable")
+          : hydrate(),
+      );
+    const next = queue.then(run, run);
     queue = next.then(
       () => undefined,
       () => undefined,
@@ -358,13 +377,31 @@ export function topicPersonOperations(
     }
   }
 
+  /** The log's own limit is not part of its interface, and one read that never
+   * ended would hold every later task. What arrives too late is dropped. */
+  async function readJoiningEntries(): Promise<
+    RecoveryResult<readonly RecoveryEvidence[]>
+  > {
+    const limit =
+      Promise.withResolvers<RecoveryResult<readonly RecoveryEvidence[]>>();
+    const timer = setTimeout(() => {
+      expiredReads += 1;
+      limit.resolve(failure("unavailable"));
+    }, readDeadlineMs);
+    try {
+      return await Promise.race([
+        log.readEvidencePrefix(fence, TOPIC_PERSON_OBJECT_PREFIX),
+        limit.promise,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function hydrate(): Promise<RecoveryResult<void>> {
     if (hydrated) return success(undefined);
     clearHydrated();
-    const rows = await log.readEvidencePrefix(
-      fence,
-      TOPIC_PERSON_OBJECT_PREFIX,
-    );
+    const rows = await readJoiningEntries();
     if (!rows.ok) return rows;
     if (!serving()) return failure("unavailable");
     const purged = readQuery(() => purgedTopicPersonObjects(read));
@@ -395,17 +432,16 @@ export function topicPersonOperations(
     return personNumber;
   }
 
+  /** Skips a number that a live, damaged or erased entry still names. One whose
+   * entry is missing is known to nobody here. Topic rows are not searched for
+   * it: that would read whole tables to exclude a chance of 1 in 2^128 each. */
   function drawFreshCandidate(): string | undefined {
     for (let attempt = 0; attempt < MAX_COLLISION_DRAWS; attempt += 1) {
       const candidate = generateTopicPersonId(random);
       if (byNumber.has(candidate) || damagedNumbers.has(candidate)) continue;
       const objectId = topicPersonObject(candidate);
-      const unusable = readQuery(
-        () =>
-          purgedThrough(read, objectId) >= REVISION ||
-          isUsedInTopics(read, candidate),
-      );
-      if (!unusable) return candidate;
+      const purged = readQuery(() => purgedThrough(read, objectId));
+      if (purged < REVISION) return candidate;
     }
     return undefined;
   }
@@ -413,36 +449,25 @@ export function topicPersonOperations(
   async function bindFreshNumber(
     checked: string,
   ): Promise<TopicPersonDecision> {
-    for (let attempt = 0; attempt < MAX_COLLISION_DRAWS; attempt += 1) {
-      const candidate = drawFreshCandidate();
-      if (!candidate) return refuse("host-conflict");
-      const objectId = topicPersonObject(candidate);
-      const { bytes, digest } = encodeEvidencePayload(
-        candidate,
-        checked,
-        random,
-      );
-      const stored = await storeEvidence(
-        { objectId, revision: REVISION, digest, bytes },
-        (tx) => {
-          if (purgedThrough(tx, objectId) >= REVISION) {
-            return refuse("evidence-purged");
-          }
-          if (isUsedInTopics(tx, candidate)) return refuse("host-conflict");
-          return undefined;
-        },
-      );
-      if (!stored.ok) {
-        if (stored.code === "host-conflict") continue;
-        // Unknown outcome on recovery-paused must re-hydrate before any retry.
-        hydrated = false;
-        return stored;
-      }
-      byPrincipal.set(checked, candidate);
-      byNumber.set(candidate, checked);
-      return { ok: true, changed: true, personNumber: candidate };
+    const candidate = drawFreshCandidate();
+    if (!candidate) return refuse("host-conflict");
+    const objectId = topicPersonObject(candidate);
+    const { bytes, digest } = encodeEvidencePayload(candidate, checked, random);
+    const stored = await storeEvidence(
+      { objectId, revision: REVISION, digest, bytes },
+      (tx) =>
+        purgedThrough(tx, objectId) >= REVISION
+          ? refuse("evidence-purged")
+          : undefined,
+    );
+    if (!stored.ok) {
+      // Unknown outcome on recovery-paused must re-hydrate before any retry.
+      hydrated = false;
+      return stored;
     }
-    return refuse("host-conflict");
+    byPrincipal.set(checked, candidate);
+    byNumber.set(candidate, checked);
+    return { ok: true, changed: true, personNumber: candidate };
   }
 
   return {
@@ -454,9 +479,9 @@ export function topicPersonOperations(
       principalId: string,
     ): Promise<RecoveryResult<string | undefined>> {
       const checked = identifier(principalId);
-      return runQueued(async () => {
+      return runQueued(async (load) => {
         if (!serving()) return failure("unavailable");
-        const loaded = await hydrate();
+        const loaded = await load();
         if (!loaded.ok) return loaded;
         if (conflictedPrincipals.has(checked)) {
           return failure("invalid-anchor-evidence");
@@ -475,9 +500,9 @@ export function topicPersonOperations(
       personNumber: string,
     ): Promise<RecoveryResult<string | undefined>> {
       const checked = topicPersonId(personNumber);
-      return runQueued(async () => {
+      return runQueued(async (load) => {
         if (!serving()) return failure("unavailable");
-        const loaded = await hydrate();
+        const loaded = await load();
         if (!loaded.ok) return loaded;
         const objectId = topicPersonObject(checked);
         if (readQuery(() => purgedThrough(read, objectId)) >= REVISION) {
@@ -492,14 +517,14 @@ export function topicPersonOperations(
       });
     },
 
-    /** Return `principalId`'s existing person number or bind a fresh 128-bit
-     * CSPRNG number ONLY in `recovery_evidence` (zero `recovery_entry` and
+    /** Return `principalId`'s existing person number or bind a fresh random
+     * 128-bit number ONLY in `recovery_evidence` (zero `recovery_entry` and
      * zero `event_record` rows appended). Never called at sign-in. */
     ensureTopicPerson(principalId: string): Promise<TopicPersonDecision> {
       const checked = identifier(principalId);
-      return runQueued(async () => {
+      return runQueued(async (load) => {
         if (!serving()) return refuse("recovery-paused");
-        const loaded = await hydrate();
+        const loaded = await load();
         if (!loaded.ok) {
           if (
             loaded.code === "payload-digest-mismatch" ||
@@ -534,9 +559,9 @@ export function topicPersonOperations(
      * choices and can never be reused. */
     removeTopicPerson(personNumber: string): Promise<Decision> {
       const checked = topicPersonId(personNumber);
-      return runQueued(async () => {
+      return runQueued(async (load) => {
         if (!serving()) return refuse("recovery-paused");
-        const loaded = await hydrate();
+        const loaded = await load();
         if (!loaded.ok) return refuse("recovery-paused");
         const objectId = topicPersonObject(checked);
         const result = await purge(
@@ -545,8 +570,11 @@ export function topicPersonOperations(
             if (
               byNumber.has(checked) ||
               damagedNumbers.get(checked)?.removable ||
-              isUsedInTopics(tx, checked) ||
-              purgedThrough(tx, objectId) >= REVISION
+              purgedThrough(tx, objectId) >= REVISION ||
+              // The entry is lost but topics hold the number: the marker keeps
+              // an entry that a repair brings back from joining it again. Only
+              // this rare act of an operator reads whole topic tables.
+              isUsedInTopics(tx, checked)
             ) {
               return undefined;
             }

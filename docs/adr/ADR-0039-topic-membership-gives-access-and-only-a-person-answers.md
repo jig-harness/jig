@@ -321,10 +321,10 @@ one owner and is private. The recommendations are not decisions.
 - **How a chat account is linked to a Jig sign-in, and who sends a topic's chat
   message.** Both are named in
   [ADR-0022](ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md#amendments).
-- **How the permanent log names a person without their name.** Settled in
-  #5702: topic tables and the permanent recovery log hold a Hub-local 128-bit
-  CSPRNG `person:<32-hex>` number (and `session:<32-hex>` for session columns),
-  bound directly and only in erasable `recovery_evidence` (`topic-person:<num>`,
+- **How the permanent log names a person without their name.** Settled in #5702:
+  topic tables and the permanent recovery log hold a Hub-local `person:<32-hex>`
+  number of 128 random bits (and `session:<32-hex>` for session columns), bound
+  directly and only in erasable `recovery_evidence` (`topic-person:<num>`,
   revision 1) outside `recovery_entry` with zero binding rows in the permanent
   log
   ([schema chapter](../../design/topics-and-decisions-schema.md#tables-records-or-files),

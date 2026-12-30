@@ -451,6 +451,14 @@ function parseCreateTable(
   }
   const table = unquoteIdent(match[2]);
   rejectSchemaPrefix(match[1], match[2], table, errors);
+  if (tables.has(table)) {
+    // With IF NOT EXISTS the database keeps the first table and says nothing,
+    // so the guard must not follow the second text.
+    errors.push(
+      `${table}: a step 14+ migration defines this table a second time; change it with ALTER TABLE`,
+    );
+    return true;
+  }
   checkTableOptions(match[4] ?? "", table, errors);
   const cols: ParsedTopicColumn[] = [];
   for (const clause of splitTopLevel(match[3] ?? "", ",", errors)) {

@@ -144,7 +144,8 @@ export interface HostedRecoveryLog extends RecoveryLogPort {
   ): Promise<RecoveryResult<RecoveryEvidence | undefined>>;
   /** Unpurged evidence rows whose `objectId` begins with `prefix`, ordered by
    * `(objectId, revision)` in binary/C order. Digest verification is left to
-   * the caller so one damaged row never blocks reading the others. */
+   * the caller so one damaged row never blocks reading the others. A log need
+   * not end a read that hangs: the caller limits its own wait. */
   readEvidencePrefix(
     expected: RecoveryFence,
     prefix: string,

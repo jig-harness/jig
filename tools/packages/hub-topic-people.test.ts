@@ -298,7 +298,8 @@ test.skipIf(!address)(
     using hub = await env.open(
       "reconcile",
       initial,
-      riggedRandom([fixedHex, fixedHex]),
+      // Alice's number, her salt, then the same number again for Bob.
+      riggedRandom([fixedHex, randomBytes(16), fixedHex]),
     );
     // Same person concurrently
     const [a1, a2] = await Promise.all([
@@ -841,11 +842,11 @@ test.skipIf(!address)(
   60_000,
 );
 
-test("a number is never given to a second person when its joining entry is missing on SQLite (restore and without restore)", () =>
+test("a missing joining entry does not free its number for a second person on SQLite (restore and without restore)", () =>
   runNoReuseOnMissingEvidenceSqlite());
 
 test.skipIf(!address)(
-  "a number is never given to a second person when its joining entry is missing on PostgreSQL (restore and without restore)",
+  "a missing joining entry does not free its number for a second person on PostgreSQL (restore and without restore)",
   () => runNoReuseOnMissingEvidencePostgres(address ?? ""),
   60_000,
 );

@@ -588,7 +588,9 @@ export async function runRestoreTopicPeopleSqlite(): Promise<void> {
       }
 
       // Restore without the joining entry (evidence absent even without a purge
-      // marker): nobody gets access and N1 is never reissued to anyone else.
+      // marker): nobody gets access, and N1 is not free for anyone else. No
+      // list holds N1 any more, so this rests on 128 fresh random bits and is
+      // tried with the real random source, not with one rigged to repeat N1.
       {
         using log = openSqliteRecoveryLog(fLogPath);
         using coord = openSqliteRecoveryCoordinator(fLogPath);
@@ -602,10 +604,6 @@ export async function runRestoreTopicPeopleSqlite(): Promise<void> {
           expectedFence: fence2,
           reason: "restore",
           now: () => 3_000,
-          random: riggedRandom([
-            Buffer.from(num.slice("person:".length), "hex"),
-            randomBytes(16),
-          ]),
         });
         expect(await hub.findTopicPerson(ALICE_PRINCIPAL)).toEqual({
           ok: true,
