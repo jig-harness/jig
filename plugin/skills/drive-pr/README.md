@@ -953,6 +953,14 @@ outside the pass's process group and cgroup (both known), such as a desktop app'
 during the pass whose sandboxed helpers cannot be read. A pass descendant's
 only adopters are the driver and the driver's own ancestors, so such an
 ancestor is not one, and what it starts inherits its environment.
+One ancestor of the driver can rule a candidate out too: a daemon of another
+user that is older than the pass, such as the remote-access service both the
+driver's login and another login came through. Its child above the candidate
+must run as that same other user in the daemon's own cgroup, and no process of
+that branch may be in the pass's cgroup or in this user's service manager.
+Another login's process that cannot be read then does not hold up a start. A
+login the pass itself opened through that daemon looks the same and is not
+found.
 A same-user process in another cgroup, inside a PID namespace below the
 scan's — a container's — is not that evidence: a helper the pass starts can
 move itself or its child between cgroups and create a PID namespace for its
