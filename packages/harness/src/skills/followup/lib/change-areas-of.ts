@@ -21,7 +21,7 @@ async function resolvedAreas(
   options: RunOptions,
   policyCommit: string,
 ): Promise<{ r: RunResult; by: string }> {
-  const command = validationPlanCommand();
+  const command = validationPlanCommand({ workingTree: true });
   if (command !== undefined)
     return {
       r: await run(shellArgv(command), options),

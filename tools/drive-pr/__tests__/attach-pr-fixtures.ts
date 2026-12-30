@@ -311,6 +311,7 @@ export function makeClone(): Clone {
     DRIVE_PR_STATE_DIR: join(root, "state"),
     GH_CALL_TIMEOUT: "60",
     FAKE_GH_REMOTE: join(root, "example", "app.git"),
+    FAKE_GH_REPO: "example/app",
     FAKE_GIT_REMOTE: join(root, "example", "app.git"),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "probe",
@@ -367,12 +368,16 @@ export function makeClone(): Clone {
         env,
       );
     },
+    // Without its address or its base, a drive cannot read the policy it
+    // judges by, and waits for the forge to answer.
     pr(fields) {
       env.FAKE_GH_PR = JSON.stringify({
         number: 42,
+        url: "https://github.com/example/app/pull/42",
         state: "OPEN",
         headRefName: "feature",
         headRefOid: head,
+        baseRefName: "main",
         isCrossRepository: false,
         headRepository: { name: "app" },
         headRepositoryOwner: { login: "example" },

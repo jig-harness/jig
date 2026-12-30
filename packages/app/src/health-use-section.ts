@@ -18,6 +18,7 @@ const unservedMs = 20 * readMs;
 const limitWords: Readonly<Record<string, string>> = {
   accounts: "held back by account limits",
   load: "held back by machine load",
+  disk: "held back by a disk that refuses writes",
   paused: "paused",
   draining: "draining before a pause",
 };

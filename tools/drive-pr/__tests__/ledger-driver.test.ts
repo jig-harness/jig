@@ -21,6 +21,7 @@ import {
   parseLedger,
   renderClaim,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
+import { DRIVE_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 import { freshState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import {
   SCRIPTS,
@@ -481,6 +482,34 @@ await drive();`,
     const stops = (last?.events ?? []).filter((e) => e.kind === "stop");
     expect(stops.map((e) => e.cause)).toEqual(["0", "unknown"]);
     expect(lastStop(last?.events ?? [])).toBeNull();
+  });
+
+  it("names a spent rate limit that a step threw, as it does a returned one", async () => {
+    const forge = fakeForge([], { login: "drive-bot" });
+    const r = await probe(
+      forge,
+      `const { settleOwnedDrive } = await import(${JSON.stringify(join(SCRIPTS, "lib/driver/failure-stop.ts"))});
+const { stopOnLimit } = await import(${JSON.stringify(join(SCRIPTS, "lib/driver/forge-limit-wait.ts"))});
+const { ExitError } = await import(${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/drive/cli.ts"))});
+async function drive() {
+  await using settlement = d.ledgerSettlement("999", [{ dir: "held-lock" }]);
+  return await settleOwnedDrive(settlement, async () => {
+    throw new ExitError(stopOnLimit("999", { until: Date.now() + 3600000, reason: "spent" }));
+  });
+}
+console.log("RETURNED " + (await drive()));`,
+      { DRIVE_PR_LEDGER_DRIVER: driverEnv("clone-b") },
+    );
+    expectSpawnExit(r, 0);
+    const limited = DRIVE_EXIT.FORGE_RATE_LIMITED;
+    expect(r.stdout).toContain(`RETURNED ${limited}`);
+    const last = forge
+      .comments()
+      .map((c) => parseLedger(c.body))
+      .flatMap((p) => (p?.kind === "ledger" ? [p.ledger] : []))
+      .at(-1);
+    expect(last?.driver).toMatchObject({ state: "stopped", exit: limited });
+    expect(lastStop(last?.events ?? [])).toBe(limited);
   });
 
   it("names the exit a returned stop ends with, and writes once", async () => {

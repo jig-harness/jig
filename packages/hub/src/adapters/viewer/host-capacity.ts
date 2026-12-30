@@ -1,6 +1,7 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
+import { createHash } from "node:crypto";
 import { measurementReader } from "./measurement-reader.ts";
-import { fleetAccess, hostAccess } from "../../core/viewer/access.ts";
+import { fleetAccess, holdsOn, hostAccess } from "../../core/viewer/access.ts";
 import type {
   HostCapacityEntry,
   HostCapacityRequest,
@@ -109,6 +110,37 @@ function runnerToolHolds(sample: Sample | undefined) {
   });
 }
 
+/** The protocol's limit for the name of a dependency. */
+const MOST_NAMED = 128;
+
+/** Name the work that a disk holds up. A long name ends with its digest. */
+function diskHold(workId: string) {
+  const name = `disk:${workId}`;
+  if (name.length <= MOST_NAMED) return name;
+  const digest = createHash("sha256").update(workId).digest("hex");
+  return `${name.slice(0, MOST_NAMED - digest.length - 1)}:${digest}`;
+}
+
+/** The attempts whose finished work a host cannot keep, because its disk
+ * refuses writes. `mayRead` leaves out the work that the viewer may not see. */
+function diskHolds(
+  sample: Sample | undefined,
+  attempts: readonly { readonly work_id: string }[],
+  mayRead: ReturnType<typeof readableWork>,
+) {
+  if (sample?.report.limitedBy !== "disk") return [];
+  const named = new Set(
+    (sample.report.unplacedWork ?? []).map(({ workId }) => workId),
+  );
+  return attempts
+    .filter((attempt) => named.has(attempt.work_id) && mayRead(attempt))
+    .map(({ work_id }) => ({
+      dependency: diskHold(work_id),
+      state: "open" as const,
+      opensUntilAtMs: null,
+    }));
+}
+
 /** How long a host's last day is kept. It moves slowly and takes a read of every
  * attempt in it, while a health summary is built for each page of a snapshot. */
 const METRICS_MS = 60_000;
@@ -211,6 +243,12 @@ export function createHostCapacity({
       const includesWork = all
         ? () => true
         : readableWork(storage, repositories, access);
+      // The capability that opened this page says nothing about reading work.
+      const mayRead = readableWork(storage, repositories, {
+        repositories: access.repositories.filter((repoId) =>
+          holdsOn(viewer, "work.read", repoId),
+        ),
+      });
       const { hostId, hostKind, boot } = host;
       const { label, sample, attempts, effects, ownerLeaseRepos } =
         storage.hostCapacityFacts(hostId, nowMs);
@@ -246,7 +284,10 @@ export function createHostCapacity({
         ...capacityReason(boot, sample),
         ...(metrics24h ? { metrics24h } : {}),
         accountWalls: fleetSample?.report.accountWalls ?? [],
-        circuitBreakerStates: runnerToolHolds(fleetSample),
+        circuitBreakerStates: [
+          ...diskHolds(fleetSample, attempts, mayRead),
+          ...runnerToolHolds(fleetSample),
+        ].slice(0, 32),
         activeAttemptCount,
         unresolvedEffectCount: Math.min(
           1000,

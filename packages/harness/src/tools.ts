@@ -2,7 +2,8 @@
 // work order and of a skill, the variables that carry its own account, which
 // models it runs, whether managed work may start it, and how it reports the
 // tokens it used.
-// A tool is added here and nowhere else.
+// A tool is added here and by its name in the protocol, and nowhere else.
+import { TOOL_IDS, type ToolId } from "@jig/protocol/agent-tools";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -428,12 +429,11 @@ const TABLE = {
     ],
     usage: opencodeUsage,
   },
-} satisfies Readonly<Record<string, Tool>>;
+} satisfies Readonly<Record<ToolId, Tool>>;
 
-export type ToolId = keyof typeof TABLE;
+export { TOOL_IDS, type ToolId };
 
 export const TOOLS: Readonly<Record<ToolId, Tool>> = TABLE;
-export const TOOL_IDS = Object.keys(TABLE) as readonly ToolId[];
 
 /** A tool's arguments for an order. A tool that takes guidance gets the text
  * the dispatcher handed the harness in `JIG_BRIEF_GUIDANCE`, unless blank. */

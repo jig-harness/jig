@@ -43,7 +43,7 @@ PR, driven or not, at any time:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr loop-metrics [PR] [--json]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr loop-metrics [PR] [--json] [--grounds-act-below <percent> --grounds-min-claims <n>]
 ```
 
 ```
@@ -57,6 +57,12 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
              post-review 3273+/553- over 22 commits after review started
              post-review share of authored additions: 99.5% (temporal, not causal)
   merged     net diff 2777+/45- across 2 files (net, not churn — not comparable to the churn figures above)
+  grounds    2/3 severe bot findings grounded (66.7%) · 1 unreadable · 0 absent · 2 judged by the pass
+             (severe = high or blocker; grounds = where, what, when and so what; inline threads and summary-only findings)
+             bot-app — 2/3 severe claims grounded (66.7%) · 1 unreadable · 0 absent · 2 judged by the pass
+             thresholds none declared: a measurement only (--grounds-act-below and --grounds-min-claims declare them)
+  simulation (NOT applied — what the ladder would have done had ungrounded severe claims been read one severity lower):
+    ladder   unavailable (no comparisons were recorded with these findings' ladder verdicts; 1 without a recorded comparison) (simulated)
   defect-escape anchor: N/M declined findings escaped (≈X.X%), measured YYYY-MM-DD → YYYY-MM-DD — <baseline document> (policy: drive-pr references/loop-cost.md)
 ```
 
@@ -133,6 +139,33 @@ What is load-bearing about the numbers:
   is invisible here and can read as a flattering 0% while that reviewer's
   summary-only ladder entries go silently `unknown` — the printed block says
   so on every run rather than leaving the gap to a source comment.
+
+The `grounds` block covers bot-started inline review threads and the
+summary-only findings the reviewers' current summaries hold
+(`scope: "inline-threads-and-summary"` in JSON). A carried summary entry that
+restates a thread counts once. When the summaries cannot be read the scope is
+`inline-threads` and the block says why. For each reviewer it prints the
+grounded share of `high` and `blocker` claims, counts unreadable and absent
+grounds separately, and says how many judgments came from the triaging
+pass. When a matching pass judgment is unavailable, the report reads
+labelled fields on the finding. A summary entry and a thread by one reviewer
+at one line with one severity are read as one finding, so two different
+findings there can count once.
+
+Jig ships no threshold for acting on the share. Declare your own before you
+read the replay, with `--grounds-act-below <percent>` and
+`--grounds-min-claims <n>` together: the block prints them above the simulation
+and applies nothing. Without them it says that none are declared.
+
+The ladder comparison uses the
+verdict and counterfactual recorded during triage under the same policy,
+round and other inputs. It reports how many observed ungrounded claims
+would switch from accepted to declined after one severity step and how many
+lack a comparison. The structural-churn brake is not
+simulated: a round's evidence holds its severity and files, not the pass's
+judgment of each finding, so a replay could contradict the share above it. The counterfactual keeps unreadable findings at their claimed
+severity. Recording the observations leaves every live disposition and exit
+code as decided by the gate.
 
 It is a report and nothing acts on it: no gate consumes it, no round changes
 because of it, and `drive.ts` calls it best-effort — a converged drive still

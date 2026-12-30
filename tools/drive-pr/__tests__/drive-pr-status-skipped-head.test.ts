@@ -102,7 +102,14 @@ function pullRequestRepo(name: string, baseConfig?: string) {
   git(repo.dir, "checkout", "-q", "main");
   commitFile(repo.dir, "base.txt", "from the base\n");
   if (baseConfig !== undefined)
-    commitFile(repo.dir, ".config/jig.yaml", baseConfig);
+    commitFile(
+      repo.dir,
+      ".config/jig.yaml",
+      baseConfig.replace(
+        "review:\n",
+        "review:\n  reviewer_app: example-review\n",
+      ),
+    );
   const base = git(repo.dir, "rev-parse", "HEAD");
   git(repo.dir, "checkout", "-q", "feature");
   git(repo.dir, "merge", "-q", "--no-ff", "--no-edit", "main");

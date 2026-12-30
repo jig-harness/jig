@@ -70,6 +70,14 @@
  *                     rather than `wont-fix`. The obligation boundary is the
  *                     rubric's and is unchanged by the ladder.
  *   --config          override the config path (tests; a checked-out variant).
+ *   --finding-text    a file holding the finding's own text; for a `high` or
+ *                     `blocker` finding the four grounds (where, what, when,
+ *                     so what) are read from it and recorded beside the
+ *                     severity. Recorded only: it changes no outcome, verdict,
+ *                     park or exit code.
+ *   --grounds         the pass's own reading of the four grounds from prose:
+ *                     `present`, `absent` or `unreadable`. Recorded beside
+ *                     the severity exactly as `--finding-text` is.
  *
  * Prints ONE JSON object on stdout. The fields a caller acts on:
  *
@@ -98,7 +106,15 @@
  * shebang only carries the POSIX direct-execution path.
  */
 
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
+import {
+  isGroundStatus,
+  isSevereSeverity,
+  lowerSeverity,
+  readFindingGrounds,
+  unreadableGrounds,
+} from "../../../../../plugin/shared/drive/finding-grounds.ts";
 import {
   fail,
   isDigits,
@@ -117,6 +133,7 @@ import {
   SEVERITY_UNKNOWN,
 } from "../../shared/review-threads/ladder.ts";
 import {
+  type LadderGroundsObservation,
   loadLadderForReview,
   unreadableBase,
 } from "../../shared/review-threads/ladder-review.ts";
@@ -274,6 +291,21 @@ function takeValue(argv: string[], i: number, flag: string): string {
   return v;
 }
 
+/**
+ * Refuse the grounds flags in a combination or domain the reading cannot
+ * honour: both sources at once, or a status outside the closed vocabulary.
+ * The reading then records `unreadable`, never a guessed `present`.
+ */
+function checkGroundsFlags(findingText: string, groundsRaw: string): void {
+  if (findingText !== "" && groundsRaw !== "")
+    fail(2, "triage-ladder.ts: pass only one of --finding-text and --grounds");
+  if (groundsRaw !== "" && !isGroundStatus(groundsRaw))
+    fail(
+      2,
+      `triage-ladder.ts: --grounds must be present, absent or unreadable (got '${groundsRaw}')`,
+    );
+}
+
 export async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   let severity = "";
@@ -286,6 +318,8 @@ export async function main(): Promise<number> {
   let obligatory = false;
   let local = false;
   let configPath = "";
+  let findingText = "";
+  let groundsRaw = "";
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -320,6 +354,14 @@ export async function main(): Promise<number> {
         break;
       case "--config":
         configPath = takeValue(argv, i, a);
+        i += 1;
+        break;
+      case "--finding-text":
+        findingText = takeValue(argv, i, a);
+        i += 1;
+        break;
+      case "--grounds":
+        groundsRaw = takeValue(argv, i, a);
         i += 1;
         break;
       case "--obligatory":
@@ -428,6 +470,7 @@ export async function main(): Promise<number> {
       2,
       "triage-ladder.ts: --key requires --pr and a single-line finding key",
     );
+  checkGroundsFlags(findingText, groundsRaw);
 
   if (local) requireLocalContext(pr, key);
 
@@ -483,6 +526,13 @@ export async function main(): Promise<number> {
   verdict.anomalies = [...anomalies, ...verdict.anomalies];
   for (const line of verdict.anomalies) console.error(`triage-ladder: ${line}`);
   if (key !== "") {
+    const recordedGrounds = ladderGrounds(
+      input,
+      loaded,
+      obligatory,
+      findingText,
+      groundsRaw,
+    );
     const saved = await run(
       skillArgv("drive-pr", "drive-state", ["record-ladder", pr]),
       {
@@ -490,6 +540,8 @@ export async function main(): Promise<number> {
           key,
           stance: verdict.stance,
           round: verdict.round,
+          severity,
+          ...recordedGrounds,
         }),
         timeoutSec: 60,
       },
@@ -507,4 +559,65 @@ export async function main(): Promise<number> {
 
 if (import.meta.main) runMain("triage-ladder", main);
 
-export { interpretRoundResult };
+/** The most finding text read; a longer file is truncated and so unreadable. */
+const FINDING_TEXT_MAX_BYTES = 256 * 1024;
+
+/**
+ * A finding-text file's content, or `null` when it is no regular file, is
+ * longer than the bound or cannot be read. It is opened without blocking, so
+ * a named pipe with no writer is refused instead of waited on.
+ */
+function readFindingText(path: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > FINDING_TEXT_MAX_BYTES) return null;
+    const buffer = Buffer.alloc(FINDING_TEXT_MAX_BYTES + 1);
+    let length = 0;
+    for (;;) {
+      const n = readSync(fd, buffer, length, buffer.length - length, null);
+      if (n === 0) break;
+      length += n;
+      if (length > FINDING_TEXT_MAX_BYTES) return null;
+    }
+    return buffer.subarray(0, length).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Store the pass's aggregate judgment or the automatic reading, with a
+ * comparison made under the same inputs and policy as the real verdict. */
+function ladderGrounds(
+  input: LadderInput,
+  loaded: LoadResult,
+  obligatory: boolean,
+  findingText: string,
+  groundsRaw: string,
+): LadderGroundsObservation {
+  if (!isSevereSeverity(input.severity)) return {};
+  const reading = isGroundStatus(groundsRaw)
+    ? { passGrounds: groundsRaw }
+    : {
+        grounds:
+          findingText === ""
+            ? unreadableGrounds()
+            : readFindingGrounds(readFindingText(findingText)),
+      };
+  if (
+    (reading.passGrounds ?? reading.grounds?.status) !== "absent" ||
+    loaded.config === null ||
+    input.round === 0
+  )
+    return reading;
+  const lowered = { ...input, severity: lowerSeverity(input.severity) };
+  return {
+    ...reading,
+    loweredStance: resolveStance(loaded, lowered, obligatory).stance,
+  };
+}
+
+export { interpretRoundResult, ladderGrounds };

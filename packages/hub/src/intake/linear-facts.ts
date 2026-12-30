@@ -243,5 +243,7 @@ export function linearFacts(
       },
     ],
     links: pulls.links,
+    // Linear has no issue types.
+    issueType: null,
   };
 }

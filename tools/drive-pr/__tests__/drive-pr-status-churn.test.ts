@@ -159,7 +159,12 @@ describe("drive-status.ts structural-churn brake", () => {
     const [base, head, policy] = heads as [string, string, string];
     const fx = writeFixture({ head, base, threads: [finding("PRRT_lag")] });
     const r = await probeIn(fx.dir, fx.stateDir, head, ["--bump-attempt"], {
-      env: { ...ENV, DRIVE_PR_TARGET: "999", DRIVE_PR_POLICY_BASE: policy },
+      env: {
+        ...ENV,
+        DRIVE_PR_REVIEWER_APP: "example-review",
+        DRIVE_PR_TARGET: "999",
+        DRIVE_PR_POLICY_BASE: policy,
+      },
       cwd,
     });
     expectSpawnExit(exitOf(r), 0);

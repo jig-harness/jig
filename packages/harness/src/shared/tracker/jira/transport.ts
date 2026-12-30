@@ -105,6 +105,7 @@ function requestInit(
   };
   const init: RequestInit = {
     method: request.method,
+    keepalive: request.method === "GET",
     headers,
     // A redirect would carry the credential to another host.
     redirect: "manual",

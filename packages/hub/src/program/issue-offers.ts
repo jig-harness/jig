@@ -38,6 +38,7 @@ export interface LinearTeamTarget {
     readonly mapping: LabelledRepositories;
     readonly repositories: readonly GithubRepository[];
   };
+  readonly key?: string;
 }
 
 /** Every repository that the team's issues can go to. */
@@ -91,7 +92,11 @@ export interface LinearIssueSource {
     teamId: string,
     number: number,
     signal: AbortSignal,
+    prefix?: string,
   ) => Promise<NumberedIssue | undefined>;
+  readonly projectKey?:
+    | ((teamId: string, signal: AbortSignal) => Promise<string | undefined>)
+    | undefined;
   readonly labelIssue?: (
     teamId: string,
     issueId: string,
@@ -124,6 +129,7 @@ export interface IssueSource {
     GithubReader,
     | "base"
     | "knownBase"
+    | "knownPolicy"
     | "knownPriorities"
     | "holdLabels"
     | "holdLabelsObservedAtMs"

@@ -45,6 +45,8 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-recovery.test.ts": 68,
   "tools/packages/first-run-recovery-changes.test.ts": 54,
   "tools/packages/first-run-owners.test.ts": 34,
+  "tools/packages/first-run-full-disk.test.ts": 43,
+  "tools/packages/first-run-full-disk-controls.test.ts": 39,
   "tools/packages/repair-rounds.test.ts": 71,
   "tools/packages/repair-rounds-browser.test.ts": 66,
   "tools/packages/repair-rounds-lapse.test.ts": 73,

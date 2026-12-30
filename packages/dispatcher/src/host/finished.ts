@@ -40,6 +40,8 @@ export interface Finished {
   readonly recheck: KeptLease["renewNow"];
   /** Aborts when a lease state change may unblock publication. */
   readonly leaseWake?: KeptLease["wakeSignal"];
+  /** Told each time the disk took a note of what the publication waits for. */
+  readonly noted?: () => void;
   /** Told once the Hub holds the proposal. */
   readonly proposed?: () => void;
 }
@@ -145,7 +147,7 @@ function keepAnswer(
 
 /** Give recovery the same refusal as admission before ending the session. */
 export function workerEnd(
-  ports: Pick<FinishPorts, "asked" | "proposed">,
+  ports: Pick<HostPorts, "asked" | "disk" | "proposed">,
   runners: AttemptRunners,
 ) {
   return async (
@@ -167,13 +169,19 @@ export function workerEnd(
       answer.kind === "refused"
         ? runners.savedRefusal(runner)(answer)
         : undefined;
-    keepAnswer(ports, slot, { offer, grant }, answer, claim, saved);
-    runners.learn(runner, answer, saved);
+    // The session ends also when the disk refuses these. What the attempt needs
+    // of them is written again once nothing of the agent runs.
+    ports.disk.once(grant, () =>
+      keepAnswer(ports, slot, { offer, grant }, answer, claim, saved),
+    );
+    ports.disk.once(grant, () => runners.learn(runner, answer, saved));
     const exitCode = await session.end();
-    runners.ended(
-      runner,
-      grant.leaseId,
-      answer.kind === "asked" || answer.kind === "proposed",
+    ports.disk.once(grant, () =>
+      runners.ended(
+        runner,
+        grant.leaseId,
+        answer.kind === "asked" || answer.kind === "proposed",
+      ),
     );
     return exitCode;
   };
@@ -205,7 +213,7 @@ export const reportWorkerExit = (
  * stopped before its first order. The refusal stays in the slot for recovery,
  * the launch effect is reported exited and the lease gives the pickup back. */
 export async function interruptedLaunch(
-  ports: Pick<HostPorts, "asked" | "clock" | "log">,
+  ports: Pick<HostPorts, "asked" | "clock" | "disk" | "log">,
   runners: AttemptRunners,
   claimed: Pick<Finished, "offer" | "grant"> & {
     readonly slot: Slot;
@@ -225,15 +233,17 @@ export async function interruptedLaunch(
   const { workId, attempt } = grant;
   const held = slot.read();
   if (held?.phase === "launched")
-    slot.write({
-      ...held,
-      ...(claim ? { claim } : {}),
-      refused: {
-        code: "budget-exhausted",
-        reason: "The account is waiting for its next trial",
-        runner: seat.runner().name,
-      },
-    });
+    ports.disk.once(grant, () =>
+      slot.write({
+        ...held,
+        ...(claim ? { claim } : {}),
+        refused: {
+          code: "budget-exhausted",
+          reason: "The account is waiting for its next trial",
+          runner: seat.runner().name,
+        },
+      }),
+    );
   const exitCode = await workerEnd(ports, runners)(
     { offer, grant, slot, seat },
     session,
@@ -243,7 +253,10 @@ export async function interruptedLaunch(
   seat.agentEnded();
   ports.log("ended", { workId, attempt, answer: "ended", exitCode });
   lease.workerEnded();
-  await reportWorkerExit(ledger, grant, runId, exitCode, ports.clock.now());
+  const exitedAtMs = ports.clock.now();
+  await ports.disk.until(grant, () =>
+    reportWorkerExit(ledger, grant, runId, exitCode, exitedAtMs),
+  );
   const undone = await undoClaim?.(signal, {
     holds: lease.live,
     live: lease.live,
@@ -278,9 +291,14 @@ export function moveLeftOutput(places: Places, leaseId: string) {
 }
 
 /** Save the proposal before reporting the worker exit, then hand it to
- * publication. Return the pickup if the runner could not start. */
+ * publication. Each step may be made again, so one that the disk refuses waits
+ * for it, while the lease is renewed and the workspace stays. Return the pickup
+ * if the runner could not start. */
 export async function finishExecution(
-  ports: Pick<HostPorts, "config" | "finish" | "outlives" | "proposed">,
+  ports: Pick<
+    HostPorts,
+    "config" | "disk" | "finish" | "outlives" | "proposed"
+  >,
   result: Pick<
     Finished,
     | "offer"
@@ -296,16 +314,25 @@ export async function finishExecution(
   reportExit?: () => Promise<void>,
 ): Promise<ReleaseReason | undefined> {
   const { offer, grant, answer, signal } = result;
-  const { config } = ports;
+  const { config, disk } = ports;
   const root = join(config.attempts, grant.leaseId);
   const files = unpublishedFiles(config, grant.leaseId);
   try {
     if (answer.kind === "proposed") {
-      ports.proposed?.({ offer, grant }, answer, result.executionMeta);
-      moveOutput(config, grant.leaseId);
+      const isMoved = await disk.until(
+        grant,
+        () => {
+          ports.proposed?.({ offer, grant }, answer, result.executionMeta);
+          moveOutput(config, grant.leaseId);
+        },
+        signal,
+      );
+      if (!isMoved) disk.unmoved.add(grant.leaseId);
     }
   } finally {
-    await reportExit?.();
+    // Also of an attempt that is cancelled: until the Hub knows of the exit, it
+    // takes the agent for running.
+    if (reportExit) await disk.until(grant, reportExit);
   }
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
@@ -320,14 +347,20 @@ export async function finishExecution(
   }
   const measured = measuredIn(root, grant);
   if (!signal.aborted)
-    await ports.finish({
-      ...result,
-      measured,
-      files,
-      obstacle: lease.obstacle,
-      recheck: lease.renewNow,
-      leaseWake: lease.wakeSignal,
-    });
+    await disk.until(
+      grant,
+      (noted) =>
+        ports.finish({
+          ...result,
+          measured,
+          files,
+          obstacle: lease.obstacle,
+          recheck: lease.renewNow,
+          leaseWake: lease.wakeSignal,
+          noted,
+        }),
+      signal,
+    );
   if (!signal.aborted) return "completed";
   if (signal.reason !== "host-shutdown") return "stopped";
   // The next process of this host finds the refusal of a claimed issue in the

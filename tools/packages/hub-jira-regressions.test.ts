@@ -1,5 +1,6 @@
 // Scope: Jira regression coverage for custom priorities, site cloud ID changes,
 // and unchanged behavior when sources.jira is omitted.
+import { Database } from "bun:sqlite";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
@@ -97,6 +98,66 @@ test("2: replacing a standard priority with a custom one clears the stored rank"
   );
   expect(jira.faults).toEqual([]);
   expect(itemOf(world, 1)?.priority).toBeNull();
+});
+
+test("a priority of the site's own is kept by what the repository's base lists", async () => {
+  await using world = await openJiraHub();
+  const { apis, jira, clock, parsed } = world;
+  const text = "{issue_tracker: {jira: {priorities: {urgent: Expedite}}}}";
+  const intake = reconnect(world, parsed, async (url, init) => {
+    const { host, pathname, search } = new URL(url);
+    if (host !== "api.github.com")
+      return await fetch(new URL(pathname + search, jira.url), init);
+    if (!String(init.body).includes("JigBase"))
+      return await fetch(
+        new URL(
+          `/${host}${pathname}${search}`,
+          apis.start.env.JIG_TEST_SOURCES_URL,
+        ),
+        init,
+      );
+    const { ownerId } = parsed.github?.repositories[0] ?? {};
+    const repository = {
+      databaseId: Number(REPO_ID),
+      owner: { databaseId: Number(ownerId) },
+      defaultBranchRef: { name: "main", target: { oid: "a".repeat(40) } },
+      priorityPolicy: { isTruncated: false, text },
+    };
+    return Response.json({ data: { repository } });
+  });
+  const { issues } = intake;
+  const [repository] = issues?.repositories ?? [];
+  if (!issues || !repository) throw new Error("no repository to read");
+  await using _running = intake.start();
+  let hasBase = false;
+  const reading = issues.reader.base(repository).then(({ ok }) => {
+    hasBase = ok;
+  });
+  await world.pass(() => hasBase);
+  await reading;
+  for (const [number, name] of [
+    [1, "EXPEDITE"],
+    [2, "Zora Quillfeather"],
+  ] as const)
+    jira.put(
+      jiraIssue(number, clock.wallMs(), {
+        priority: { id: "9", name },
+      }),
+    );
+  await world.pass(
+    () => Boolean(itemOf(world, 1) && itemOf(world, 2)),
+    7 * MINUTE,
+  );
+  using db = new Database(world.hub.config.databasePath, { readonly: true });
+  const kept = db
+    .query<{ value_text: string }, []>(
+      "SELECT value_text FROM item_facet WHERE facet='issue-priority-gap' ORDER BY item",
+    )
+    .all();
+  expect(kept.map(({ value_text }) => value_text)).toEqual([
+    "listed:Expedite",
+    "unlisted",
+  ]);
 });
 
 async function verifyLiveRead(

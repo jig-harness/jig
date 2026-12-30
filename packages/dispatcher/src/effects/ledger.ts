@@ -951,11 +951,11 @@ export function effectLedger(options: LedgerOptions) {
     ) =>
       inTurn(async () => {
         const last = journal.tries(workId, attempt, "launch").at(-1);
-        if (last?.step !== "running")
-          throw new EffectJournalError("out-of-order", "No launch runs");
-        if (!endsRun(last, proof))
-          throw new EffectJournalError("out-of-order", "Another worker runs");
-        return outcome(await close(applied(last, proof)));
+        if (!last || !endsRun(last, proof))
+          throw new EffectJournalError("out-of-order", "That run is unknown");
+        // It is said again when the disk refused what followed.
+        const isNew = last.step === "running";
+        return outcome(await close(isNew ? applied(last, proof) : last));
       }),
 
     /** After a start, and from time to time while it returns any effect: look

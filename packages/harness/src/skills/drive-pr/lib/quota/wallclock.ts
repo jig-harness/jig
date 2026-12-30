@@ -199,16 +199,18 @@ export function parseResetClause(
 }
 
 /**
- * The `resets <month> <day>, <clock> (<zone>)` tail of a wall that reopens
- * days away: Claude Code's weekly notice reads
- * `resets Nov 27, 11am (Europe/Amsterdam)`. A month (its three-letter
+ * The `resets <month> <day>[, <year>], <clock> (<zone>)` tail of a wall that
+ * reopens days away: Claude Code's weekly notice reads
+ * `resets Nov 27, 11am (Europe/Amsterdam)`, and Claude's usage output across a
+ * year boundary includes the year (`resets Jan 3, 2027, 10am (Europe/Amsterdam)`). A month (its three-letter
  * abbreviation or its full English name), a day of the month, an optional
- * comma, then the same clock and zone `RESET_CLAUSE_RE` reads, with the same
- * parenthesis alternation. Exported for the same reason that one is: a caller
- * anchoring a whole notice composes its regex from this source.
+ * four-digit year (with optional commas), then the same clock and zone
+ * `RESET_CLAUSE_RE` reads, with the same parenthesis alternation. Exported for
+ * the same reason that one is: a caller anchoring a whole notice composes its
+ * regex from this source.
  */
 export const DATED_RESET_CLAUSE_RE =
-  /resets\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2}),?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:\(([A-Za-z0-9+_-]+(?:\/[A-Za-z0-9+_-]+)*)\)|([A-Za-z0-9+_-]+(?:\/[A-Za-z0-9+_-]+)*))/i;
+  /resets\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2}),?\s+(?:(\d{4}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z0-9+_-]+(?:\/[A-Za-z0-9+_-]+)*)\)|\s+([A-Za-z0-9+_-]+(?:\/[A-Za-z0-9+_-]+)*))/i;
 
 const MONTHS = [
   "january",
@@ -243,15 +245,18 @@ function hourOf(raw: number, meridiem: string | undefined): number | null {
 }
 
 /**
- * The next instant at or after `now` (floored to its minute, as
- * `nextWallClock` floors) whose wall clock in `timeZone` reads that month,
- * day and time: this year's, else next year's. `null` when the zone is
- * unknown, the date does not exist (`Feb 30`), or the clock is skipped on
- * that date by a spring-forward transition. A fall-back day's doubled hour
- * takes its first occurrence still ahead.
+ * The instant whose wall clock in `timeZone` reads that date and time. When
+ * `year` is supplied it is resolved in that exact year (a past year stays a
+ * past instant and is never moved forward); when omitted, the next occurrence
+ * at or after `now` (floored to its minute, as `nextWallClock` floors) is
+ * taken — this year's, else next year's. `null` when the zone is unknown, the
+ * date does not exist (`Feb 30`), or the clock is skipped on that date by a
+ * spring-forward transition. A fall-back day's doubled hour takes its first
+ * occurrence still ahead.
  */
 function nextDatedWallClock(
   now: Temporal.Instant,
+  year: number | undefined,
   month: number,
   day: number,
   hour: number,
@@ -261,8 +266,12 @@ function nextDatedWallClock(
   if (!validClock(hour, minute)) return null;
   const at = zoned(now, timeZone);
   if (at === null) return null;
-  for (const year of [at.here.year, at.here.year + 1]) {
+  if (year !== undefined) {
     const wall = plainDateTime(year, month, day, hour, minute);
+    return wall === null ? null : occurrence(wall, timeZone, at.floor);
+  }
+  for (const candidate of [at.here.year, at.here.year + 1]) {
+    const wall = plainDateTime(candidate, month, day, hour, minute);
     if (wall === null) return null;
     const found = occurrence(wall, timeZone, at.floor);
     // A time the clock skips on that date does not read.
@@ -293,9 +302,9 @@ function plainDateTime(
 
 /**
  * Parse a dated reset clause (`DATED_RESET_CLAUSE_RE`) to the instant it
- * names, the next one at or after `now`. `null` on anything it cannot
- * resolve, never a guess: the caller then treats the wall as one whose reset
- * is unknown.
+ * names: in the explicit year when the clause carries one, else the next
+ * occurrence at or after `now`. `null` on anything it cannot resolve, never a
+ * guess: the caller then treats the wall as one whose reset is unknown.
  */
 export function parseDatedResetClause(
   text: string,
@@ -305,11 +314,12 @@ export function parseDatedResetClause(
   if (m === null) return null;
   const month = monthOf((m[1] as string).replace(/^sept$/i, "sep"));
   const day = Number.parseInt(m[2] as string, 10);
-  const hour = hourOf(Number.parseInt(m[3] as string, 10), m[5]);
-  const minute = m[4] === undefined ? 0 : Number.parseInt(m[4], 10);
-  const zone = (m[6] ?? m[7]) as string;
+  const year = m[3] === undefined ? undefined : Number.parseInt(m[3], 10);
+  const hour = hourOf(Number.parseInt(m[4] as string, 10), m[6]);
+  const minute = m[5] === undefined ? 0 : Number.parseInt(m[5], 10);
+  const zone = (m[7] ?? m[8]) as string;
   if (month === null || hour === null) return null;
-  const at = nextDatedWallClock(now, month, day, hour, minute, zone);
+  const at = nextDatedWallClock(now, year, month, day, hour, minute, zone);
   return at === null ? null : { at, zone };
 }
 

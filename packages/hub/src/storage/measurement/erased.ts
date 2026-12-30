@@ -52,18 +52,22 @@ export function purgeNames(objectId: string): readonly string[] {
     : [];
 }
 
-/** The purges known now, read once for many facts. */
-export function purgeReader(tx: Queries) {
-  const purges = once(tx, ["measurement-purges"], () =>
+/** The purges known now, by the names they cover, read once for many facts. */
+export const measurementPurges = (tx: Queries) =>
+  once(tx, ["measurement-purges"], () =>
     tx
       .all<{ object_id: string; through_rev: bigint }>(
-        sql`SELECT object_id,through_rev FROM applied_purge WHERE ${MEASUREMENT_PURGE}`,
+        sql`SELECT object_id,through_rev FROM applied_purge
+          WHERE ${MEASUREMENT_PURGE} ORDER BY object_id`,
       )
       .map(({ object_id, through_rev }) => ({
         names: purgeNames(object_id),
         throughMs: Number(through_rev),
       })),
   );
+
+export function purgeReader(tx: Queries) {
+  const purges = measurementPurges(tx);
   /** The purge that covers a fact, or the start of a period, at this time: the
    * last time whose measurements it ended. Undefined when none does. */
   return (boundary: Boundary, atMs: number): number | undefined => {

@@ -22,6 +22,7 @@ import {
   mayWrite,
 } from "../../packages/hub/src/storage/followup.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { stubRunners } from "./hub-linear-e2e-harness.ts";
 import {
@@ -243,6 +244,7 @@ test.each([
           },
         } as never,
         slots: {} as never,
+        disk: openDisk(),
         ledger: {} as never,
         finish: async () => undefined,
         clock: {
