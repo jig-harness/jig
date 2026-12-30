@@ -298,10 +298,10 @@ function recordRotation(
 }
 
 /** What a refresh noted on a token, or nothing where the row holds no such note.
- * A damaged row makes no statement fail. PostgreSQL refuses the escaped zero
- * character, which SQLite reads. */
+ * A damaged row makes no statement fail. PostgreSQL refuses some escaped
+ * characters that SQLite reads, so a row with any counts as without a note. */
 const noted = (field: string, type: string, value: SQL) =>
-  sql`CASE WHEN json_valid(scope_body) AND instr(scope_body,'\\u0000')=0 THEN
+  sql`CASE WHEN json_valid(scope_body) AND instr(scope_body,'\\u')=0 THEN
     CASE WHEN json_type(scope_body,${field})=${type} THEN ${value} END END`;
 const notedSuccessor = noted(
   "$.rotation.successorId",
@@ -314,19 +314,10 @@ const notedGrace = noted(
   sql`json_extract(scope_body,'$.rotation.graceEndsAtMs')`,
 );
 
-/** Whether the row of a token is whole and notes no refresh. */
-function neverRefreshed(tx: Queries, tokenId: string): boolean {
-  const row = first<{ body: string }>(
-    tx,
-    sql`SELECT scope_body AS body FROM credential WHERE p='directory' AND credential_id=${tokenId}`,
-  );
-  const stored = parseStoredJson(row?.body) as Partial<TokenBody> | null;
-  return typeof stored?.requestKey === "string" && !stored.rotation;
-}
-
-/** This token and those that refreshes made from it. Each notes its successor.
- * Only where a damaged row breaks the chain are all tokens of the person looked
- * through. */
+/** This token and those that refreshes made from it. Each notes its successor,
+ * and each successor names the token that it replaced. The notes lead through a
+ * long chain by key. A damaged row may have lost its note, so the other side is
+ * asked too, once. */
 function withSuccessors(
   tx: Queries,
   principalId: string,
@@ -335,18 +326,20 @@ function withSuccessors(
   const ofPerson = sql`p='directory' AND subject=${principalId} AND kind='viewer-token'`;
   // A lookup in a subquery, because PostgreSQL may read the whole table for
   // each step of a join.
-  const chain = tx.all<{ id: string | null; prior: string | null }>(
-    sql`WITH RECURSIVE newer(id,prior) AS (
-        SELECT credential_id,predecessor FROM credential WHERE credential_id=${tokenId} AND ${ofPerson}
+  const chain = tx.all<{ id: string }>(
+    sql`WITH RECURSIVE newer(id) AS (
+        SELECT credential_id FROM credential WHERE credential_id=${tokenId} AND ${ofPerson}
         UNION SELECT (SELECT credential_id FROM credential WHERE ${ofPerson} AND predecessor=newer.id
-            AND credential_id=(SELECT ${notedSuccessor} FROM credential WHERE p='directory' AND credential_id=newer.id)),
-          newer.id FROM newer WHERE newer.id IS NOT NULL)
-      SELECT id,prior FROM newer`,
+            AND credential_id=(SELECT ${notedSuccessor} FROM credential WHERE p='directory' AND credential_id=newer.id))
+          FROM newer WHERE newer.id IS NOT NULL)
+      SELECT id FROM newer WHERE id IS NOT NULL`,
   );
-  const found = new Set(chain.flatMap(({ id }) => id ?? []));
-  // The walk ended at the token that no successor was found for.
-  const last = chain.find(({ id }) => id === null)?.prior;
-  if (last && !neverRefreshed(tx, last)) {
+  const found = new Set(chain.map(({ id }) => id));
+  const named = tx.all<{ id: string }>(
+    sql`SELECT credential_id AS id FROM credential WHERE ${ofPerson}
+      AND predecessor IN (SELECT value FROM json_each(${JSON.stringify([...found])}))`,
+  );
+  if (named.some(({ id }) => !found.has(id))) {
     const successors = Map.groupBy(
       tx.all<{ id: string; prior: string }>(
         sql`SELECT credential_id AS id,predecessor AS prior FROM credential WHERE ${ofPerson} AND predecessor IS NOT NULL`,

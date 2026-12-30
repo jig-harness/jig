@@ -552,15 +552,16 @@ describe.each(ENGINES)("on %s", (engine) => {
     expect(on.live("chain")).toBe(0);
     expect(on.live("other")).toBe(700);
     if (engine === "PostgreSQL") {
-      // A few rows for each token of the chain, and not the whole table.
-      expect(rows).toBeGreaterThanOrEqual(300);
-      expect(rows).toBeLessThan(10 * 1_000);
+      // A few rows for each token of the chain, and the person's tokens once.
+      expect(rows).toBeGreaterThanOrEqual(1_000 + 300);
+      expect(rows).toBeLessThan(1_000 + 10 * 300);
     } else {
       const reads = steps.filter((step) => /\bcredential\b/.test(step));
       expect(reads).not.toEqual([]);
-      expect(reads.filter((step) => !step.includes("credential_id=?"))).toEqual(
-        [],
-      );
+      // By key, but for one look at the person's tokens after the walk.
+      expect(
+        reads.filter((step) => !step.includes("credential_id=?")),
+      ).toHaveLength(1);
     }
   });
 
@@ -577,12 +578,17 @@ describe.each(ENGINES)("on %s", (engine) => {
       "null",
       "[]",
       "{}",
+      '{"requestKey":"key"}',
+      '{"requestKey":"key","rotation":null}',
+      '{"requestKey":"key","rotation":false}',
+      '{"requestKey":"key","rotation":""}',
       '{"requestKey":"key","rotation":7}',
       '{"requestKey":"key","rotation":{}}',
       after(7),
       after(null),
       after({ id: "next" }),
       after("\u0000"),
+      after("\ud800"),
       after("nobody"),
       after("bob-0"),
       after("apart-0"),
@@ -607,6 +613,18 @@ describe.each(ENGINES)("on %s", (engine) => {
         await on.revoke("alice", `${name}-${end}`);
         expect([damage, end, on.live(name)]).toEqual([damage, end, 0]);
       }
+    // Two rows that name each other as their successors, and a third after them.
+    on.add(
+      "alice",
+      "ring",
+      3,
+      new Map([
+        [0, after("ring-1")],
+        [1, after("ring-0")],
+      ]),
+    );
+    await on.revoke("alice", "ring-0");
+    expect(on.live("ring")).toBe(0);
     expect([on.live("bob"), on.live("apart")]).toEqual([2, 2]);
     // Somebody else's token stays, whoever asks.
     await on.revoke("alice", "bob-0");
