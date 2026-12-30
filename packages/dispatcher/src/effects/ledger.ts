@@ -109,7 +109,7 @@ type EffectOutcome =
       readonly state: "not-started" | "uncertain";
       readonly code: string;
       readonly reported: boolean;
-      /** Why the hub refused the reservation, in its own words. */
+      /** Why the hub refused the effect, in its own words. */
       readonly reason?: string;
       /** When the hub says that asking again can help. */
       readonly retryMs?: number;
@@ -736,7 +736,10 @@ export function effectLedger(options: LedgerOptions) {
         ...(admitted ? { expiresAtMs: receipt.receiptExpiresAtMs } : {}),
       };
     } catch (error) {
-      return { effect: journal.burn(effect, now(), hubCode(error)) };
+      return {
+        effect: journal.burn(effect, now(), hubCode(error)),
+        ...(error instanceof HubRefusal ? { refusal: error } : {}),
+      };
     }
   }
 

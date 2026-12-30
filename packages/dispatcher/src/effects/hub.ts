@@ -35,6 +35,13 @@ import {
   randomId,
 } from "@jig/protocol/hub-client";
 
+/** The hub's signed word, or no word at all. Anything else is a defect. */
+export function hubCode(error: unknown): string {
+  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
+    return error.code;
+  throw error;
+}
+
 /** Each call throws a HubRefusal for an answer the hub signed, and anything
  * else when it does not know whether the hub decided. */
 export interface EffectHub {
@@ -116,13 +123,6 @@ export function hubEffects(
       await ask("escalate", payload, isEffectEscalateReply);
     },
   };
-}
-
-/** The hub's signed word, or no word at all. Anything else is a defect. */
-export function hubCode(error: unknown): string {
-  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
-    return error.code;
-  throw error;
 }
 
 export const refusedWith = (error: unknown, code: string) =>

@@ -85,7 +85,7 @@ import { connectSources } from "./sources.ts";
 import {
   familyOf,
   faultFields,
-  logDeliveryRepair,
+  logStartSettings,
   SOURCE_LOG_EVENTS,
   sourceCredential,
   sourceDefect,
@@ -842,7 +842,7 @@ async function serve(
     "shutdown.stop-viewer-row-check",
     startViewerRowCheck(authority, logger),
   );
-  logDeliveryRepair(logger, config);
+  logStartSettings(logger, config, authority, clock.wallMs());
   console.log(
     JSON.stringify({
       listeners: hub.listeners,

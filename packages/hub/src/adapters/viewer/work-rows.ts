@@ -16,6 +16,7 @@ import type {
   SourceItemView,
   WorkItem,
 } from "../../storage/index.ts";
+import { standInStep } from "../../storage/launch-payer.ts";
 import { trackerPartition } from "../../storage/records.ts";
 import {
   attemptDeclineOf,
@@ -35,6 +36,7 @@ import {
   settledText,
   stateOf,
   time,
+  uncapital,
 } from "./attempt-facts.ts";
 import {
   approvalFacts,
@@ -76,21 +78,63 @@ const ENDED = {
   closed: "Closed at its source.",
 } as const;
 
+const UNNAMED = "Its account may not pay for this work now";
+
+/** The work as somebody reads it who does not see every machine: that an account
+ * may not pay, and not which accounts there are. */
+function withoutPayers(work: WorkItem): WorkItem {
+  const { attempt, offeredTo, ...rest } = work;
+  const hidden = <T extends { readonly payerRefusal?: string }>(said: T): T =>
+    said.payerRefusal ? { ...said, payerRefusal: UNNAMED } : said;
+  const { standIn: _standIn, ...ran } = attempt ?? {};
+  const { unplaced, ...offered } = offeredTo ?? {};
+  return {
+    ...rest,
+    ...(attempt ? { attempt: hidden(ran as typeof attempt) } : {}),
+    ...(offeredTo
+      ? {
+          offeredTo: {
+            ...(offered as typeof offeredTo),
+            skipped: offeredTo.skipped.map(hidden),
+            // The Hub's own refusals begin so, also where a host cut them off.
+            ...(unplaced && !/\bAccount /.test(unplaced) ? { unplaced } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+const shownTo = (access: ViewerAccess, repoId: string, work: WorkItem) =>
+  fleetScopeOn(access, repoId) === "all" ? work : withoutPayers(work);
+
 /** Why the host of an open offer may not take it yet. A runner's name is the
  * host's, so only whoever may see the host reads it. */
 function skippedText(
-  { offeredTo }: WorkItem,
+  { attempt, offeredTo }: WorkItem,
   visibleHostIds: readonly string[],
+  hostVisible: boolean,
 ): string[] {
   if (!offeredTo || !visibleHostIds.includes(offeredTo.hostId)) return [];
   const { skipped, unplaced } = offeredTo;
+  // The row has room for each reason once.
+  const ended = hostVisible ? attempt?.payerRefusal : undefined;
+  const said = [unplaced, ended];
+  const saidSteps = standInStep(ended);
+  const steps = skipped
+    .flatMap(({ payerRefusal }) => standInStep(payerRefusal))
+    .filter((step) => !saidSteps.includes(step));
   return [
     ...(unplaced ? [unplaced] : []),
-    ...skipped.map(({ name, untilMs }) =>
-      untilMs === null
+    ...skipped.flatMap(({ name, untilMs, payerRefusal }) => {
+      if (payerRefusal)
+        return said.some((text) => text?.includes(payerRefusal))
+          ? []
+          : [`Its machine skips ${name}: ${uncapital(payerRefusal)}.`];
+      return untilMs === null
         ? `Its machine skips ${name}: the sign-in failed.`
-        : `Its machine skips ${name} until ${time(untilMs)}: the limit is reached.`,
-    ),
+        : `Its machine skips ${name} until ${time(untilMs)}: the limit is reached.`;
+    }),
+    ...new Set(steps),
   ];
 }
 
@@ -190,7 +234,7 @@ function reasonOf(
     ...askedRetry,
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),
-    ...skippedText(work, visibleHostIds),
+    ...skippedText(work, visibleHostIds, hostVisible),
     ...repair,
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
@@ -571,15 +615,16 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
 
   /** The row of work that the caller found within the viewer's repositories. */
   function rowOf(
-    work: WorkItem,
+    whole: WorkItem,
     access: ViewerAccess,
     nowMs: number,
     lastSentence = "",
     loadedLinks?: LinkedItems,
   ): Row | undefined {
-    const { item, order, attempt } = work;
-    const repoId = nameOf(item);
+    const repoId = nameOf(whole.item);
     if (!repoId) return undefined;
+    const work = shownTo(access, repoId, whole);
+    const { item, order, attempt } = work;
     const readable = repositoriesWith(access, "work.read");
     const askedRetry = askedRetryText(work, (pull) =>
       readable.includes(nameOf(pull) ?? ""),

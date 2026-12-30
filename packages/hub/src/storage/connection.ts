@@ -11,6 +11,7 @@ import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import { openAlone } from "./alone.ts";
 import type { CopyPace } from "./copy.ts";
 import { rewriteFlushed, walPath } from "./disk-flush.ts";
+import type { PayingAccounts } from "./launch-payer.ts";
 import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
 import { endStatements } from "./statements.ts";
@@ -48,6 +49,8 @@ export interface ListenerStorageConfig {
   readonly sourceInstanceClaimKeys?: boolean;
   /** The spend caps of metered accounts, by the account's public name. */
   readonly spendCaps?: SpendCaps;
+  /** The accounts that may pay for a launch. Without it, every one. */
+  readonly payingAccounts?: PayingAccounts;
 }
 
 /** How long a statement waits for another program's lock. */

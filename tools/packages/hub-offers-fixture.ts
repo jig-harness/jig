@@ -123,6 +123,7 @@ export async function openOffers({
   dashboardApprovalHosts,
   agentQuestions,
   sourceInstanceClaimKeys = false,
+  payingAccounts,
   forgeId = FORGE,
   relay,
   pickupLabel,
@@ -144,6 +145,8 @@ export async function openOffers({
   agentQuestions?: (() => boolean) | undefined;
   /** Whether the stored claim keys name the source instance. */
   sourceInstanceClaimKeys?: boolean;
+  /** The accounts whose payers the administrator allowed. */
+  payingAccounts?: NonNullable<Parameters<typeof openHub>[2]>["payingAccounts"];
   /** The forge of the repository, where a test needs GitHub's own name. */
   forgeId?: string;
   /** The authors whose pull requests the Hub takes over. */
@@ -174,6 +177,7 @@ export async function openOffers({
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     ...(agentQuestions ? { agentQuestions } : {}),
     sourceInstanceClaimKeys,
+    payingAccounts,
     withoutDeclines,
     ...(checkProviderPolicy
       ? {
