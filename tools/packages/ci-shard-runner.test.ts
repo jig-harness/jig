@@ -380,13 +380,15 @@ test("the hub-storage shard runs parts 7, 8, 9 and 10 in one half and fails exit
       expect(failed.stderr).toContain(`case '${name}' failed`);
     }
 
-    for (const name of [
-      "every storage test of part 2 passes on PostgreSQL",
-      "every storage test of part 6 passes on PostgreSQL",
-    ]) {
-      const failed = runFixture(root, "repair-base", { PROBE_FAIL: name });
+    for (const [shard, name] of [
+      ["repair-base", "every storage test of part 2 passes on PostgreSQL"],
+      ["repair-base", "every storage test of part 6 passes on PostgreSQL"],
+      ["program", "every storage test of part 4 passes on PostgreSQL"],
+      ["program", "every storage test of part 11 passes on PostgreSQL"],
+    ] as const) {
+      const failed = runFixture(root, shard, { PROBE_FAIL: name });
       expectSpawnExit(failed, 1);
-      expect(failed.stderr).toContain("repair-base half 1");
+      expect(failed.stderr).toContain(`${shard} half 1`);
       expect(failed.stderr).toContain(`case '${name}' failed`);
     }
   });
