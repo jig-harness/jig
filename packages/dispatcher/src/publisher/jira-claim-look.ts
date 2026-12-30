@@ -30,6 +30,12 @@ const MARKER = /\[jig-claim hub=([^\s\]]+) lease=([^\s\]]+)\]/g;
 export const markerText = (hubId: string, leaseId: string) =>
   `Jig is working on this issue. Please leave this comment here: it tells other servers that the issue is taken.\n[jig-claim hub=${hubId} lease=${leaseId}]`;
 
+/** Whether a comment is a claim's marker and nothing else. */
+export function isMarkerText(text: string): boolean {
+  const [[, hubId = "", leaseId = ""] = []] = text.matchAll(MARKER);
+  return text === markerText(hubId, leaseId);
+}
+
 /** The markers in a comment. An edit can put one into an old comment, so the
  * later of its two times counts. A comment that cannot be read may hold one,
  * and stands as a marker without names, which the proof never takes. */

@@ -57,6 +57,8 @@ export interface TrackerPort {
    * and `LookAgain` when this one look could not tell. Then `claim` is asked
    * again, which waits for the answer. */
   readonly lastLook?: (grant: Grant) => Promise<void>;
+  /** The attempt is over for this host, however it ended. */
+  readonly over?: (grant: Grant) => void;
   /** Take the claim back, and log what it leaves on the issue. */
   readonly undoClaim: (
     grant: Grant,

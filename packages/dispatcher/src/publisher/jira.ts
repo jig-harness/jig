@@ -42,6 +42,7 @@ export interface JiraText extends JiraIssue {
   readonly description: string;
   readonly comments: readonly {
     readonly author: string;
+    readonly accountId: string | null | undefined;
     readonly text: string;
     readonly createdAtMs: number;
   }[];
@@ -429,11 +430,11 @@ export function jiraClient(
       return {
         ...issueOf(answer, issueId, projectId),
         description: plainText(json(answer.fields).description) ?? "",
-        comments: entries.flatMap(({ name, text, createdAtMs }) =>
-          text === null || Number.isNaN(createdAtMs)
-            ? []
-            : [{ author: name ?? "unknown", text, createdAtMs }],
-        ),
+        comments: entries.flatMap(({ name, author, text, createdAtMs }) => {
+          if (text === null || Number.isNaN(createdAtMs)) return [];
+          const { accountId } = author ?? {};
+          return [{ author: name ?? "unknown", accountId, text, createdAtMs }];
+        }),
       };
     },
 

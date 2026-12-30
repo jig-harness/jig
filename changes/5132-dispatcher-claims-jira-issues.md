@@ -3,7 +3,7 @@
 - A dispatcher of the hosted Hub works on Jira Cloud issues. With `sources.jira`
   on the Hub and a `jira` section in the dispatcher's `publisher.json`, it assigns
   the issue to the Hub's account, moves it to the status you name and leaves a
-  comment of one line, and starts an agent only once Jira's history proves that
+  short comment, and starts an agent only once Jira's history proves that
   nobody else took the issue. With either setting missing, nothing is written to
   Jira, and GitHub and Linear work as before. No automation rule in Jira may act as
   the Hub's account. The issue is not closed after the merge yet.

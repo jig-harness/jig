@@ -7,7 +7,11 @@ import type { EffectLedger } from "../effects/ledger.ts";
 import type { AppliedProof } from "../publisher/effects.ts";
 import type { JiraSentWrite } from "../publisher/jira-claim-history.ts";
 import type { JiraClaimHub } from "../publisher/jira-claim-hub.ts";
-import { markedAtMs, writtenAtMs } from "../publisher/jira-claim-look.ts";
+import {
+  isMarkerText,
+  markedAtMs,
+  writtenAtMs,
+} from "../publisher/jira-claim-look.ts";
 import { jiraClient } from "../publisher/jira.ts";
 import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { HostPorts } from "./attempt.ts";
@@ -44,8 +48,6 @@ import { LookAgain, type TrackerPort } from "./tracker-port.ts";
 const STOPPING_MS = 25_000;
 /** The ends of an attempt that leave it its lease until it is given back. */
 const STOPS = new Set<unknown>(["host-shutdown", "work-stopped"]);
-/** Jig's own comment tells an agent nothing. */
-const OWN_COMMENT = "[jig-claim hub=";
 const COMMENTS = 50;
 
 function clientOf(settings: PublisherSettings, workId: string, repo: string) {
@@ -67,7 +69,7 @@ async function readJiraIssue(
     signal,
   }: { readonly openOnly: boolean; readonly signal?: AbortSignal | undefined },
 ): Promise<Issue> {
-  const { client, siteId, projectId, itemId } = clientOf(
+  const { client, site, siteId, projectId, itemId } = clientOf(
     settings,
     workId,
     repo,
@@ -76,7 +78,11 @@ async function readJiraIssue(
   if (openOnly && issue.statusCategory === "done")
     throw new IssueIneligible("The Jira issue is closed");
   const comments = issue.comments
-    .filter(({ text }) => !text.includes(OWN_COMMENT))
+    // Jig's own marker tells an agent nothing. A person may quote one.
+    .filter(
+      ({ accountId, text }) =>
+        accountId !== site.accountId || !isMarkerText(text),
+    )
     .slice(-COMMENTS)
     .flatMap(({ author, text, createdAtMs }) =>
       snapshotComment(author, text, createdAtMs, "unknown"),
@@ -215,6 +221,11 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
   /** Why a claim that wrote nothing still needs a person. */
   const unwritten = new Map<string, string>();
 
+  function forget({ leaseId }: Pick<Grant, "leaseId">) {
+    proved.delete(leaseId);
+    unwritten.delete(leaseId);
+  }
+
   /** Throws when no agent may start. Nothing is taken back here. */
   function goOn({ leaseId }: Grant, end: JiraClaimEnd) {
     if (end.kind === "claimed") {
@@ -279,12 +290,13 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       goOn(grant, end);
     },
 
+    over: forget,
+
     async undoClaim(grant, record, ended, lease, offer) {
       const { workId, attempt, leaseId } = grant;
       const about = { workId, attempt };
-      proved.delete(leaseId);
       const alone = unwritten.get(leaseId);
-      unwritten.delete(leaseId);
+      forget(grant);
       const disk = claimOnDisk(slots, leaseId);
       if (!(record.intent || alone) || !offer || !disk) return undefined;
       const { afterLaunch, live, holds, refused, isOver } = lease ?? HELD;

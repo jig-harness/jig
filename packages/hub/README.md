@@ -4370,7 +4370,7 @@ With either one missing, nothing is written to Jira, and GitHub and Linear issue
 go on as before.
 
 - **Before an agent starts,** the dispatcher assigns the issue to the Hub's
-  account, moves it to `inProgressStatus` and adds a comment of one line, its
+  account, moves it to `inProgressStatus` and adds a short comment, its
   marker. It starts the agent only once the issue's history shows all three and
   nobody else's change beside them.
 - **When no agent starts, or the agent refuses,** it takes all three back, each

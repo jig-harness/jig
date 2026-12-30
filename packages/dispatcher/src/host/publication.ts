@@ -602,11 +602,13 @@ export function hostEffects(
       decisions.set(key, event);
       approvalWaiters.get(key)?.(event);
     },
-    over: ({ workId, attempt }) => {
+    over(grant) {
+      const { workId, attempt } = grant;
       const key = keyOf({ workId, attempt });
       decisions.delete(key);
       approvalWaiters.delete(key);
       publisher.over({ workId, attempt });
+      jira?.over?.(grant);
     },
     async measure(grant, measured) {
       try {

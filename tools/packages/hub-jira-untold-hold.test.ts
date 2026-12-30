@@ -1,6 +1,8 @@
 // Scope: a Jira claim that could not be taken back whole, on the production
 // path of a host against a real Hub: what happens beside the undo, whether the
 // Hub takes the hold for a person, and what becomes of the slot if it does not.
+// Also what the host's Jira port gives an agent of the comments, and when it
+// forgets a claim.
 import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -19,9 +21,12 @@ import {
 } from "./hub-jira-e2e-world.ts";
 import { pause } from "../../packages/dispatcher/src/host/lease.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
+import { REPO } from "./hub-linear-e2e-fixture.ts";
 import { openAttempts } from "./hub-linear-e2e-harness.ts";
 
 setDefaultTimeout(60_000);
+/** The token of the Hub's own account. */
+const WRITER = "invented-writer";
 const PERSON = {
   ...{ accountId: "person-2", accountType: "atlassian" as const },
   ...{ displayName: "person-2", active: true },
@@ -204,14 +209,16 @@ test("a claim that wrote nothing keeps no slot, and the next one asks a person",
 });
 
 /** Another server's marker on the issue. */
-async function markAsAnother({ jira }: JiraWorld) {
-  const text = markerText("hub-other", "f".repeat(32));
+const markAsAnother = (world: JiraWorld) =>
+  comment(world, markerText("hub-other", "f".repeat(32)));
+
+async function comment({ jira }: JiraWorld, text: string, by = WRITER) {
   const content = [{ type: "paragraph", content: [{ type: "text", text }] }];
   const url = `${jira.url}ex/jira/${F.CLOUD_ID}/rest/api/3/issue/${ISSUE}/comment`;
   const said = await fetch(url, {
     method: "POST",
     headers: {
-      Authorization: "Bearer invented-writer",
+      Authorization: `Bearer ${by}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ body: { type: "doc", version: 1, content } }),
@@ -489,4 +496,40 @@ test("a restart between the agent's saved refusal and the report still gives its
   await restart(host);
   expect(refusalOf(world)).toContain(AGENT);
   expect(slotsOf(host)).toBe(0);
+});
+
+test("an agent is given every comment but the claim markers of the Hub's own account", async () => {
+  await using world = await openJiraWorld();
+  const marker = markerText("hub-1", "a".repeat(32));
+  const quoted = `Before: ${marker} Keep the old queue.`;
+  await comment(world, marker);
+  await comment(world, quoted);
+  await comment(world, `${marker} Keep the new one.`);
+  await comment(world, marker, F.JIRA_TOKEN);
+  await comment(world, "Is [jig-claim hub= the bot's?", F.JIRA_TOKEN);
+  const { ports } = openAttempts(world, {}, {}, soon);
+  const limits = { signal: AbortSignal.timeout(20_000), timeoutMs: 20_000 };
+  const { workId = "" } = world.work() ?? {};
+  const issue = await ports.jira?.readIssue(workId, REPO, limits, {
+    openOnly: true,
+  });
+  expect(issue?.comments?.map(({ body }) => body)).toEqual([
+    quoted,
+    `${marker} Keep the new one.`,
+    marker,
+    "Is [jig-claim hub= the bot's?",
+  ]);
+});
+
+test("a proved claim is forgotten once its attempt is over, however that ended", async () => {
+  await using world = await openJiraWorld();
+  const { claimNewest, ports } = openAttempts(world, {}, {}, soon);
+  const { offer, grant } = await claimNewest();
+  const { signal } = new AbortController();
+  await ports.jira?.claim(offer, grant, signal, {}, () => undefined);
+  await ports.jira?.lastLook?.(grant);
+  ports.over?.(grant);
+  await expect(ports.jira?.lastLook?.(grant)).rejects.toThrow(
+    "Jira did not show whether the claim still stands",
+  );
 });
