@@ -90,7 +90,12 @@ bun --no-env-file --no-install main.js bind-source hub.json bind example-owner/s
 Provisioning migrates the database and pins the instance, generation and
 manifest. It also makes the recovery log, which no other command does. Run
 again, it makes only what is missing, and it never makes a new log for a
-database that a Hub has served from. `generation` is the
+database that a Hub has served from. Stop the Hub before running `provision`
+for a release with a newer schema: `provision` refuses a schema upgrade while a
+Hub of the same machine runs on the database, and changes nothing. With the
+database [in PostgreSQL](#the-database-in-postgresql) it cannot see every
+Hub on another machine. On a database that is already at the current version,
+`provision` only checks it and leaves a serving Hub alone. `generation` is the
 [authority generation](../../GLOSSARY.md#authority-generation) the Hub begins
 with. Leave it as it is afterwards: each [restore](#back-up-and-restore)
 advances the stored one, and the recovery log keeps it. Startup requires an existing matching database. An empty file, or one
@@ -421,8 +426,36 @@ CREATE ROLE hub LOGIN PASSWORD '<password>';
 CREATE DATABASE hub OWNER hub TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C';
 ```
 
-Then run `provision` and `start` as above. An upgrade of the Hub runs
-`provision` again before the start.
+Then run `provision` and `start` as above. For an upgrade that changes the
+schema, stop the Hub first, run `provision` with the new release, and then
+start it. `provision` refuses a schema upgrade, before it changes anything,
+while a Hub
+
+- holds the session for its decisions on the database, from any machine. A Hub
+  opens this session while it starts and keeps it until it ends. Its other
+  sessions only read, and count only during a read. An idle session of another
+  program does not count. After the machine of a Hub is gone, PostgreSQL ends
+  the session in about 25 seconds.
+- runs on this machine, also without that session: it answers on its administration
+  socket beside `statePath`, or holds the recovery log at `recoveryLogPath`. A
+  socket file that a killed Hub left does not count, unless it belongs to
+  another account, for example because a Hub once ran as root. `provision` can't
+  ask such a file, so it refuses with `storage-unavailable`, names the file and
+  says what to do. Never remove it while a Hub could still run.
+
+`provision` cannot see a Hub on another machine that does not hold this session.
+After the database server restarts or a standby takes over, an idle Hub can be
+without it for about a minute, although it still runs and PostgreSQL may show
+another session of it. So before you upgrade, stop the Hub
+on every machine that used this database, and make sure that no service manager
+starts it again. If one was overlooked, it cannot start again on the upgraded
+database: stop it and start the new release.
+
+A transaction of another program that has read the Hub's tables also makes
+`provision` refuse until it ends. A Hub that hangs while it starts can keep
+`provision` waiting for a minute, which then says only `storage-unavailable`:
+end that Hub. When the database is already at the current version and has this
+release's functions, `provision` only checks it and leaves a serving Hub alone.
 
 **Keep the server close.** While the Hub waits for its database it does nothing
 else, so the server belongs on the same machine or in the same data centre, at
@@ -600,8 +633,9 @@ When this evidence is missing or unclear, the Hub asks for a restore, and
 needed costs a new epoch and a quarantine, and loses no
 decision. To rebuild a lost database, `provision` a new one and run `restore`.
 
-A serving Hub pauses when another program changes the database file. Commands
-that are refused, and `backup`, only read it. When decisions are missing, they
+A serving Hub pauses when another program replaces or changes the main database
+file (writes that touch only its write-ahead log do not trigger that check).
+Commands that are refused, and `backup`, only read it. When decisions are missing, they
 are first applied to a private copy in a new directory beside the database,
 which is then deleted. Keep enough free space there for a second database. A
 command that was killed can leave its `<databasePath>-rehearsal-…` directory;

@@ -21,6 +21,7 @@ import { decidingSession, queriesOf, refusal } from "./deciding-session.ts";
 import { PostgresFailure } from "./failure.ts";
 import { ONE_MOMENT, readingSessions } from "./reading-session.ts";
 import { postgresRecoveryRows, RECORDING } from "./row-changes.ts";
+import { HUB_SCHEMA_VERSION } from "../version.ts";
 import { requirePostgresHub } from "./schema.ts";
 import { serverOf } from "./server.ts";
 import type { PostgresSession } from "./session.ts";
@@ -195,7 +196,18 @@ function postgresStore(
   fence: number,
 ): RecoveryStore {
   const waits = standstill(server.timeoutMs, false);
-  const verify = (db: Queries) => requireInstance(db, server.instance);
+  const verify = (db: Queries) => {
+    requireInstance(db, server.instance);
+    const schema = first<{ version: bigint }>(
+      db,
+      sql`SELECT version FROM hub_schema WHERE singleton=1`,
+    );
+    if (Number(schema?.version) !== HUB_SCHEMA_VERSION)
+      throw new HubStorageError(
+        "invalid-database",
+        `unsupported Hub version ${schema?.version ?? "missing"}`,
+      );
+  };
   const deciding = decidingSession(
     server,
     waits,

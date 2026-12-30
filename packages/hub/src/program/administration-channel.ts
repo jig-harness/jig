@@ -4,6 +4,7 @@
 // would fence the Hub it means to administer.
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
+import { connect } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
@@ -23,6 +24,7 @@ import {
 } from "./administration-input.ts";
 import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
+import { Refusal } from "./failure.ts";
 import type { JiraConsents } from "./jira-callback.ts";
 import type { JiraStanding } from "./jira-standing.ts";
 import type { PrioritiesCommand } from "./priorities-command.ts";
@@ -79,6 +81,46 @@ const socketTokens = (directory: string) =>
 export function administrationSocket(databasePath: string): string {
   const directory = administrationDirectory(databasePath);
   return join(directory, String(Math.max(0, ...socketTokens(directory))));
+}
+
+/** Whether a process still listens on this socket. The system refuses a file
+ * that a killed Hub left, and still takes a caller for a Hub that is frozen. */
+function isListening(path: string): Promise<boolean> {
+  const { promise, resolve, reject } = Promise.withResolvers<boolean>();
+  const socket = connect({ path });
+  socket.once("connect", () => resolve(true));
+  socket.once("error", (error: NodeJS.ErrnoException) => {
+    // A Hub that is frozen or busy, with its queue of callers full.
+    if (error.code === "EAGAIN") resolve(true);
+    else if (/^(ECONNREFUSED|ENOENT|ENOTSOCK)$/.test(error.code ?? ""))
+      resolve(false);
+    else reject(error);
+  });
+  return promise.finally(() => socket.destroy());
+}
+
+/** Whether a Hub of this machine lives that administers this database, also
+ * one without any session on its database server just now. It sends nothing.
+ * It refuses, and names the path, when it may not look or ask. */
+export async function hasLivingHub(databasePath: string): Promise<boolean> {
+  const directory = administrationDirectory(databasePath);
+  let tokens: number[];
+  try {
+    tokens = socketTokens(directory);
+  } catch (cause) {
+    // Any other error can hide a Hub, as that of a closed folder above does.
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw Refusal.unaskedHub(directory, "folder", cause);
+  }
+  for (const token of tokens) {
+    const path = join(directory, String(token));
+    try {
+      if (await isListening(path)) return true;
+    } catch (cause) {
+      throw Refusal.unaskedHub(path, "socket", cause);
+    }
+  }
+  return false;
 }
 
 function scopeIn(input: Input): HostScope {
