@@ -110,6 +110,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/agent-question.test.ts": 24,
   "tools/packages/recovery-log/hub-start.test.ts": 48,
   "tools/packages/recovery-log/postgres-checkpoint.test.ts": 6,
+  "tools/packages/recovery-log/multi-evidence.test.ts": 9,
 };
 /** What a file counts for that nobody measured. */
 const UNMEASURED_SECONDS = 30;

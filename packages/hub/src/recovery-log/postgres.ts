@@ -1,5 +1,10 @@
 import type { SQL } from "bun";
 import {
+  appendEvidenceItems,
+  cloneAppendEvidence,
+  totalEvidenceBytes,
+} from "./evidence-list.ts";
+import {
   addedPartitionKind,
   type CoordinatorRow,
   decodeFence,
@@ -453,22 +458,13 @@ export function openPostgresRecoveryLog(
     // Each call takes a new connection when the last one broke.
     isStopped: () => false,
     async append(input) {
-      const request = { ...input };
-      if (request.payload instanceof Uint8Array) {
-        request.payload = new Uint8Array(request.payload);
-      }
-      if (request.evidence && request.evidence.bytes instanceof Uint8Array) {
-        request.evidence = {
-          ...request.evidence,
-          bytes: new Uint8Array(request.evidence.bytes),
-        };
-      }
+      const request = cloneAppendEvidence(input);
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
       // An entry that no recovery can read back must never be written.
       if (
         entryBytes(request) > maxTailBytes ||
-        (request.evidence?.bytes.byteLength ?? 0) > maxTailBytes
+        totalEvidenceBytes(request) > maxTailBytes
       )
         return failure("tail-limit-exceeded");
       return bounded(async (deadline, db) => {
@@ -485,8 +481,8 @@ export function openPostgresRecoveryLog(
           payloadDigest,
           payload,
           decidedTransition,
-          evidence,
         } = request;
+        const items = appendEvidenceItems(request);
 
         const stored = await write(db, deadline, async (query) => {
           const [row] = await query<{ result: string }[]>`
@@ -499,19 +495,25 @@ export function openPostgresRecoveryLog(
         });
         if (stored !== "ok" || deadline.aborted) return refusal(stored);
 
-        // Evidence commits with the entry that names it or not at all. Stored
-        // alone, no purge could reach it.
-        const digest = await write(db, deadline, async (query) => {
-          if (evidence) {
+        const storeEvidenceRows = async (query: Bun.TransactionSQL) => {
+          for (const item of items) {
             const [checked] = await query<{ result: string }[]>`
               SELECT public.recovery_store_evidence(
                 ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
-                ${evidence.objectId}, ${evidence.revision}::bigint, ${evidence.digest}, ${evidence.bytes}::bytea
+                ${item.objectId}, ${item.revision}::bigint, ${item.digest}, ${item.bytes}::bytea
               ) AS result
             `;
             if (checked?.result !== "ok") return checked?.result;
             if (deadline.aborted) return undefined;
           }
+          return "ok";
+        };
+
+        // All evidence rows commit with the entry that names them or not at all.
+        // Stored alone, no purge could reach them.
+        const digest = await write(db, deadline, async (query) => {
+          const evResult = await storeEvidenceRows(query);
+          if (evResult !== "ok") return evResult;
           const [row] = await query<{ result: string }[]>`
             SELECT public.recovery_append(
               ${instanceId}, ${partition}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
