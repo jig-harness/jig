@@ -8,4 +8,6 @@
   session. After the database server restarts or a standby takes over, a Hub can
   be without one for about a minute, so stop every Hub yourself before you
   upgrade. When there is nothing to upgrade, `provision` still only checks and
-  leaves a serving Hub alone.
+  leaves a serving Hub alone. When a killed Hub left an administration socket
+  that belongs to another account, `provision` refuses, names the file and says
+  what to do.

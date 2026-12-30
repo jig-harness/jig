@@ -28,7 +28,11 @@ import {
   initial,
   recoveryFixture,
 } from "../design/hub-storage-recovery-fixture.ts";
-import { holdLog, withProgram } from "./hub-program-install.ts";
+import {
+  expectUnaskedSocket,
+  holdLog,
+  withProgram,
+} from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import { second } from "./postgres-recovery-hub.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
@@ -536,8 +540,15 @@ test.skipIf(!address)(
         },
         { overrides, crash: true },
       );
-      // The socket file that the killed Hub left refuses nobody.
+      // The socket file that the killed Hub left refuses nobody, unless this
+      // account may not ask it. Root may ask every file.
       expect(readdirSync(`${statePath}.admin`)).toHaveLength(1);
+      if (process.getuid?.() !== 0) {
+        expectUnaskedSocket(`${statePath}.admin`, () =>
+          run("provision", overrides, "storage-unavailable"),
+        );
+        expect(await isEarlier()).toBe(true);
+      }
       const upgraded = run("provision", overrides);
       expect(await isEarlier()).toBe(false);
       expect(upgraded).toContain("on another machine");

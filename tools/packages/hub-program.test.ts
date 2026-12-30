@@ -15,6 +15,7 @@ import { type AddressInfo, connect, createServer } from "node:net";
 import { once } from "node:events";
 import { dirname, join } from "node:path";
 import {
+  expectUnaskedSocket,
   fenceAnchor,
   holdLog,
   provisionAnchor,
@@ -785,3 +786,35 @@ test("provision refuses a busy or missing log before it upgrades a SQLite databa
     expect(version()).toBe(13);
   });
 }, 60_000);
+
+// Root may open every file, so nothing shuts it out.
+test.skipIf(process.getuid?.() === 0)(
+  "provision names a killed Hub's socket that it may not ask, and what to do",
+  async () => {
+    await withProgram(async ({ config, run, serve }) => {
+      const local = {
+        recoveryLogPath: join(config.databasePath, "..", "log.sqlite"),
+        recoveryUrlFile: undefined,
+        recoveryOperatorUrlFile: undefined,
+      };
+      const version = () => {
+        using db = new Database(config.databasePath, { readonly: true });
+        return Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
+      };
+      run("provision", local);
+      await serve(async () => expect(version()).toBe(HUB_SCHEMA_VERSION), {
+        overrides: local,
+        crash: true,
+      });
+      run("provision", local, undefined, ["--schema", "13"]);
+      expectUnaskedSocket(`${config.databasePath}.admin`, () => {
+        const refusal = run("provision", local, "storage-unavailable");
+        expect(version()).toBe(13);
+        return refusal;
+      });
+      run("provision", local);
+      expect(version()).toBe(HUB_SCHEMA_VERSION);
+    });
+  },
+  60_000,
+);

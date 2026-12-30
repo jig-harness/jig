@@ -5,6 +5,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -252,6 +253,31 @@ export async function holdLog(path: string, begin: string) {
       await child.exited;
     },
   };
+}
+
+/** `provision` says what to do about an administration socket, and then about
+ * the folder of these sockets, that another account keeps from it. A file whose
+ * mode shuts this account out answers it as another account's does. */
+export function expectUnaskedSocket(folder: string, refuse: () => string) {
+  const [name] = readdirSync(folder);
+  const socket = join(folder, name ?? "no socket was left");
+  for (const { path, mode, wayOut } of [
+    { path: socket, mode: 0o600, wayOut: "start the Hub that served last" },
+    { path: folder, mode: 0o700, wayOut: "mode 0700" },
+  ]) {
+    chmodSync(path, 0);
+    try {
+      const refusal = refuse();
+      expect(refusal).toContain(`storage-unavailable: ${path}: `);
+      expect(refusal).toContain("(EACCES), so nothing was changed");
+      expect(refusal).toContain("First make sure that no Hub runs");
+      expect(refusal).toContain("while one could still run");
+      expect(refusal).toContain(wayOut);
+      expect(refusal).toContain("main.js provision <configuration>");
+    } finally {
+      chmodSync(path, mode);
+    }
+  }
 }
 
 interface ServeOptions {

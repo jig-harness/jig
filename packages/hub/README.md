@@ -435,7 +435,10 @@ while a Hub
   PostgreSQL ends the session in about 25 seconds.
 - runs on this machine, also without a session: it answers on its administration
   socket beside `statePath`, or holds the recovery log at `recoveryLogPath`. A
-  socket file that a killed Hub left does not count.
+  socket file that a killed Hub left does not count, unless it belongs to
+  another account, for example because a Hub once ran as root. `provision` can't
+  ask such a file, so it refuses with `storage-unavailable`, names the file and
+  says what to do. Never remove it while a Hub could still run.
 
 `provision` cannot see a Hub on another machine that holds no session. After the
 database server restarts or a standby takes over, an idle Hub can be without one

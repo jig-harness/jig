@@ -31,6 +31,7 @@ import {
 } from "./administration-input.ts";
 import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
+import { Refusal } from "./failure.ts";
 import type { JiraConsents } from "./jira-callback.ts";
 import type { JiraStanding } from "./jira-standing.ts";
 import type { PrioritiesCommand } from "./priorities-command.ts";
@@ -106,12 +107,25 @@ function isListening(path: string): Promise<boolean> {
 }
 
 /** Whether a Hub of this machine lives that administers this database, also
- * one without any session on its database server just now. It sends nothing. */
+ * one without any session on its database server just now. It sends nothing.
+ * It refuses, and names the path, when it may not look or ask. */
 export async function hasLivingHub(databasePath: string): Promise<boolean> {
   const directory = administrationDirectory(databasePath);
   if (!existsSync(directory)) return false;
-  for (const token of socketTokens(directory))
-    if (await isListening(join(directory, String(token)))) return true;
+  let tokens: number[];
+  try {
+    tokens = socketTokens(directory);
+  } catch (cause) {
+    throw Refusal.unaskedHub(directory, "folder", cause);
+  }
+  for (const token of tokens) {
+    const path = join(directory, String(token));
+    try {
+      if (await isListening(path)) return true;
+    } catch (cause) {
+      throw Refusal.unaskedHub(path, "socket", cause);
+    }
+  }
   return false;
 }
 
