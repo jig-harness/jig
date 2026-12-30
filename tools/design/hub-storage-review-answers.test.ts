@@ -1,12 +1,16 @@
 // What became of the comments of a review: who raised each one, as a kind, and
 // how an attempt answered it. A row holds no ID, login or text, what nobody said
 // stays unknown, and nothing that a host says can refuse its result.
+import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { openSession } from "../../packages/hub/src/storage/postgres/session.ts";
+import { standstill } from "../../packages/hub/src/storage/postgres/standstill.ts";
 import { digest } from "./hub-measurement-fixture.ts";
 import {
   answered,
   answersOf,
   DAY,
+  digestOf,
   type Given,
   HEAD,
   HOUR,
@@ -24,6 +28,7 @@ import {
   WORK,
 } from "./hub-review-answers-fixture.ts";
 import { imagesOf } from "./hub-storage-recovery-fixture.ts";
+import { pull } from "./hub-storage-read-fixture.ts";
 import { onPostgres } from "./hub-storage-fixture.ts";
 
 const PATCH = digest("7");
@@ -229,30 +234,100 @@ test("what its offer did not name is dropped and marked, and refuses nothing", a
     expect(stored).not.toContain(word);
 });
 
-test("only a review round answers comments, and an unreadable one names none", async () => {
-  for (const [task, damage] of [
-    ["ci.repair"],
-    ["conflict.resolve"],
-    ["review.respond", "json_set(payload,'$.round','T1')"],
-    ["review.respond", "json_set(payload,'$.round.points','T1')"],
-    ["review.respond", "json_set(payload,'$.round.points',json('[null,1]'))"],
-    ["review.respond", "json_remove(payload,'$.round')"],
-  ] as const) {
+const ONE: Given = [{ threadId: "T1", answer: "fixed" }];
+const onRound = (change: string) => `UPDATE offer SET payload=${change}`;
+test.each<[string, Given, { task?: string; damage?: string }]>([
+  ["the repair of a check", ONE, { task: "ci.repair" }],
+  ["the repair of a check, without one", [], { task: "ci.repair" }],
+  ["the repair of a conflict", ONE, { task: "conflict.resolve" }],
+  [
+    "a round that is no round",
+    ONE,
+    { damage: onRound("json_set(payload,'$.round','T1')") },
+  ],
+  [
+    "threads that are no list",
+    ONE,
+    { damage: onRound("json_set(payload,'$.round.points','T1')") },
+  ],
+  [
+    "threads without an ID",
+    ONE,
+    {
+      damage: onRound("json_set(payload,'$.round.points',json('[null,1]'))"),
+    },
+  ],
+  [
+    "an offer without a round",
+    ONE,
+    { damage: onRound("json_remove(payload,'$.round')") },
+  ],
+  [
+    "an offer without a round, without one",
+    [],
+    { damage: onRound("json_remove(payload,'$.round')") },
+  ],
+])(
+  "only a review round answers comments: %s",
+  async (_name, given, { task, damage }) => {
     using on = await reviewedPull();
-    await on.round(1, ["T1"], { task });
-    if (damage)
-      on.f.db.run(
-        `UPDATE offer SET payload=${damage} WHERE offer_id='round-1'`,
-      );
-    await on.say([{ threadId: "T1", answer: "fixed" }]);
+    await on.round(1, ["T1"], task ? { task } : {});
+    if (damage) on.f.db.run(damage);
+    await on.say(given);
     expect(answersOf(on.f)).toEqual({
       version: 1,
       hasCommit: false,
       dropped: true,
       answers: [],
     });
-  }
+  },
+);
+
+test("the order of the rows and of their images is not GitHub's", async () => {
+  using on = await reviewedPull();
+  const shown = Array.from({ length: 8 }, (_, n) => `T${n}`);
+  await on.read(shown.map((threadId) => thread(threadId, "person")));
+  const sorted = shown.map(mark).sort();
+  expect(sorted).not.toEqual(shown.map(mark));
+  const stored = on.f.db
+    .query<{ entity: string }, []>(
+      `SELECT entity FROM event_record WHERE family='review-answers' AND p<>'work'
+        ORDER BY ${onPostgres ? "ctid" : "rowid"}`,
+    )
+    .all();
+  expect(stored.map(({ entity }) => entity)).toEqual(sorted);
+  const images = await imagesOf(on.f, on.hub().fence, pull.partition, [
+    "review-answers",
+  ]);
+  expect(
+    images.map((image) => sorted.find((entity) => image.includes(entity))),
+  ).toEqual(sorted);
 });
+
+test("a thread whose first comment was deleted keeps its day and learns nothing of the next one", async () => {
+  using on = await reviewedPull();
+  await on.read([thread("T1", undefined, { headSha: null })]);
+  const first = seen(on.f);
+  expect(first).toHaveLength(1);
+  on.clock.ms += 2 * DAY;
+  await on.read([thread("T1", "person", { atMs: on.clock.ms })]);
+  expect(seen(on.f)).toEqual(first);
+});
+
+test.skipIf(!onPostgres)(
+  "a session opens with a configuration that holds a function",
+  () => {
+    const url = process.env.JIG_HUB_POSTGRES_TEST_URL;
+    assert(url, "expected the address of a PostgreSQL server");
+    const config = { url, timeoutMs: 10_000, reviewDigest: digestOf };
+    const session = openSession(config, standstill(config.timeoutMs, false));
+    try {
+      expect(session.send("SELECT 1::int AS one")).toHaveLength(1);
+    } finally {
+      session.close();
+    }
+  },
+);
 
 test("the same thread in a later round keeps both answers under one digest", async () => {
   using on = await reviewedPull();

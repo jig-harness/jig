@@ -38,8 +38,8 @@ interface AttemptAnswers {
     readonly thread: string;
     readonly answer: Answer;
   })[];
-  /** Something else came with them: a thread that its offer did not name, or
-   * one a second time. */
+  /** Something else came with them: a thread that its offer did not name, one a
+   * second time, or any answers of an attempt that is no review round. */
   readonly dropped?: true;
   /** A later report said something else. */
   readonly disputed?: true;
@@ -76,7 +76,8 @@ function seenComments(
   partition: string,
   threads: readonly string[],
 ) {
-  if (threads.length === 0) return new Map<string, Fields | undefined>();
+  if (threads.length === 0)
+    return new Map<string, { dayMs: number; row: Fields | undefined }>();
   const covered = coveredBy(tx);
   const names = ofRepository(partition);
   return new Map(
@@ -85,19 +86,22 @@ function seenComments(
         sql`SELECT entity,body,occurred_ms FROM event_record WHERE p=${partition} AND family=${REVIEW_ANSWERS}
           AND revision=1 AND entity IN (SELECT value FROM json_each(${JSON.stringify(threads)}))`,
       )
-      .filter(({ occurred_ms }) => !covered(names, Number(occurred_ms)))
-      .map(({ entity, body }) => {
+      .map(({ entity, body, occurred_ms }) => {
         const held = fields(parseStoredJson(body));
-        return [entity, held?.version === 1 ? held : undefined];
-      }),
+        const row = held?.version === 1 ? held : undefined;
+        return [entity, { dayMs: Number(occurred_ms), row }] as const;
+      })
+      .filter(([, { dayMs }]) => !covered(names, dayMs)),
   );
 }
 
 /** Keep each comment that a read of a pull showed, answered or not, in the
  * decision that keeps the read. What was known first stands, because a thread
- * whose first comment was deleted shows the next one as its first. Its day is
- * the one on which it was raised: it stays the same after a restore, and no
- * later read makes an old comment new. */
+ * whose first comment was deleted shows the next one as its first, and one of
+ * another day tells nothing of it. Its day is the one on which it was raised:
+ * it stays the same after a restore, and no later read makes an old comment new.
+ * They are written in the order of the digests, since GitHub's order would tell
+ * which comment is which. */
 export function keepSeenComments(
   tx: Queries,
   { partition, observedAtMs }: { partition: string; observedAtMs: number },
@@ -107,8 +111,8 @@ export function keepSeenComments(
   if (!digest || threads.length === 0) return;
   const names = ofRepository(partition);
   const covered = coveredBy(tx);
-  const shown = threads.flatMap(
-    ({ threadId, raisedBy, comments: [opener] }) => {
+  const shown = threads
+    .flatMap(({ threadId, raisedBy, comments: [opener] }) => {
       if (!opener) return [];
       const dayMs = dayOf(Math.min(opener.createdAtMs, observedAtMs));
       const said: Raised = {
@@ -120,21 +124,23 @@ export function keepSeenComments(
       return covered(names, dayMs)
         ? []
         : [{ thread: digest("thread", partition, threadId), dayMs, said }];
-    },
-  );
+    })
+    .sort((a, b) => byCodeUnit(a.thread, b.thread));
   const known = seenComments(
     tx,
     partition,
     shown.map(({ thread }) => thread),
   );
   for (const { thread, dayMs, said } of shown) {
-    const row = known.get(thread);
+    const before = known.get(thread);
+    const row = before?.row;
     const held = raisedIn(row);
+    if (held && before?.dayMs !== dayMs) continue;
     const body = canonicalJson({
       version: 1,
       ...said,
       ...held,
-      ...((row?.lost === true || (known.has(thread) && !held)) && {
+      ...((row?.lost === true || (before && !held)) && {
         lost: true,
       }),
     });
@@ -172,7 +178,7 @@ function ownAnswers(tx: Queries, result: Proposal, digest: ReviewDigest) {
   const own = new Map<string, Answer>();
   for (const { threadId, answer } of reviewAnswers)
     if (offered?.has(threadId) && !own.has(threadId)) own.set(threadId, answer);
-  const isWhole = own.size === reviewAnswers.length;
+  const isWhole = offered !== undefined && own.size === reviewAnswers.length;
   if (!partition || own.size === 0) return { answers: [], isWhole };
   const given = [...own].map(([threadId, answer]) => ({
     thread: digest("thread", partition, threadId),
@@ -184,7 +190,7 @@ function ownAnswers(tx: Queries, result: Proposal, digest: ReviewDigest) {
     given.map(({ thread }) => thread),
   );
   const answers = given
-    .map((one) => ({ ...one, ...raisedIn(known.get(one.thread)) }))
+    .map((one) => ({ ...one, ...raisedIn(known.get(one.thread)?.row) }))
     .sort((a, b) => byCodeUnit(a.thread, b.thread));
   return { answers, isWhole };
 }

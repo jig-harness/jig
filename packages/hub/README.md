@@ -6094,7 +6094,9 @@ program raised it.
   pages. Two comments on one version have the same one. No row has a login, a
   commit, a text or a path.
   Whoever can also read the Hub's offers can still tell which comment is meant
-  if a round had a single one.
+  if a round had a single one. The rows of one read stand in the order of the
+  digests. Comments that were read at different times still stand in the order
+  in which they came.
 - The digest is the same in every round, after a restore, and after a move that
   takes `instanceId` and the signing key along. With another of either, a comment
   that is still open looks new and is counted twice. It never looks like another
