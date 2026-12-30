@@ -3,6 +3,7 @@
 // each place where PostgreSQL needs other words.
 import type { SQL, TransactionSQL } from "bun";
 import { HubStorageError } from "../connection.ts";
+import { DatabaseServing } from "../program.ts";
 import { migrations } from "../schema.ts";
 import { HUB_SCHEMA_VERSION } from "../version.ts";
 import { RECORDED_TABLES } from "../row-changes.ts";
@@ -508,6 +509,28 @@ export async function requirePostgresHub(
   await withinMinute(sql, signal, check, "isolation level repeatable read");
 }
 
+/** Look at a Hub database of this or an earlier version, and whether a migration
+ * would leave it as it is. Any other is left to the migration, which refuses
+ * it. This takes its turn with migrations, whose table locks do not wait. */
+export async function lookAtSchema(
+  sql: SQL,
+  look: (tx: TransactionSQL, isCurrent: boolean) => Promise<void>,
+): Promise<void> {
+  await withinMinute(sql, undefined, async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('jig-hub-schema'))`;
+    const [known] = await tx.unsafe(
+      "SELECT to_regclass('hub_schema') AS stamp,to_regclass('instance_root') AS root",
+    );
+    if (!known.stamp || !known.root) return;
+    const [row] = await tx.unsafe(
+      "SELECT version FROM hub_schema WHERE singleton=1",
+    );
+    const version = Number(row?.version);
+    if (!(version <= HUB_SCHEMA_VERSION)) return;
+    await look(tx, version === HUB_SCHEMA_VERSION && (await hasLibrary(tx)));
+  });
+}
+
 export interface PostgresMigration {
   /** Runs in the same transaction as the steps, as its last part, also when the
    * database needs no step. What it throws undoes them. */
@@ -516,6 +539,68 @@ export interface PostgresMigration {
   readonly target?: number;
   /** Ends the wait early. It ends after a minute in any case. */
   readonly signal?: AbortSignal | undefined;
+}
+
+/** Whether another live backend connected to this database holds the Hub's
+ * temporary row-change table (`RECORDING`). Every serving Hub creates it before
+ * committing its startup fence and keeps it on its deciding session until exit;
+ * joining against `pg_stat_get_backend_idset()` ignores orphaned entries left
+ * by a server crash or standby promotion. */
+async function hasServingHub(tx: TransactionSQL): Promise<boolean> {
+  await tx`SELECT pg_stat_clear_snapshot()`;
+  const [found] = await tx`
+    SELECT 1 AS serving
+    FROM pg_class AS c
+    JOIN pg_namespace AS n ON n.oid = c.relnamespace
+    JOIN pg_stat_get_backend_idset() AS bid ON n.nspname = 'pg_temp_' || bid
+    WHERE c.relname = 'recovery_changes'
+      AND c.relpersistence = 't'
+      AND pg_stat_get_backend_dbid(bid) = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND pg_stat_get_backend_pid(bid) <> pg_backend_pid()
+    LIMIT 1`;
+  return found !== undefined;
+}
+
+/** Refuse an in-place upgrade while a Hub serves or starts on this database,
+ * and hold the locks that keep a Hub from starting until this transaction
+ * commits. Checked before taking table locks so a serving Hub is not stalled. */
+async function requireNoServingHub(tx: TransactionSQL): Promise<void> {
+  if (await hasServingHub(tx)) throw new DatabaseServing("postgres");
+  const [locked] =
+    await tx`SELECT pg_try_advisory_xact_lock(hashtext('jig-hub-decisions')) AS locked`;
+  if (!locked?.locked) throw new DatabaseServing("postgres");
+  try {
+    await tx.unsafe(
+      "LOCK TABLE hub_schema, instance_root IN ACCESS EXCLUSIVE MODE NOWAIT",
+    );
+  } catch (error) {
+    const { errno, code } = error as { errno?: unknown; code?: unknown };
+    if (errno === "55P03" || code === "55P03")
+      throw new DatabaseServing("postgres", error);
+    throw error;
+  }
+  if (await hasServingHub(tx)) throw new DatabaseServing("postgres");
+}
+
+/** Apply missing library functions and schema steps inside the migration
+ * transaction. Leaves an already-current database untouched. */
+async function advancePostgresSchema(
+  tx: TransactionSQL,
+  steps: readonly string[],
+  version: number,
+  target: number,
+): Promise<void> {
+  const needsLibrary = !(await hasLibrary(tx));
+  if (version === target && !needsLibrary) return;
+  if (version > 0) await requireNoServingHub(tx);
+  if (needsLibrary) await installLibrary(tx);
+  if (version === 0) await tx.unsafe(stamp);
+  for (const text of steps.slice(version, target))
+    await tx.unsafe(text).simple();
+  await recordRows(tx);
+  if (version < target)
+    await tx`INSERT INTO hub_schema VALUES (1,${APPLICATION},${target})
+      ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
 }
 
 /** Bring an empty database, or one that an earlier version left, to the
@@ -538,14 +623,7 @@ export async function migratePostgresHub(
     await requireOwnDatabase(tx);
     const version = await storedVersion(tx, steps);
     if (version > target) refuse("Hub schema is newer than its target");
-    const isNew = await installLibrary(tx);
-    if (version === 0) await tx.unsafe(stamp);
-    for (const text of steps.slice(version, target))
-      await tx.unsafe(text).simple();
-    if (isNew || version < target) await recordRows(tx);
-    if (version < target)
-      await tx`INSERT INTO hub_schema VALUES (1,${APPLICATION},${target})
-        ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
+    await advancePostgresSchema(tx, steps, version, target);
     await beforeCommit?.(tx);
   });
 }

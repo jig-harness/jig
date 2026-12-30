@@ -13,7 +13,8 @@ import { dirname, join } from "node:path";
 import { writeBackup } from "../backup.ts";
 import { connect } from "../connection.ts";
 import { databaseOf } from "../database.ts";
-import { provision } from "../program.ts";
+import { DatabaseServing, provision, runAlone } from "../program.ts";
+import { withoutTopics } from "../schema.ts";
 import { openSqliteStore } from "../recover.ts";
 import * as readers from "../sqlite-reader.ts";
 import { HUB_SCHEMA_VERSION } from "../version.ts";
@@ -193,4 +194,77 @@ test.skipIf(process.getuid?.() === 0).each(["a start", "an upgrade"])(
       expect(readFileSync(databasePath).equals(main)).toBe(true);
       expect(readFileSync(`${databasePath}-wal`).equals(log)).toBe(true);
     })(),
+);
+
+test(
+  "provision refuses a SQLite schema upgrade while a Hub holds the database open and succeeds after it closes",
+  onDatabase((config) => {
+    const { databasePath } = config;
+    // Step down to schema 13, then hold WAL connections open like a serving Hub.
+    runAlone(databasePath, (db) => {
+      expect(withoutTopics(db)).toBeUndefined();
+    });
+    const holder = new Database(databasePath, { readwrite: true });
+    const reader = new Database(databasePath, { readonly: true });
+    try {
+      reader.query("SELECT 1 FROM main.sqlite_schema").get();
+      holder.run("INSERT INTO database_origin VALUES (1,1,0,0,0)");
+      const beforeMain = readFileSync(databasePath);
+      const beforeWal = readFileSync(`${databasePath}-wal`);
+      const beforeVer = Number(
+        reader.query("PRAGMA main.user_version").values()[0]?.[0],
+      );
+      expect(beforeVer).toBe(HUB_SCHEMA_VERSION - 1);
+
+      let thrown: unknown;
+      try {
+        provision(config);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(DatabaseServing);
+      expect((thrown as DatabaseServing).engine).toBe("sqlite");
+      expect(
+        Number(reader.query("PRAGMA main.user_version").values()[0]?.[0]),
+      ).toBe(HUB_SCHEMA_VERSION - 1);
+      expect(readFileSync(databasePath).equals(beforeMain)).toBe(true);
+      expect(readFileSync(`${databasePath}-wal`).equals(beforeWal)).toBe(true);
+      // The serving handle stays usable without errors.
+      holder.run("UPDATE database_origin SET commits=1 WHERE singleton=1");
+    } finally {
+      reader.close();
+      holder.close();
+    }
+    // Once closed, the same provision command upgrades cleanly.
+    provision(config);
+    using check = new Database(databasePath, { readonly: true });
+    expect(
+      Number(check.query("PRAGMA main.user_version").values()[0]?.[0]),
+    ).toBe(HUB_SCHEMA_VERSION);
+  }),
+);
+
+test(
+  "provision on an already-current SQLite database succeeds read-only while a Hub serves it",
+  onDatabase((config) => {
+    const store = serveUntilCommit(config);
+    try {
+      expect(() => provision(config)).not.toThrow();
+    } finally {
+      store.close();
+    }
+  }),
+);
+
+test(
+  "runAlone holds its exclusive lock until commit so another program cannot read or write between the look and the change",
+  onDatabase((config) => {
+    const { databasePath } = config;
+    runAlone(databasePath, (db) => {
+      using intruder = new Database(databasePath, { readwrite: true });
+      intruder.run("PRAGMA busy_timeout=0");
+      expect(() => intruder.run("BEGIN IMMEDIATE")).toThrow("locked");
+      expect(db.inTransaction).toBe(true);
+    });
+  }),
 );

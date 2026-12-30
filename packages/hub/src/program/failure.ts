@@ -12,6 +12,7 @@ import {
   ForeignInstance,
 } from "../storage/connection.ts";
 import type { ShortDisk } from "../storage/copy.ts";
+import { DatabaseServing } from "../storage/program.ts";
 
 export type Code =
   | HubStartupFailureCode
@@ -133,6 +134,15 @@ export class Refusal extends Error {
       `${path}: this database is damaged, so no backup was written. Keep the backups you have, stop the Hub, and follow the README's section "After the database is damaged"`,
     );
   }
+  static databaseServing(cause: DatabaseServing) {
+    return new Refusal(
+      "storage-unavailable",
+      cause,
+      cause.engine === "sqlite"
+        ? "a Hub or another program has this database open, so nothing was changed. Stop the Hub, wait until it ends, and run: main.js provision <configuration>"
+        : "a Hub is running, or another program holds this database, so nothing was changed. Stop the Hub, wait until it ends, and run: main.js provision <configuration>. If its machine is gone, PostgreSQL ends the session in about 25 seconds (up to 1 minute for a decision, 10 minutes during recovery). If a Hub hangs on a live machine, stop or end it first. This command sees a Hub on another machine only while that Hub holds a session, so make sure yourself that none runs there",
+    );
+  }
   static log(fault: RecoveryLogFault, cause: unknown = fault) {
     const { code, path } = fault;
     let hint = logHints[code];
@@ -241,6 +251,7 @@ export function atStep(step: string, error: unknown): unknown {
 
 function refused(code: Code, cause: unknown): Refusal {
   if (cause instanceof Refusal) return cause;
+  if (cause instanceof DatabaseServing) return Refusal.databaseServing(cause);
   return new Refusal(
     cause instanceof ForeignInstance ? "foreign-database" : code,
     cause,

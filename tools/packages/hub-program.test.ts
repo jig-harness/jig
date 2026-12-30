@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
 import { Database } from "bun:sqlite";
+import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
 import {
   chmodSync,
   copyFileSync,
   existsSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,6 +16,7 @@ import { once } from "node:events";
 import { dirname, join } from "node:path";
 import {
   fenceAnchor,
+  holdLog,
   provisionAnchor,
   readCoordinator,
   readFenceToken,
@@ -649,3 +653,135 @@ test.skipIf(!postgres)(
   },
   90000,
 );
+
+test("provision leaves an already-current serving SQLite Hub alone, refuses an upgrade while open, and upgrades after kill -9", async () => {
+  await withProgram(async ({ config, run, serve }) => {
+    const local = {
+      recoveryLogPath: join(config.databasePath, "..", "log.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    run("provision", local);
+    // Already at the current schema: provision succeeds while the Hub serves.
+    await serve(
+      async () => {
+        run("provision", local);
+      },
+      { overrides: local },
+    );
+
+    // Step back to schema 13, then hold a WAL connection open in another process.
+    run("provision", local, undefined, ["--schema", "13"]);
+    const holder = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `import { Database } from "bun:sqlite";
+           const db = new Database(${JSON.stringify(config.databasePath)}, { readwrite: true });
+           db.query("SELECT 1 FROM main.sqlite_schema").get();
+           console.log("held");
+           setInterval(() => db, 60_000);`,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    try {
+      const reader = holder.stdout.getReader();
+      const { value } = await reader.read();
+      reader.releaseLock();
+      expect(new TextDecoder().decode(value)).toContain("held");
+
+      const refusal = run("provision", local, "storage-unavailable");
+      expect(refusal).toContain("nothing was changed");
+      expect(refusal).toContain("Stop the Hub");
+      expect(refusal).toContain("main.js provision <configuration>");
+      {
+        using db = new Database(config.databasePath, { readonly: true });
+        expect(
+          Number(db.query("PRAGMA main.user_version").values()[0]?.[0]),
+        ).toBe(13);
+      }
+
+      // SIGKILL releases kernel locks immediately; provision upgrades at once.
+      holder.kill("SIGKILL");
+      await holder.exited;
+    } finally {
+      holder.kill("SIGKILL");
+      await holder.exited;
+    }
+    run("provision", local);
+    using after = new Database(config.databasePath, { readonly: true });
+    expect(
+      Number(after.query("PRAGMA main.user_version").values()[0]?.[0]),
+    ).toBe(HUB_SCHEMA_VERSION);
+  });
+}, 60_000);
+
+test("concurrent SQLite provision upgrades serialize cleanly without corrupting the database", async () => {
+  await withProgram(async ({ config, cwd, run }) => {
+    const local = {
+      recoveryLogPath: join(config.databasePath, "..", "log.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    run("provision", local);
+    run("provision", local, undefined, ["--schema", "13"]);
+    const configPath = join(cwd, "config.json");
+    const procs = Array.from({ length: 4 }, () =>
+      Bun.spawn(
+        [
+          process.execPath,
+          "--no-install",
+          "--no-env-file",
+          "hub/main.js",
+          "provision",
+          configPath,
+        ],
+        { cwd, stdout: "pipe", stderr: "pipe" },
+      ),
+    );
+    await Promise.all(
+      procs.map((proc) => expectSpawnExited(proc, 0, "concurrent provision")),
+    );
+    using check = new Database(config.databasePath, { readonly: true });
+    expect(
+      Number(check.query("PRAGMA main.user_version").values()[0]?.[0]),
+    ).toBe(HUB_SCHEMA_VERSION);
+    expect(check.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
+    expect(check.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+}, 60_000);
+
+test("provision refuses a busy or missing log before it upgrades a SQLite database", async () => {
+  await withProgram(async ({ config, run, serve }) => {
+    const log = join(config.databasePath, "..", "log.sqlite");
+    const local = {
+      recoveryLogPath: log,
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    const version = () => {
+      using db = new Database(config.databasePath, { readonly: true });
+      return Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
+    };
+    /** A stored database of the release before, which has served. */
+    const stepBack = async () => {
+      run("provision", local);
+      await serve(async () => expect(version()).toBe(HUB_SCHEMA_VERSION), {
+        overrides: local,
+      });
+      run("provision", local, undefined, ["--schema", "13"]);
+      expect(version()).toBe(13);
+    };
+    await stepBack();
+    {
+      await using _holder = await holdLog(log, 'db.run("BEGIN IMMEDIATE");');
+      run("provision", local, "log-busy");
+      expect(version()).toBe(13);
+    }
+    await stepBack();
+    renameSync(log, `${log}-moved`);
+    run("provision", local, "log-missing");
+    expect(version()).toBe(13);
+  });
+}, 60_000);

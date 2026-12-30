@@ -45,6 +45,7 @@ export {
   createSqliteRecoveryLog,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
+export { whileLogIsFree } from "./sqlite-free.ts";
 export {
   LOG_FAULT_CODES,
   type LogFaultCode,

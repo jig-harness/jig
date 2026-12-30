@@ -225,6 +225,35 @@ export async function withProgram(
   }
 }
 
+/** Another program that has the recovery log open, and may be writing. It is
+ * killed at the end, since a program that closes the log would fold it. */
+export async function holdLog(path: string, begin: string) {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `import { Database } from "bun:sqlite";
+       const db = new Database(${JSON.stringify(path)}, { readwrite: true, create: false });
+       db.query("SELECT 1 FROM main.sqlite_schema").get();
+       ${begin}
+       console.log("held");
+       setInterval(() => db, 60_000);`,
+    ],
+    { stdout: "pipe", stderr: "inherit" },
+  );
+  const reader = child.stdout.getReader();
+  const { value } = await reader.read();
+  reader.releaseLock();
+  expect(new TextDecoder().decode(value)).toContain("held");
+  return {
+    async [Symbol.asyncDispose]() {
+      child.kill("SIGKILL");
+      await child.exited;
+    },
+  };
+}
+
 interface ServeOptions {
   /** Configuration fields that differ for this start. */
   readonly overrides?: object;
