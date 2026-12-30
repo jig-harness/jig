@@ -80,8 +80,8 @@ async function readJiraIssue(
     {
       most: COMMENTS,
       // Jig's own marker tells an agent nothing. A person may quote one.
-      wants: ({ author, text }) =>
-        author?.accountId !== site.accountId || !isMarkerText(text ?? ""),
+      wants: ({ accountId, text }) =>
+        accountId !== site.accountId || !isMarkerText(text),
     },
     signal,
   );

@@ -100,8 +100,7 @@ test("the newest comments come from one page, however many there are", async () 
 
 test("what is not wanted takes no place", async () => {
   await using jira = site(upTo(200));
-  const wants = ({ text }: { readonly text: string | null }) =>
-    Number(text) % 4 === 0;
+  const wants = ({ text }: { readonly text: string }) => Number(text) % 4 === 0;
   const found = await jira.read({ most: 50, wants });
   expect(found).toEqual(upTo(50).map((one) => one * 4));
   expect(jira.asked).toHaveLength(2);
@@ -125,6 +124,16 @@ test("a comment without a readable time or text is left out, and takes no place"
       said({ startAt: 0, total: 4, comments: [...comments, row(1)] }),
   });
   expect(await jira.read({ most: 2 })).toEqual([1, 4]);
+});
+
+test("comments that Jira gives without a number are all kept", async () => {
+  const comments = [2, 1].map((one) => ({
+    ...{ created: F.jiraTime(T0 + one), body: document(String(one)) },
+  }));
+  await using jira = site([], {
+    onPage: () => said({ startAt: 0, total: 2, comments }),
+  });
+  expect((await jira.read()).toSorted()).toEqual([1, 2]);
 });
 
 test("comments of the same moment stand in the order of their numbers", async () => {

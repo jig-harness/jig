@@ -349,13 +349,30 @@ async function wholeList<Entry>(
   };
 }
 
-/** The newest comments that `of` gives something for, the newest first: `most`
- * of them, or all that there are. Any page that does not answer is an error,
- * since the reader could not tell a part from the whole. A list that moves
- * meanwhile is no error. Each later page begins with the last comment read, so
- * that one deleted in between hides none, and what comes twice is left out.
- * For the order see `orderBy` of "Get comments":
+/** One page of the comments, the newest first. For the order see `orderBy` of
+ * "Get comments":
  * https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-comments/ */
+async function newestPage(
+  ask: Ask,
+  path: string,
+  at: number,
+  signal: AbortSignal,
+) {
+  const query = {
+    ...{ orderBy: "-created", startAt: String(at), maxResults: String(PAGE) },
+  };
+  const answer = await read(ask, { path, query, signal });
+  const page = pageAfter(answer, "comments", at, undefined);
+  if (!page || (page.rows.length === 0 && !page.isLast))
+    throw unreadable("the comments");
+  return page;
+}
+
+/** The newest comments that `of` gives something for: `most` of them, or all
+ * that there are. Any page that does not answer is an error, since the reader
+ * could not tell a part from the whole. A list that moves meanwhile is no error.
+ * Each later page begins with the last comment read, so that one deleted in
+ * between hides none, and what comes twice is taken once. */
 async function newestComments<Entry>(
   ask: Ask,
   path: string,
@@ -365,29 +382,22 @@ async function newestComments<Entry>(
 ): Promise<Entry[]> {
   const late = AbortSignal.timeout(PAGED_MS);
   const signal = stop ? AbortSignal.any([stop, late]) : late;
-  const seen = new Set<string>();
-  const found: Entry[] = [];
+  const seen = new Map<string, Entry | undefined>();
+  const found = () =>
+    [...seen.values()].filter((entry) => entry !== undefined).slice(0, most);
   let at = 0;
   let reachedEnd = false;
-  for (let count = 0; found.length < most && !reachedEnd; count += 1) {
+  for (let count = 0; found().length < most && !reachedEnd; count += 1) {
     if (count === MOST_PAGES) throw unreadable("the comments");
-    const query = {
-      ...{ orderBy: "-created", startAt: String(at), maxResults: String(PAGE) },
-    };
-    const answer = await read(ask, { path, query, signal });
-    const page = pageAfter(answer, "comments", at, undefined);
-    if (!page || (page.rows.length === 0 && !page.isLast))
-      throw unreadable("the comments");
-    for (const row of page.rows) {
-      const id = textOf(row.id) ?? "";
-      const entry = seen.has(id) ? undefined : of(row);
-      if (id) seen.add(id);
-      if (entry !== undefined) found.push(entry);
+    const { rows, isLast } = await newestPage(ask, path, at, signal);
+    for (const row of rows) {
+      const id = textOf(row.id) ?? `without an ID, ${seen.size}`;
+      if (!seen.has(id)) seen.set(id, of(row));
     }
-    reachedEnd = page.isLast;
-    at += Math.max(1, page.rows.length - 1);
+    reachedEnd = isLast;
+    at += Math.max(1, rows.length - 1);
   }
-  return found.slice(0, most);
+  return found();
 }
 
 /** Reads throw `JiraRefused` for Jira's no. Writes return it, since an error in
@@ -455,7 +465,10 @@ export function jiraClient(
         wants = () => true,
       }: {
         readonly most: number;
-        readonly wants?: (comment: JiraComment) => boolean;
+        readonly wants?: (comment: {
+          readonly accountId: string | undefined;
+          readonly text: string;
+        }) => boolean;
       },
       signal?: AbortSignal,
     ): Promise<JiraText> {
@@ -467,11 +480,12 @@ export function jiraClient(
         issuePath(issueId, "/comment"),
         most,
         (row) => {
-          const comment = commentOf(row);
-          const { id, text, createdAtMs } = comment;
-          if (text === null || Number.isNaN(createdAtMs) || !wants(comment))
-            return undefined;
-          const author = textOf(json(row.author).displayName) ?? "unknown";
+          const { id, text, createdAtMs } = commentOf(row);
+          const by = json(row.author);
+          const accountId = textOf(by.accountId);
+          if (text === null || Number.isNaN(createdAtMs)) return undefined;
+          if (!wants({ accountId, text })) return undefined;
+          const author = textOf(by.displayName) ?? "unknown";
           return { id, author, text, createdAtMs };
         },
         signal,
