@@ -234,8 +234,8 @@ export function formatUnmeasuredNotice(unmeasured: readonly string[]): string {
 
 /** Parts 7 through 10 run sequentially in one half of `hub-storage` so two
  * 3-worker storage runs never contend on a 4-core runner, while Parts 1
- * through 6 run in the other five storage-carrying shards (`repair-base`
- * runs Parts 2 and 3 sequentially in one half). Weighting Parts 7+ at 1.25
+ * through 6 run in the other storage-carrying shards (`repair-base`
+ * runs Parts 2 and 6 sequentially in one half). Weighting Parts 7+ at 1.25
  * keeps `hub-storage`'s combined storage half under the 300 s cap while
  * keeping every part within the 130 s slow-runner target (1.39x) and 160 s
  * limit (1.7x). */
