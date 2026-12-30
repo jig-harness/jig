@@ -195,6 +195,8 @@ function code(error: unknown): string {
   return error instanceof ViewerError ? error.code : "invalid-request";
 }
 
+const paintCopy = (note: string, msg: string, keep: boolean) =>
+  (note && keep ? [note, msg] : [note || msg]).map((t) => h("p", "", t));
 export class MergeActions {
   readonly root = h("div", "merge-standing");
   readonly dialog = h("dialog", "merge-confirmation");
@@ -258,6 +260,9 @@ export class MergeActions {
   /** A request is on its way, or the Hub's answer to it is being read. */
   get busy(): boolean {
     return this.#sending;
+  }
+  get showsUnanswered(): boolean {
+    return !this.root.hidden && this.#live && Boolean(this.#target?.unanswered);
   }
 
   /** Why the Hub's answer brings no Merge button, once it is here: facts from
@@ -875,7 +880,7 @@ export class MergeActions {
     replaceWithFocus(
       this.root,
       heading,
-      h("p", "", this.#note || message),
+      ...paintCopy(this.#note, message, Boolean(waiting)),
       ...this.#nextActor(),
       ...(item ? this.#actions(item) : []),
       ...this.#askAgain(waiting ? this.#target?.workId : undefined),

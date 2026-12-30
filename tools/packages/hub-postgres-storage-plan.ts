@@ -48,12 +48,18 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * against the other files in each part. Only the newest run has the current
  * ended-waits and kept-purge sources. Split files share their parent median
  * in proportion to their measured PostgreSQL 18 runtimes.
+ * `held-back`, `held-back-stops`, `held-back-changes` and `held-back-one-more`
+ * scaled from a 3-worker PostgreSQL 18 run beside `measurement-retention`,
+ * `measurement-scope` and `jira-sick-site` (factor 176 / 43.7 = 4.03x).
  * The two SQLite-only files retain one second of startup. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "jira-claim": 76,
   "measurement-charges": 72,
+  "held-back": 71,
   "jira-listing": 69,
   "jira-stop-full-list": 68,
+  "held-back-changes": 66,
+  "held-back-stops": 66,
   "ended-waits": 64,
   outbound: 62,
   "held-dispatch": 61,
@@ -82,6 +88,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "claim-purge-rows": 40,
   "jira-awaited-links": 40,
   "measurement-lineage": 40,
+  "held-back-one-more": 39,
   "review-answers": 39,
   "older-base-conflict": 38,
   "kept-purge": 36.2,

@@ -616,8 +616,7 @@ function coordinatorWriter(
   async function stop() {
     if (disposed) return;
     await exclusively(async () => {
-      // A paused run may owe the database an entry of its log, so it has no
-      // clean end.
+      // A paused run may owe the database an entry of its log, so it has no clean end.
       if (hasPaused()) return;
       try {
         store.begin();
@@ -680,8 +679,7 @@ function coordinatorWriter(
   };
 }
 
-/** Open authority over a SQLite file, only after a successful fence advance and
- * complete replay. */
+/** Open authority over a SQLite file, only after a successful fence advance and complete replay. */
 export const recoverHubStorage = (
   config: ListenerStorageConfig,
   options: HubRecoveryOptions,
@@ -743,7 +741,7 @@ export async function recoverStorage(
     );
     const sources = Object.assign(
       intake,
-      sourceReadOperations(read, mutate, now, config),
+      sourceReadOperations(read, mutate, now, config, served),
       Object.assign(
         sourceItemOperations(read),
         Object.assign(
@@ -964,7 +962,9 @@ export async function recoverStorage(
               ) => T,
             ): T {
               return writer.together((gathered) =>
-                build(sourceReadOperations(read, gathered, now, config)),
+                build(
+                  sourceReadOperations(read, gathered, now, config, served),
+                ),
               );
             },
             addPartition: writer.addPartition,

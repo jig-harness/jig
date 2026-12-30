@@ -12,7 +12,7 @@ import {
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type AskedRetryView, askedRetryField } from "./asked-retries.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
-import { type RoundView, roundView } from "./drive-rounds.ts";
+import { type PullRounds, roundView } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
 import { linkedWork } from "./linked-work.ts";
 import {
@@ -80,7 +80,7 @@ import {
 export type { WorkAttempt } from "./work-attempt.ts";
 export type { SettledPull } from "./work-publication.ts";
 
-export interface WorkItem extends PullState, Unoffered {
+export interface WorkItem extends PullState, PullRounds, Unoffered {
   readonly workId: string;
   readonly item: SourceItemView;
   /** Open at its source, or with an open attempt. */
@@ -131,8 +131,6 @@ export interface WorkItem extends PullState, Unoffered {
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
   readonly holdPolicyInvalid?: true;
   readonly settled?: SettledPull;
-  /** Only for a pull request that the Hub's own work opened. */
-  readonly repair?: RoundView;
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -532,11 +530,11 @@ export function workItemOperations(
     const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");
-    const repair = roundView(
+    const rounds = roundView(
       db,
       workId,
       nowMs,
-      { openings: sharedOpenings?.rounds, served },
+      { openings: sharedOpenings?.rounds, opened: sharedOpenings, served },
       newest,
     );
     return {
@@ -561,7 +559,7 @@ export function workItemOperations(
         },
         trackerKeysOf(item, repositoryIds),
       ),
-      ...(repair ? { repair } : {}),
+      ...rounds,
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...askedRetryField(db, workId, sourceOpen, nowMs, ordered, newest),

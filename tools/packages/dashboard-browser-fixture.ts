@@ -20,19 +20,17 @@ export function launchOptions() {
   return { executablePath: chromium.executablePath(), headless: true };
 }
 
-/** Send the page's request to the Hub as Alice, and return the Hub's reply. */
-export async function forwardAsAlice(
+/** Prepare the page's request for the Hub as Alice, or as who these headers
+ * name, before reading the Hub's listeners. */
+async function prepareRequest(
   route: Route,
-  hub: Pick<TestHub, "listeners">,
-): Promise<Response> {
+  viewer: Readonly<Record<string, string>> = asAlice,
+) {
   const request = route.request();
   const url = new URL(request.url());
-  const listener = url.pathname.startsWith("/feed/")
-    ? hub.listeners.feed
-    : hub.listeners.auth;
   const headers = {
     ...(await request.allHeaders()),
-    ...asAlice,
+    ...viewer,
     host: url.host,
   };
   const payload = request.postData();
@@ -43,17 +41,125 @@ export async function forwardAsAlice(
           payload: { ...JSON.parse(payload).payload, waitMs: 1_000 },
         })
       : (payload ?? undefined);
-  return await fetch(`${listener?.origin}${url.pathname}${url.search}`, {
-    method: request.method(),
-    headers,
-    body,
-    signal: AbortSignal.timeout(BROWSER_WAIT_MS),
-  });
+  return {
+    url,
+    init: {
+      method: request.method(),
+      headers,
+      body,
+      signal: AbortSignal.timeout(BROWSER_WAIT_MS),
+    },
+  };
 }
 
-export function routeAsAlice(page: Page, hub: Pick<TestHub, "listeners">) {
+function targetUrl(url: URL, hub: Pick<TestHub, "listeners">): string {
+  const listener = url.pathname.startsWith("/feed/")
+    ? hub.listeners.feed
+    : hub.listeners.auth;
+  return `${listener?.origin}${url.pathname}${url.search}`;
+}
+
+export async function forwardAsAlice(
+  route: Route,
+  hub: Pick<TestHub, "listeners">,
+  viewer: Readonly<Record<string, string>> = asAlice,
+): Promise<Response> {
+  const { url, init } = await prepareRequest(route, viewer);
+  return await fetch(targetUrl(url, hub), init);
+}
+
+const RESTART_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EPIPE",
+  "ConnectionRefused",
+  "ConnectionClosed",
+  "FailedToOpenSocket",
+]);
+
+function errorCode(value: unknown): string | undefined {
+  return typeof value === "object" &&
+    value !== null &&
+    "code" in value &&
+    typeof value.code === "string"
+    ? value.code
+    : undefined;
+}
+
+function isRestartError(cause: unknown): boolean {
+  const code =
+    errorCode(cause) ??
+    (typeof cause === "object" && cause !== null && "cause" in cause
+      ? errorCode(cause.cause)
+      : undefined);
+  return code !== undefined && RESTART_CODES.has(code);
+}
+
+function isStoppedHubError(cause: unknown): boolean {
+  return (
+    errorCode(cause) === "ERR_ASSERTION" &&
+    cause instanceof Error &&
+    cause.message === "the Hub is stopped"
+  );
+}
+
+/** Tells the routes of open pages when a test restarts their Hub. */
+export function hubRestarts() {
+  let begun = 0;
+  let isRunning = false;
+  return {
+    async during(restart: () => Promise<void>) {
+      begun += 1;
+      isRunning = true;
+      try {
+        await restart();
+      } finally {
+        isRunning = false;
+      }
+    },
+    /** Whether a restart is running right now. */
+    active() {
+      return isRunning;
+    },
+    /** For a request sent now: whether a restart ran at any time since. */
+    sent() {
+      const before = isRunning ? begun - 1 : begun;
+      return () => begun > before;
+    },
+  };
+}
+
+/** Answer the page's requests as `forwardAsAlice` does. A request that one of
+ * these restarts cut off fails in the page, as it does in a person's browser.
+ * One that fails at any other time ends the test. */
+export function routeAsAlice(
+  page: Page,
+  hub: Pick<TestHub, "listeners">,
+  viewer?: Readonly<Record<string, string>>,
+  restarts?: ReturnType<typeof hubRestarts>,
+) {
   return page.route(`${ORIGIN}/**`, async (route) => {
-    const response = await forwardAsAlice(route, hub);
+    const { url, init } = await prepareRequest(route, viewer);
+    let target: string;
+    try {
+      target = targetUrl(url, hub);
+    } catch (cause: unknown) {
+      if (restarts?.active() && isStoppedHubError(cause)) {
+        await route.abort("connectionrefused");
+        return;
+      }
+      throw cause;
+    }
+    const isCutOff = restarts?.sent();
+    const response = await fetch(target, init).catch((cause: unknown) => {
+      if (isCutOff?.() && isRestartError(cause)) return undefined;
+      throw cause;
+    });
+    if (!response) {
+      await route.abort("connectionrefused");
+      return;
+    }
     await route.fulfill({
       status: response.status,
       headers: Object.fromEntries(response.headers),

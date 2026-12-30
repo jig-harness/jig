@@ -30,6 +30,7 @@ export type SourceEventFamily =
   | "pull-readiness"
   | "repair-place-wait"
   | "round-standing-wait"
+  | "round-held-back"
   | "reviewer-health"
   | "pull-settlement"
   | "pull-takeover"

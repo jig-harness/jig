@@ -188,6 +188,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03"],
     readers: ["OP-VIEW-02", "OP-VIEW-03"],
   },
+  "round-held-back": {
+    name: "round-held-back",
+    entity: "Managed pull, in its repository partition",
+    binding: "The pull",
+    body: "What holds its next repair round back and when that was first seen, for one commit and one newest attempt. Only the present reason is kept.",
+    bodyFields: ["reason", "headSha", "attempt"],
+    writers: ["OP-SRC-03"],
+    readers: ["OP-VIEW-02", "OP-VIEW-03"],
+  },
   "reviewer-health": {
     name: "reviewer-health",
     entity: "The managed base, in its repository partition",
