@@ -103,6 +103,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "prelaunch-base-move": 21,
   "run-out": 21,
   "effect-outcomes": 20,
+  "kept-purge": 20,
   "hub-working-set": 20,
   inventory: 16,
   "older-base-moves": 15,

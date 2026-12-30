@@ -564,4 +564,33 @@ export const EVENT_FAMILIES = {
     writers: ["OP-HOST-07"],
     readers: [],
   },
+  "ended-wait": {
+    name: "ended-wait",
+    entity:
+      "Pull, in its repository partition, with one revision for each wait that ended",
+    binding: "A list with the repository of the pull",
+    body: "A wait that is over: its reason, checks or base-red, and sinceMs, when it began. The time of the row is its end. cut says that the end was not seen, only when the Hub looked again. No check, branch, commit or person is named, and a wait for a person is never recorded. Nothing removes a row by age yet. A purge of the repository removes the waits that ended until then, and a purge of any repository a row that cannot be read",
+    bodyFields: ["reason", "sinceMs", "cut"],
+    writers: ["OP-SRC-03"],
+    readers: [],
+  },
+  "review-answers": {
+    name: "review-answers",
+    entity:
+      "Work ID, in the work partition, with the attempt's number as the revision, or a digest of one review comment's thread, in its repository partition",
+    binding:
+      "A list of the repositories of the work when it answered, as far as they were known, empty when none was. For a comment, its repository",
+    body: "In the work partition the answers of one attempt to the comments of a review, and in a repository partition that a comment was seen. Nothing removes a row by age yet. A purge of a repository removes the rows of its work and its comments until then, and a purge of any repository a row that cannot be read or that nothing gives a repository",
+    bodyFields: [
+      "answers",
+      "hasCommit",
+      "dropped",
+      "disputed",
+      "lost",
+      "raisedBy",
+      "seenOn",
+    ],
+    writers: ["OP-HOST-07", "OP-SRC-03"],
+    readers: [],
+  },
 } as const satisfies Record<string, EventFamily>;
