@@ -224,7 +224,7 @@ export const POINTS: readonly Point[] = [
     id: "retention",
     sign: "score",
     title: "How long the hub keeps data",
-    text: "Titles, labels and attempts have no end date. Single measurements usually leave the database after 28 days. Some stay longer, such as the latest scope of an issue. Daily totals stay 400 days and monthly totals 24 months. Inbox messages leave after 14 days. The log of decisions is permanent, and it also keeps the measurements that have left the database. Charges for work that never merged stay too.",
+    text: "Titles, labels and attempts have no end date. Single measurements usually leave the database after 28 days. Some stay longer, such as the latest scope of an issue, what each attempt used and how review comments were answered. Daily totals stay 400 days and monthly totals 24 months. Inbox messages leave after 14 days. The log of decisions is permanent, and it also keeps the measurements that have left the database. Charges for work that never merged stay too.",
     link: {
       label: "What is kept, and how long",
       href: `${HUB_GUIDE}#how-long-measurements-are-kept`,
@@ -631,6 +631,18 @@ export const SECURITY_EVIDENCE = {
       says: "Some measurements stay longer, such as the newest scope of an issue",
       file: HUB_GUIDE,
       holds: "A fact goes only after the totals of its day are stored.",
+    },
+    {
+      says: "What each attempt used stays longer",
+      file: "tools/design/hub-storage-kept-runs.test.ts",
+      holds:
+        "both reports of an attempt stay in one row when their evidence is gone",
+    },
+    {
+      says: "How review comments were answered stays longer",
+      file: "tools/design/hub-storage-review-answers.test.ts",
+      holds:
+        "answers and comments stay when the single facts of their day are gone",
     },
     {
       says: "The log of decisions is permanent",

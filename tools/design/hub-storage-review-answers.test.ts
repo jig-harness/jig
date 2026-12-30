@@ -262,6 +262,23 @@ test("an attempt keeps every answer with what is known of its comment", async ()
   ]);
 });
 
+test("answers and comments stay when the single facts of their day are gone", async () => {
+  using on = await reviewedPull();
+  await on.read([thread("T1", "person")]);
+  await on.round(1, ["T1"]);
+  await on.say([{ threadId: "T1", answer: "fixed" }], { patchDigest: PATCH });
+  await on.end();
+  const facts = () =>
+    on.f.db.query("SELECT 1 FROM observation WHERE p='work'").all().length;
+  const rows = [...answered(on.f), ...seen(on.f)];
+  expect(rows).toHaveLength(2);
+  expect(facts()).toBeGreaterThan(0);
+  on.clock.ms += 60 * DAY;
+  await on.settle();
+  expect(facts()).toBe(0);
+  expect([...answered(on.f), ...seen(on.f)]).toEqual(rows);
+});
+
 test("a round without a commit says so, and one that says nothing is not known", async () => {
   using on = await reviewedPull();
   await on.read([thread("T1", "person")]);
