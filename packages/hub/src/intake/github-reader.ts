@@ -747,6 +747,8 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   });
 
   const lastBase = new Map<string, ManagedBase>();
+  // A listing of the issues reads no settings, so it leaves these alone.
+  const lastSettings = new Map<string, ManagedBase>();
   const lastPolicy = new Map<
     string,
     { readonly policy: RepositoryPolicy; readonly observedAtMs: number }
@@ -938,11 +940,16 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         answer.ok ? answer.value : null,
         session.pages.startedAtMs,
       );
-      if (answer.ok) rememberBase(repository, answer.value);
+      if (answer.ok) {
+        rememberBase(repository, answer.value);
+        lastSettings.set(baseKey(repository), answer.value);
+      } else if (answer.failure.code === "invalid-reply")
+        lastSettings.delete(baseKey(repository));
       return answer;
     },
     knownBase: (repository) => lastBase.get(baseKey(repository)),
     knownPolicy: (repository) => lastPolicy.get(baseKey(repository))?.policy,
+    knownSettings: (repository) => lastSettings.get(baseKey(repository)),
     knownPriorities: (repository) => priorities.get(baseKey(repository)),
     holdLabels: holdCache.get,
     holdLabelsObservedAtMs: holdCache.observedAtMs,

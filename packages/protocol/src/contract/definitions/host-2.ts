@@ -555,6 +555,21 @@ export const hostPart2 = {
           maxItems: 64,
         }),
       ),
+      reviewAnswers: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              threadId: Type.Ref("common.schema.json#/$defs/subjectId"),
+              answer: Type.Enum(
+                ["fixed", "answered", "deferred", "person", "rejected"],
+                { type: "string" },
+              ),
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 200 },
+        ),
+      ),
       ...resultDetails,
     },
     { additionalProperties: false },

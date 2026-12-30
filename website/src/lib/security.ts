@@ -4,7 +4,7 @@
  * maintainer and stands on no page (docs/VOICE.md). The evidence is listed for
  * the reader at /docs/evidence/; architecture.test.ts fails when one of its
  * files no longer says so, and the point is checked again. Last checked on
- * 2026-12-29.
+ * 2026-12-30.
  */
 import type { Evidence, Step } from "./architecture.ts";
 import type { Sign } from "./scene.ts";
@@ -33,7 +33,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "With a hub, the agent gets no GitHub sign-in",
     session:
       "Your agent works as you, with every sign-in that your account on the machine can use.",
-    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, the part of Jig on the machine that sends changes, holds the token that writes, and the agent never sees it. At most, an agent can read the sign-in to its own model, and some agents could put it into the change they propose. If you review in the dashboard, your GitHub token stays in your browser.",
+    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, the part of Jig on the machine that sends changes, holds the token that writes, and the agent never sees it. At most, an agent can read the sign-in to its own model, and some agents could put it into the change they propose. If you review in the dashboard, only your browser stores your GitHub token. If you get it by signing in to GitHub, it passes through the dashboard's server, which does not store it.",
   },
   {
     id: "records",
@@ -41,7 +41,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "Records stay in your tools and on your machines",
     session:
       "They are in the pull request, the issue and files on your machine. No hub collects them.",
-    hub: "The hub keeps titles, states, messages, questions, answers, names, logins and token counts. A proposed patch waits on the machine until it is published or you delete it.",
+    hub: "The hub keeps titles, labels, states, messages, questions, answers, names, logins and token counts. It also keeps who changed a team or exported data. A proposed patch waits on the machine until it is published or you delete it.",
   },
 ];
 
@@ -97,6 +97,16 @@ const PLUGIN_GUIDE = "plugin/README.md";
 /** The released plugin, whose source and documents the sentences about
     installing were read from. Main is ahead of it under the same number. */
 export const RELEASED = "v0.442.6";
+
+/**
+ * The versions a person or an agent has read the sentences on Security,
+ * Safeguards, and Models and learning against. A build for any other version
+ * is refused (website/scripts/check-version.ts). The pages have one text, so
+ * it must hold for each version here: remove one it no longer holds for.
+ * CONTRIBUTING.md says when to add one. A later edit of the text does not
+ * clear this list, so whoever reviews that pull request reads the page again.
+ */
+export const READ_AT: readonly string[] = ["v0.442.6"];
 
 /** What the released plugin does on a developer's machine. */
 export const INSTALLING: readonly Point[] = [
@@ -204,7 +214,7 @@ export const POINTS: readonly Point[] = [
     id: "access",
     sign: "merge",
     title: "Who may see and do what",
-    text: "An administrator grants each person repositories and rights by name, for 90 days by default. People can sign in through your company's OpenID Connect provider, and its groups can give rights as well. Revoking a grant ends its sessions and tokens at once; leaving a company group takes effect within 12 hours. Asking for a merge is a separate right.",
+    text: "An administrator grants each person repositories and rights by name, for 90 days by default. People can sign in through your company's OpenID Connect provider, and its groups can give rights as well. Asking for a merge, managing machines, setting up teams and exporting data are separate rights, which no group can give. Revoking a grant ends its sessions and tokens at once; leaving a company group takes effect within 12 hours. A token for a script ends after 24 hours at most, and none can merge or manage machines.",
     link: {
       label: "How access is granted",
       href: `${HUB_GUIDE}#let-a-viewer-in`,
@@ -224,7 +234,7 @@ export const POINTS: readonly Point[] = [
     id: "retention",
     sign: "score",
     title: "How long the hub keeps data",
-    text: "Single measurements usually stay 28 days. Some stay longer, such as the latest scope of an issue. Daily totals stay 400 days and monthly totals 24 months. Inbox messages leave after 14 days. The log of decisions is permanent, and so are the charges for work that never merged.",
+    text: "Titles, labels and attempts have no end date. Single measurements usually leave the database after 28 days. Some stay longer, such as the latest scope of an issue. Daily totals stay 400 days and monthly totals 24 months. Inbox messages leave after 14 days. The log of decisions is permanent, and it also keeps the measurements that have left the database. Charges for work that never merged stay too.",
     link: {
       label: "What is kept, and how long",
       href: `${HUB_GUIDE}#how-long-measurements-are-kept`,
@@ -314,6 +324,30 @@ export const SECURITY_EVIDENCE = {
       says: "A person's GitHub token stays in the browser",
       file: "packages/front/README.md",
       holds: "Neither the Hub nor the host ever holds",
+    },
+    {
+      says: "After a sign-in to GitHub the token passes through the dashboard's server",
+      file: "tools/packages/front-github-sign-in.test.ts",
+      holds:
+        "a token step passes only the flow's fields, and the tokens go to the page",
+    },
+    {
+      says: "That server logs no token, and the hub never gets it",
+      file: "tools/packages/front-github-sign-in.test.ts",
+      holds:
+        "the tokens of a step reach only the page: the Hub is not asked, and nothing is logged or cached",
+    },
+    {
+      says: "The hub keeps who exported data",
+      file: "tools/packages/hub-export.test.ts",
+      holds:
+        "only a token made for exporting exports, and only what it may read",
+    },
+    {
+      says: "The hub keeps who changed a team",
+      file: "tools/packages/hub-teams-api.test.ts",
+      holds:
+        "a trial names what each group gains and stores nothing, and the write does it and is told in the history",
     },
     {
       says: "The hub records a person's GitHub login with the grant",
@@ -482,11 +516,44 @@ export const SECURITY_EVIDENCE = {
     }),
   ],
   review: [
+    ...released("plugin/CONFIGURATION.md", {
+      "A repository may let a class of changes merge without a person":
+        "The dispatcher can merge an eligible pull request through its configured GitHub App.",
+    }),
     {
-      says: "A repository may let a class of changes merge without a person",
-      file: "docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md",
+      says: "Which rights no company group can give",
+      file: "packages/hub/src/program/__tests__/oidc-config.test.ts",
       holds:
-        "A person merges by default. A repository may delegate a class of pull",
+        "a group can give the rights to see and to operate, and no other right",
+    },
+    {
+      says: "No token can merge or manage machines",
+      file: "tools/packages/hub-agent-token.test.ts",
+      holds:
+        "a token from before this was decided neither merges nor administers",
+    },
+    {
+      says: "A token ends after 24 hours at most",
+      file: "tools/packages/hub-viewer-sessions.test.ts",
+      holds: "a scoped token lives within its class, its scope and its time",
+    },
+    {
+      says: "Titles, labels and attempts have no end date",
+      file: "tools/design/hub-storage-measurement-retention.test.ts",
+      holds:
+        "titles, labels and attempts have no end date, and the log keeps the measurements that left",
+    },
+    {
+      says: "The log keeps the measurements that have left the database",
+      file: "tools/design/hub-storage-measurement-retention.test.ts",
+      holds:
+        "titles, labels and attempts have no end date, and the log keeps the measurements that left",
+    },
+    {
+      says: "Inbox messages leave after 14 days",
+      file: "tools/packages/hub-inbox-post.test.ts",
+      holds:
+        "a sender may leave out what it does not state, and a message leaves the list 14 days after it was posted",
     },
     {
       says: "Charges for work that never merges stay",

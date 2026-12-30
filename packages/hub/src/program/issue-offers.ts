@@ -130,6 +130,7 @@ export interface IssueSource {
     | "base"
     | "knownBase"
     | "knownPolicy"
+    | "knownSettings"
     | "knownPriorities"
     | "holdLabels"
     | "holdLabelsObservedAtMs"

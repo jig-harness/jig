@@ -13,6 +13,7 @@ import {
   writeReply,
 } from "@jig/protocol/bindings/cli";
 import { mcp } from "@jig/protocol/bindings/mcp";
+import { TOKEN_AGENT_HEADER } from "@jig/protocol/contract";
 import type {
   ViewerBatchReply,
   ViewerChangesRequest,
@@ -487,7 +488,14 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
   ) {
     const body = await bodyOf(request, signal);
     return body.ok
-      ? serveTokenRequest(tokens, route, body.value, actor, signal)
+      ? serveTokenRequest(
+          tokens,
+          route,
+          body.value,
+          actor,
+          signal,
+          request.headers.get(TOKEN_AGENT_HEADER) === "1",
+        )
       : feedError(body);
   }
 

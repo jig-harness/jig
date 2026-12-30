@@ -7,21 +7,23 @@
  * five to six minutes, its setup included. A shard has its name from the
  * walkthroughs that lead it; the others fill it up:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
- * - `first-run`: an issue from its offer to one draft, also after a kill
+ * - `first-run`: an issue from its offer to one draft, also after a kill,
+ *   the owners' first run, an agent question, and the Hub's dispatch, route and
+ *   restore checks
  * - `repair-rounds`: review, checks and conflict rounds, the store's cases,
  *   and the full-disk walkthrough
- * - `repair-base`: repairs whose base changes, the owners' first run, and an
- *   agent question
- * - `after-merge`: what follows a merge, kept follow-up waits, and the private
- *   connector walkthrough
- * - `program`: the Hub's own walkthroughs and retry cases, and every other
- *   PostgreSQL test file that no shard names
+ * - `repair-base`: repairs whose base changes, merge readiness, and storage-test
+ *   parts 2 and 6 (kept in one half so two 3-worker runs never overlap)
+ * - `after-merge`: what follows a merge, kept follow-up waits, the private
+ *   connector walkthrough, and the retry cases
+ * - `program`: the Hub's own walkthroughs, storage-test parts 4 and 11 (kept in
+ *   one half too), and every other PostgreSQL test file that no shard names
  * - `hub-postgres`: host outage recovery of kept results, kept follow-up
  *   refusals, the full-disk control walkthrough, the recovery checkpoint tests,
  *   and every `hub-postgres-*` and
  *   `postgres-*` file that no shard names
- * - `hub-storage`: the additional storage-test parts (`hub-postgres-storage-6`
- *   through `hub-postgres-storage-9`, kept in one half so two 3-worker runs
+ * - `hub-storage`: the additional storage-test parts (`hub-postgres-storage-7`
+ *   through `hub-postgres-storage-10`, kept in one half so two 3-worker runs
  *   never overlap), a host outage and host refusal, the SQLite kept follow-up
  *   kill walkthrough, the Hub program walkthrough, and the PostgreSQL pause and
  *   flush walkthroughs
@@ -84,6 +86,11 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/first-run-held.test.ts",
           "tools/packages/first-run-recovery.test.ts",
           "tools/packages/first-run-recovery-changes.test.ts",
+          "tools/packages/first-run-owners.test.ts",
+          "tools/packages/agent-question.test.ts",
+          "tools/packages/hub-dispatch-program.test.ts",
+          "tools/packages/hub-shipped-routes.test.ts",
+          "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
         ],
         requiredCases: {
@@ -116,6 +123,22 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "recover an approved attempt after SIGKILL with the branch replaced",
             "recover an approved attempt after SIGKILL with a stop",
             "recover an approved attempt after SIGKILL with an expired lease",
+          ],
+          "tools/packages/first-run-owners.test.ts": [
+            "take an issue of each owner to a draft with that owner's tokens alone",
+          ],
+          "tools/packages/agent-question.test.ts": [
+            "an agent asks, a person answers, and the next attempt has the answer",
+          ],
+          "tools/packages/hub-dispatch-program.test.ts": [
+            "offer one issue to the enrolled host on the installed Hub, also after a restart",
+            "a Hub killed in its first sweep reads every open pull request after its restart",
+          ],
+          "tools/packages/hub-shipped-routes.test.ts": [
+            "the installed Hub serves the registry's routes, tools and handlers and no others",
+          ],
+          "tools/packages/hub-restore-bindings.test.ts": [
+            "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
           ],
           "tools/packages/hub-postgres-storage-1.test.ts": [
             "every storage test of part 1 passes on PostgreSQL",
@@ -183,69 +206,59 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       },
     ],
   },
-  {
-    name: "repair-base",
-    postgres: true,
-    phases: [
-      {
-        kind: "walkthrough",
-        files: [
-          "tools/packages/first-run-owners.test.ts",
-          "tools/packages/repair-base.test.ts",
-          "tools/packages/repair-base-held.test.ts",
-          "tools/packages/repair-base-refusals.test.ts",
-          "tools/packages/repair-base-kills.test.ts",
-          "tools/packages/repair-base-kills-once-pushed.test.ts",
-          "tools/packages/repair-base-survives.test.ts",
-          "tools/packages/agent-question.test.ts",
-          "tools/packages/hub-postgres-storage-2.test.ts",
-        ],
-        requiredCases: {
-          "tools/packages/first-run-owners.test.ts": [
-            "take an issue of each owner to a draft with that owner's tokens alone",
-          ],
-          "tools/packages/repair-base.test.ts": [
-            "review repair with a recorded base SHA: advance",
-            "review repair with a recorded base SHA: rewrite",
-            "review repair with a recorded base SHA: retarget",
-          ],
-          "tools/packages/repair-base-held.test.ts": [
-            "a round waits when the live policy newly protects its file during the agent run",
-            "a round waits when the live policy newly protects its file after push admission",
-            "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
-            "a round whose branch moved during a restart pushes nothing and says why: while it waited for approval",
-          ],
-          "tools/packages/repair-base-refusals.test.ts": [
-            "a conflict never launches an agent for a stale offer",
-            "a conflict never launches an agent for a base advance during admission",
-            "a conflict never launches an agent for a retarget during admission",
-            "a token that is lost during admission ends its own attempt and not the host",
-          ],
-          "tools/packages/repair-base-kills.test.ts": [
-            "a repair against an advancing base pushes once when killed before reservation",
-            "a repair against an advancing base pushes once when killed before consume",
-            "a repair against an advancing base pushes once when killed after consume",
-            "a repair against an advancing base pushes once when killed after handover",
-          ],
-          "tools/packages/repair-base-kills-once-pushed.test.ts": [
-            "a repair against an advancing base pushes once when killed after push",
-            "a repair against an advancing base pushes once when killed before reconciliation",
-            "a repair against an advancing base pushes once when killed before reporting the result",
-          ],
-          "tools/packages/repair-base-survives.test.ts": [
-            "a round killed at every step after its agent pushes, replies and resolves once (reserve)",
-            "a round killed at every step after its agent pushes, replies and resolves once (consume)",
-          ],
-          "tools/packages/agent-question.test.ts": [
-            "an agent asks, a person answers, and the next attempt has the answer",
-          ],
-          "tools/packages/hub-postgres-storage-2.test.ts": [
-            "every storage test of part 2 passes on PostgreSQL",
-          ],
-        },
-      },
+  walkthroughShard("repair-base", {
+    "tools/packages/repair-base.test.ts": [
+      "review repair with a recorded base SHA: advance",
+      "review repair with a recorded base SHA: rewrite",
+      "review repair with a recorded base SHA: retarget",
     ],
-  },
+    "tools/packages/repair-base-held.test.ts": [
+      "a round waits when the live policy newly protects its file during the agent run",
+      "a round waits when the live policy newly protects its file after push admission",
+      "a round whose branch moved during a restart pushes nothing and says why: before the Hub had the result",
+      "a round whose branch moved during a restart pushes nothing and says why: while it waited for approval",
+    ],
+    "tools/packages/repair-base-refusals.test.ts": [
+      "a conflict never launches an agent for a stale offer",
+      "a conflict never launches an agent for a base advance during admission",
+      "a conflict never launches an agent for a retarget during admission",
+      "a token that is lost during admission ends its own attempt and not the host",
+    ],
+    "tools/packages/repair-base-kills.test.ts": [
+      "a repair against an advancing base pushes once when killed before reservation",
+      "a repair against an advancing base pushes once when killed before consume",
+      "a repair against an advancing base pushes once when killed after consume",
+      "a repair against an advancing base pushes once when killed after handover",
+    ],
+    "tools/packages/repair-base-kills-once-pushed.test.ts": [
+      "a repair against an advancing base pushes once when killed after push",
+      "a repair against an advancing base pushes once when killed before reconciliation",
+      "a repair against an advancing base pushes once when killed before reporting the result",
+    ],
+    "tools/packages/repair-base-survives.test.ts": [
+      "a round killed at every step after its agent pushes, replies and resolves once (reserve)",
+      "a round killed at every step after its agent pushes, replies and resolves once (consume)",
+    ],
+    "tools/packages/hub-merge-readiness.test.ts": [
+      "readiness follows the tip of the base branch",
+      "a check that is not required withholds nothing",
+      "a head moving between pages retires the earlier readiness",
+      "a rerun turning red changes readiness at the same head",
+      "a newly unresolved thread blocks readiness",
+      "a cut-short check page cannot keep a ready verdict",
+      "GitHub returning 403 retires readiness",
+      "GitHub returning null retires readiness",
+      "a green reviewer check needs a witness for this head",
+      "readiness keeps a complete pinned comparison including previous paths",
+      "a Hub restart keeps the comparison and original readiness expiry",
+    ],
+    "tools/packages/hub-postgres-storage-2.test.ts": [
+      "every storage test of part 2 passes on PostgreSQL",
+    ],
+    "tools/packages/hub-postgres-storage-6.test.ts": [
+      "every storage test of part 6 passes on PostgreSQL",
+    ],
+  }),
   {
     name: "after-merge",
     postgres: true,
@@ -301,6 +314,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
         },
       },
+      {
+        kind: "retry",
+        files: ["tools/packages/hub-retry.test.ts"],
+      },
     ],
   },
   {
@@ -312,11 +329,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         files: [
           "tools/packages/hub-sources-program.test.ts",
           "tools/packages/hub-sources-burst-program.test.ts",
-          "tools/packages/hub-dispatch-program.test.ts",
-          "tools/packages/hub-shipped-routes.test.ts",
-          "tools/packages/hub-restore-bindings.test.ts",
-          "tools/packages/hub-merge-readiness.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
+          "tools/packages/hub-postgres-storage-11.test.ts",
         ],
         requiredCases: {
           "tools/packages/hub-sources-program.test.ts": [
@@ -327,37 +341,13 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "installed Hub recovers a GitHub burst, downtime and an interrupted repair",
             "installed Hub without an App key says so and finds a pull whose delivery was lost",
           ],
-          "tools/packages/hub-dispatch-program.test.ts": [
-            "offer one issue to the enrolled host on the installed Hub, also after a restart",
-            "a Hub killed in its first sweep reads every open pull request after its restart",
-          ],
-          "tools/packages/hub-shipped-routes.test.ts": [
-            "the installed Hub serves the registry's routes, tools and handlers and no others",
-          ],
-          "tools/packages/hub-restore-bindings.test.ts": [
-            "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
-          ],
-          "tools/packages/hub-merge-readiness.test.ts": [
-            "readiness follows the tip of the base branch",
-            "a check that is not required withholds nothing",
-            "a head moving between pages retires the earlier readiness",
-            "a rerun turning red changes readiness at the same head",
-            "a newly unresolved thread blocks readiness",
-            "a cut-short check page cannot keep a ready verdict",
-            "GitHub returning 403 retires readiness",
-            "GitHub returning null retires readiness",
-            "a green reviewer check needs a witness for this head",
-            "readiness keeps a complete pinned comparison including previous paths",
-            "a Hub restart keeps the comparison and original readiness expiry",
-          ],
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
           ],
+          "tools/packages/hub-postgres-storage-11.test.ts": [
+            "every storage test of part 11 passes on PostgreSQL",
+          ],
         },
-      },
-      {
-        kind: "retry",
-        files: ["tools/packages/hub-retry.test.ts"],
       },
     ],
   },
@@ -406,6 +396,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/recovery-log/hub-start.test.ts",
           "tools/packages/hub-postgres-schema.test.ts",
           "tools/packages/hub-head-changes.test.ts",
+          "tools/packages/hub-topics-schema.test.ts",
         ],
         requiredCases: {
           "tools/packages/recovery-log/postgres-checkpoint.test.ts": [
@@ -446,6 +437,21 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "PostgreSQL keeps the same changes",
             "two PostgreSQL transactions at once keep the changes of both",
           ],
+          "tools/packages/hub-topics-schema.test.ts": [
+            "SQLite refuses every forbidden topic, decision and shelf insert",
+            "PostgreSQL refuses every forbidden topic, decision and shelf insert",
+            "upgrading a filled schema 13 SQLite database keeps every earlier row byte for byte",
+            "upgrading a filled schema 13 PostgreSQL database keeps every earlier row byte for byte",
+            "every schema 14 table is recorded in the recovery log and replayed identically on SQLite",
+            "every schema 14 table is recorded in the recovery log and replayed identically on PostgreSQL",
+            "SQLite returns to schema 13, 12 and 7 when unused, refuses once topics_used has a row, and PostgreSQL stays forward-only",
+            "each topic reader uses its index on SQLite without ANALYZE and enforces membership and roles",
+            "topic readers return the exact same rows and order on PostgreSQL as on SQLite",
+            "a recovery log served by schema 14 without topic writes replays onto schema 13, and a topic write is refused",
+            "no operation, route, binding or tool offers topics or the shelf",
+            "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on SQLite",
+            "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on PostgreSQL",
+          ],
         },
       },
     ],
@@ -479,9 +485,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       "a kill at any flush of a stop or of the next start loses nothing, with the log in PostgreSQL",
       "a power cut during a stop loses nothing, whatever reached the disk, with the log in PostgreSQL",
     ],
-    "tools/packages/hub-postgres-storage-6.test.ts": [
-      "every storage test of part 6 passes on PostgreSQL",
-    ],
     "tools/packages/hub-postgres-storage-7.test.ts": [
       "every storage test of part 7 passes on PostgreSQL",
     ],
@@ -490,6 +493,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     ],
     "tools/packages/hub-postgres-storage-9.test.ts": [
       "every storage test of part 9 passes on PostgreSQL",
+    ],
+    "tools/packages/hub-postgres-storage-10.test.ts": [
+      "every storage test of part 10 passes on PostgreSQL",
     ],
   }),
 ];

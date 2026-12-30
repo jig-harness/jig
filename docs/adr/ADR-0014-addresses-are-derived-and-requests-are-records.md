@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "Station addresses are derived from records. In managed mode the hub can own a typed request. A conversation or inbox message grants no authority."
 lifecycle: permanent
-version: "1.4"
-last_updated: 2026-12-22
+version: "1.5"
+last_updated: 2026-12-29
 owner: maintainers
 decision_date: 2026-11-05
 supersedes: ~
@@ -154,6 +154,17 @@ command keeps a store of addresses or requests, and that no station and not
 `ask` reads an `operator-conversation` record, is review's to hold.
 
 ## Amendments
+
+### 2026-12-29 · The hub takes the answer to a topic's ordinary question (v1.5)
+
+Touches the [requests in managed mode](#2026-12-16--requests-in-managed-mode-v13).
+Decided and not built yet: a person's answer to an ordinary question in a
+[topic](../../GLOSSARY.md) will be a typed request that the hub owns, a new path
+beside the ones this record allows
+([ADR-0039](ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)).
+A person sends it, or the topic's leading session reports what that person typed.
+An inbox message still answers nothing, and a chat with an agent is still no
+request: the report is one, with its own checks. Every other path stays.
 
 ### 2026-12-22 · The hub takes the answer to a hosted agent's question (v1.4)
 

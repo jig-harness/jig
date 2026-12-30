@@ -215,6 +215,8 @@ test("an operator signs, brings, starts and ends a rollout from the command line
       { overrides: { ...overrides, rollout } },
     );
     goBack("has recorded a rollout");
+    goBack(undefined, 13);
+    run("provision", overrides);
     goBack(undefined, 12);
   });
 }, 90_000);
@@ -294,9 +296,9 @@ test("a prepared Hub goes on at once although the stop before it met its limit o
   });
 }, 60_000);
 
-test("a database without a rollout goes back to schema 12, to schema 7 and forward again", async () => {
+test("a database without a rollout goes back to schema 13, to schema 12, to schema 7 and forward again", async () => {
   await withProgram(async (program) => {
-    const { run, serve, enrollment, clock } = program;
+    const { config, run, serve, enrollment, clock } = program;
     const { overrides, schema, goBack } = opened(program);
     run("provision", overrides);
     expect(schema()).toEqual({ version: HUB_SCHEMA_VERSION, tables: 8 });
@@ -307,11 +309,16 @@ test("a database without a rollout goes back to schema 12, to schema 7 and forwa
         clock.set(0);
         ({ hostId } = await enrollment(host).join());
         goBack("storage-unavailable");
+        goBack("storage-unavailable", 13);
         goBack("storage-unavailable", 12);
       },
       { overrides },
     );
     goBack("invalid-configuration", 6);
+    goBack(undefined, 13);
+    expect(schema()).toEqual({ version: 13, tables: 8 });
+    run("start", overrides, "storage-unavailable");
+    run("provision", overrides);
     goBack(undefined, 12);
     expect(schema()).toEqual({ version: 12, tables: 8 });
     run("start", overrides, "storage-unavailable");
@@ -330,6 +337,16 @@ test("a database without a rollout goes back to schema 12, to schema 7 and forwa
       },
       { overrides },
     );
+    // Once topics_used has a row (even with all topic tables empty), every way
+    // back to 13, 12 or 7 refuses and leaves schema 14 intact.
+    {
+      using db = new Database(config.databasePath);
+      db.run("INSERT INTO topics_used VALUES (1, 1000)");
+    }
+    goBack("has recorded topics or shelf data (topics_used)", 13);
+    goBack("has recorded topics or shelf data (topics_used)", 12);
+    goBack("has recorded topics or shelf data (topics_used)", 7);
+    expect(schema()).toEqual({ version: HUB_SCHEMA_VERSION, tables: 8 });
   });
 }, 90_000);
 

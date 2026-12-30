@@ -8,8 +8,8 @@ import { openFirstRun, REPO, type FirstRun } from "./first-run-fixture.ts";
 import { PRELOAD } from "./hub-sources-fixture.ts";
 import { openHostUnit, type Item, workIdOf } from "./first-run-host.ts";
 import { homeEnv, installInto, type Suite } from "./harness/suite.ts";
+import { openHostForwarder } from "./hub-enrollment-helpers.ts";
 import {
-  openHostForwarder,
   type Program,
   provisionAnchor,
   withProgram,

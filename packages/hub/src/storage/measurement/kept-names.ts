@@ -1,0 +1,128 @@
+// Scope: the repositories that a row the Hub keeps for good is about, and
+// whether a purge ended it. The row names those of its own time. Its work can
+// be in another one by now, and a purge of either one takes the row.
+import { sql } from "drizzle-orm/sql";
+import type { Queries } from "../connection.ts";
+import { parseStoredJson } from "../records.ts";
+import type { SourceItemRef } from "../source-model.ts";
+import { sourceItemOf } from "../work-id.ts";
+import {
+  itemKey,
+  knownRepositories,
+  ofRepository,
+  presentRepositories,
+  repositoryPartitions,
+} from "./boundary.ts";
+import { measurementPurges, purgeReader } from "./erased.ts";
+import { type Fields, fields } from "./model.ts";
+
+/** An empty text names no repository. */
+export const isName = (value: unknown): value is string =>
+  typeof value === "string" && value !== "";
+
+/** Any other list of names can't be read. An empty one says that none is known. */
+export const isNames = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every(isName);
+
+/** The repositories that a wait for a place names. An older row has none, and
+ * undefined says that they can't be read. */
+export function placeNames(
+  body: Fields | undefined,
+): readonly string[] | undefined {
+  const { repositories: names = [] } = body ?? {};
+  return isNames(names) ? names : undefined;
+}
+
+/** The forge of a repository's partition. */
+function forgeOf(partition: string): unknown {
+  const key = parseStoredJson(partition.slice("repo:".length));
+  return Array.isArray(key) ? key[0] : undefined;
+}
+
+/** The repositories of single items: the one each has now, in its own row, and
+ * the one that its key names. An issue of a forge is keyed by its repository,
+ * while the namespace of another tracker is a team or a project. */
+export function itemRepositories(
+  tx: Queries,
+  items: readonly SourceItemRef[],
+): (item: SourceItemRef | undefined) => readonly string[] {
+  const present = presentRepositories(
+    tx,
+    items.filter(({ partition }) => partition.startsWith("tracker:")),
+  );
+  const forges = new Set(
+    repositoryPartitions(tx).map((partition) => forgeOf(partition)),
+  );
+  return (ref) => {
+    if (!ref) return [];
+    const { partition, item } = ref;
+    if (!partition.startsWith("tracker:")) return ofRepository(partition);
+    const [namespace] = parseStoredJson(item) as [string | null, string];
+    // Also a repository that this Hub never served names itself in the key.
+    const isForge = forges.has(partition.slice("tracker:".length));
+    const now = present.get(itemKey(partition, item));
+    return [
+      ...(now ? [now] : []),
+      ...(isForge && namespace ? [namespace] : []),
+    ];
+  };
+}
+
+/** The repository of a branch that an attempt holds. */
+function branchRepository(target: unknown): readonly string[] {
+  const { kind, id } = fields(target) ?? {};
+  if (kind !== "branch" || typeof id !== "string") return [];
+  const key = parseStoredJson(id);
+  return Array.isArray(key) ? key.slice(1, 2).filter(isName) : [];
+}
+
+/** The repositories in which the attempts of these work orders got a branch. An
+ * offer names it once, so it also stays when the item moves. */
+function branchedIn(tx: Queries, workIds: readonly string[]) {
+  const found = new Map<string, string[]>();
+  if (!workIds.length) return found;
+  const offers = tx.all<{ work_id: string; targets: string | null }>(
+    sql`SELECT DISTINCT work_id,CASE WHEN json_valid(payload) THEN json_extract(payload,'$.targets') END AS targets
+      FROM offer WHERE p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
+  );
+  for (const { work_id: workId, targets } of offers) {
+    const listed = targets === null ? undefined : parseStoredJson(targets);
+    if (!Array.isArray(listed)) continue;
+    const names = listed.flatMap(branchRepository);
+    found.set(workId, [...(found.get(workId) ?? []), ...names]);
+  }
+  return found;
+}
+
+/** Where the item of each of these work orders is now, and all that the work
+ * was ever offered on or got a branch in, as far as anybody knows. */
+export function repositoriesNow(
+  tx: Queries,
+  workIds: readonly string[],
+): (workId: string) => readonly string[] {
+  const works = [...new Set(workIds)];
+  const offeredOn = knownRepositories(tx, works);
+  const branched = branchedIn(tx, works);
+  const ofItem = itemRepositories(
+    tx,
+    works.flatMap((workId) => sourceItemOf(workId) ?? []),
+  );
+  return (workId) => [
+    ...ofItem(sourceItemOf(workId)),
+    ...(offeredOn.get(workId) ?? []),
+    ...(branched.get(workId) ?? []),
+  ];
+}
+
+/** The last time that any purge reaches to. */
+export const lastPurge = (tx: Queries) =>
+  Math.max(0, ...measurementPurges(tx).map(({ throughMs }) => throughMs));
+
+/** Whether a purge ended what these repositories had at a time. With no name at
+ * all, it may be the purged repository's as well. */
+export function coveredBy(tx: Queries) {
+  const purgeAt = purgeReader(tx);
+  const last = lastPurge(tx);
+  return (names: readonly string[], atMs: number) =>
+    names.length > 0 ? purgeAt(names, atMs) !== undefined : atMs <= last;
+}

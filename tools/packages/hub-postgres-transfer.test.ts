@@ -29,7 +29,7 @@ function candidates(
   column: string,
   type: string,
   definition: string,
-  referred: string | number | null | undefined,
+  referred: readonly (string | number | null)[] | undefined,
 ) {
   const own = [
     ...definition.matchAll(
@@ -38,7 +38,7 @@ function candidates(
   ].flatMap(([, list, one = ""]) =>
     (list ?? one).split(",").map((item) => item.trim().replaceAll("'", "")),
   );
-  if (!own.length && referred !== undefined) return [referred];
+  if (!own.length && referred?.length) return referred;
   if (type !== "TEXT") return [1, 2, 0, null, ...own.map(Number)];
   if (own.length) return [...own, null];
   return [
@@ -54,25 +54,50 @@ function candidates(
   ];
 }
 
-/** What a row's references must hold: the key of a row that is there. */
+/** What a row's references must hold: keys of rows that are there. */
 function referredCells(db: Database, table: string) {
-  const cells = new Map<string, string | number | null>();
+  const cells = new Map<string, (string | number | null)[]>();
   const references = db
     .query<{ parent: string; own: string; key: string }, [string]>(
       `SELECT f."table" AS parent, f."from" AS own, coalesce(f."to", k.name) AS key
        FROM pragma_foreign_key_list(?) f
-       JOIN pragma_table_info(f."table") k ON k.pk = f.seq + 1`,
+       LEFT JOIN pragma_table_info(f."table") k ON f."to" IS NULL AND k.pk = f.seq + 1`,
     )
     .all(table);
   for (const { parent, own, key } of references) {
-    const row = db
+    const rows = db
       .query<{ cell: string | number | null }, []>(
-        `SELECT "${key}" AS cell FROM "${parent}" LIMIT 1`,
+        `SELECT DISTINCT "${key}" AS cell FROM "${parent}" LIMIT 2`,
       )
-      .get();
-    if (row) cells.set(own, row.cell);
+      .all();
+    if (!rows.length) continue;
+    const list = cells.get(own) ?? [];
+    for (const { cell } of rows) if (!list.includes(cell)) list.push(cell);
+    cells.set(own, list);
   }
   return cells;
+}
+
+/** Parent tables referenced twice from the same child table need two rows so
+ * self-exclusion checks such as `ask_id <> peer_id` can be satisfied. */
+function parentsNeedingTwoRows(
+  db: Database,
+  tables: readonly { name: string }[],
+) {
+  const needsTwo = new Set<string>();
+  for (const { name } of tables) {
+    const pairs = db
+      .query<{ id: number; parent: string }, [string]>(
+        `SELECT DISTINCT id, "table" AS parent FROM pragma_foreign_key_list(?)`,
+      )
+      .all(name);
+    const seen = new Set<string>();
+    for (const { parent } of pairs) {
+      if (seen.has(parent)) needsTwo.add(parent);
+      seen.add(parent);
+    }
+  }
+  return needsTwo;
 }
 
 /** Give every table a row that its checks and references accept. */
@@ -82,6 +107,7 @@ function fillEvery(db: Database): readonly string[] {
       "SELECT name,sql FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite%' AND name<>'head_change' ORDER BY rowid",
     )
     .all();
+  const needsTwo = parentsNeedingTwoRows(db, tables);
   let seed = 7;
   const random = (below: number) => {
     seed = (seed * 48_271) % 2_147_483_647;
@@ -100,18 +126,23 @@ function fillEvery(db: Database): readonly string[] {
     const insert = db.query(
       `INSERT INTO "${name}" VALUES (${columns.map(() => "?").join(",")})`,
     );
-    for (let attempt = 0; attempt < 20_000; attempt++)
+    const target = needsTwo.has(name) ? 2 : 1;
+    let count = Number(
+      db.query<{ n: number }, []>(`SELECT count(*) AS n FROM "${name}"`).get()
+        ?.n ?? 0,
+    );
+    for (let attempt = 0; attempt < 20_000 && count < target; attempt++)
       try {
         insert.run(
           ...choices.map(
             (own) => own[random(1 + (attempt % own.length))] ?? null,
           ),
         );
-        break;
+        count++;
       } catch {
         // Another choice may pass its checks.
       }
-    return db.query(`SELECT 1 FROM "${name}"`).get() ? [] : [name];
+    return count >= target ? [] : [name];
   });
 }
 
