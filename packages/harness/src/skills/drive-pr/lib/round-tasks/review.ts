@@ -4,12 +4,12 @@
  * threads the order assigned, and one outcome per assigned thread.
  *
  * A reply with `rejected: true` becomes `rejected` (with non-blank reply text,
- * never together with a fix commit claimed for that thread); otherwise a reply
- * that resolves its thread is `fixed` when the round committed and `replied`
- * when it did not, a reply that leaves its thread open is `deferred`, and a
- * thread with no reply is `needs-human`. Forge resolution does not change for
- * `rejected`: `review-reply.json` keeps the same `resolve` flag without the
- * draft-only `rejected` key.
+ * never `fixed` even when the round committed); otherwise a reply that resolves
+ * its thread is `fixed` when the round committed and `replied` when it did not,
+ * a reply that leaves its thread open is `deferred`, and a thread with no reply
+ * is `needs-human`. Forge resolution does not change for `rejected`:
+ * `review-reply.json` keeps the same `resolve` flag without the draft-only
+ * `rejected` key.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -92,14 +92,6 @@ export function reviewProposal(
   const byThread = new Map(draft.map((r) => [r.threadId, r]));
   if (byThread.size !== draft.length)
     return { refusal: `${REPLIES_DRAFT} holds duplicate thread replies` };
-  const hasFixed = draft.some((r) => r.resolve === true && r.rejected !== true);
-  const conflicting = draft.find(
-    (r) => r.rejected === true && committed && !hasFixed,
-  );
-  if (conflicting !== undefined)
-    return {
-      refusal: `thread ${conflicting.threadId} cannot be rejected while claiming a fix commit`,
-    };
   const outcomes = order.payload.threads.map((t) => {
     const reply = byThread.get(t.threadId);
     const disposition =

@@ -10,6 +10,9 @@ import {
   WORKER_EXIT,
 } from "./orders.ts";
 
+/** Maximum Unicode code points in `worker.refused.payload.reason` (protocol `maxLength: 512`). */
+export const REFUSAL_REASON_MAX = 512;
+
 export interface RoundTaskResult {
   exit: number;
   reply: RoundReply | null;
@@ -20,6 +23,14 @@ export interface RoundTaskResult {
 /** A reply id derived from the order's, so the same order always gets the same reply id. */
 export function replyId(orderId: string): string {
   return `r-${createHash("sha256").update(orderId).digest("hex").slice(0, 32)}`;
+}
+
+/** Cut `text` to at most `max` Unicode code points, ending with `…` when shortened. */
+export function clipReason(text: string, max: number): string {
+  if (max <= 0) return "";
+  const points = Array.from(text);
+  if (points.length <= max) return text;
+  return max === 1 ? "…" : `${points.slice(0, max - 1).join("")}…`;
 }
 
 /** Decline `order` with `code`: a `worker.refused` reply, worker exit 1. */
@@ -39,7 +50,7 @@ export function refuse(
         workId: order.payload.workId,
         attempt: order.payload.attempt,
         code,
-        reason: reason.slice(0, 512),
+        reason: clipReason(reason, REFUSAL_REASON_MAX),
       },
     },
   };
