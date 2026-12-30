@@ -493,35 +493,7 @@ test("SQLite returns to schema 13, 12 and 7 when unused, refuses once topics_use
   }
 });
 
-test("each topic reader uses its index on SQLite without ANALYZE and enforces membership and roles", () => {
-  using base = new Database(":memory:");
-  migrateHub(base);
-  base.exec(READER_DATASET);
-  using db = Database.deserialize(base.serialize(), { safeIntegers: true });
-  db.exec("PRAGMA foreign_keys = ON");
-  const inner = drizzle(db);
-  const dialect = new SQLiteSyncDialect();
-  const plans: string[][] = [];
-  const spyDb: Queries = {
-    all<T>(query: DrizzleSQL) {
-      const compiled = dialect.sqlToQuery(query);
-      const plan = db
-        .query<{ detail: string }, SQLQueryBindings[]>(
-          `EXPLAIN QUERY PLAN ${compiled.sql}`,
-        )
-        .all(...(compiled.params as SQLQueryBindings[]))
-        .map(({ detail }) => detail);
-      plans.push(plan);
-      return inner.all<T>(query);
-    },
-    run(query: DrizzleSQL) {
-      return inner.run(query);
-    },
-  };
-
-  const reads = topicReadOperations(spyDb);
-  const result = runAllReaders(reads);
-
+function assertReaderResults(result: ReturnType<typeof runAllReaders>) {
   // Ordering with NULLS LAST & blocked/archived exclusion
   expect(result.ownerWaiting).toEqual([
     "a-priv",
@@ -563,8 +535,10 @@ test("each topic reader uses its index on SQLite without ANALYZE and enforces me
   expect(result.pageOutsider).toEqual([]);
   expect(result.pageOutsiderCount).toBe(0);
 
-  // Timeline & topic shelf
-  expect(result.timelineMember).toEqual([1, 2]);
+  // Timeline (Owner and May lead only until journal events are marked) & topic shelf
+  expect(result.timelineOwner).toEqual([1, 2]);
+  expect(result.timelineLead).toEqual([1, 2]);
+  expect(result.timelineMember).toEqual([]);
   expect(result.timelineAsked).toEqual([]);
   expect(result.timelineOutsider).toEqual([]);
   expect(result.shelfMember).toEqual(["sh-pinned@1", "sh-shared@3"]);
@@ -586,12 +560,18 @@ test("each topic reader uses its index on SQLite without ANALYZE and enforces me
     { relation: "affects", peerId: "a-due-none", optionId: "o1", closes: true },
     { relation: "blocks", peerId: "a-blocked", optionId: "", closes: false },
   ]);
-  expect(result.effectsAsked).toEqual([
+  // Asked cannot probe links of an ask addressed to someone else, nor see peers addressed to others
+  expect(result.effectsAskedOnOwnerAsk).toEqual([]);
+  expect(result.effectsAskedOnOwnAsk).toEqual([
+    { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
+  ]);
+  expect(result.effectsMemberOnAskedAsk).toEqual([
+    { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
     {
       relation: "affects",
-      peerId: "a-asked-open",
+      peerId: "a-stop-due",
       optionId: "o1",
-      closes: true,
+      closes: false,
     },
   ]);
   expect(result.effectsOutsider).toEqual([]);
@@ -600,7 +580,35 @@ test("each topic reader uses its index on SQLite without ANALYZE and enforces me
   expect(result.d41OtherAsked).toBeUndefined();
   expect(result.d41Outsider).toBeUndefined();
   expect(result.evidenceAsked).toEqual(["sh-shared@1:o1"]);
+  expect(result.evidenceAskedOldByOwner).toEqual([]);
+  expect(result.evidenceMemberOldByOwner).toEqual(["sh-private@1:"]);
+  expect(result.evidenceAskedCurrentByOwner).toEqual(["sh-pinned@1:"]);
   expect(result.evidenceOutsider).toEqual([]);
+
+  // Subject link deduplication across roles and cross-topic guard (a.topic_id = sl.topic_id)
+  expect(result.subjectDupAll).toEqual(["a-stop-due", "a-due-early"]);
+  expect(result.subjectDupLimit2).toEqual(["a-stop-due", "a-due-early"]);
+  expect(result.subjectCrossMember).toEqual([]);
+  expect(result.subjectCrossOwner).toEqual([]);
+
+  // Deleted topic hidden across all 9 readers; owner still opens own shelf item; archived stays readable
+  expect(result.deletedPageMember).toEqual([]);
+  expect(result.deletedCountAsked).toBe(0);
+  expect(result.deletedTimelineOwner).toEqual([]);
+  expect(result.deletedShelfMember).toEqual([]);
+  expect(result.deletedSubjectOwner).toEqual([]);
+  expect(result.deletedEffectsOwner).toEqual([]);
+  expect(result.deletedByNumberOwner).toBeUndefined();
+  expect(result.deletedEvidenceAsked).toEqual([]);
+  expect(result.deletedShelfOpenMember).toBeUndefined();
+  expect(result.deletedShelfOpenAsked).toBeUndefined();
+  expect(result.deletedShelfOpenOwner).toBe("m-d1");
+  expect(result.archivedPageOwner).toEqual(["a-arch"]);
+
+  // Ban on still_digest (not just manifest_digest)
+  expect(result.openOwnerStillBanned).toBe(true);
+  expect(result.openMemberStillBanned).toBe(true);
+  expect(result.openOwnerStillClean).toBe(false);
 
   // Shelf version access matrix
   expect(result.openOwnerPrivate).toBe("m-x1");
@@ -615,6 +623,38 @@ test("each topic reader uses its index on SQLite without ANALYZE and enforces me
   expect(result.openAskedSharedUncited).toBeUndefined();
   expect(result.openOutsiderShared).toBeUndefined();
   expect(result.openOutsiderCited).toBeUndefined();
+}
+
+test("each topic reader uses its index on SQLite without ANALYZE and enforces membership and roles", () => {
+  using base = new Database(":memory:");
+  migrateHub(base);
+  base.exec(READER_DATASET);
+  using db = Database.deserialize(base.serialize(), { safeIntegers: true });
+  db.exec("PRAGMA foreign_keys = ON");
+  const inner = drizzle(db);
+  const dialect = new SQLiteSyncDialect();
+  const plans: string[][] = [];
+  const spyDb: Queries = {
+    all<T>(query: DrizzleSQL) {
+      const compiled = dialect.sqlToQuery(query);
+      const plan = db
+        .query<{ detail: string }, SQLQueryBindings[]>(
+          `EXPLAIN QUERY PLAN ${compiled.sql}`,
+        )
+        .all(...(compiled.params as SQLQueryBindings[]))
+        .map(({ detail }) => detail);
+      plans.push(plan);
+      return inner.all<T>(query);
+    },
+    run(query: DrizzleSQL) {
+      return inner.run(query);
+    },
+  };
+
+  const reads = topicReadOperations(spyDb);
+  const result = runAllReaders(reads);
+
+  assertReaderResults(result);
 
   // Hold EVERY query plan: zero full table SCANs, every expected index used!
   expect(plans.length).toBeGreaterThan(20);
@@ -671,6 +711,7 @@ test.skipIf(!address)(
       .simple();
     using store = await openPostgresStorage(config);
     const postgresResult = runAllReaders(topicReadOperations(store.db));
+    assertReaderResults(postgresResult);
     expect(postgresResult).toEqual(sqliteResult);
   },
   60_000,

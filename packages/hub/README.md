@@ -811,7 +811,24 @@ this release writes no topic or shelf item, the way back stays open after
 serving it. Once a later release records a first topic or shelf write,
 `topics_used` keeps that fact even if every topic is deleted again, and
 `provision --schema 13` (as well as `--schema 12` and `--schema 7`) refuses;
-go on with this release or a newer one. PostgreSQL goes forward only.
+go on with this release or a newer one.
+
+A schema-13 release refuses a SQLite backup made by a schema-14 release
+(`restore` answers `recovery-unsafe`, `rehearse-restore` answers
+`invalid-database`), and `provision --schema 13` refuses an unrestored backup
+with `storage-unavailable`. To go back from a backup made by schema 14 while
+no topic or shelf write has been recorded: run `restore` with the schema-14
+release first, then run `provision hub.json --schema 13` with the schema-14
+release, and then start the schema-13 release.
+
+On PostgreSQL, `provision --schema` is not supported and refuses; to keep a way
+back to schema 13, take a `pg_dump` before running `provision` for schema 14.
+While no topic or shelf write has been recorded, stop the Hub, load that
+pre-step `pg_dump` into an empty database, and run `restore` and `start` with
+the schema-13 release (which replays decisions recorded under schema 14 from
+the recovery log, including newly enrolled hosts). Once a later release writes
+a topic or shelf row to the recovery log, the schema-13 release cannot replay
+that entry; go on with this release or a newer one.
 
 ### Go back to a release with schema 12
 

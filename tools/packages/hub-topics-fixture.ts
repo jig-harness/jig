@@ -180,6 +180,7 @@ export const READER_DATASET = `
   INSERT INTO topic VALUES ('work','t-active','active','off',1,3,42,1,1,'td1',100,NULL);
   INSERT INTO topic VALUES ('work','t-archived','archived','off',1,1,1,0,1,'td2',100,NULL);
   INSERT INTO topic VALUES ('work','t-private','active','off',1,1,1,0,1,'td3',100,NULL);
+  INSERT INTO topic VALUES ('work','t-deleted','deleted','off',1,1,2,0,1,'td4',100,NULL);
 
   INSERT INTO topic_member VALUES ('work','u-owner','t-active','owner');
   INSERT INTO topic_member VALUES ('work','u-lead','t-active','may-lead');
@@ -187,6 +188,9 @@ export const READER_DATASET = `
   INSERT INTO topic_member VALUES ('work','u-asked','t-active','asked');
   INSERT INTO topic_member VALUES ('work','u-owner','t-archived','owner');
   INSERT INTO topic_member VALUES ('work','u-owner','t-private','owner');
+  INSERT INTO topic_member VALUES ('work','u-owner','t-deleted','owner');
+  INSERT INTO topic_member VALUES ('work','u-member','t-deleted','member');
+  INSERT INTO topic_member VALUES ('work','u-asked','t-deleted','asked');
 
   -- Asks in t-active: mix of stopped, due_ms (null & non-null), closed_ms, blocked, protected, task
   INSERT INTO ask VALUES ('work','a-stop-due','t-active','decision',1,1,'d1','open','ordinary','o1','b1','phone','u-owner',1,1,0,100,300,NULL,NULL);
@@ -202,40 +206,60 @@ export const READER_DATASET = `
   INSERT INTO ask VALUES ('work','a-arch','t-archived','decision',1,1,'da','open','ordinary','o1','b3','phone','u-owner',1,1,0,50,100,NULL,NULL);
   -- Ask in private topic (outsider and u-member must not see)
   INSERT INTO ask VALUES ('work','a-priv','t-private','decision',1,1,'dp','open','ordinary','o1','b4','phone','u-owner',1,1,0,50,100,NULL,NULL);
+  -- Asks in deleted topic (hidden at once from every reader)
+  INSERT INTO ask VALUES ('work','a-del-1','t-deleted','decision',1,1,'dd1','open','ordinary','o1','b5','phone','u-owner',1,1,0,60,100,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-del-2','t-deleted','decision',2,1,'dd2','open','ordinary','o1','b5','phone','u-asked',0,1,1,70,200,NULL,NULL);
 
   INSERT INTO ask_revision VALUES ('work','a-d41',1,'d41-r1','obj-d41-1',130);
   INSERT INTO ask_revision VALUES ('work','a-d41',2,'d41-r2','obj-d41-2',135);
   INSERT INTO ask_revision VALUES ('work','a-asked-open',1,'d42-r1','obj-d42-1',140);
   INSERT INTO ask_revision VALUES ('work','a-asked-open',2,'d42-r2','obj-d42-2',145);
   INSERT INTO ask_revision VALUES ('work','a-stop-due',1,'d1','obj-1',100);
+  INSERT INTO ask_revision VALUES ('work','a-del-1',1,'dd1','obj-dd1',60);
+  INSERT INTO ask_revision VALUES ('work','a-del-2',1,'dd2','obj-dd2',70);
 
   INSERT INTO ask_answer VALUES ('work','a-d41',1,1,'d41-r1','o1','u-asked',NULL,'browser',NULL,250,NULL,NULL);
+  INSERT INTO ask_answer VALUES ('work','a-asked-open',1,1,'d42-r1','o1','u-owner',NULL,'browser',NULL,255,NULL,NULL);
+  INSERT INTO ask_answer VALUES ('work','a-asked-open',2,2,'d42-r2','o1','u-owner',NULL,'browser',NULL,260,NULL,NULL);
+  INSERT INTO ask_answer VALUES ('work','a-del-2',1,1,'dd2','o1','u-asked',NULL,'browser',NULL,270,NULL,NULL);
 
   -- a-stop-due blocks a-blocked, and affects a-due-none on option o1
   INSERT INTO ask_link VALUES ('work','t-active','a-stop-due','blocks','a-blocked','',0);
   INSERT INTO ask_link VALUES ('work','t-active','a-stop-due','affects','a-due-none','o1',1);
   INSERT INTO ask_link VALUES ('work','t-active','a-stop-due','affects','a-asked-open','o1',1);
+  INSERT INTO ask_link VALUES ('work','t-active','a-asked-open','affects','a-d41','o1',1);
+  INSERT INTO ask_link VALUES ('work','t-active','a-asked-open','affects','a-stop-due','o1',0);
+  INSERT INTO ask_link VALUES ('work','t-deleted','a-del-1','blocks','a-del-2','',0);
 
   -- Subject link on merged PR
   INSERT INTO subject_link VALUES ('work','t-active','a-stop-due','repo:r1','pr:99','about','merged');
   INSERT INTO subject_link VALUES ('work','t-active','a-asked-open','repo:r1','pr:99','holds-up','merged');
   INSERT INTO subject_link VALUES ('work','t-active','a-d41','repo:r1','pr:99','about','merged');
   INSERT INTO subject_link VALUES ('work','t-private','a-priv','repo:r1','pr:99','about','merged');
+  INSERT INTO subject_link VALUES ('work','t-active','a-stop-due','repo:r1','pr:dup','about','merged');
+  INSERT INTO subject_link VALUES ('work','t-active','a-stop-due','repo:r1','pr:dup','holds-up','merged');
+  INSERT INTO subject_link VALUES ('work','t-active','a-due-early','repo:r1','pr:dup','about','merged');
+  INSERT INTO subject_link VALUES ('work','t-deleted','a-del-1','repo:r1','pr:del','about','merged');
+  INSERT INTO subject_link VALUES ('work','t-active','a-priv','repo:r1','pr:cross','about','merged');
 
   -- Shelf items and versions
   INSERT INTO shelf_item VALUES ('work','sh-shared','u-owner','nd-s',NULL,3);
   INSERT INTO shelf_item VALUES ('work','sh-pinned','u-owner','nd-p',NULL,1);
   INSERT INTO shelf_item VALUES ('work','sh-private','u-owner','nd-x',NULL,1);
+  INSERT INTO shelf_item VALUES ('work','sh-del-only','u-owner','nd-d',NULL,1);
   INSERT INTO shelf_version VALUES ('work','sh-shared',1,'page','m-s1',NULL,100,'t-s1',NULL,NULL,0,100,NULL,NULL,NULL,NULL);
-  INSERT INTO shelf_version VALUES ('work','sh-shared',2,'page','m-s2',NULL,200,'t-s2',NULL,NULL,0,110,NULL,NULL,NULL,NULL);
-  INSERT INTO shelf_version VALUES ('work','sh-shared',3,'page','m-s3',NULL,300,'t-s3',NULL,NULL,0,120,NULL,NULL,NULL,NULL);
+  INSERT INTO shelf_version VALUES ('work','sh-shared',2,'page','m-s2','still-banned-2',200,'t-s2',NULL,NULL,0,110,NULL,NULL,NULL,NULL);
+  INSERT INTO shelf_version VALUES ('work','sh-shared',3,'page','m-s3','still-clean-3',300,'t-s3',NULL,NULL,0,120,NULL,NULL,NULL,NULL);
+  INSERT INTO shelf_version VALUES ('work','sh-del-only',1,'page','m-d1',NULL,150,'t-d1',NULL,NULL,0,107,NULL,NULL,NULL,NULL);
   INSERT INTO shelf_version VALUES ('work','sh-pinned',1,'picture','m-p1',NULL,400,'t-p1',NULL,NULL,0,105,NULL,NULL,NULL,NULL);
   INSERT INTO shelf_version VALUES ('work','sh-private',1,'pdf','m-x1',NULL,500,'t-x1',NULL,NULL,0,106,NULL,NULL,NULL,NULL);
   INSERT INTO shelf_banned VALUES ('work','m-p1',150);
+  INSERT INTO shelf_banned VALUES ('work','still-banned-2',205);
 
   -- Shared into t-active starting from version 2 (version 1 stays private unless cited)
   INSERT INTO topic_shelf VALUES ('work','t-active','sh-shared',2,0,200);
   INSERT INTO topic_shelf VALUES ('work','t-active','sh-pinned',1,1,150);
+  INSERT INTO topic_shelf VALUES ('work','t-deleted','sh-del-only',1,0,125);
 
   -- Citations:
   -- a-d41 rev 1 (answered by u-asked) cites sh-shared v1 (before from_version!)
@@ -246,12 +270,14 @@ export const READER_DATASET = `
   INSERT INTO citation VALUES ('work','a-asked-open',2,'sh-pinned',1,'');
   -- a-stop-due rev 1 (assigned to u-owner, NOT u-asked) cites sh-shared v2
   INSERT INTO citation VALUES ('work','a-stop-due',1,'sh-shared',2,'');
+  INSERT INTO citation VALUES ('work','a-del-2',1,'sh-del-only',1,'');
 
   -- Timeline events
   INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
     VALUES ('work','topic-event','t-active',1,'t-active',100,'{"kind":"created"}'),
-           ('work','topic-event','t-active',2,'t-active',110,'{"kind":"asked"}'),
-           ('work','topic-event','t-private',1,'t-private',100,'{"kind":"created"}');
+           ('work','topic-event','t-active',2,'t-active',110,'{"kind":"journal"}'),
+           ('work','topic-event','t-private',1,'t-private',100,'{"kind":"created"}'),
+           ('work','topic-event','t-deleted',1,'t-deleted',120,'{"kind":"created"}');
 `;
 
 export function seedSqliteVersion(version: number): Database {
@@ -387,6 +413,12 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
     pageAskedCount: reads.countTopicAsks("u-asked", "t-active"),
     pageOutsider: reads.topicPageAsks("u-outsider", "t-active"),
     pageOutsiderCount: reads.countTopicAsks("u-outsider", "t-active"),
+    timelineOwner: reads
+      .topicPageTimeline("u-owner", "t-active", 0)
+      .map((e) => e.revision),
+    timelineLead: reads
+      .topicPageTimeline("u-lead", "t-active", 0)
+      .map((e) => e.revision),
     timelineMember: reads
       .topicPageTimeline("u-member", "t-active", 0)
       .map((e) => e.revision),
@@ -408,7 +440,13 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
       .map((a) => a.askId),
     subjectOutsider: reads.openAsksForSubject("u-outsider", "repo:r1", "pr:99"),
     effectsMember: reads.answerEffects("u-member", "a-stop-due", "o1"),
-    effectsAsked: reads.answerEffects("u-asked", "a-stop-due", "o1"),
+    effectsAskedOnOwnerAsk: reads.answerEffects("u-asked", "a-stop-due", "o1"),
+    effectsAskedOnOwnAsk: reads.answerEffects("u-asked", "a-asked-open", "o1"),
+    effectsMemberOnAskedAsk: reads.answerEffects(
+      "u-member",
+      "a-asked-open",
+      "o1",
+    ),
     effectsOutsider: reads.answerEffects("u-outsider", "a-stop-due", "o1"),
     d41Member: reads.topicAskByNumber("u-member", "t-active", "decision", 41)
       ?.askId,
@@ -425,7 +463,77 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
     evidenceAsked: reads
       .answerEvidence("u-asked", "a-d41", 1)
       .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+    evidenceAskedOldByOwner: reads
+      .answerEvidence("u-asked", "a-asked-open", 1)
+      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+    evidenceMemberOldByOwner: reads
+      .answerEvidence("u-member", "a-asked-open", 1)
+      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+    evidenceAskedCurrentByOwner: reads
+      .answerEvidence("u-asked", "a-asked-open", 2)
+      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
     evidenceOutsider: reads.answerEvidence("u-outsider", "a-d41", 1),
+    // Point 5: duplicate subject_link roles (about + holds-up) + limit
+    subjectDupAll: reads
+      .openAsksForSubject("u-owner", "repo:r1", "pr:dup", 10)
+      .map((a) => a.askId),
+    subjectDupLimit2: reads
+      .openAsksForSubject("u-owner", "repo:r1", "pr:dup", 2)
+      .map((a) => a.askId),
+    // Point 7: cross-topic subject_link must never leak another topic ask
+    subjectCrossMember: reads.openAsksForSubject(
+      "u-member",
+      "repo:r1",
+      "pr:cross",
+    ),
+    subjectCrossOwner: reads.openAsksForSubject(
+      "u-owner",
+      "repo:r1",
+      "pr:cross",
+    ),
+    // Point 1: deleted topic hidden from all 9 readers; owner still opens own shelf item; archived stays readable
+    deletedPageMember: reads.topicPageAsks("u-member", "t-deleted"),
+    deletedCountAsked: reads.countTopicAsks("u-asked", "t-deleted"),
+    deletedTimelineOwner: reads.topicPageTimeline("u-owner", "t-deleted", 0),
+    deletedShelfMember: reads.topicShelfItems("u-member", "t-deleted"),
+    deletedSubjectOwner: reads.openAsksForSubject(
+      "u-owner",
+      "repo:r1",
+      "pr:del",
+    ),
+    deletedEffectsOwner: reads.answerEffects("u-owner", "a-del-1", ""),
+    deletedByNumberOwner: reads.topicAskByNumber(
+      "u-owner",
+      "t-deleted",
+      "decision",
+      1,
+    ),
+    deletedEvidenceAsked: reads.answerEvidence("u-asked", "a-del-2", 1),
+    deletedShelfOpenMember: reads.canOpenShelfVersion(
+      "u-member",
+      "sh-del-only",
+      1,
+    ),
+    deletedShelfOpenAsked: reads.canOpenShelfVersion(
+      "u-asked",
+      "sh-del-only",
+      1,
+    ),
+    deletedShelfOpenOwner: reads.canOpenShelfVersion(
+      "u-owner",
+      "sh-del-only",
+      1,
+    )?.manifestDigest,
+    archivedPageOwner: reads
+      .topicPageAsks("u-owner", "t-archived")
+      .map((a) => a.askId),
+    // Point 6: still_digest banned on sh-shared@2, unbanned on sh-shared@3
+    openOwnerStillBanned: reads.canOpenShelfVersion("u-owner", "sh-shared", 2)
+      ?.banned,
+    openMemberStillBanned: reads.canOpenShelfVersion("u-member", "sh-shared", 2)
+      ?.banned,
+    openOwnerStillClean: reads.canOpenShelfVersion("u-owner", "sh-shared", 3)
+      ?.banned,
     // canOpenShelfVersion matrix
     openOwnerPrivate: reads.canOpenShelfVersion("u-owner", "sh-private", 1)
       ?.manifestDigest,

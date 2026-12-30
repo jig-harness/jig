@@ -372,6 +372,7 @@ export function topicReadOperations(db: Queries) {
         db
           .all<RawAskRow>(sql`
             SELECT ${ASK_COLUMNS} FROM ask a
+            JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
             JOIN topic_member m ON m.p=a.p AND m.principal=${me} AND m.topic_id=a.topic_id
             WHERE a.p='work' AND a.topic_id=${topic}
               AND (m.role<>'asked' OR a.assignee=${me})
@@ -389,6 +390,7 @@ export function topicReadOperations(db: Queries) {
           db,
           sql`
             SELECT count(*) AS n FROM ask a
+            JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
             JOIN topic_member m ON m.p=a.p AND m.principal=${me} AND m.topic_id=a.topic_id
             WHERE a.p='work' AND a.topic_id=${topic}
               AND (m.role<>'asked' OR a.assignee=${me})`,
@@ -398,7 +400,8 @@ export function topicReadOperations(db: Queries) {
     },
 
     /** Timeline events of one topic from `event_record` (`topic-event`).
-     * Outsiders and `asked`-only participants see none. */
+     * Restricted to `owner` and `may-lead` until `topic-event` marks journal
+     * entries, so no journal entry can reach `member` or `asked` (ADR-0039). */
     topicPageTimeline(
       principal: string,
       topicId: string,
@@ -413,9 +416,10 @@ export function topicReadOperations(db: Queries) {
         db
           .all<RawTimelineRow>(sql`
             SELECT e.revision,e.binding,e.occurred_ms,e.body FROM event_record e
+            JOIN topic t ON t.p=e.p AND t.topic_id=e.entity AND t.state<>'deleted'
             JOIN topic_member m ON m.p=e.p AND m.principal=${me} AND m.topic_id=e.entity
             WHERE e.p='work' AND e.family='topic-event' AND e.entity=${topic}
-              AND e.revision>${after} AND m.role IN ('owner','may-lead','member')
+              AND e.revision>${after} AND m.role IN ('owner','may-lead')
             ORDER BY e.revision LIMIT ${max}`)
           .map((row) => ({
             revision: storedInteger(row.revision, "event_record.revision", 1),
@@ -448,6 +452,7 @@ export function topicReadOperations(db: Queries) {
               sv.still_digest,sv.bytes,sv.text_digest,sv.finding,sv.made_ms,
               sv.kept_by,sv.expires_ms,sv.removed_ms,sv.removed_why
             FROM topic_shelf ts
+            JOIN topic t ON t.p=ts.p AND t.topic_id=ts.topic_id AND t.state<>'deleted'
             JOIN topic_member m ON m.p=ts.p AND m.principal=${me} AND m.topic_id=ts.topic_id
             JOIN shelf_item si ON si.p=ts.p AND si.shelf_id=ts.shelf_id
             JOIN shelf_version sv ON sv.p=si.p AND sv.shelf_id=si.shelf_id AND sv.version=si.latest
@@ -473,8 +478,9 @@ export function topicReadOperations(db: Queries) {
       return readQuery(() =>
         db
           .all<RawAskRow>(sql`
-            SELECT ${ASK_COLUMNS} FROM subject_link sl
+            SELECT DISTINCT ${ASK_COLUMNS} FROM subject_link sl
             JOIN ask a ON a.p=sl.p AND a.ask_id=sl.entry_id AND a.topic_id=sl.topic_id
+            JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
             JOIN topic_member m ON m.p=sl.p AND m.principal=${me} AND m.topic_id=sl.topic_id
             WHERE sl.p='work' AND sl.source_p=${sourceP} AND sl.item=${target}
               AND a.closed_ms IS NULL AND (m.role<>'asked' OR a.assignee=${me})
@@ -497,11 +503,13 @@ export function topicReadOperations(db: Queries) {
         db
           .all<RawEffectRow>(sql`
             SELECT l.relation,l.peer_id,l.option_id,l.closes FROM ask_link l
+            JOIN topic t ON t.p=l.p AND t.topic_id=l.topic_id AND t.state<>'deleted'
             JOIN topic_member m ON m.p=l.p AND m.principal=${me} AND m.topic_id=l.topic_id
+            JOIN ask src ON src.p=l.p AND src.ask_id=l.ask_id
             JOIN ask peer ON peer.p=l.p AND peer.ask_id=l.peer_id
             WHERE l.p='work' AND l.ask_id=${ask}
               AND (l.option_id='' OR l.option_id=${option})
-              AND (m.role<>'asked' OR peer.assignee=${me})
+              AND (m.role<>'asked' OR (src.assignee=${me} AND peer.assignee=${me}))
             ORDER BY l.relation,l.peer_id,l.option_id`)
           .map((row) => ({
             relation: row.relation,
@@ -527,6 +535,7 @@ export function topicReadOperations(db: Queries) {
           db,
           sql`
             SELECT ${ASK_COLUMNS} FROM ask a
+            JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
             JOIN topic_member m ON m.p=a.p AND m.principal=${me} AND m.topic_id=a.topic_id
             WHERE a.p='work' AND a.topic_id=${topic} AND a.kind=${kind} AND a.number=${num}
               AND (m.role<>'asked' OR a.assignee=${me})`,
@@ -551,11 +560,25 @@ export function topicReadOperations(db: Queries) {
               sv.still_digest,sv.bytes,sv.text_digest,sv.removed_ms,sv.removed_why
             FROM ask_answer aa
             JOIN ask a ON a.p=aa.p AND a.ask_id=aa.ask_id
+            JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
             JOIN topic_member m ON m.p=a.p AND m.principal=${me} AND m.topic_id=a.topic_id
             JOIN citation c ON c.p=aa.p AND c.ask_id=aa.ask_id AND c.revision=aa.revision
             JOIN shelf_version sv ON sv.p=c.p AND sv.shelf_id=c.shelf_id AND sv.version=c.version
             WHERE aa.p='work' AND aa.ask_id=${ask} AND aa.answer_no=${no}
-              AND (m.role<>'asked' OR a.assignee=${me})
+              AND (
+                m.role<>'asked'
+                OR (
+                  a.assignee=${me}
+                  AND (
+                    aa.revision=a.revision
+                    OR EXISTS (
+                      SELECT 1 FROM ask_answer mine
+                      WHERE mine.p=aa.p AND mine.ask_id=aa.ask_id
+                        AND mine.revision=aa.revision AND mine.actor=${me}
+                    )
+                  )
+                )
+              )
             ORDER BY c.shelf_id,c.version,c.option_id`)
           .map((row) => ({
             shelfId: row.shelf_id,
@@ -600,6 +623,11 @@ export function topicReadOperations(db: Queries) {
               CASE WHEN EXISTS (
                 SELECT 1 FROM shelf_banned sb
                 WHERE sb.p=sv.p AND sb.file_digest=sv.manifest_digest
+              ) OR (
+                sv.still_digest IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM shelf_banned sb
+                  WHERE sb.p=sv.p AND sb.file_digest=sv.still_digest
+                )
               ) THEN 1 ELSE 0 END AS banned
             FROM shelf_version sv
             JOIN shelf_item si ON si.p=sv.p AND si.shelf_id=sv.shelf_id
@@ -608,6 +636,7 @@ export function topicReadOperations(db: Queries) {
                 si.owner=${me}
                 OR EXISTS (
                   SELECT 1 FROM topic_shelf ts
+                  JOIN topic t ON t.p=ts.p AND t.topic_id=ts.topic_id AND t.state<>'deleted'
                   JOIN topic_member m ON m.p=ts.p AND m.principal=${me} AND m.topic_id=ts.topic_id
                   WHERE ts.p=sv.p AND ts.shelf_id=sv.shelf_id AND ts.from_version<=sv.version
                     AND m.role IN ('owner','may-lead','member')
@@ -615,6 +644,7 @@ export function topicReadOperations(db: Queries) {
                 OR EXISTS (
                   SELECT 1 FROM citation c INDEXED BY cited_by
                   JOIN ask a ON a.p=c.p AND a.ask_id=c.ask_id
+                  JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state<>'deleted'
                   JOIN topic_member m ON m.p=a.p AND m.principal=${me} AND m.topic_id=a.topic_id
                   WHERE c.p=sv.p AND c.shelf_id=sv.shelf_id AND c.version=sv.version
                     AND (
