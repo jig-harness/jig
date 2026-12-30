@@ -194,6 +194,7 @@ export interface PullJudgment {
   readonly checks: "queued" | "failed" | "passed" | null;
   /** The failed checks the merge waits for, the first ones by name. */
   readonly failedChecks?: readonly string[];
+  readonly readyCheckNote?: readonly string[];
   /** The findings the merge waits for, by severity and place. */
   readonly openFindings?: readonly string[];
   /** What the read could not see, where it leaves the merge state unknown. */
@@ -283,7 +284,9 @@ export function headChecks({ policy, checks }: PullReadinessFacts) {
   const missing = requiredChecks.filter(
     (name) => !required.some((check) => check.name === name),
   );
-  return { required, reviewers, missing, expectsReviewer: pattern !== null };
+  const skip = new Set([...required, ...reviewers]);
+  const optional = current.filter((c) => !skip.has(c));
+  return { required, reviewers, missing, optional, expectsReviewer: !!pattern };
 }
 
 /** Whether a required check of the head still runs or has not appeared, leaving
