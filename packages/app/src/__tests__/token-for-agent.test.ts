@@ -109,8 +109,13 @@ const honest = (asked: unknown): Terms =>
 
 test("the page speaks of programs and agents only once an operation on topics exists", async () => {
   const form = await openForm(honest);
-  const exists = /topic/i.test(Object.keys(apiDescription.paths).join(" "));
-  // Red when an operation is added: show the choice, in command-tokens.ts.
+  // The design's commands on topics: topic, decision, task and shelf.
+  const exists = /topic|decision|task|shelf/i.test(
+    Object.keys(apiDescription.paths).join(" "),
+  );
+  // Red when an operation is added: turn TOPICS_USED on in command-tokens.ts,
+  // and mend the Hub's README, the design chapter and the browser test, which
+  // say that the choice is hidden.
   expect(form.holder.closest("label")?.hidden).toBe(!exists);
   expect(form.holderText()?.hidden).toBe(!exists);
   // What is hidden asks for nothing, and the list calls no token a program's.

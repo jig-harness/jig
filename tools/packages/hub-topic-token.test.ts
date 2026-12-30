@@ -681,12 +681,15 @@ test("a token stored before the change is a program's, and unreadable terms give
   }
 });
 
+/** The design's commands on topics, by the names that their operations get. */
+const ON_TOPICS = /topic|decision|task|shelf/i;
+
 test("no operation offers topics yet", () => {
   const names = ROUTES.map(({ route }) => route.name);
   expect(names.length).toBeGreaterThan(20);
-  expect(names.filter((name) => /topic/i.test(name))).toEqual([]);
+  expect(names.filter((name) => ON_TOPICS.test(name))).toEqual([]);
   expect(Object.keys(Object(apiDescription).paths).join(" ")).not.toMatch(
-    /topic/i,
+    ON_TOPICS,
   );
 });
 
