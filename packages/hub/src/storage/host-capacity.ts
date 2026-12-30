@@ -21,6 +21,7 @@ import {
   takenHostNames,
 } from "./host-names.ts";
 import { lastReports } from "./host-reports.ts";
+import { payerWalls } from "./launch-payer.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   decidedNow,
@@ -69,15 +70,21 @@ export function hostCapacityStorage(
 ) {
   return {
     hostCapacityFacts(hostId: string, nowMs: number) {
-      return readQuery(() => ({
-        sample: evidence(read, hostId),
-        label: latestEvent<{ version: 1; label: string }>(
-          read,
-          "host-label",
-          hostId,
-        )?.record.label,
-        ...workload(read, hostId, nowMs),
-      }));
+      return readQuery(() => {
+        const sample = evidence(read, hostId);
+        const walls = sample?.report.accountWalls ?? [];
+        return {
+          sample,
+          /** The runners whose account the Hub refused. */
+          payerBarred: payerWalls(read, hostId, walls, nowMs),
+          label: latestEvent<{ version: 1; label: string }>(
+            read,
+            "host-label",
+            hostId,
+          )?.record.label,
+          ...workload(read, hostId, nowMs),
+        };
+      });
     },
     /** When the host's present process last reported. It reads no report, so
      * it can be asked of every host of a large fleet. */

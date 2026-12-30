@@ -18,7 +18,9 @@
  * cannot tell. Without a hold label every push runs normal CI and the drive
  * never touches labels.
  */
+import { nonEmpty } from "../config-layers.ts";
 import { consumerRoot } from "../consumer.ts";
+import { POLICY_INTEGRATION_BRANCH } from "./judgment-policy.ts";
 import {
   baseBranch,
   ciHoldLabelSetting,
@@ -257,7 +259,10 @@ async function protectedBranchesOf(
     };
   // Without the integration branch the walk has no stop: an open release
   // pull request from it would carry the walk on to the release branch.
-  const trunk = await baseBranch(root);
+  const driving = Boolean(process.env.DRIVE_PR_TARGET?.trim());
+  const trunk =
+    (driving ? nonEmpty(process.env[POLICY_INTEGRATION_BRANCH]) : undefined) ??
+    (await baseBranch(root, undefined, driving));
   if (trunk === null)
     return {
       error: `cannot tell whether #${pr}'s base ${base} is a stack layer, because the integration branch is unknown`,

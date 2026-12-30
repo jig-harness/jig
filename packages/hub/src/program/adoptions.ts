@@ -249,6 +249,8 @@ export interface AdoptionOptions {
     | "configureMergeAuthors"
     | "mergeAuthors"
     | "mergesToSettle"
+    | "issueKeysRead"
+    | "syncAwaitedIssues"
     | "adoptMergedPull"
     | "listedMergeNeedsRead"
   >;
@@ -323,7 +325,12 @@ export function createAdoptions({
 }: Omit<AdoptionOptions, "onDefect">) {
   const refusals = new Map<string, { code: string; againAtMs: number }>();
   const scans = new Map<string, { cursor: string | null; dueAtMs: number }>();
-  const awaited = createAwaitedIssues(clock.wallMs, onAnswer, teamKeys);
+  const awaited = createAwaitedIssues(
+    storage,
+    clock.wallMs,
+    onAnswer,
+    teamKeys,
+  );
   let configured = false;
 
   async function configure() {

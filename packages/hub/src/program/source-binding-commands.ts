@@ -18,9 +18,10 @@ import {
   type SourceScope,
   UNCONFIRMED,
 } from "../intake/index.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { EvidenceOf, RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { createGiveBack, takeBackHint } from "./give-back.ts";
+import { type StoppedProject, stoppedProjects } from "./stopped-projects.ts";
 import { createRegistryMoves, type RegistryOf } from "./registry-moves.ts";
 import {
   configuredSubjects,
@@ -55,6 +56,7 @@ export interface SourceBindingOptions {
     | "leftOpen"
     | "releaseGiveBackStops"
     | "recordWorkControl"
+    | "sourceItem"
   >;
   readonly nowMs: () => number;
   readonly instanceId: string;
@@ -130,6 +132,13 @@ export const unconfirmedOwners = (
   ),
 ];
 
+/** A stopped Jira project with every piece of evidence that is kept of it. */
+const shownStop = ({ projectKey, evidence, notListed }: StoppedProject) => ({
+  project: projectKey,
+  evidence,
+  ...(notListed ? { notListed } : {}),
+});
+
 /** What the running Hub knows of one source's binding. */
 export interface KnownBinding {
   readonly isBound: boolean;
@@ -195,6 +204,8 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     Record<string, (named: NamedSource) => readonly [string, string]>
   > = {
     "person-required": (named) => {
+      const stop = stopOf(named);
+      if (stop) return [ANOTHER_HUB, stop.hint];
       const otherHub = stored(named)?.otherHub;
       return otherHub
         ? [ANOTHER_HUB, anotherHubHint(named.owner, otherHub)]
@@ -275,15 +286,43 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     return giveBack ?? (answer.kind === "served" ? "served" : "not-bound");
   };
 
+  const stopOf = (
+    { subject }: NamedSource,
+    stops = stoppedProjects(config, storage),
+  ) =>
+    subject.kind === "tracker"
+      ? stops.find(
+          ({ projectId }) =>
+            projectId === subject.trackerNamespace &&
+            sourceKindOf(subject.trackerInstanceId) === "jira",
+        )
+      : undefined;
+
+  /** Evidence about a Jira project is said also while its site waits for the
+   * operator after a restore. */
+  function stoppedBy(
+    named: NamedSource,
+    isStopped: boolean,
+    stops: readonly StoppedProject[],
+  ) {
+    const stop = stopOf(named, stops);
+    if (stop) return { ...shownStop(stop), hint: stop.hint };
+    return isStopped ? { otherHub: stored(named)?.otherHub } : {};
+  }
+
   /** One line of `list`. */
-  function listed(named: NamedSource, answer: ScopeAnswer) {
+  function listed(
+    named: NamedSource,
+    answer: ScopeAnswer,
+    stops: readonly StoppedProject[],
+  ) {
     const isStopped =
       answer.kind === "unavailable" && answer.cause === ANOTHER_HUB;
     return {
       source: named.source,
       state: stateOf(named, answer),
       bindings: placeOf(named, answer),
-      ...(isStopped ? { otherHub: stored(named)?.otherHub } : {}),
+      ...stoppedBy(named, isStopped, stops),
       ...(isLabelled(named.subject)
         ? {
             repositories: repositoriesOf(
@@ -429,12 +468,17 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       };
     },
     /** Who serves each configured source now, and where that is written. */
-    list: () =>
-      Promise.all(
-        sources.map(async (named) =>
-          listed(named, await scope.check(named.subject)),
-        ),
-      ),
+    async list() {
+      const answers = await Promise.all(
+        sources.map(async (named) => ({
+          named,
+          answer: await scope.check(named.subject),
+        })),
+      );
+      // Read once: a site can have many projects with much evidence.
+      const stops = stoppedProjects(config, storage);
+      return answers.map(({ named, answer }) => listed(named, answer, stops));
+    },
     async confirm(owner: string, actor: string) {
       const wanted = owner.toLowerCase();
       // While a registry is named, the store's bindings still need the word of the
@@ -452,12 +496,21 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
           "this Hub keeps no bindings of such an owner",
         );
       requireStoreAnswers(first);
-      await decided(first, storage.confirmSourceOwner(first.subject, actor));
+      let covered: EvidenceOf = () => undefined;
+      await decided(
+        first,
+        storage.confirmSourceOwner(first.subject, actor, (evidenceOf) => {
+          covered = evidenceOf;
+        }),
+      );
+      const settled = stoppedProjects(config, storage, covered);
       return {
         owner: first.owner,
         sources: held
           .filter((named) => stored(named)?.record?.mode === "managed")
           .map(({ source }) => source),
+        // What this word covers, for a last look at each piece.
+        ...(settled.length ? { settled: settled.map(shownStop) } : {}),
       };
     },
   };

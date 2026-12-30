@@ -140,8 +140,10 @@ export async function redPull(
     for (;;) {
       const next = hub.hub.nextSourceInvalidation(ref.partition);
       if (!next) break;
-      await hub.hub.applySourceInvalidation(next);
-      await hub.hub.confirmSourceInvalidation(next, atMs);
+      const applied = await hub.hub.applySourceInvalidation(next);
+      assert(applied.ok, JSON.stringify(applied));
+      const confirmed = await hub.hub.confirmSourceInvalidation(next, atMs);
+      assert(confirmed.ok, JSON.stringify(confirmed));
     }
   }
   await read();

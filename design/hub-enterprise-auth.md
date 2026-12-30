@@ -180,10 +180,10 @@ call it `auth.oidc`): `issuer` (exact, HTTPS), `clientId`, `clientSecretFile`
 than the issuer's that its endpoints may name; empty for Okta), `groupClaim`
 and `groupGrants`. Each entry of `groupGrants` names one group value and the
 repositories (or `all`: every repository the Hub serves at the time of the
-request), capabilities and host scope it gives. `work.merge` and
-`fleet.admin` are refused there: merging needs the person's GitHub login,
-which only a per-person grant names, and administering the fleet stays a
-per-person decision. The redirect address is derived from `dashboardOrigin` as
+request), capabilities and host scope it gives. `work.merge`, `fleet.admin` and
+`teams.configure` are refused there: merging needs the person's GitHub login,
+which only a per-person grant names, and administering the fleet or setting up
+teams stays a per-person decision. The redirect address is derived from `dashboardOrigin` as
 `<dashboardOrigin>/auth/callback`, never configured apart from it. Startup
 refuses `oidc` unless `authMode` is `both` (the first delivery is reached
 through the front only), a `dashboardOrigin` or an issuer that is not HTTPS,

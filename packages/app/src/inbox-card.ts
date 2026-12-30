@@ -9,7 +9,7 @@ import { h, link, notice, sourceLink, timestamp, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
-import { recordId, recordLinks } from "./record-presentation.ts";
+import { readyReason, recordId, recordLinks } from "./record-presentation.ts";
 import { asksHub, holdsWork } from "./hub-question.ts";
 import { kindOf, labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
@@ -34,6 +34,7 @@ export type Origin = {
   readonly row: ViewerRowUpdate | undefined;
   readonly host: string | undefined;
   readonly repoIcons?: RepoIcons | undefined;
+  readonly now?: number | undefined;
 };
 type Option = ViewerDecision["framing"]["call"]["options"][number];
 
@@ -158,8 +159,9 @@ function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
 /** What the Hub reports about work that Jig gave up on, which says why. */
 export function reported(
   item: ViewerInboxItem,
-  { row }: Origin,
+  { row, now }: Origin,
 ): HTMLElement[] {
+  if (item.category === "merge-ready") return readyReason(row, now ?? Infinity);
   if (item.category !== "budget-exhausted") return [];
   const { attemptDecline } = item;
   // Why the rounds stopped says nothing of what the last one found.

@@ -2,6 +2,7 @@
 // serves now speaks for a host, packages change only with a permission, and a
 // permission rests on what still holds when it is given.
 import { strict as assert } from "node:assert";
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { canonicalDigest } from "../../../packages/protocol/src/effect-journal.ts";
 import { HUB_SCHEMA_VERSION } from "../../../packages/hub/src/storage/version.ts";
@@ -209,6 +210,30 @@ test("a handover that ran out holds nothing up", async () => {
   // Nothing is left of it, so this Hub may change its package as always.
   await world.replaceHub({ ...old, hub: next.hub });
   expect(world.hub.hub.quarantine().active).toBe(false);
+});
+
+test("either hello keeps what the process runs, also before any rollout", async () => {
+  await using world = await openRollout();
+  const { first, second } = world;
+  await first.hello(installed(old), "next");
+  await second.host.restart();
+  const kept = [first, second].map(({ hostId, host }) => {
+    using db = new Database(world.hub.config.databasePath, { readonly: true });
+    const row = db
+      .query<{ body: string }, [string, string]>(
+        `SELECT body FROM event_record WHERE p='directory' AND family='host-packages'
+          AND entity=? AND binding=? ORDER BY revision DESC`,
+      )
+      .get(hostId, host.state.current().incarnation);
+    return row && JSON.parse(row.body);
+  });
+  expect(kept).toEqual([
+    { version: 1, packages: installed(old) },
+    { version: 1, packages: { dispatcher: old.dispatcher } },
+  ]);
+  expect(rolloutRows(world.hub.config.databasePath)).toMatchObject({
+    rollout_inventory: [],
+  });
 });
 
 test("a revoked dispatcher cannot come back with the older hello", async () => {

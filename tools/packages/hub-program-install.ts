@@ -1,7 +1,6 @@
 import { expect } from "bun:test";
 import { SQL } from "bun";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
-import { once } from "node:events";
 import {
   chmodSync,
   mkdirSync,
@@ -12,7 +11,6 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -24,6 +22,7 @@ import {
 } from "../../packages/protocol/src/host-proof.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
+import { openHostForwarder } from "./hub-enrollment-helpers.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import {
   collectProgramStderr,
@@ -154,52 +153,6 @@ export async function readCoordinator(ownerUrl: string) {
   } finally {
     await owner.close();
   }
-}
-
-/** An enrolled host keeps its URL while the installed program restarts.
- * Hold that loopback port in the fixture and forward to the current process.
- * Without a connection the host reaches no process, also not the next one. */
-export async function openHostForwarder() {
-  let target: URL | undefined;
-  let connected = true;
-  const clients = new Set<Socket>();
-  const server = createServer((client) => {
-    if (!target || !connected) {
-      client.destroy();
-      return;
-    }
-    const hub = connect(Number(target.port), target.hostname);
-    clients.add(client);
-    client.once("error", () => client.destroy());
-    hub.once("error", () => hub.destroy());
-    client.once("close", () => {
-      clients.delete(client);
-      hub.destroy();
-    });
-    hub.once("close", () => client.destroy());
-    client.pipe(hub).pipe(client);
-  });
-  server.listen(loopback.port, loopback.hostname);
-  await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
-  const origin = `http://${loopback.hostname}:${port}`;
-
-  function forwardTo(host?: string) {
-    for (const client of clients) client.destroy();
-    target = host === undefined ? undefined : new URL(host);
-  }
-  return {
-    origin,
-    forwardTo,
-    connect(isConnected: boolean) {
-      connected = isConnected;
-      if (!connected) for (const client of clients) client.destroy();
-    },
-    [Symbol.asyncDispose]() {
-      forwardTo();
-      return new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
 }
 
 type CheckProgram = (hub: Program) => Promise<void>;
@@ -483,8 +436,10 @@ Object.defineProperty(performance, "now", { value: () => {
   ): Promise<LogRow[]> {
     const before = clock.now();
     const { overrides, preload } = options;
+    // A store on PostgreSQL names no file and is this program's own.
+    const served: { databasePath?: string } = { ...config, ...overrides };
     const primary =
-      { ...config, ...overrides }.databasePath === config.databasePath;
+      (served.databasePath ?? config.databasePath) === config.databasePath;
     const child = Bun.spawn(command("start", overrides, preload), {
       cwd,
       env: { ...env, ...options.env },

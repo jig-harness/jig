@@ -5,6 +5,10 @@ import { sql } from "drizzle-orm/sql";
 const RELEASED =
   "a.terminal LIKE 'released:%' AND a.terminal<>'released:completed'";
 
+/** The end of an attempt whose account the Hub or its provider refused before
+ * the launch. */
+export const UNFUNDED = "released:runner-budget-exhausted";
+
 /** A repair round that its host refused because its comparison moved. When no
  * launch or publication effect of the attempt may have started, it did no work
  * either. */

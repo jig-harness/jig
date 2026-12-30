@@ -5,6 +5,7 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
+import type { AwaitedResult } from "../../storage/awaited-issue.ts";
 import {
   MAX_ROUNDS,
   type RepairPlace,
@@ -12,6 +13,7 @@ import {
   type RoundDecision,
   type StandingWait,
 } from "../../drives/round.ts";
+import { standInStep } from "../../storage/launch-payer.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -84,13 +86,30 @@ export function settledText({ settled, attempt }: WorkItem): string[] {
 }
 
 /** Why nobody follows up the merge of a listed author yet. */
+export const AWAITED_RESULTS: Record<AwaitedResult, string> = {
+  absent: "Jira showed no such issue.",
+  unanswered: "Jira gave no usable answer.",
+  unconfirmed: "Jira did not confirm the issue that once had this key.",
+  elsewhere: "Jira has it, but not for this repository.",
+};
+
 export function awaitedIssueText({ followupAwaits }: WorkItem): string[] {
   if (!followupAwaits) return [];
-  const { key, unsure } = followupAwaits;
+  const { key, unsure, result, againAtMs } = followupAwaits;
+  const last = result === undefined ? [] : [AWAITED_RESULTS[result]];
+  if (againAtMs === null)
+    return [
+      `It names ${key}, and Jig could not tell in seven days which issue that is, so a person follows up.`,
+      ...last,
+    ];
   return [
     unsure
       ? `It names ${key}, which Jig has not read. If that is an issue of this repository, its follow-up waits for it.`
       : `Its follow-up waits for ${key}, which Jig has not read as an issue of this repository.`,
+    ...last,
+    ...(againAtMs === undefined
+      ? []
+      : [`It asks again after ${time(againAtMs)}.`]),
     "Unless Jig reads it within seven days of the merge, a person follows up.",
   ];
 }
@@ -431,15 +450,27 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   "released:stopped": "it was stopped",
 };
 
+/** A sentence's words where they go on after a colon. */
+export const uncapital = (text: string) =>
+  text.charAt(0).toLowerCase() + text.slice(1);
+
 /** An attempt given back before its agent started did no work, so it is
  * told apart from one that ended. Why is a detail of its host. */
 function notStartedText(
   work: WorkItem,
   terminal: string,
   hostVisible: boolean,
-): string {
-  const why = hostVisible ? NOT_STARTED[terminal] : undefined;
-  return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
+): string[] {
+  const payerRefusal = work.attempt?.payerRefusal;
+  const why = !hostVisible
+    ? undefined
+    : payerRefusal
+      ? uncapital(payerRefusal)
+      : NOT_STARTED[terminal];
+  return [
+    `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`,
+    ...standInStep(hostVisible ? payerRefusal : undefined),
+  ];
 }
 
 /** What came of a question, once a person answered it: the receipt that Work
@@ -495,7 +526,7 @@ function endText(
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
   if (work.attempt?.releasedBeforeStart)
-    return [notStartedText(work, terminal, hostVisible)];
+    return notStartedText(work, terminal, hostVisible);
   if (hostVisible && isPublished(work)) return resultText(work);
   if (terminal === "asked" && (hostVisible || work.attempt?.answeredNext))
     return [askedText(work, hostVisible)];
@@ -557,6 +588,11 @@ export function attemptText(
   hostVisible: boolean,
 ): string[] {
   const state = attemptStateText(work, nowMs, hostVisible);
-  const choice = hostVisible && work.attempt?.runnerChoice;
-  return choice ? [...state, choice] : state;
+  if (!hostVisible) return state;
+  const { runnerChoice, standIn } = work.attempt ?? {};
+  return [
+    ...state,
+    ...(standIn ? [`${standIn}.`] : []),
+    ...(runnerChoice ? [runnerChoice] : []),
+  ];
 }

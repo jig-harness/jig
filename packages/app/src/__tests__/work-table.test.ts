@@ -1,6 +1,6 @@
 // Scope: how Work looks at one item: its line in the table, the bar that finds
 // it, the details beside it, and what both say where the Hub says nothing.
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { createHash } from "node:crypto";
 import type { ViewerRowUpdate, WorkListRequest } from "@jig/protocol/contract";
@@ -407,16 +407,28 @@ test("passing over items quickly asks the Hub for the last one only", async () =
     viewer,
     new WorkActions(fixture.viewer, fixture.writes),
   );
-  for (const { workId } of rows) {
-    view.update(fixture.state, { section: "work", workId });
-    // A key held down leaves the page its turn between two rows.
-    await new Promise((done) => setTimeout(done));
+  // The rows pass on a clock of their own: a machine that stalls for longer
+  // than the page waits would otherwise rest on a row nobody rested on.
+  jest.useFakeTimers();
+  try {
+    /** The clock moves on, and the page gets its turn. */
+    const passes = async (ms: number) => {
+      jest.advanceTimersByTime(ms);
+      for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    };
+    for (const { workId } of rows) {
+      view.update(fixture.state, { section: "work", workId });
+      await passes(1);
+    }
+    // What the list already knows stands there at once.
+    expect(view.root.querySelector("h2")?.textContent).toBe(issue.title);
+    expect(asked).toEqual(["w1"]);
+    await passes(500);
+    expect(asked).toEqual(["w1", "w3"]);
+  } finally {
+    jest.useRealTimers();
+    view.dispose();
   }
-  // What the list already knows stands there at once.
-  expect(view.root.querySelector("h2")?.textContent).toBe(issue.title);
-  await until(() => asked.includes("w3"));
-  expect(asked).toEqual(["w1", "w3"]);
-  view.dispose();
 });
 
 test("a removed row loses its approval controls immediately", async () => {

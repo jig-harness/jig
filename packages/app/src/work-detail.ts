@@ -42,6 +42,7 @@ import {
   linkedRecords,
   progress,
   pullFacts,
+  readyReason,
   reasonText,
   recordId,
   recordLinks,
@@ -732,6 +733,7 @@ export class WorkDetail {
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
         mergeStanding(row, ready, state.now),
+        ...readyReason(row, state.now),
         ready || !row.reason || this.#merge.showsUnanswered
           ? undefined
           : reasonText(row.reason),

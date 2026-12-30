@@ -1,6 +1,6 @@
 import { API_DESCRIBE_PATH } from "@jig/protocol/api-describe";
 import { browser } from "@jig/protocol/bindings/browser";
-import { cli } from "@jig/protocol/bindings/cli";
+import { cli, TEAM_BODY_BYTES } from "@jig/protocol/bindings/cli";
 import { host } from "@jig/protocol/bindings/host";
 import { integration } from "@jig/protocol/bindings/integration";
 import {
@@ -17,10 +17,19 @@ import {
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
 import {
+  isJiraFactsReply,
+  isJiraFactsRequest,
+  isJiraStopReply,
+  isJiraStopRequest,
+  JIRA_FACTS_PATH,
+  JIRA_STOP_PATH,
+} from "@jig/protocol/jira-claim";
+import {
   isSentTextReply,
   isSentTextRequest,
   SENT_TEXT_PATH,
 } from "@jig/protocol/sent-text";
+import { EXPORT_PAGE_PATH, EXPORT_START_PATH } from "@jig/protocol/hub-export";
 import {
   HEALTH_STALL_PATH,
   HEALTH_STALL_ROUTE,
@@ -37,6 +46,12 @@ import {
   TOKEN_ONLY_ROUTES,
   tokenMay,
 } from "@jig/protocol/token-calls";
+import {
+  TEAMS_HISTORY_PATH,
+  TEAMS_LIST_PATH,
+  TEAMS_PATH,
+  TEAMS_REMOVE_PATH,
+} from "@jig/protocol/teams";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import {
   MAX_WORKING_SET_BYTES,
@@ -111,8 +126,8 @@ function mountBinding(
   }
 }
 
-/** What a host says beside the frozen contract: in a rolling upgrade, and of
- * the text of a write. An installation that never uses them is not concerned. */
+/** What a host says beside the frozen contract: in a rolling upgrade, of the
+ * text of a write, and of the claim of a Jira issue. An installation that never uses them is not concerned. */
 const HOST_ROUTES = [
   {
     name: "host.hello.v2",
@@ -137,6 +152,22 @@ const HOST_ROUTES = [
     version: 1,
     isRequest: isSentTextRequest,
     isReply: isSentTextReply,
+  },
+  {
+    name: "jira-claim.facts",
+    path: JIRA_FACTS_PATH,
+    kind: "jira-claim.facts",
+    version: 1,
+    isRequest: isJiraFactsRequest,
+    isReply: isJiraFactsReply,
+  },
+  {
+    name: "jira-claim.stop",
+    path: JIRA_STOP_PATH,
+    kind: "jira-claim.stop",
+    version: 1,
+    isRequest: isJiraStopRequest,
+    isReply: isJiraStopReply,
   },
 ] as const;
 
@@ -314,34 +345,49 @@ const WRITE_PATHS: ReadonlySet<string> = new Set(
 /** What a host says in a few fields. */
 const SHORT_HOST_PATHS: ReadonlySet<string> = new Set([
   SENT_TEXT_PATH,
+  JIRA_FACTS_PATH,
+  JIRA_STOP_PATH,
   "/v1/ack",
   "/v1/work/decline",
   "/v1/join-redeem",
 ]);
 
+/** What takes a name or two, a revision and a key. */
+const SMALL_PATHS: ReadonlySet<string> = new Set([
+  TEAMS_HISTORY_PATH,
+  TEAMS_LIST_PATH,
+  TEAMS_REMOVE_PATH,
+  API_DESCRIBE_PATH,
+  HEALTH_STALL_PATH,
+  "/feed/merge/withdraw",
+  "/feed/work/dispatch",
+  "/v1/epoch",
+  "/v1/join-status",
+]);
+
+const SHORT_FEED_PATHS: ReadonlySet<string> = new Set([
+  "/feed/merge/wish",
+  "/feed/work/publication/decide",
+  "/feed/work/answer",
+  "/feed/push/config",
+  "/feed/push/subscribe",
+  "/feed/push/unsubscribe",
+  EXPORT_PAGE_PATH,
+  EXPORT_START_PATH,
+]);
+
 export function bodyLimit(listener: HubListener, path: string): number {
   if (listener === "webhooks") return 25 * 1024 * 1024;
-  if (WRITE_PATHS.has(path)) return 8 * 1024;
+  if (WRITE_PATHS.has(path) || SHORT_FEED_PATHS.has(path)) return 8 * 1024;
   if (SHORT_HOST_PATHS.has(path)) return 16 * 1024;
+  if (SMALL_PATHS.has(path)) return 4 * 1024;
   switch (path) {
     case INBOX_POST_PATH:
       return MAX_INBOX_POST_BYTES;
     case WORKING_SET_PATH:
       return MAX_WORKING_SET_BYTES;
-    case "/feed/merge/wish":
-    case "/feed/work/publication/decide":
-    case "/feed/work/answer":
-    case "/feed/push/config":
-    case "/feed/push/subscribe":
-    case "/feed/push/unsubscribe":
-      return 8 * 1024;
-    case API_DESCRIBE_PATH:
-    case HEALTH_STALL_PATH:
-    case "/feed/merge/withdraw":
-    case "/feed/work/dispatch":
-    case "/v1/epoch":
-    case "/v1/join-status":
-      return 4 * 1024;
+    case TEAMS_PATH:
+      return TEAM_BODY_BYTES;
     case "/v1/join":
       return 32 * 1024;
     case "/v1/intake/ci":

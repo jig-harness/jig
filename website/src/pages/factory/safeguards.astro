@@ -1,0 +1,120 @@
+---
+// What meets an agent's mistake on its way to the main branch, for a lead who
+// wants to know what to rely on: the mistakes and what catches each, what a
+// program, an agent and a person do, the same risks with a hub, and the
+// practices a team can add. The words and what proves them:
+// lib/safeguards.ts. What an agent can reach is the Security page's subject.
+import HubNote from "../../components/HubNote.astro";
+import Caught from "../../components/safeguards/Caught.astro";
+import Kinds from "../../components/safeguards/Kinds.astro";
+import Practices from "../../components/safeguards/Practices.astro";
+import Ways from "../../components/safeguards/Ways.astro";
+import Relay from "../../layouts/Relay.astro";
+import "../../styles/board.css";
+---
+
+<Relay title="Safeguards" description="The mistakes a coding agent can make, and which program, agent or person looks for each before it reaches your main branch.">
+  <section class="wrap band opens top" id="mistakes">
+    <div class="opening">
+      <h1 class="display">Where an agent's mistake <em>is caught.</em></h1>
+      <p class="lede">
+        A program refuses some mistakes. Others only an agent that reviews the change, or the person who merges it, can
+        find. Choose a mistake to see what meets it before your main branch.
+      </p>
+    </div>
+    <Caught />
+    <p class="after">
+      GitHub is what holds a merge back, so make your checks required there.
+      <a class="go" href="/factory/line/#before-the-merge">See what has to be true before a person merges</a>
+    </p>
+  </section>
+
+  <section class="wrap band" id="kinds">
+    <h2 class="display">What to leave to a program, an agent or a person</h2>
+    <Kinds />
+  </section>
+
+  <section class="wrap band" id="hub">
+    <div class="head-row">
+      <h2 class="display">What a hub adds</h2>
+      <HubNote />
+    </div>
+    <Ways />
+    <a class="go" href="/security/">Read what an agent can reach, with and without a hub</a>
+  </section>
+
+  <section class="wrap band" id="practices">
+    <div class="head-row">
+      <h2 class="display">Practices your repository can add</h2>
+      <p>
+        Jig describes each practice as a module, most of them with scripts to copy. A practice protects your repository
+        once its check runs there and is required.
+      </p>
+    </div>
+    <Practices />
+  </section>
+
+  <section class="wrap band split" id="audit">
+    <div>
+      <h2 class="display">Find out what already protects your repository</h2>
+      <p class="lede">
+        The audit goes through the practices that suit your team. It says which a program enforces, which are only
+        written down and which are missing. It changes none of your code.
+      </p>
+      <a class="go" href="/adopt/">Install Jig and run the audit</a>
+    </div>
+    <div>
+      <p class="label">Read further</p>
+      <ul>
+        <li><a href="/security/">Security</a>: where your code and your sign-ins go, and what is recorded.</li>
+        <li><a href="/models-and-learning/">Models and learning</a>: how a mistake that got through becomes a rule.</li>
+        <li><a href="/factory/architecture/">Architecture</a>: why a new commit needs a new review.</li>
+        <li><a href="/adopt/configuration/#autonomy">Autonomy</a>: which decisions an agent takes without asking.</li>
+        <li><a href="/docs/evidence/#mistakes">Sources of this page</a>: the test, the document or the code behind each statement.</li>
+      </ul>
+    </div>
+  </section>
+</Relay>
+
+<style>
+  .top {
+    padding-top: 0;
+  }
+  .opening h1.display {
+    max-width: 16ch;
+  }
+  .after {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 18px;
+    margin: 16px 0 0;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  #kinds h2 {
+    max-width: 24ch;
+  }
+  .head-row > :global(p) {
+    max-width: 56ch;
+    margin: 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  #hub > .go {
+    margin-top: 18px;
+  }
+  .label {
+    margin: 0 0 12px;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    text-wrap: pretty;
+  }
+</style>

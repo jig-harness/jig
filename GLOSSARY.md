@@ -804,6 +804,32 @@ make, use the entry's term instead.
   Its coordinating session stays with the person and delegates investigation,
   plan maintenance and filing. It does no implementation. It shapes work
   before the line; unlike a *steward*, it does not inspect the dispatcher's stopped work or propose recoveries.
+- **Topic (Hub)** — a line of work or thought that outlives one session, with
+  an owner, an audience, a brief, decisions, tasks and a timeline. Proposed as
+  the Hub's form of an *orchestration notebook*; private until its owner
+  shares it.
+- **Shelf** — the proposed place in Jig for pages, pictures and reports made
+  for people to look at. Each version of an item is fixed, so a decision can
+  name exactly what it rested on.
+- **Passkey** — a sign-in key that a person's device keeps and uses only after it
+  has checked the person, by fingerprint, face or the device's own unlock. Its
+  answer can be bound to one exact text, so it can show what the person confirmed.
+- **Leading session** — the one agent session that asks and writes for a *topic
+  (Hub)*. Proposed. Its lead is a **term**: a number that goes up with each change
+  of hands, with a key that every write needs, so an earlier session cannot write.
+- **Ordinary and protected questions** — the two sorts of question in a *topic
+  (Hub)*, told apart by the Hub and never by the agent. An ordinary one is a
+  choice that can be undone, and its answer authorizes nothing. A protected one
+  would authorize something, cannot be undone, or is of a kind that the Hub does
+  not list as ordinary. Proposed.
+- **Reported answer** — an answer that a person typed in an agent's chat and that
+  the *leading session* passes on, marked as reported. Only an ordinary question
+  can have one. Proposed.
+- **Sealed frame** — the proposed way to show a page that an agent made: its
+  scripts run, but it cannot reach Jig, the person's session or other pages.
+- **Pause** — the time in which work waits for a person, from the moment an
+  agent needs an answer until the work goes on. It describes the wait, never
+  the person.
 - **Track** — one related strand of a loosely bounded topic, investigated
   separately during *topic coordination* before the person decides how the
   strands fit together.
@@ -1944,6 +1970,25 @@ make, use the entry's term instead.
   an acceptance into a decline, never the reverse, and the bar lives only in the
   repository's `.config/review-triage.yaml`
   ([triage rubric](plugin/skills/resolve-review-comments/references/triage-rubric.md#the-decline-ladder)).
+<a id="finding-grounds"></a>
+- **Finding grounds** — the four things a finding must show to be treated as
+  blocking: **where** (a concrete location), **what** (the code or text
+  quoted), **when** (the input, state or sequence that triggers it) and **so
+  what** (the consequence a user or operator would see). A finding that cannot
+  say what breaks and how is a question, not a blocking disposition. The
+  triaging pass records whether the four grounds are present, absent or
+  unreadable for every `high` or `blocker` finding, beside the severity it
+  read; the round record holds the reading, and the loop-economy report prints
+  the grounded share per reviewer with denominators and the simulated effect on
+  the ladder. Recording changes no triage outcome,
+  ladder verdict, park or exit code, and an unreadable or missing ground never
+  lowers a severity silently
+  ([M7](modules/M7-pr-lifecycle-review/README.md#core-pieces)).
+<a id="one-way-door"></a>
+- **One-way door** — a choice that is hard or impossible to reverse once
+  shipped: a published interface, a stored format or a migration. A design or
+  maintainability concern is advisory unless it concerns a one-way door
+  ([finding grounds](#finding-grounds)).
 - **Severity format** — how one automated reviewer writes a finding's
   severity: its login, the shape of the field (a bold word, a priority badge,
   one field of a pipe-delimited header) and how its words map onto Jig's

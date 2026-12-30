@@ -40,6 +40,7 @@ export type { Fixture, FixtureThread } from "./drive-pr-fixture-shape.ts";
 import { STALLED_MIN_AGE_SEC } from "../../../packages/harness/src/skills/drive-pr/lib/status/evaluate.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { cleanDrivePrEnv } from "./drive-pr-clean-env.ts";
+import { fixturePolicyEnv } from "./scratch-policy-commit.ts";
 import { expectSpawnExited } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 
 export const SCRIPTS = join(
@@ -307,32 +308,21 @@ export const scratchOther: { readonly dir: string; readonly head: string } = {
  * temp directory then operates on the REAL repository, committing into it and
  * rewriting its index. Scrub before touching any scratch repo.
  */
-/**
- * The environment of an announcement run for PR #999 in the scratch repo at
- * `cwd`, whose base-branch policy (`$DRIVE_PR_POLICY_BASE`) names the
- * draft-skipping reviewers `env`'s `JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS`
- * lists (none when absent). The commit is dangling, so HEAD does not move.
- */
+/** Give an announcement or a pass a commit holding its fixture configuration. */
 export function announcePolicyEnv(
   cwd: string,
   env: Record<string, string> = {},
 ): Record<string, string> {
-  const { JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: skippers, ...rest } = env;
-  const clean = gitCleanEnv();
-  const git = (input: string, ...args: string[]) =>
-    Bun.spawnSync(["git", ...args], {
-      cwd,
-      env: clean,
-      stdin: Buffer.from(input),
-    })
-      .stdout.toString()
-      .trim();
-  const yaml = `review:\n  draft_skipping_reviewers: ${skippers ?? "[]"}\n`;
-  const blob = git(yaml, "hash-object", "-w", "--stdin");
-  const sub = git(`100644 blob ${blob}\tjig.yaml\n`, "mktree");
-  const root = git(`040000 tree ${sub}\t.config\n`, "mktree");
-  const commit = git("", "commit-tree", root, "-m", "base policy");
-  return { ...rest, DRIVE_PR_TARGET: "999", DRIVE_PR_POLICY_BASE: commit };
+  return fixturePolicyEnv(cwd, gitCleanEnv(), env);
+}
+
+export function withFixturePolicy(
+  cwd: string,
+  env: Record<string, string> = {},
+): Record<string, string> {
+  return env.DRIVE_PR_TARGET && env.DRIVE_PR_POLICY_BASE === undefined
+    ? announcePolicyEnv(cwd, env)
+    : env;
 }
 
 export function gitCleanEnv(): Record<string, string> {
@@ -1123,7 +1113,7 @@ export async function probeIn(
       // that are not git objects, so disable the churn brake's blob read
       // unless the caller supplies a cwd or overrides DRIVE_PR_CHURN_ROUNDS.
       ...(opts.cwd === undefined ? { DRIVE_PR_CHURN_ROUNDS: "0" } : {}),
-      ...opts.env,
+      ...withFixturePolicy(opts.cwd ?? process.cwd(), opts.env),
     },
     ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
     stdout: "pipe",

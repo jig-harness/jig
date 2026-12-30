@@ -16,13 +16,10 @@ import {
   canonicalText,
   effectDigest,
 } from "@jig/protocol/effect-journal";
-import {
-  EnrollmentFailure,
-  HubRefusal,
-} from "@jig/protocol/enrollment-failure";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { SentText } from "@jig/protocol/sent-text";
-import { RateLimited } from "../publisher/problem.ts";
-import type { EffectHub } from "./hub.ts";
+import { RATE_LIMITS, RateLimited } from "../publisher/problem.ts";
+import { type EffectHub, hubCode } from "./hub.ts";
 import {
   type AppliedProof,
   DECIDED,
@@ -102,7 +99,7 @@ type EffectOutcome =
       readonly state: "not-started" | "uncertain";
       readonly code: string;
       readonly reported: boolean;
-      /** Why the hub refused the reservation, in its own words. */
+      /** Why the hub refused the effect, in its own words. */
       readonly reason?: string;
       /** When the hub says that asking again can help. */
       readonly retryMs?: number;
@@ -135,13 +132,6 @@ export interface LedgerOptions {
 }
 
 const hex = () => randomBytes(16).toString("hex");
-
-/** The hub's signed word, or no word at all. Anything else is a defect. */
-function hubCode(error: unknown): string {
-  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
-    return error.code;
-  throw error;
-}
 
 const refusedWith = (error: unknown, code: string) =>
   error instanceof HubRefusal && error.code === code;
@@ -177,7 +167,6 @@ const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
   (extra?.has(target.model) === true ||
     ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
 
-const RATE_LIMITS = new Set(["Linear rate limit", "GitHub rate limit"]);
 const RATE_REFUSALS = {
   "tracker.write": "tracker-http-rejected",
   "forge.write": "forge-http-rejected",
@@ -783,7 +772,10 @@ export function effectLedger(options: LedgerOptions) {
         ...(admitted ? { expiresAtMs: receipt.receiptExpiresAtMs } : {}),
       };
     } catch (error) {
-      return { effect: journal.burn(effect, now(), hubCode(error)) };
+      return {
+        effect: journal.burn(effect, now(), hubCode(error)),
+        ...(error instanceof HubRefusal ? { refusal: error } : {}),
+      };
     }
   }
 
@@ -951,11 +943,11 @@ export function effectLedger(options: LedgerOptions) {
     ) =>
       inTurn(async () => {
         const last = journal.tries(workId, attempt, "launch").at(-1);
-        if (last?.step !== "running")
-          throw new EffectJournalError("out-of-order", "No launch runs");
-        if (!endsRun(last, proof))
-          throw new EffectJournalError("out-of-order", "Another worker runs");
-        return outcome(await close(applied(last, proof)));
+        if (!last || !endsRun(last, proof))
+          throw new EffectJournalError("out-of-order", "That run is unknown");
+        // It is said again when the disk refused what followed.
+        const isNew = last.step === "running";
+        return outcome(await close(isNew ? applied(last, proof) : last));
       }),
 
     /** After a start, and from time to time while it returns any effect: look

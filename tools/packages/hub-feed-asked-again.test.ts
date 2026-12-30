@@ -60,8 +60,7 @@ test("a poll that a stopping Hub refuses is asked again and gets its work", asyn
   );
   try {
     await Promise.race([reached.promise, loop]);
-    const { port } = new URL(hub.pin.hubUrl);
-    const restarted = hub.restart(Number(port));
+    const restarted = hub.restart();
     // The Hub has begun to stop. Past its grace it would cut the connection.
     release.resolve();
     expect(await refused.promise).toMatchObject({ code: "recovery-paused" });

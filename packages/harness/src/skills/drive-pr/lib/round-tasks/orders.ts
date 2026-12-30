@@ -148,7 +148,8 @@ export type ThreadDisposition =
   | "fixed"
   | "replied"
   | "deferred"
-  | "needs-human";
+  | "needs-human"
+  | "rejected";
 
 export interface ReviewProposedPayload extends ProposedBase {
   patchDigest?: string;

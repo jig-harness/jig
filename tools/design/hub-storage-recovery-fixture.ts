@@ -8,7 +8,11 @@ import {
   type JournalLinkFields,
 } from "../../packages/protocol/src/effect-journal.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
-import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
+import {
+  EMPTY_RECOVERY_CHECKPOINT,
+  type HostedRecoveryLog,
+  type RecoveryFence,
+} from "../../packages/hub/src/recovery-log/port.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import {
   assignment,
@@ -271,6 +275,31 @@ export async function open(
   });
   if (!result.ok) assert.fail(result.code);
   return result.value;
+}
+
+/** Every image in the recovery log of the rows that hold these words. */
+export async function imagesOf(
+  f: Fixture,
+  fence: RecoveryFence,
+  partition: string,
+  words: readonly string[],
+) {
+  const tail = await f.anchor.readTail({
+    ...fence,
+    partition,
+    localHead: EMPTY_RECOVERY_CHECKPOINT,
+  });
+  assert(tail.ok, "expected the whole log");
+  const decoder = new TextDecoder();
+  return tail.value.entries
+    .map(({ payload }) => decoder.decode(payload))
+    .flatMap((text) => {
+      const changes: unknown = JSON.parse(text);
+      assert(Array.isArray(changes), "expected a list of changes");
+      return changes;
+    })
+    .map((change) => JSON.stringify(change))
+    .filter((change) => words.every((word) => change.includes(word)));
 }
 
 /** Hold each append until the test lets it reach the independent log. */

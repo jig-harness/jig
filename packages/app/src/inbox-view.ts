@@ -428,6 +428,7 @@ export class InboxView {
       row,
       host: row && hostText(row, this.#state),
       repoIcons: this.#state.view?.repoIcons,
+      now: this.#state.now,
     };
   }
 

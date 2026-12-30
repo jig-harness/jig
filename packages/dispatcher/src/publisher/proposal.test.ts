@@ -85,6 +85,7 @@ test("only a thread that the round fixed is resolved, whatever it asks for", () 
       three: "needs-human",
       four: "fixed",
       five: "deferred",
+      six: "rejected",
     }),
     directory,
   );
@@ -94,5 +95,6 @@ test("only a thread that the round fixed is resolved, whatever it asks for", () 
     ["three", false],
     ["four", false],
     ["five", false],
+    ["six", false],
   ]);
 });

@@ -35,7 +35,7 @@ import type { RepairServing } from "./host-load.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
-import { foldReviewRead } from "./measurement/review.ts";
+import { foldReviewRead, type ReviewConfig } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
 import {
   appendEvent,
@@ -80,6 +80,7 @@ import {
   observationEntity,
   type RecordedObservation,
   newerTrustedWatermark,
+  currentReadMatches,
   sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
@@ -380,6 +381,7 @@ function commitRead(
   input: TrustedReadCommit,
   entities: ReadonlySet<string>,
   now: (() => number) | undefined,
+  config: ReviewConfig,
   served: RepairServing | undefined,
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
@@ -429,7 +431,7 @@ function commitRead(
   );
   keepEpicWork(tx, input);
   recordPullReadiness(tx, input, now);
-  foldReviewRead(tx, input);
+  foldReviewRead(tx, input, config);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
   const nowMs = now?.() ?? observedAtMs;
@@ -522,11 +524,10 @@ export const offerEvidenceMatches = (
 ) =>
   (feedOffer
     ? startedEvidenceMatches(tx, input, { addedLabel })
-    : sourceEvidenceMatches(tx, input)) && !latestGap(tx, input)?.open;
+    : currentReadMatches(tx, input)) && !latestGap(tx, input)?.open;
 
 /** Whether something was heard of this item that is still to be read, so that
- * nobody knows yet what changed. Not once a read of it failed: when the next
- * one comes is then open. */
+ * nobody knows yet what changed. Not once a read of it failed: when the next one comes is then open. */
 export function readPending(db: Queries, item: SourceTarget): boolean {
   const watermark = latestWatermark(db, item);
   if (!watermark || sourceEvidenceMatches(db, { ...item, watermark }))
@@ -718,6 +719,7 @@ export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
+  config: ReviewConfig = {},
   /** Which hosts are there, so a read keeps the reason that Work shows. */
   served?: RepairServing,
 ) {
@@ -765,7 +767,7 @@ export function sourceReadOperations<Result>(
             overtakenEpicWork(tx, read)
           )
             return refuse("stale-evidence");
-          commitRead(tx, read, entities, now, served);
+          commitRead(tx, read, entities, now, config, served);
           return changed;
         },
       );
@@ -888,8 +890,7 @@ export function sourceReadOperations<Result>(
       });
     },
 
-    /** Record that a target, or the scan of a whole scope, could not be read.
-     * No fact changes. */
+    /** Record that a target, or the scan of a whole scope, could not be read. No fact changes. */
     recordCoverageGap(input: CoverageGapWrite): Result {
       const target = checkedTarget(input);
       const { reason, holdUntilAtMs } = input;
@@ -939,8 +940,7 @@ export function sourceReadOperations<Result>(
     },
 
     /** Record one full readiness read of a pull that did not confirm it,
-     * without writing a coverage gap: a background budget refusal holds no
-     * pending refresh. */
+     * without writing a coverage gap: a background budget refusal holds no pending refresh. */
     recordReadinessAttempt(
       input: CapturedTarget & {
         readonly atMs: number;

@@ -5,6 +5,7 @@
 // the light and the dark theme.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import {
   launchOptions,
   routeAsAlice,
 } from "./dashboard-browser-fixture.ts";
-import { ORIGIN } from "./hub-enrollment-fixture.ts";
+import { ORIGIN, type TestHub } from "./hub-enrollment-fixture.ts";
 import { handedOff, PAGE } from "./hub-round-requests-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
 import { MINUTE, PULL } from "./hub-work-fixture.ts";
@@ -107,9 +108,7 @@ test("after One more round every page says what the round waits for and that it 
     await shows(alice, waits);
     await picture(alice, "3-reloaded");
 
-    await restarts.during(() =>
-      hub.restart(Number(new URL(hub.pin.hubUrl).port)),
-    );
+    await restarts.during(() => hub.restart());
     scratch.advance(1000);
     await on.read();
     for (const page of [alice, bob])
@@ -155,19 +154,26 @@ test("after One more round every page says what the round waits for and that it 
   // Full packages/app build plus Chromium over three pages.
 }, 120_000);
 
-async function routeHarness(origin: string, restarts = hubRestarts()) {
+async function routeHarness(
+  originOrHub: string | Pick<TestHub, "listeners">,
+  restarts = hubRestarts(),
+) {
   let handler: ((route: unknown) => Promise<void>) | undefined;
   const page = {
     route: async (_pattern: string, fn: (route: unknown) => Promise<void>) => {
       handler = fn;
     },
   };
-  await routeAsAlice(
-    page as never,
-    { listeners: { auth: { origin }, feed: { origin } } } as never,
-    undefined,
-    restarts,
-  );
+  const hub =
+    typeof originOrHub === "string"
+      ? ({
+          listeners: {
+            auth: { origin: originOrHub },
+            feed: { origin: originOrHub },
+          },
+        } as never)
+      : originOrHub;
+  await routeAsAlice(page as never, hub, undefined, restarts);
   const run = async (
     opts: {
       url?: string;
@@ -380,6 +386,63 @@ test("routeAsAlice fulfills normal responses with status, headers, and body", as
       expect(ok.fulfilled?.status).toBe(201);
       expect(ok.fulfilled?.headers["x-check"]).toBe("yes");
       expect(ok.fulfilled?.body.toString("utf8")).toBe("ok");
+    },
+  );
+});
+
+test("routeAsAlice aborts stopped-Hub listener assertions only during a restart and after request prep", async () => {
+  let stopped = true;
+  let otherError: Error | undefined;
+  const hub = {
+    get listeners() {
+      if (otherError) throw otherError;
+      if (stopped) assert.fail("the Hub is stopped");
+      return {
+        auth: { origin: "http://127.0.0.1:1" },
+        feed: { origin: "http://127.0.0.1:1" },
+      };
+    },
+  } as unknown as Pick<TestHub, "listeners">;
+  const { restarts, run } = await routeHarness(hub);
+  await expect(run()).rejects.toThrow("the Hub is stopped");
+  await restarts.during(async () => {
+    expect((await run()).aborted).toBe("connectionrefused");
+    expect((await run({ url: `${ORIGIN}/` })).aborted).toBe(
+      "connectionrefused",
+    );
+    await expect(run({ postData: "{bad-json" })).rejects.toThrow(SyntaxError);
+    await expect(
+      run({
+        allHeaders: async () => {
+          throw Object.assign(new Error("headers failed"), {
+            code: "ECONNRESET",
+          });
+        },
+      }),
+    ).rejects.toThrow("headers failed");
+    otherError = new Error("the Hub is stopped");
+    await expect(run()).rejects.toThrow("the Hub is stopped");
+    otherError = Object.assign(new Error("other assertion"), {
+      code: "ERR_ASSERTION",
+    });
+    await expect(run()).rejects.toThrow("other assertion");
+    otherError = undefined;
+  });
+  await expect(run()).rejects.toThrow("the Hub is stopped");
+  await withFetch(
+    async () => new Response("after-restart", { status: 200 }),
+    async () => {
+      const ok = await run({
+        allHeaders: async () => {
+          await restarts.during(async () => {
+            stopped = false;
+          });
+          return {};
+        },
+      });
+      expect(ok.aborted).toBeUndefined();
+      expect(ok.fulfilled?.status).toBe(200);
+      expect(ok.fulfilled?.body.toString("utf8")).toBe("after-restart");
     },
   );
 });

@@ -26,7 +26,8 @@ import { consumerRoot, layeredConfig } from "./consumer.ts";
  * The marker the driver sets when its base-branch lookup failed, so the
  * policy fails closed instead of reading the checkout.
  */
-const POLICY_BASE_UNREADABLE_VARIABLE = "DRIVE_PR_POLICY_BASE_UNREADABLE";
+/** Set to `1` by the driver when it could not resolve the base, whose commit is then empty. */
+export const POLICY_UNREADABLE_VARIABLE = "DRIVE_PR_POLICY_BASE_UNREADABLE";
 
 /** Where a CI-repair delegation's policy comes from. */
 export type CiRepairPolicySource =
@@ -50,7 +51,7 @@ export function ciRepairPolicySource(
 ): CiRepairPolicySource {
   const baseCommit = (env[POLICY_BASE_VARIABLE] ?? "").trim();
   if (baseCommit === "") {
-    if (env[POLICY_BASE_UNREADABLE_VARIABLE] !== "1")
+    if (env[POLICY_UNREADABLE_VARIABLE] !== "1")
       return { from: "working-tree" };
     return {
       from: "unreadable",

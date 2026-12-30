@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import { archiveProblems } from "./hub-replay/archive.ts";
 import {
@@ -40,6 +41,72 @@ test("the joined gate passes on the tree", () => {
   const failures = report.stages.flatMap((s) => s.failures);
   expect(failures).toEqual([]);
   expect(report.ok).toBe(true);
+});
+
+test("the default gate runs every stage in order", () => {
+  expect(report.stages.map((s) => s.name)).toEqual([
+    "cases",
+    "evidence",
+    "contract-cases",
+    "contract-replay",
+    "storage-replay",
+    "host-revocation",
+    "faults",
+    "archive",
+  ]);
+});
+
+test("invalid or empty gate stage selections are refused", async () => {
+  await expect(runGate({ root, stages: [] })).rejects.toThrow(
+    "no stage to run",
+  );
+  await expect(
+    runGate({ root, stages: ["evidence"], skip: ["evidence"] }),
+  ).rejects.toThrow("no stage to run");
+  await expect(
+    runGate({
+      root,
+      skip: [
+        "cases",
+        "evidence",
+        "contract-cases",
+        "contract-replay",
+        "storage-replay",
+        "host-revocation",
+        "faults",
+        "archive",
+      ],
+    }),
+  ).rejects.toThrow("no stage to run");
+  await expect(runGate({ root, stages: ["archiv" as never] })).rejects.toThrow(
+    "Unknown gate stage in stages: archiv",
+  );
+  await expect(runGate({ root, skip: ["archiv" as never] })).rejects.toThrow(
+    "Unknown gate stage in skip: archiv",
+  );
+  await expect(
+    runGate({
+      root,
+      cases,
+      stages: ["archive"],
+      replayed: report.runs,
+      faults: report.faults,
+    }),
+  ).rejects.toThrow("requires cases before archive");
+  await expect(runGate({ root, skip: ["cases"] })).rejects.toThrow(
+    "requires cases before",
+  );
+  await expect(
+    runGate({ root, cases, stages: ["cases", "archive"] }),
+  ).rejects.toThrow("requires replay stages or precomputed replayed runs");
+  await expect(
+    runGate({
+      root,
+      cases,
+      stages: ["cases", "archive"],
+      replayed: report.runs,
+    }),
+  ).rejects.toThrow("requires the faults stage or precomputed faults");
 });
 
 test("each model fault is caught by the model and a broken storage guard, each restore fault by storage and each stand-in fault by the contract replay", () => {
@@ -232,12 +299,32 @@ test("an empty case list fails the gate", async () => {
 });
 
 test("a stale archive fails the gate", async () => {
+  const fresh = await runGate({
+    root,
+    cases,
+    stages: ["cases", "archive"],
+    replayed: report.runs,
+    faults: report.faults,
+  });
+  expect(fresh.ok).toBe(true);
+  expect(fresh.stages.map((s) => s.name)).toEqual(["cases", "archive"]);
+
   const changed = loadFreshCases();
+  const extra = changed.at(-1);
+  if (!extra) throw new Error("no extra case");
+  const extraRuns = [
+    await replayCase(contractSubject(root)([]), clone(extra)),
+    await replayCase(storageSubject(storage), clone(extra)),
+  ];
   const stale = await runGate({
     root,
     cases: changed,
-    skip: ["evidence", "contract-cases"],
+    stages: ["cases", "archive"],
+    replayed: [...report.runs, ...extraRuns],
+    faults: report.faults,
   });
+  expect(stale.ok).toBe(false);
+  expect(stale.stages.map((s) => s.name)).toEqual(["cases", "archive"]);
   expect(
     stale.stages.find((s) => s.name === "archive")?.failures.join(),
   ).toContain("stale");
@@ -419,4 +506,44 @@ test("the text report names each owed issue, fault, stage and failure", () => {
   expect(failed).toContain("first failure after 3 ms");
   expect(failed).toContain("FAIL [evidence] broken");
   expect(failed).toEndWith("FAILED");
+});
+
+test("the replay CLI and host-revocation module load outside bun test without hub-program-install", () => {
+  const probe = [
+    'import { plugin } from "bun";',
+    'import { dirname, relative, resolve } from "node:path";',
+    "const root = process.cwd();",
+    "const loaded = new Set<string>();",
+    "plugin({",
+    '  name: "replay-import-check",',
+    "  setup(build) {",
+    "    build.onResolve({ filter: /.*/ }, (args) => {",
+    '      if (args.path.startsWith(".") && args.importer) {',
+    "        loaded.add(",
+    "          relative(root, resolve(dirname(args.importer), args.path)).replaceAll(",
+    '            "\\\\",',
+    '            "/",',
+    "          ),",
+    "        );",
+    "      }",
+    "      return undefined;",
+    "    });",
+    "  },",
+    "});",
+    'await import("./tools/formal/check-hub-replay.ts");',
+    'const revocation = await import("./tools/formal/hub-replay/revocation.ts");',
+    'if (typeof revocation.replayRevocation !== "function") {',
+    '  throw new Error("replayRevocation missing");',
+    "}",
+    "console.log(JSON.stringify([...loaded].sort()));",
+  ].join("\n");
+  const run = Bun.spawnSync([process.execPath, "--no-env-file", "-e", probe], {
+    cwd: root,
+  });
+  expectSpawnExit(run, 0);
+  const loaded = JSON.parse(run.stdout.toString()) as string[];
+  expect(loaded).toContain("tools/packages/hub-enrollment-fixture.ts");
+  expect(loaded).toContain("tools/packages/hub-enrollment-helpers.ts");
+  expect(loaded).not.toContain("tools/packages/hub-program-install.ts");
+  expect(loaded).not.toContain("tools/packages/hub-enrollment-programs.ts");
 });

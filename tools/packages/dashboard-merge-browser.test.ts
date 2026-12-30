@@ -357,7 +357,7 @@ async function browserMerge(standing: boolean) {
       expect(wishKeys).toHaveLength(1);
       expect(writes).toHaveLength(0);
 
-      await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+      await hub.restart();
       assert(hub.listeners.auth);
       using restartedAssets = await front(
         join(scratch.directory, "assets-restarted.sock"),

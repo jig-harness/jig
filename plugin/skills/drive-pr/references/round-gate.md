@@ -334,10 +334,9 @@ such as Step 2 and merge-readiness checks): an unapproved crossing, an
 unfulfilled `narrow` directive, or a free-form `other` answer routes to
 `ROUND_READY` instead of converging; an over-budget head with missing
 opening evidence and no active human authorization (recoverable by reducing
-under the budget or parking with `drive-state park-budget`) or a readable
-policy with an invalid `pull_requests.size_budget` withholds convergence as
-`INDETERMINATE`; an unreadable base-branch policy leaves `sizeBudget`
-unmeasured without withholding convergence.
+under the budget or parking with `drive-state park-budget`), an invalid
+`pull_requests.size_budget` or a base-branch policy that cannot be read
+withholds convergence as `INDETERMINATE`.
 What each obliges is in § 3.
 
 `work.summaryHeldUndispatchedKeys` lists unaddressed summary findings whose

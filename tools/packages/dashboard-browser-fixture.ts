@@ -20,18 +20,14 @@ export function launchOptions() {
   return { executablePath: chromium.executablePath(), headless: true };
 }
 
-/** Send the page's request to the Hub as Alice, or as who these headers name,
- * and return the Hub's reply. */
-async function prepareForward(
+/** Prepare the page's request for the Hub as Alice, or as who these headers
+ * name, before reading the Hub's listeners. */
+async function prepareRequest(
   route: Route,
-  hub: Pick<TestHub, "listeners">,
   viewer: Readonly<Record<string, string>> = asAlice,
 ) {
   const request = route.request();
   const url = new URL(request.url());
-  const listener = url.pathname.startsWith("/feed/")
-    ? hub.listeners.feed
-    : hub.listeners.auth;
   const headers = {
     ...(await request.allHeaders()),
     ...viewer,
@@ -46,7 +42,7 @@ async function prepareForward(
         })
       : (payload ?? undefined);
   return {
-    url: `${listener?.origin}${url.pathname}${url.search}`,
+    url,
     init: {
       method: request.method(),
       headers,
@@ -56,13 +52,20 @@ async function prepareForward(
   };
 }
 
+function targetUrl(url: URL, hub: Pick<TestHub, "listeners">): string {
+  const listener = url.pathname.startsWith("/feed/")
+    ? hub.listeners.feed
+    : hub.listeners.auth;
+  return `${listener?.origin}${url.pathname}${url.search}`;
+}
+
 export async function forwardAsAlice(
   route: Route,
   hub: Pick<TestHub, "listeners">,
   viewer: Readonly<Record<string, string>> = asAlice,
 ): Promise<Response> {
-  const { url, init } = await prepareForward(route, hub, viewer);
-  return await fetch(url, init);
+  const { url, init } = await prepareRequest(route, viewer);
+  return await fetch(targetUrl(url, hub), init);
 }
 
 const RESTART_CODES = new Set([
@@ -93,6 +96,14 @@ function isRestartError(cause: unknown): boolean {
   return code !== undefined && RESTART_CODES.has(code);
 }
 
+function isStoppedHubError(cause: unknown): boolean {
+  return (
+    errorCode(cause) === "ERR_ASSERTION" &&
+    cause instanceof Error &&
+    cause.message === "the Hub is stopped"
+  );
+}
+
 /** Tells the routes of open pages when a test restarts their Hub. */
 export function hubRestarts() {
   let begun = 0;
@@ -106,6 +117,10 @@ export function hubRestarts() {
       } finally {
         isRunning = false;
       }
+    },
+    /** Whether a restart is running right now. */
+    active() {
+      return isRunning;
     },
     /** For a request sent now: whether a restart ran at any time since. */
     sent() {
@@ -125,9 +140,19 @@ export function routeAsAlice(
   restarts?: ReturnType<typeof hubRestarts>,
 ) {
   return page.route(`${ORIGIN}/**`, async (route) => {
-    const { url, init } = await prepareForward(route, hub, viewer);
+    const { url, init } = await prepareRequest(route, viewer);
+    let target: string;
+    try {
+      target = targetUrl(url, hub);
+    } catch (cause: unknown) {
+      if (restarts?.active() && isStoppedHubError(cause)) {
+        await route.abort("connectionrefused");
+        return;
+      }
+      throw cause;
+    }
     const isCutOff = restarts?.sent();
-    const response = await fetch(url, init).catch((cause: unknown) => {
+    const response = await fetch(target, init).catch((cause: unknown) => {
       if (isCutOff?.() && isRestartError(cause)) return undefined;
       throw cause;
     });

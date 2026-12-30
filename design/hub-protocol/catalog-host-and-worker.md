@@ -201,6 +201,14 @@ conflict sets `roundConflictGone: true` on a terminal `failed` result. An older
 Hub refuses that field with `invalid-request`, and the dispatcher falls back to
 `roundComparisonMoved: true`.
 
+A review round proposal can carry `reviewAnswers[]`: at most 200 entries of
+`{ threadId, answer }`, where `answer` is `fixed`, `answered`, `deferred`,
+`person` or `rejected`, with no comment text, path or login. Only results of a
+review round include it. An older Hub refuses `reviewAnswers` with
+`invalid-request`, and the dispatcher sends the proposal again without it under
+the same `idempotencyKey`, preserving `unrelatedChecks`, the newer usage counts
+and `executionMeta.place` until a still older Hub refuses those too.
+
 A dispatcher that has seen the Hub accept the new status fields can include
 `executionMeta.place` in a proposal. It chooses the result payload before
 sending and repeats that payload under the same idempotency key. A Hub that
@@ -748,7 +756,13 @@ as evidence. A summary outcome echoes `sourceKind`, `sourceId`,
 `sourceRevision`, `findingId` and proposes `fixed`, `deferred` or
 `needs-human`. It can never post a reply, resolve a thread or substitute
 for a required review. Verify every proposed `review-reply` against a real
-assigned thread and revision. Reject extraneous artifacts or targets.
+assigned thread and revision. Reject extraneous artifacts or targets. A thread outcome
+disposition may also be `rejected` when the review comment is wrong and
+nothing was changed for it (never when the comment is right but left for
+later, and always with a reply explaining why). Thread resolution on the forge
+does not change for `rejected`: a thread that is not `fixed` follows existing
+resolution rules. When paired with an older dispatcher that does not advertise
+support for `rejected`, the harness hands in `replied` instead.
 
 Accept contiguous pages only. Cache identical handoff results once, including
 usage. Conflicting retries, missing, overlapping, stale or out-of-order

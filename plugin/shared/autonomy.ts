@@ -20,8 +20,10 @@
  * The ceiling `max_level` and `park_classes` bound what every agent may
  * decide, so a driver pass reads them from the branch the pull request
  * targets, never from the pull request's own checkout: an edit to them
- * applies to a drive once it is on that branch (for a stacked layer, the
- * layer below), never through the pull request that makes it. The driver resolves the base branch's commit
+ * applies to a drive once it is on that branch, never through the pull
+ * request that makes it. For a stacked layer that branch is the layer below,
+ * bounded by the integration branch (`$DRIVE_PR_POLICY_BOUND`). The driver
+ * resolves the base branch's commit
  * and hands it to itself and its passes in `$DRIVE_PR_POLICY_BASE`; this
  * reader takes `.config/jig.yaml` at that commit, ignoring `JIG_OVERLAY` and
  * the working tree's copy for these fields. When the base cannot be read,
@@ -130,7 +132,7 @@ export const POLICY_BASE_VARIABLE = "DRIVE_PR_POLICY_BASE";
  * The variable a driver sets, when the pull request's base is not the
  * integration branch (a stacked layer), to the integration branch's commit:
  * the policy of a layer below is unreviewed, so it only ever narrows what
- * the integration branch allows. Unset when the base is the integration
+ * the integration branch allows. Empty when the base is the integration
  * branch.
  */
 export const POLICY_BOUND_VARIABLE = "DRIVE_PR_POLICY_BOUND";
@@ -150,6 +152,8 @@ export type PolicySnapshot =
       from: "base";
       commit: string;
       values: Record<string, unknown>;
+      /** Set when the commit holds no configuration file, so `values` is empty. */
+      absent?: true;
       /** The integration branch's policy, which a stacked base cannot widen. */
       bound?: { commit: string; values: Record<string, unknown> };
     }
@@ -595,10 +599,10 @@ function gitTimeoutMs(env: Env): number {
 }
 
 /** One git call in `root`, bounded; its output, or the reason it failed. */
-function gitIn(
+export function gitIn(
   root: string,
   args: string[],
-  env: Env,
+  env: Readonly<Record<string, string | undefined>>,
 ): { out: string } | { error: string } {
   // `--no-replace-objects`: a `refs/replace/*` ref in the clone would
   // otherwise substitute another object for the base commit's tree or file.
@@ -657,8 +661,8 @@ export function readPolicySnapshot(
 }
 
 /**
- * The policy `.config/jig.yaml` holds at `commit`, named by `variable`;
- * `branch` only words the reason it cannot be read.
+ * The policy that `path` (from the repository's top) holds at `commit`, named
+ * by `variable`; `branch` only words the reason it cannot be read.
  */
 export function readSnapshotAt(
   commit: string,
@@ -667,6 +671,7 @@ export function readSnapshotAt(
   env: Env,
   root: string,
   validateAutonomy = true,
+  path = OVERLAY_RELPATH,
 ): PolicySnapshot {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit))
     return {
@@ -678,23 +683,22 @@ export function readSnapshotAt(
     };
   const listed = gitIn(
     root,
-    ["ls-tree", "--full-tree", "--name-only", commit, "--", OVERLAY_RELPATH],
+    ["ls-tree", "--full-tree", `${commit}^{commit}`, "--", path],
     env,
   );
   if ("error" in listed) return { from: "unreadable", reason: listed.error };
-  if (listed.out.trim() === "") return { from: "base", commit, values: {} };
-  const text = gitIn(
-    root,
-    ["cat-file", "blob", `${commit}:${OVERLAY_RELPATH}`],
-    env,
-  );
+  if (listed.out.trim() === "")
+    return { from: "base", commit, values: {}, absent: true };
+  if (!/^100(?:644|755) blob /.test(listed.out))
+    return {
+      from: "unreadable",
+      reason: `${path} at ${short(commit)} must be a regular file`,
+    };
+  const text = gitIn(root, ["cat-file", "blob", `${commit}:${path}`], env);
   if ("error" in text) return { from: "unreadable", reason: text.error };
   let values: Record<string, unknown>;
   try {
-    values = parseConfigText(
-      text.out,
-      `${OVERLAY_RELPATH} at ${short(commit)}`,
-    );
+    values = parseConfigText(text.out, `${path} at ${short(commit)}`);
   } catch (err) {
     return { from: "unreadable", reason: failureReason(err, PARSE_ERRORS) };
   }
@@ -704,7 +708,7 @@ export function readSnapshotAt(
     const section = values.autonomy;
     if (section !== undefined && section !== null && !isMapping(section))
       throw new AutonomyConfigError(
-        `autonomy must be a mapping: ${OVERLAY_RELPATH} at ${short(commit)} on the ${branch} branch`,
+        `autonomy must be a mapping: ${path} at ${short(commit)} on the ${branch} branch`,
       );
     snapshotCeiling(snapshot);
     classesIn(values);

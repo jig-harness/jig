@@ -403,6 +403,15 @@ export function openRunners(options: RunnersOptions) {
       : undefined;
   }
 
+  /** The first of `candidates` that the Hub keeps back, and why. */
+  function keptBackOf(candidates: readonly Runner[]): string | undefined {
+    for (const { name } of candidates) {
+      const cap = caps.get(name);
+      if (cap && cap.untilMs > clock.now()) return `${name}: ${cap.reason}`;
+    }
+    return undefined;
+  }
+
   function expireSkip(runner: Runner, now: number): boolean {
     const skipped = skips.get(runner.name);
     if (!skipped) return false;
@@ -882,6 +891,7 @@ export function openRunners(options: RunnersOptions) {
     accountWaiting,
     spendCapped,
     spendCapOn,
+    keptBackOf,
     skippedRunners,
     needsSkipCheck: () =>
       reported.size > 0 ||
@@ -964,6 +974,7 @@ export type AttemptRunners = Pick<
   | "accountWaiting"
   | "spendCapped"
   | "spendCapOn"
+  | "keptBackOf"
   | "capacityUntil"
   | "ready"
   | "learn"

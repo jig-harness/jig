@@ -2,6 +2,7 @@ import { Database, SQLiteError } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
@@ -10,10 +11,20 @@ import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import { openAlone } from "./alone.ts";
 import type { CopyPace } from "./copy.ts";
 import { rewriteFlushed, walPath } from "./disk-flush.ts";
+import type { PayingAccounts } from "./launch-payer.ts";
 import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
 import { endStatements } from "./statements.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
+
+/** What stands for a review thread, or for the version that a comment was
+ * written on, in the rows that the Hub keeps for good: the same for the same one
+ * of a repository's partition, and made by a key that no row holds. */
+export type ReviewDigest = (
+  kind: "thread" | "version",
+  partition: string,
+  value: string,
+) => string;
 
 export interface ListenerStorageConfig {
   /** The SQLite file, or without one the path that the Hub's own files beside
@@ -33,6 +44,9 @@ export interface ListenerStorageConfig {
   /** The IDs of the repositories and teams that a named registry binds. What
    * the store holds of them decides nothing. */
   readonly registrySources?: readonly string[];
+  /** The IDs of the configured Jira projects. A report about any other is
+   * refused. */
+  readonly jiraProjects?: readonly string[];
   /** The labels that make the Hub offer an issue. Taking one off withdraws the
    * start. */
   readonly pickupLabels?: readonly string[];
@@ -44,6 +58,10 @@ export interface ListenerStorageConfig {
   readonly sourceInstanceClaimKeys?: boolean;
   /** The spend caps of metered accounts, by the account's public name. */
   readonly spendCaps?: SpendCaps;
+  /** Without it the Hub keeps nothing of review comments and their answers. */
+  readonly reviewDigest?: ReviewDigest;
+  /** The accounts that may pay for a launch. Without it, every one. */
+  readonly payingAccounts?: PayingAccounts;
 }
 
 /** How long a statement waits for another program's lock. */
@@ -191,6 +209,38 @@ export function refuse<Code extends Exclude<StorageRefusal, "busy">>(
   code: Code,
 ) {
   return { ok: false, code } as const;
+}
+
+/** Decide with a write that the decision can do without. When that write fails,
+ * nothing of the decision stands, and it is made again with the next way that a
+ * caller names, or with none. So it costs no statement where nothing fails. */
+export async function withDispensable<Outcome>(
+  decide: (
+    dispensable: <T>(...ways: readonly (() => T)[]) => T | undefined,
+  ) => Promise<Outcome>,
+): Promise<Outcome> {
+  /** How many of the ways have failed. */
+  let failed = 0;
+  const once = () =>
+    decide((...ways) => {
+      const way = ways[failed];
+      if (!way) return undefined;
+      try {
+        return way();
+      } catch (error) {
+        failed += 1;
+        throw error;
+      }
+    });
+  for (;;) {
+    const before = failed;
+    try {
+      return await once();
+    } catch (error) {
+      if (failed === before) throw error;
+      dropped(error, "the decision is made again without this write");
+    }
+  }
 }
 
 export function first<T>(db: Queries, query: SQL): T | undefined {
