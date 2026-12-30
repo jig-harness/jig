@@ -23,7 +23,12 @@ import {
   RecoveryLogFault,
 } from "../../../packages/hub/src/recovery-log/sqlite.ts";
 import { withProgram } from "../hub-program-install.ts";
-import type { Beside, FailedCall } from "./failed-flush-process.ts";
+import {
+  type Beside,
+  type FailedSweep,
+  sweepRange,
+  type Target,
+} from "./failed-flush-process.ts";
 import type { Making, Mode, Outcome } from "./full-disk-process.ts";
 
 // The full disk replaces functions of the C library, and finds the name of an
@@ -49,18 +54,127 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 const SWEEPS = (
   [
-    ["a new Hub's log and its copy", "new"],
-    ["the copy of a log that holds changes", "copy"],
-    ["a lost log, from its copy", "rebuild"],
+    ["a new Hub's log and its copy", "new", 2],
+    ["the copy of a log that holds changes", "copy", 1],
+    ["a lost log, from its copy", "rebuild", 2],
   ] as const
-).flatMap(([what, making]) =>
+).flatMap(([what, making, parts]) =>
   (
     [
       ["once at", "once"],
       ["from", "stays"],
     ] as const
-  ).map(([how, mode]) => [how, what, making, mode] as const),
+  ).flatMap(([how, mode]) =>
+    Array.from({ length: parts }, (_, index) => {
+      const part = index + 1;
+      const label = parts > 1 ? ` (part ${part} of ${parts})` : "";
+      return [how, what, label, making, mode, part, parts] as const;
+    }),
+  ),
 );
+
+const READ_SWEEPS: readonly (readonly [
+  label: string,
+  beside: Beside,
+  target: Exclude<Target, "all">,
+  part: number,
+  parts: number,
+  places: number,
+])[] = [
+  ["no copy", "nothing", "log", 1, 1, 20],
+  ["a synchronous copy (log)", "copy", "log", 1, 1, 50],
+  ["a synchronous copy (copy)", "copy", "copy", 1, 1, 50],
+  [
+    "a copy that misses a change (log, part 1 of 2)",
+    "older-copy",
+    "log",
+    1,
+    2,
+    25,
+  ],
+  [
+    "a copy that misses a change (log, part 2 of 2)",
+    "older-copy",
+    "log",
+    2,
+    2,
+    25,
+  ],
+  [
+    "a copy that misses a change (copy, part 1 of 2)",
+    "older-copy",
+    "copy",
+    1,
+    2,
+    25,
+  ],
+  [
+    "a copy that misses a change (copy, part 2 of 2)",
+    "older-copy",
+    "copy",
+    2,
+    2,
+    25,
+  ],
+];
+
+test("split sweeps cover every place once without gaps or empty parts", () => {
+  const verifyPartition = (
+    entries: readonly (readonly [part: number, parts: number])[],
+    totals: readonly number[],
+  ) => {
+    const counts = new Set(entries.map(([, parts]) => parts));
+    expect(counts.size).toBe(1);
+    const [parts] = counts;
+    expect(parts).toBeDefined();
+    if (parts === undefined) return;
+    expect(entries.map(([part]) => part).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: parts }, (_, i) => i + 1),
+    );
+    for (const total of totals) {
+      const covered: number[] = [];
+      for (const [part] of entries) {
+        const { from, to } = sweepRange(total, part, parts);
+        expect(to - from + 1).toBeGreaterThan(0);
+        for (let at = from; at <= to; at += 1) covered.push(at);
+      }
+      expect(covered).toEqual(Array.from({ length: total }, (_, i) => i + 1));
+    }
+  };
+
+  for (const making of ["new", "copy", "rebuild"] as const) {
+    for (const mode of ["once", "stays"] as const) {
+      const entries = SWEEPS.filter(
+        ([, , , m, mo]) => m === making && mo === mode,
+      ).map(([, , , , , part, parts]) => [part, parts] as const);
+      verifyPartition(entries, [2, 3, 51, 127, 142, 225, 300, 501]);
+    }
+  }
+
+  const expectedMinPlaces: Readonly<Record<Beside, number>> = {
+    nothing: 20,
+    copy: 100,
+    "older-copy": 100,
+  };
+  for (const beside of ["nothing", "copy", "older-copy"] as const) {
+    const files: readonly Exclude<Target, "all">[] =
+      beside === "nothing" ? ["log"] : ["log", "copy"];
+    const ofBeside = READ_SWEEPS.filter(([, b]) => b === beside);
+    expect(ofBeside.reduce((sum, [, , , , , p]) => sum + p, 0)).toBe(
+      expectedMinPlaces[beside],
+    );
+    expect(new Set(ofBeside.map(([, , file]) => file))).toEqual(new Set(files));
+    for (const file of files) {
+      const entries = ofBeside
+        .filter(([, , f]) => f === file)
+        .map(([, , , part, parts]) => [part, parts] as const);
+      verifyPartition(entries, [2, 3, 70, 82, 84, 85, 115, 200, 501]);
+    }
+  }
+
+  expect(() => sweepRange(0, 1, 1)).toThrow();
+  expect(() => sweepRange(1, 1, 2)).toThrow();
+});
 
 /** Run a program of this directory with the broken disk loaded, and give what it
  * prints as JSON. */
@@ -91,17 +205,30 @@ async function outcomeOf<T>(program: string, ...what: string[]): Promise<T> {
 }
 
 withFullDisk.each(SWEEPS)(
-  "a disk that is full %s any write while it makes %s can be repaired by making room",
-  async (_, __, making: Making, mode: Mode) => {
-    const { points, refused, unrepaired } = await outcomeOf<Outcome>(
+  "a disk that is full %s any write while it makes %s can be repaired by making room%s",
+  async (
+    _,
+    __,
+    ___,
+    making: Making,
+    mode: Mode,
+    part: number,
+    parts: number,
+  ) => {
+    const { points, from, to, refused, unrepaired } = await outcomeOf<Outcome>(
       "full-disk-process.ts",
       making,
       mode,
+      String(part),
+      String(parts),
     );
     expect(unrepaired).toEqual([]);
     // The disk was full, and the command said so.
     expect(points).toBeGreaterThan(50);
-    expect(refused).toBeGreaterThan(points / 2);
+    expect({ from, to }).toEqual(sweepRange(points, part, parts));
+    const swept = to - from + 1;
+    expect(swept).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(swept / 2);
   },
   110_000,
 );
@@ -113,11 +240,19 @@ withFullDisk.each([
 ] as const)(
   "a start of a log with %s that meets one failed flush never calls it damaged, and the next one serves",
   async (_, beside: Beside) => {
-    const starts = await outcomeOf<FailedCall[]>(
+    const { swept, starts } = await outcomeOf<FailedSweep>(
       "failed-flush-process.ts",
       "flush",
       beside,
+      "all",
+      "1",
+      "1",
     );
+    expect(swept).toHaveLength(1);
+    const [range] = swept;
+    expect(range).toBeDefined();
+    if (range === undefined) return;
+    expect(starts.length).toBe(range.calls);
     expect(starts.filter(({ next }) => next !== undefined)).toEqual([]);
     const refusals = starts.flatMap(({ refused }) => refused ?? []);
     const ofLog = refusals.filter((refusal) => /\blog-[a-z]/.test(refusal));
@@ -138,18 +273,27 @@ withFullDisk.each([
 const SAYS_ONCE_MORE =
   /Error: log-(unavailable: .*Check the disk.* run this again|[a-z-]+: \S+: one failed read of the disk can look the same as a damaged file.* First check the disk, and run this once more\. Only if it says the same again, go on with this: )/;
 
-withFullDisk.each([
-  ["no copy", "nothing", 20],
-  ["a synchronous copy", "copy", 100],
-  ["a copy that misses a change", "older-copy", 100],
-] as const)(
+withFullDisk.each(READ_SWEEPS)(
   "a start of a log with %s that meets one failed read says to run it once more, and the next one serves",
-  async (_, beside: Beside, places) => {
-    const starts = await outcomeOf<FailedCall[]>(
+  async (_, beside: Beside, target, part, parts, places) => {
+    const { swept, starts } = await outcomeOf<FailedSweep>(
       "failed-flush-process.ts",
       "read",
       beside,
+      target,
+      String(part),
+      String(parts),
     );
+    expect(swept).toHaveLength(1);
+    const [range] = swept;
+    expect(range).toBeDefined();
+    if (range === undefined) return;
+    expect(range.file).toBe(target);
+    expect({ from: range.from, to: range.to }).toEqual(
+      sweepRange(range.calls, part, parts),
+    );
+    expect(starts.length).toBe(range.to - range.from + 1);
+    expect(starts.length).toBeGreaterThan(0);
     expect(starts.filter(({ next }) => next !== undefined)).toEqual([]);
     // As long as the disk goes on refusing, the start after it is refused too.
     const lasting = starts.flatMap(({ always }) => (always ? [always] : []));
@@ -172,10 +316,17 @@ withFullDisk.each([
 ] as const)(
   "a damaged %s stays refused when a read fails too, and no step is named without a second look",
   async (_, damaged, beside: Beside, step) => {
-    const starts = await outcomeOf<FailedCall[]>(
+    const { swept, starts } = await outcomeOf<FailedSweep>(
       "failed-flush-process.ts",
       `read-bad-${damaged}`,
       beside,
+      "all",
+      "1",
+      "1",
+    );
+    expect(swept.map(({ file }) => file)).toEqual(["log", "copy"]);
+    expect(starts.length).toBe(
+      swept.reduce((sum, { calls }) => sum + calls, 0),
     );
     expect(starts.length).toBeGreaterThan(50);
     for (const { refused, always, next } of starts) {

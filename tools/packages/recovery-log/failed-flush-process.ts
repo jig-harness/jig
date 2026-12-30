@@ -13,6 +13,92 @@ export type Beside = "nothing" | "copy" | "older-copy";
 /** What fails: a flush of any file, or a read of the log or its copy. The last
  * two fail a read while the note of one file is wrong, which is real damage. */
 export type Failing = "flush" | "read" | "read-bad-log" | "read-bad-copy";
+/** Which files of a sweep to fail: all files of the case, the log alone, or the
+ * synchronous copy alone. */
+export type Target = "all" | "log" | "copy";
+
+export interface PlaceRange {
+  readonly from: number;
+  readonly to: number;
+}
+
+/** Partition `1..total` into `parts` contiguous, non-empty slices and return
+ * 1-based slice `part`. Throws when arguments are invalid or a part would sweep
+ * nothing. */
+export function sweepRange(
+  total: number,
+  part: number,
+  parts: number,
+): PlaceRange {
+  if (
+    !Number.isInteger(total) ||
+    !Number.isInteger(part) ||
+    !Number.isInteger(parts) ||
+    parts < 1 ||
+    part < 1 ||
+    part > parts
+  )
+    throw new FixtureRequestError(
+      `invalid sweep part ${part}/${parts} for ${total} places`,
+    );
+  if (total < parts)
+    throw new FixtureRequestError(
+      `sweep has ${total} places, fewer than ${parts} parts`,
+    );
+  const from = Math.floor(((part - 1) * total) / parts) + 1;
+  const to = Math.floor((part * total) / parts);
+  if (from > to)
+    throw new FixtureRequestError(
+      `empty sweep part ${part}/${parts} for ${total} places`,
+    );
+  return { from, to };
+}
+
+/** Parse 1-based `part` and `parts` CLI arguments. */
+export function parseSweepPart(
+  partArg: string | undefined,
+  partsArg: string | undefined,
+): { readonly part: number; readonly parts: number } {
+  const part = Number(partArg);
+  const parts = Number(partsArg);
+  if (
+    !Number.isInteger(part) ||
+    !Number.isInteger(parts) ||
+    parts < 1 ||
+    part < 1 ||
+    part > parts
+  )
+    throw new FixtureRequestError(
+      `invalid sweep part arguments: ${String(partArg)}/${String(partsArg)}`,
+    );
+  return { part, parts };
+}
+
+/** Resolve which file prefixes a sweep covers and validate split target arguments. */
+function targetFiles(
+  failing: Failing,
+  beside: Beside,
+  target: Target,
+  parts: number,
+): readonly string[] {
+  if (target !== "all" && target !== "log" && target !== "copy")
+    throw new FixtureRequestError(`unknown target: ${String(target)}`);
+  const read = beside === "nothing" ? ["log"] : ["log", "copy"];
+  const allFiles = failing === "flush" ? [""] : read;
+  if (target === "all") {
+    if (parts > 1 && allFiles.length > 1)
+      throw new FixtureRequestError(
+        "splitting a multi-file sweep requires naming one file",
+      );
+    return allFiles;
+  }
+  if (!allFiles.includes(target))
+    throw new FixtureRequestError(
+      `target ${target} is not in ${allFiles.join(",")}`,
+    );
+  return [target];
+}
+
 export interface FailedCall {
   /** Why this start was refused, or nothing when it served. */
   readonly refused: string | undefined;
@@ -23,12 +109,26 @@ export interface FailedCall {
   readonly always?: readonly (string | undefined)[];
 }
 
+export interface SweptRange extends PlaceRange {
+  readonly file: string;
+  readonly calls: number;
+}
+
+export interface FailedSweep {
+  readonly swept: readonly SweptRange[];
+  readonly starts: readonly FailedCall[];
+}
+
 async function sweep(
   failing: Failing,
   beside: Beside,
+  target: Target,
+  part: number,
+  parts: number,
   root: string,
   disk: string,
 ) {
+  const files = targetFiles(failing, beside, target, parts);
   const { symbols } = dlopen(disk, {
     fail_flush: { args: ["cstring", "i32"], returns: "void" },
     fail_read: { args: ["cstring", "i32", "i32"], returns: "void" },
@@ -96,14 +196,16 @@ async function sweep(
     );
   }
 
-  await renew();
+  const swept: SweptRange[] = [];
   const starts: FailedCall[] = [];
-  const read = beside === "nothing" ? ["log"] : ["log", "copy"];
-  for (const file of failing === "flush" ? [""] : read) {
+  for (const file of files) {
+    await renew();
     await prepare();
     const { calls } = await startWith(file, 0);
-    for (let at = 1; at <= calls; at += 1) {
-      if (at % 20 === 0) await renew();
+    const { from, to } = sweepRange(calls, part, parts);
+    swept.push({ file, calls, from, to });
+    for (let at = from; at <= to; at += 1) {
+      if (at > from && at % 20 === 0) await renew();
       await prepare();
       const { refused } = await startWith(file, at);
       // A few places are enough to see that such a start is refused too.
@@ -115,10 +217,21 @@ async function sweep(
       starts.push({ refused, next, ...always });
     }
   }
-  console.log(JSON.stringify(starts));
+  const outcome: FailedSweep = { swept, starts };
+  console.log(JSON.stringify(outcome));
 }
 
 if (import.meta.main) {
-  const [failing, beside, root = "", disk = ""] = process.argv.slice(2);
-  await sweep(failing as Failing, beside as Beside, root, disk);
+  const [failing, beside, target, partArg, partsArg, root = "", disk = ""] =
+    process.argv.slice(2);
+  const { part, parts } = parseSweepPart(partArg, partsArg);
+  await sweep(
+    failing as Failing,
+    beside as Beside,
+    target as Target,
+    part,
+    parts,
+    root,
+    disk,
+  );
 }
