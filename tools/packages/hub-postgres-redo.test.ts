@@ -163,6 +163,38 @@ const decisions: readonly (readonly [string, readonly SQL[]])[] = [
       sql`UPDATE effect SET status='settled' WHERE reservation='r'`,
     ],
   ],
+  // Every table of schema 14 (topics, decisions, tasks and the shelf) records
+  // identical redo bytes on both engines and replays across them.
+  [
+    "work",
+    [
+      sql`INSERT INTO topics_used VALUES (1,100)`,
+      sql`INSERT INTO topic VALUES ('work','t1','active','off',1,1,1,0,1,'td1',100,NULL)`,
+      sql`INSERT INTO topic_member VALUES ('work','u-owner','t1','owner')`,
+      sql`INSERT INTO topic_lead VALUES ('work','t1',1,'u-owner','sess-1','kd1',0,100,NULL,NULL)`,
+      sql`INSERT INTO ask VALUES ('work','a1','t1','decision',1,1,'cd1','open','ordinary','opt-a','b1','phone','u-owner',1,1,0,100,500,900,NULL)`,
+      sql`INSERT INTO ask VALUES ('work','a2','t1','decision',2,1,'cd2','open','ordinary',NULL,'b1','computer','u-owner',0,1,0,101,NULL,NULL,NULL)`,
+      sql`INSERT INTO ask_revision VALUES ('work','a1',1,'cd1','obj-1',100)`,
+      sql`INSERT INTO ask_answer VALUES ('work','a1',1,1,'cd1','opt-a','u-owner',NULL,'browser','ans-d1',120,NULL,NULL)`,
+      sql`INSERT INTO ask_link VALUES ('work','t1','a1','affects','a2','opt-a',1)`,
+      sql`INSERT INTO ask_cause VALUES ('work','a2','answer','a1',1,120,NULL)`,
+      sql`INSERT INTO subject_link VALUES ('work','t1','a1','repo:r1','pr:42','about','merged')`,
+      sql`INSERT INTO shelf_item VALUES ('work','s1','u-owner','nd1','sd1',1)`,
+      sql`INSERT INTO shelf_banned VALUES ('work','sha256:bad',130)`,
+      sql`INSERT INTO shelf_version VALUES ('work','s1',1,'page','sha256:m1','sha256:st1',2048,'txd1','sess-1',NULL,0,100,'u-owner',NULL,NULL,NULL)`,
+      sql`INSERT INTO topic_shelf VALUES ('work','t1','s1',1,1,105)`,
+      sql`INSERT INTO citation VALUES ('work','a1',1,'s1',1,'opt-a')`,
+      sql`INSERT INTO entry_comment VALUES ('work','c1','t1','a1',1,'u-owner','sess-1',1,1,'cmtd1',115,NULL)`,
+    ],
+  ],
+  [
+    "work",
+    [
+      sql`UPDATE ask SET state='answered',answer_no=1,closed_ms=120 WHERE p='work' AND ask_id='a1'`,
+      sql`UPDATE entry_comment SET removed_ms=140 WHERE p='work' AND comment_id='c1'`,
+      sql`DELETE FROM ask_cause WHERE p='work' AND ask_id='a2' AND cause='answer' AND source='a1' AND cause_no=1`,
+    ],
+  ],
 ];
 
 const bytes = (payload: Uint8Array) => new TextDecoder().decode(payload);

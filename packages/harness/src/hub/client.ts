@@ -15,6 +15,7 @@ import {
   ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
   type ViewerHelloReply,
+  TOKEN_AGENT_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
 import { cliRequest, requestProblem, type Route } from "./arguments.ts";
@@ -235,6 +236,7 @@ export function connectHub(
           accept: WORK_TIMING_ACCEPT,
           "x-jig-shown-occurrence": "1",
           "x-jig-work-run-facts": "1",
+          [TOKEN_AGENT_HEADER]: "1",
           authorization: `Bearer ${token}`,
           ...extraHeaders,
           ...(body ? { "content-type": "application/json" } : {}),

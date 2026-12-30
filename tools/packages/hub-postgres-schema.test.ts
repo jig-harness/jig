@@ -190,7 +190,7 @@ async function postgresTables(sql: SQL): Promise<Tables> {
         .filter((column) => column.name === name && column.column !== "rowid")
         .map(
           ({ column, type, required, standard }) =>
-            `${column} ${type} ${required ? "required" : "optional"} ${standard ?? ""}`,
+            `${column} ${type} ${required ? "required" : "optional"} ${(standard ?? "").replace(/::text$/, "")}`,
         ),
       primaryKey: of("p").flatMap((key) => key.columns ?? []),
       unique: sorted(of("u").map((key) => (key.columns ?? []).join())),

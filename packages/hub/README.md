@@ -793,6 +793,45 @@ install it, do step 1 and then step 6, which needs none:
 A backup that an earlier release made after the damage can carry it. Check one
 with `PRAGMA integrity_check` before you rely on it.
 
+### Go back to a release with schema 13
+
+A release that adds the tables for topics, decisions and the shelf moves the
+database to schema 14, which no earlier release opens. On SQLite, stop the Hub
+and run this with the newer release:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 13
+```
+
+This removes the empty tables for topics, decisions and the shelf and nothing
+else, and refuses while a Hub serves the database. The older release then opens
+the same database and recovery log with no decision lost and no restore needed,
+and `provision` of the newer release brings the database forward again. Because
+this release writes no topic or shelf item, the way back stays open after
+serving it. Once a later release records a first topic or shelf write,
+`topics_used` keeps that fact even if every topic is deleted again, and
+`provision --schema 13` (as well as `--schema 12` and `--schema 7`) refuses;
+go on with this release or a newer one.
+
+A schema-13 release refuses a SQLite backup made by a schema-14 release
+(`restore` answers `recovery-unsafe`, `rehearse-restore` answers
+`invalid-database`), and `provision --schema 13` refuses an unrestored backup
+with `storage-unavailable`. To go back from a backup made by schema 14 while
+no topic or shelf write has been recorded: run `restore` with the schema-14
+release first, then run `provision hub.json --schema 13` with the schema-14
+release, and then start the schema-13 release.
+
+On PostgreSQL, `provision --schema` is not supported and refuses; to keep a way
+back to schema 13, take a `pg_dump` before running `provision` for schema 14.
+While no topic or shelf write has been recorded, stop the Hub, make an empty
+database [as described above](#the-database-in-postgresql) (with the C locale;
+`restore` refuses any other), load the pre-step `pg_dump` into it, name it in
+`databaseUrlFile`, and run `restore` and `start` with the schema-13 release
+(which replays decisions recorded under schema 14 from the recovery log,
+including newly enrolled hosts). Once a later release writes
+a topic or shelf row to the recovery log, the schema-13 release cannot replay
+that entry; go on with this release or a newer one.
+
 ### Go back to a release with schema 12
 
 A release that keeps the changes of each pull request's head moves the database
@@ -803,8 +842,9 @@ this with the newer release:
 bun --no-env-file --no-install main.js provision hub.json --schema 12
 ```
 
-It removes only rows that the Hub can make again from its stored reads, and
-refuses while a Hub serves the database. Then start the older release on the
+It removes the empty topic and shelf tables (refusing once `topics_used` has a
+row) and the head-change rows that the Hub can make again from its stored reads,
+and refuses while a Hub serves the database. Then start the older release on the
 same database and recovery log. No decision is lost and no restore is needed.
 `provision` of the newer release brings the database forward again.
 
@@ -818,9 +858,10 @@ you provision. To go back, stop the Hub and give the older release its schema:
 bun --no-env-file --no-install main.js provision hub.json --schema 7
 ```
 
-This removes the empty tables of rolling upgrades and nothing else, and refuses
-while a Hub serves the database. The older release then starts as before, and
-its `restore` opens the older backup too. Both ways end when you first use
+This removes the empty tables of topics, decisions, the shelf and rolling
+upgrades, and the head-change table, and refuses while a Hub serves the
+database. The older release then starts as before, and its `restore` opens the
+older backup too. Both ways end once `topics_used` has a row or you first use
 `rollout add`: from then on the recovery log holds decisions that the older
 release cannot repeat. Go on with this release or a newer one.
 
@@ -1804,9 +1845,11 @@ cleared. Start the dispatcher and resume claims. The trial interval and any
 outside consumer's report still apply.
 
 An attempt moves to another runner only while no agent was started for it. When
-no runner can work, a claimed attempt keeps its lease and waits. An agent that
-meets the limit at work has spent its attempt: grant another one with `jig hub
-work retry`.
+no runner can work, a claimed attempt keeps its lease and waits. When an agent
+meets the limit at work, its attempt ends. An issue gets its try back, and the
+Hub offers it again. A repair round counts toward
+[its limits](#repair-the-pull-request), and a follow-up spends one of its three
+tries. The Hub starts the next one by itself while the limits allow it.
 
 Work shows each attempt and repair round with its agent and model, such as
 `Attempt 1 (Codex, gpt-6.2-sol) is running`, to whoever may see the host.
@@ -3483,6 +3526,21 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 `POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
 and answers any valid token. `jig hub api` prints it.
 
+This command always makes a token for a program, and cannot make one for an
+agent that a person talks to. Only the person can, in the dashboard, and the
+dashboard does not offer it until there is an operation on topics. Then *Used by*
+in *Jig tokens* gets the choice *An agent I talk to*, and *Let it create topics*
+opens the topics that the token creates and no other topic of yours. Both are off
+until you choose them.
+
+A refresh keeps these terms and adds nothing to them. A token that an
+administrator made, a service's token and one from before this choice existed
+are a program's. So is a token that an earlier version of the Hub refreshed. To
+get the right, make a new token. The list says which token is for an agent, and
+once the choice is there, also which is for a program. A front of an earlier
+version leaves that out, so the dashboard revokes a new agent's token
+at once and says that Jig needs an update. Update the front with the Hub.
+
 #### An export
 
 A token made with `--capability hub.export` can copy what its viewer may read,
@@ -3529,7 +3587,7 @@ release leaves the history of exports where it is.
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
 | `exports hub.json` | Lists the newest 200 exports: who began each, when, with which token and of which collections. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
-| `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
+| `revoke hub.json token <token ID>` | Ends one token, every token it replaced and every token that a refresh made from it. |
 | `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
 | `reason hub.json remove <request ID>` | Permanently removes the free-text reason from the independent store (even after a restore), records who removed it and when without the text, and leaves the control in force. |
 
@@ -6340,10 +6398,11 @@ A purge does not reach these copies:
   they were read, with every label.
 - **Backups made before the purge.** A restore of one removes the rows again,
   but the backup file keeps them.
-- **The items themselves.** An issue's labels, priority and parent stay in the
-  database as the source last stated them, for as long as the Hub reads that
-  repository. So do its work orders, offers and attempts, whose IDs can name the
-  repository, and the purge's own marker, which has to name it.
+- **The items themselves.** An issue's title, labels, priority and parent stay in
+  the database as the source last stated them, with no end date. They go only
+  when the source no longer has the issue. Its work orders, offers and attempts
+  stay as well, whose IDs can name the repository, and so does the purge's own
+  marker, which has to name it.
 
 ### Limits of the measurements
 

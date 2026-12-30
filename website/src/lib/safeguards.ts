@@ -384,6 +384,10 @@ export const SAFEGUARD_EVIDENCE = {
       "Very small changes skip it":
         "fewer than 20 non-test lines changed (Tiers 1–3 only)",
     }),
+    ...released("plugin/CONFIGURATION.md", {
+      "A team can let a program merge a class of changes":
+        "The dispatcher can merge an eligible pull request through its configured GitHub App.",
+    }),
   ] as readonly Evidence[],
   kinds: [
     ...released(
