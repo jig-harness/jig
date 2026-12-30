@@ -422,13 +422,14 @@ export function hostEffects(
       }
     : undefined;
 
-  /** Tell the Hub that only a person can go on with this attempt's issue. False
-   * when the Hub does not take it. */
-  async function refuse(
+  /** Tell the Hub that only a person can go on with this attempt's issue.
+   * `untaken` when the Hub does not take it, and `interrupted` when the signal
+   * was first, so that nobody knows whether it did. */
+  async function tellRefusal(
     ...[held, refused, signal]: Parameters<NonNullable<HostPorts["refused"]>>
-  ): Promise<boolean> {
+  ): Promise<"told" | "untaken" | "interrupted"> {
     const claim = claimOf(held);
-    if (!claim) return false;
+    if (!claim) return "untaken";
     const { workId, attempt, leaseId } = claim;
     const measured = measuredIn(join(config.attempts, leaseId), held.grant);
     try {
@@ -436,12 +437,13 @@ export function hostEffects(
         { claim, signal, measured },
         endOf(claim, { kind: "refused", ...refused }),
       );
-      if (ended) log("finished", { workId, attempt, ...ended });
-      return true;
+      if (!ended) return "interrupted";
+      log("finished", { workId, attempt, ...ended });
+      return "told";
     } catch (error) {
       // The earlier process told the Hub, in words of its own.
       if (error instanceof HubRefusal && error.code === "key-reused")
-        return true;
+        return "told";
       // Thrown on, it would end every process that finds the slot.
       if (
         !(error instanceof HubRefusal) ||
@@ -450,7 +452,7 @@ export function hostEffects(
       )
         throw error;
       log("unpublished", { workId, attempt, reason: error.code });
-      return false;
+      return "untaken";
     }
   }
   const jira = settings.jira
@@ -460,8 +462,10 @@ export function hostEffects(
         async wait(ms, signal) {
           await sleep(ms, signal);
         },
-        refuse: (held, reason, signal) =>
-          refuse(held, { code: "claim-not-undone", reason }, signal),
+        async refuse(held, reason, signal) {
+          const refused = { code: "claim-not-undone", reason };
+          return (await tellRefusal(held, refused, signal)) === "told";
+        },
       })
     : undefined;
 
@@ -628,7 +632,9 @@ export function hostEffects(
         ...(executionMeta ? { executionMeta } : {}),
       });
     },
-    refused: refuse,
+    // Its caller looks itself whether the signal was first.
+    refused: async (...refusal) =>
+      (await tellRefusal(...refusal)) !== "untaken",
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;

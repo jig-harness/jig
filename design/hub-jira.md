@@ -296,7 +296,9 @@ Linear's claim through its port.
 
 **Taking it back.** When no agent starts, also because the Hub refused the
 launch, the attempt takes back the status, then the assignee, then the marker,
-while it still holds the lease. Each part is done or left by itself.
+while it still holds the lease. The status and the assignee are done or left each
+by itself. The marker goes only when nothing else of the claim stands, or when
+what stands is somebody else's.
 
 - **Before each write** it reads the history, the comments, the Hub's facts and
   the issue, and then the comments once more, as the last request before the
@@ -305,7 +307,9 @@ while it still holds the lease. Each part is done or left by itself.
 - **The status** goes back only if Jira offers exactly one transition to the old
   one, and that one needs nothing filled in. **The marker** goes only if the
   comment still has exactly Jig's words, and stays while the undo of a field may
-  still arrive, because it keeps other servers off the issue.
+  still arrive, because it keeps other servers off the issue. It also stays
+  beside a status or an assignee that Jig could not take back: if the Hub never
+  gets the word, the next claim knows by it whose they are, and asks a person.
 - **The record is on disk before each write.** The Hub admits a write of one name
   once for each attempt, and the claim has used the names, so an undo has no
   entry in the ledger; the claim's own record takes its place. An undo without an

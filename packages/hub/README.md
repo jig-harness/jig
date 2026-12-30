@@ -4314,7 +4314,10 @@ go on as before.
   change that somebody makes in the very moment of the undo can be replaced; the
   history shows that, and the issue's hold names the value.
 - **What it cannot take back** holds the issue: the page says which part and why,
-  and nobody is offered it until a person has looked and released it.
+  and nobody is offered it until a person has looked and released it. If the
+  status or the assignee stays, Jig's comment stays with it. Put them back first,
+  then delete the comment; while it stands, the next dispatcher holds the issue
+  again.
 - **When a dispatcher is away for longer than its lease,** a few minutes, it may
   write nothing more to Jira, so its claim stays on the issue, also while its agent
   still works. No other dispatcher goes on with it. What you see depends on how far

@@ -72,7 +72,7 @@ const NAMES: Record<JiraClaimPart, string> = {
   marker: "claim marker",
 };
 /** The status first, because a workflow may let only the assignee move an
- * issue; the marker last, because it says that somebody is at work. */
+ * issue; the marker last, because it says whose the others are. */
 const PARTS = ["status", "assignee", "marker"] as const;
 
 const leftOver = (part: JiraClaimPart, error: Error): JiraClaimLeft => ({
@@ -365,12 +365,20 @@ export async function undoJiraClaim(
       return undefined;
     }
 
+    const left: JiraClaimLeft[] = [];
+
     async function undoMarker() {
       // A field's undo that may still land must not meet another's claim.
       const open = sent().find(({ field }) => record.undo?.[field] === "sent");
       if (open)
         throw new Stays(
           `It stays until Jira shows whether Jig's undo of the ${open.field} arrived`,
+        );
+      // Without it the next claim could not tell what is left from a person's
+      // work, and nobody would hear of it.
+      if (left.some(({ isOthers }) => !isOthers))
+        throw new Stays(
+          "Without this comment nobody could tell that the rest is Jig's. Delete it once you have put the rest back",
         );
       const isGone =
         record.undo?.marker !== "sent" &&
@@ -392,7 +400,6 @@ export async function undoJiraClaim(
       note("marker", "done");
     }
 
-    const left: JiraClaimLeft[] = [];
     let end: AllStays | undefined;
     for (const part of parts)
       try {

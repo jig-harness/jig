@@ -162,7 +162,7 @@ test("a claim that ended half way takes back only what it wrote", async () => {
   }
 });
 
-test("a status without a way back stays, and the rest is taken back", async () => {
+test("a status without a way back stays, and with it the marker that names it as ours", async () => {
   const back = (id: string, fields?: object) => ({
     ...{ id, name: `Back ${id}`, to: status("new"), hasScreen: !!fields },
     ...(fields ? { fields } : {}),
@@ -184,9 +184,10 @@ test("a status without a way back stays, and the rest is taken back", async () =
     await using it = await taken();
     it.site.jira.state.transitions = { "3": offers } as never;
     const left = await undo(it.on);
-    expect(partsOf(left)).toEqual(["status"]);
+    expect(partsOf(left)).toEqual(["status", "marker"]);
     expect(left[0]?.reason).toContain(words);
-    expect(it.writes()).toEqual(["PUT assignee", DELETE]);
+    expect(left[1]?.reason).toContain("Delete it once");
+    expect(it.writes()).toEqual(["PUT assignee"]);
     expect(fieldsOf(it.site)).toEqual([null, "3"]);
   }
 });
@@ -280,7 +281,7 @@ test.each(UNDO.map((name, at) => [name, at] as const))(
   },
 );
 
-test("Jira's no to an undo leaves that part, in Jira's words, and the others go on", async () => {
+test("Jira's no to an undo leaves that part, in Jira's words, and the marker with it", async () => {
   for (const [at, name] of UNDO.entries())
     for (const code of [400, 403, 404, 409]) {
       await using it = await taken();
@@ -288,9 +289,10 @@ test("Jira's no to an undo leaves that part, in Jira's words, and the others go 
         nameOf(request) === name ? no(code) : undefined,
       );
       const left = await undo(it.on);
-      expect(partsOf(left)).toEqual([PARTS[at] ?? "marker"]);
+      const part = PARTS[at] ?? "marker";
+      expect(partsOf(left)).toEqual([...new Set([part, "marker" as const])]);
       expect(left[0]?.reason).toContain(`Jira answered ${code}: Not here.`);
-      expect(it.writes()).toEqual(UNDO);
+      expect(it.writes()).toEqual(at === 2 ? UNDO : UNDO.slice(0, 2));
       // It was never applied, so it counts neither as sent nor as done.
       expect(it.on.record.undo).not.toHaveProperty(PARTS[at] ?? "marker");
       expect(it.on.record.sent).toHaveLength(at === 2 ? 4 : 3);
@@ -749,6 +751,13 @@ test("random orders: what an undo replaced is told, nothing is sent twice, and n
       ),
     );
     const told = [...left, ...again];
+    // The marker is the last to go: with it, whatever else is still ours stays.
+    const isOurs = again.some(
+      ({ reason, isOthers }) =>
+        !isOthers && /could not take back its (status|assignee)/.test(reason),
+    );
+    const isMarked = again.some(({ part }) => part === "marker");
+    if (isOurs) expect({ seed, isMarked }).toEqual({ seed, isMarked: true });
     const isTold = told.some(
       ({ part, reason }) =>
         part === "assignee" && /replaced|did not show in time/.test(reason),
