@@ -7,6 +7,8 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  mkdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -784,6 +786,62 @@ test("provision refuses a busy or missing log before it upgrades a SQLite databa
     renameSync(log, `${log}-moved`);
     run("provision", local, "log-missing");
     expect(version()).toBe(13);
+  });
+}, 60_000);
+
+test("a refused SQLite upgrade leaves a copy of the log that lags as it is", async () => {
+  await withProgram(async ({ config, run, serve }) => {
+    const directory = join(config.databasePath, "..");
+    const copy = join(directory, "copy", "log.sqlite");
+    mkdirSync(dirname(copy), { mode: 0o700 });
+    const alone = {
+      recoveryLogPath: join(directory, "log.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    const both = { ...alone, recoveryCopyPath: copy };
+    const look = (path: string, query: string) => {
+      using db = new Database(path, { readonly: true });
+      return Number(db.query(query).values()[0]?.[0]);
+    };
+    const version = () => look(config.databasePath, "PRAGMA main.user_version");
+    const changes = (path: string) =>
+      look(path, "SELECT changes FROM log_home");
+    const digests = () =>
+      ["", "-wal", "-note"].flatMap((end) =>
+        [alone.recoveryLogPath, copy].map((path) => [
+          path + end,
+          Bun.SHA256.hash(readFileSync(path + end), "hex"),
+        ]),
+      );
+    run("provision", both);
+    // This run of the Hub leaves the copy behind the log.
+    await serve(async () => expect(version()).toBe(HUB_SCHEMA_VERSION), {
+      overrides: alone,
+    });
+    run("provision", both, undefined, ["--schema", "13"]);
+    expect(changes(copy)).toBeLessThan(changes(alone.recoveryLogPath));
+    const before = digests();
+    {
+      await using _holder = await holdLog(config.databasePath, "");
+      run("provision", both, "storage-unavailable");
+    }
+    expect(digests()).toEqual(before);
+    expect(version()).toBe(13);
+    // Root may look into every folder.
+    if (process.getuid?.() !== 0) {
+      chmodSync(dirname(copy), 0);
+      try {
+        const refusal = run("provision", both, "log-unavailable");
+        expect(refusal).toContain(copy);
+        expect(version()).toBe(13);
+      } finally {
+        chmodSync(dirname(copy), 0o700);
+      }
+    }
+    run("provision", both);
+    expect(version()).toBe(HUB_SCHEMA_VERSION);
+    expect(changes(copy)).toBe(changes(alone.recoveryLogPath));
   });
 }, 60_000);
 

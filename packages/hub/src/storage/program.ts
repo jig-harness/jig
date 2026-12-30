@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { linkSync, lstatSync, rmSync, statSync } from "node:fs";
 import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import {
@@ -234,7 +234,7 @@ function upgradeAlone(config: ListenerStorageConfig) {
         throw new DatabaseServing("sqlite", error);
       // Brief random pause so concurrent `provision` upgrades serialize while a
       // serving Hub still refuses within a fraction of a second untouched.
-      Atomics.wait(BACKOFF, 0, 0, 15 + Math.floor(Math.random() * 60));
+      Atomics.wait(BACKOFF, 0, 0, 15 + randomInt(60));
     }
   }
 }

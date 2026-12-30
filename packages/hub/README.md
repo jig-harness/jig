@@ -431,18 +431,22 @@ schema, stop the Hub first, run `provision` with the new release, and then
 start it. `provision` refuses a schema upgrade, before it changes anything,
 while a Hub
 
-- holds a session on the database, from any machine. After its machine is gone,
-  PostgreSQL ends the session in about 25 seconds.
-- runs on this machine, also without a session: it answers on its administration
+- holds the session for its decisions on the database, from any machine. A Hub
+  opens this session while it starts and keeps it until it ends. Its other
+  sessions only read, and count only during a read. An idle session of another
+  program does not count. After the machine of a Hub is gone, PostgreSQL ends
+  the session in about 25 seconds.
+- runs on this machine, also without that session: it answers on its administration
   socket beside `statePath`, or holds the recovery log at `recoveryLogPath`. A
   socket file that a killed Hub left does not count, unless it belongs to
   another account, for example because a Hub once ran as root. `provision` can't
   ask such a file, so it refuses with `storage-unavailable`, names the file and
   says what to do. Never remove it while a Hub could still run.
 
-`provision` cannot see a Hub on another machine that holds no session. After the
-database server restarts or a standby takes over, an idle Hub can be without one
-for about a minute, although it still runs. So before you upgrade, stop the Hub
+`provision` cannot see a Hub on another machine that does not hold this session.
+After the database server restarts or a standby takes over, an idle Hub can be
+without it for about a minute, although it still runs and PostgreSQL may show
+another session of it. So before you upgrade, stop the Hub
 on every machine that used this database, and make sure that no service manager
 starts it again. If one was overlooked, it cannot start again on the upgraded
 database: stop it and start the new release.

@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { SQL } from "bun";
 import { strict as assert } from "node:assert";
 import {
+  chmodSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -391,8 +392,21 @@ test.skipIf(!address)(
           (await conn.unsafe("SELECT version FROM hub_schema"))[0].version,
         );
 
+      const pidOf = async (session: { unsafe: SQL["unsafe"] }) =>
+        Number((await session.unsafe("SELECT pg_backend_pid() AS pid"))[0].pid);
+      /** The server ends a closed session a moment after its client. */
+      const ended = async (pid: number) => {
+        while (
+          (
+            await database.owner`SELECT 1 FROM pg_stat_activity WHERE pid=${pid}`
+          ).length
+        )
+          await Bun.sleep(10);
+      };
+
       // 1. Live session holding TEMP TABLE recovery_changes (exact serving Hub state).
       const reserved = await serving.reserve();
+      const servingPid = await pidOf(reserved);
       try {
         await reserved.unsafe(
           "CREATE TEMP TABLE recovery_changes (serial BIGINT GENERATED ALWAYS AS IDENTITY, table_name TEXT, before_row TEXT, after_row TEXT) ON COMMIT DELETE ROWS",
@@ -407,6 +421,7 @@ test.skipIf(!address)(
       } finally {
         await reserved.close({ timeout: 0 });
       }
+      await ended(servingPid);
 
       // 2. Session holding jig-hub-decisions (e.g. starting/recovering Hub before capture()).
       await database.owner.begin(async (tx) => {
@@ -453,6 +468,7 @@ test.skipIf(!address)(
       //    but refuses if hub_functions would have to be replaced.
       const servingCurrent = new SQL(hubUrl, { max: 1 });
       const live = await servingCurrent.reserve();
+      const livePid = await pidOf(live);
       try {
         await live.unsafe(
           "CREATE TEMP TABLE recovery_changes (serial BIGINT GENERATED ALWAYS AS IDENTITY, table_name TEXT, before_row TEXT, after_row TEXT) ON COMMIT DELETE ROWS",
@@ -470,6 +486,7 @@ test.skipIf(!address)(
         await live.close({ timeout: 0 });
         await servingCurrent.close({ timeout: 1 });
       }
+      await ended(livePid);
       // Once the serving session ends, hub_functions upgrades cleanly.
       await migratePostgresHub(hubSql);
       await requirePostgresHub(hubSql);
@@ -500,7 +517,8 @@ test.skipIf(!address)(
         mode: 0o600,
       });
       mkdirSync(join(directory, "log-away"), { mode: 0o700 });
-      const statePath = join(directory, "state-away");
+      mkdirSync(join(directory, "place"), { mode: 0o700 });
+      const statePath = join(directory, "place", "state-away");
       const recoveryLogPath = join(directory, "log-away", "log.sqlite");
       const overrides = {
         databasePath: undefined,
@@ -537,6 +555,17 @@ test.skipIf(!address)(
           expect(refusal).toContain("a Hub is running");
           expect(refusal).toContain("nothing was changed");
           expect(refusal).toContain("on another machine");
+          if (process.getuid?.() === 0) return;
+          // A folder above that shuts this account out hides no Hub.
+          chmodSync(join(directory, "place"), 0);
+          try {
+            const unseen = await refusedUnchanged("storage-unavailable");
+            expect(unseen).toContain(`${statePath}.admin: `);
+            expect(unseen).toContain("(EACCES), so nothing was changed");
+            expect(unseen).toContain("enter every folder above it");
+          } finally {
+            chmodSync(join(directory, "place"), 0o700);
+          }
         },
         { overrides, crash: true },
       );

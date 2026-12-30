@@ -2,14 +2,7 @@
 // system account that runs the Hub can open its directory, and no listener
 // address reaches it. A second process must not open the storage itself: that
 // would fence the Hub it means to administer.
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-} from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { connect } from "node:net";
 import { userInfo } from "node:os";
@@ -111,11 +104,12 @@ function isListening(path: string): Promise<boolean> {
  * It refuses, and names the path, when it may not look or ask. */
 export async function hasLivingHub(databasePath: string): Promise<boolean> {
   const directory = administrationDirectory(databasePath);
-  if (!existsSync(directory)) return false;
   let tokens: number[];
   try {
     tokens = socketTokens(directory);
   } catch (cause) {
+    // Any other error can hide a Hub, as that of a closed folder above does.
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw Refusal.unaskedHub(directory, "folder", cause);
   }
   for (const token of tokens) {

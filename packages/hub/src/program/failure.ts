@@ -103,7 +103,7 @@ const unaskedHints = {
   ],
   folder: [
     "this folder of the Hub's administration sockets could not be read",
-    "The account that runs the Hub must own this folder, with mode 0700. Let its owner or root correct that, or move it away if it is no folder",
+    "The account that runs the Hub must own this folder, with mode 0700, and be able to enter every folder above it. Let its owner or root correct that, or move it away if it is no folder",
   ],
 } as const;
 
@@ -152,7 +152,7 @@ export class Refusal extends Error {
       cause,
       cause.engine === "sqlite"
         ? "a Hub or another program has this database open, so nothing was changed. Stop the Hub, wait until it ends, and run: main.js provision <configuration>"
-        : "a Hub is running, or another program holds this database, so nothing was changed. Stop the Hub, wait until it ends, and run: main.js provision <configuration>. If its machine is gone, PostgreSQL ends the session in about 25 seconds (up to 1 minute for a decision, 10 minutes during recovery). If a Hub hangs on a live machine, stop or end it first. This command sees a Hub on another machine only while that Hub holds a session, so make sure yourself that none runs there",
+        : "a Hub is running, or another program holds this database, so nothing was changed. Stop the Hub, wait until it ends, and run: main.js provision <configuration>. If its machine is gone, PostgreSQL ends the session in about 25 seconds (up to 1 minute for a decision, 10 minutes during recovery). If a Hub hangs on a live machine, stop or end it first. This command sees a Hub on another machine only while that Hub holds the session for its decisions, so make sure yourself that none runs there",
     );
   }
   /** `provision` could not ask a socket of the Hub's administration, or not

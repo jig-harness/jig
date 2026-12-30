@@ -45,6 +45,16 @@ export interface SqliteConnection {
   close(): void;
 }
 
+/** What an opening of the log says of its copy. */
+export interface CopyOptions {
+  /** A synchronous copy on another disk. Every write reaches it before it is
+   * acknowledged. */
+  readonly copyPath?: string;
+  /** Only compare the copy with the log, and leave one that lags as it is. The
+   * log is then open without it. */
+  readonly leaveCopy?: boolean;
+}
+
 export interface CopySupport {
   readonly applicationId: number;
   readonly formatVersion: number;
@@ -752,7 +762,9 @@ export function reconcileCopyOnOpen(
   {
     countChanges,
     settledChanges,
-  }: Pick<CopySupport, "countChanges" | "settledChanges">,
+    leaveCopy = false,
+  }: Pick<CopySupport, "countChanges" | "settledChanges"> &
+    Pick<CopyOptions, "leaveCopy">,
 ): { readonly synced: boolean; readonly needsFold: boolean } {
   const pair = { primary, copy, primaryPath, copyPath };
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -777,6 +789,7 @@ export function reconcileCopyOnOpen(
       )
         return undefined;
       if (result instanceof RecoveryLogFault) throw result;
+      if (leaveCopy) return { synced: false, needsFold: false };
       rewriteWal(primaryPath); // The copy holds nothing the log could lose.
       rewriteWal(copyPath); // The fold below relies on all of it.
       try {

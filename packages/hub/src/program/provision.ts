@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { randomInt } from "node:crypto";
+import { statSync } from "node:fs";
 import {
   createSqliteRecoveryCopy,
   createSqliteRecoveryLog,
@@ -6,6 +7,7 @@ import {
   RecoveryLogFault,
   whileLogIsFree,
 } from "../recovery-log/sqlite.ts";
+import { faultOf } from "../recovery-log/sqlite-place.ts";
 import { databaseOf, type HubDatabase } from "../storage/database.ts";
 import { DatabaseServing } from "../storage/program.ts";
 import { hasLivingHub } from "./administration-channel.ts";
@@ -21,8 +23,17 @@ interface LogFiles {
   readonly copyPath: string | undefined;
 }
 
+/** Unlike `existsSync`, this refuses a path that it may not look at. */
+function isThere(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch (error) {
+    throw Refusal.log(faultOf(error, path));
+  }
+}
+
 const hasCopy = ({ copyPath }: LogFiles) =>
-  copyPath !== undefined && existsSync(copyPath);
+  copyPath !== undefined && isThere(copyPath);
 
 /** Refuse when the log is gone although something still tells of it. */
 async function requireNeverHadLog(database: HubDatabase, files: LogFiles) {
@@ -37,10 +48,13 @@ async function requireNeverHadLog(database: HubDatabase, files: LogFiles) {
     throw Refusal.lostLog(files.logPath);
 }
 
-/** Refuse a log that is damaged, busy or another Hub's. */
-async function requireOwnLog(files: LogFiles) {
+/** Refuse a log that is damaged, busy or another Hub's. This brings a copy that
+ * lags up to date, unless `leaveCopy` says that a Hub may still live: it would
+ * take that for a change by another program, and pause. */
+async function requireOwnLog(files: LogFiles, leaveCopy = false) {
   const { instanceId, logPath, copyPath } = files;
-  const options = copyPath !== undefined && hasCopy(files) ? { copyPath } : {};
+  const options =
+    copyPath !== undefined && hasCopy(files) ? { copyPath, leaveCopy } : {};
   using coordinator = openLogFile(() =>
     openSqliteRecoveryCoordinator(logPath, options),
   );
@@ -52,11 +66,11 @@ async function requireOwnLog(files: LogFiles) {
 
 async function ensureRecoveryFiles(database: HubDatabase, files: LogFiles) {
   const { instanceId, logPath, copyPath } = files;
-  if (!existsSync(logPath)) {
+  if (!isThere(logPath)) {
     await requireNeverHadLog(database, files);
     openLogFile(() => createSqliteRecoveryLog(logPath, instanceId));
   }
-  if (copyPath !== undefined && !existsSync(copyPath))
+  if (copyPath !== undefined && !isThere(copyPath))
     openLogFile(() => createSqliteRecoveryCopy(logPath, copyPath));
 }
 
@@ -71,11 +85,11 @@ async function changeDatabase(
   files: LogFiles,
   change: () => Promise<void>,
 ) {
-  if (!existsSync(files.logPath)) {
+  if (!isThere(files.logPath)) {
     await requireNeverHadLog(database, files);
     return await change();
   }
-  await requireOwnLog(files);
+  await requireOwnLog(files, true);
   try {
     await whileLogIsFree(files.logPath, change);
   } catch (error) {
@@ -85,7 +99,7 @@ async function changeDatabase(
 
 /** What an upgrade cannot rule out when the database is on a server. */
 const UPGRADED =
-  "The database now has the schema of this release, and a Hub of an earlier release cannot start on it. This command sees a Hub on another machine only while that Hub holds a session on the database. For about a minute after the database server restarted or a standby took over, a Hub can hold none. If one still runs on another machine, stop it and start this release instead.";
+  "The database now has the schema of this release, and a Hub of an earlier release cannot start on it. This command sees a Hub on another machine only while that Hub holds the session for its decisions. For about a minute after the database server restarted or a standby took over, a Hub can be without it. If one still runs on another machine, stop it and start this release instead.";
 
 /** Bring an existing database to this release, unless a Hub of this machine
  * lives. A Hub can be without any session on its database server for a minute,
@@ -111,7 +125,7 @@ async function upgrade(
       const isBusy = error instanceof Refusal && error.code === "log-busy";
       if (!isBusy || performance.now() > end) throw error;
     }
-    await Bun.sleep(50 + Math.random() * 100);
+    await Bun.sleep(randomInt(50, 150));
     // Another `provision` was faster.
     if (!(await needsUpgrade())) return await change();
   }
@@ -129,11 +143,7 @@ export async function provisionHub(config: ProvisionConfig) {
       : { instanceId, logPath, copyPath: recoveryCopyPath };
   // First the database, which refuses a wrong instance.
   const database = checked("storage-unavailable", () => databaseOf(storage));
-  const isWhole =
-    files !== undefined &&
-    existsSync(files.logPath) &&
-    (files.copyPath === undefined || hasCopy(files));
-  const wasUpgraded = await explainingCutOff(config, async () => {
+  await explainingCutOff(config, async () => {
     const needed = await checkedAsync(
       "storage-unavailable",
       database.needsUpgrade,
@@ -142,10 +152,8 @@ export async function provisionHub(config: ProvisionConfig) {
       await upgrade(config, database, files);
       if (storage.postgres) console.error(UPGRADED);
     } else await checkedAsync("storage-unavailable", database.provision);
-    return needed;
   });
-  // An upgrade has checked the log before it changed anything.
-  if (!files || (wasUpgraded && isWhole)) return;
+  if (!files) return;
   await ensureRecoveryFiles(database, files);
   await requireOwnLog(files);
 }
