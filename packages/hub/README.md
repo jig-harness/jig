@@ -793,6 +793,45 @@ install it, do step 1 and then step 6, which needs none:
 A backup that an earlier release made after the damage can carry it. Check one
 with `PRAGMA integrity_check` before you rely on it.
 
+### Go back to a release with schema 13
+
+A release that adds the tables for topics, decisions and the shelf moves the
+database to schema 14, which no earlier release opens. On SQLite, stop the Hub
+and run this with the newer release:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 13
+```
+
+This removes the empty tables for topics, decisions and the shelf and nothing
+else, and refuses while a Hub serves the database. The older release then opens
+the same database and recovery log with no decision lost and no restore needed,
+and `provision` of the newer release brings the database forward again. Because
+this release writes no topic or shelf item, the way back stays open after
+serving it. Once a later release records a first topic or shelf write,
+`topics_used` keeps that fact even if every topic is deleted again, and
+`provision --schema 13` (as well as `--schema 12` and `--schema 7`) refuses;
+go on with this release or a newer one.
+
+A schema-13 release refuses a SQLite backup made by a schema-14 release
+(`restore` answers `recovery-unsafe`, `rehearse-restore` answers
+`invalid-database`), and `provision --schema 13` refuses an unrestored backup
+with `storage-unavailable`. To go back from a backup made by schema 14 while
+no topic or shelf write has been recorded: run `restore` with the schema-14
+release first, then run `provision hub.json --schema 13` with the schema-14
+release, and then start the schema-13 release.
+
+On PostgreSQL, `provision --schema` is not supported and refuses; to keep a way
+back to schema 13, take a `pg_dump` before running `provision` for schema 14.
+While no topic or shelf write has been recorded, stop the Hub, make an empty
+database [as described above](#the-database-in-postgresql) (with the C locale;
+`restore` refuses any other), load the pre-step `pg_dump` into it, name it in
+`databaseUrlFile`, and run `restore` and `start` with the schema-13 release
+(which replays decisions recorded under schema 14 from the recovery log,
+including newly enrolled hosts). Once a later release writes
+a topic or shelf row to the recovery log, the schema-13 release cannot replay
+that entry; go on with this release or a newer one.
+
 ### Go back to a release with schema 12
 
 A release that keeps the changes of each pull request's head moves the database
@@ -803,8 +842,9 @@ this with the newer release:
 bun --no-env-file --no-install main.js provision hub.json --schema 12
 ```
 
-It removes only rows that the Hub can make again from its stored reads, and
-refuses while a Hub serves the database. Then start the older release on the
+It removes the empty topic and shelf tables (refusing once `topics_used` has a
+row) and the head-change rows that the Hub can make again from its stored reads,
+and refuses while a Hub serves the database. Then start the older release on the
 same database and recovery log. No decision is lost and no restore is needed.
 `provision` of the newer release brings the database forward again.
 
@@ -818,9 +858,10 @@ you provision. To go back, stop the Hub and give the older release its schema:
 bun --no-env-file --no-install main.js provision hub.json --schema 7
 ```
 
-This removes the empty tables of rolling upgrades and nothing else, and refuses
-while a Hub serves the database. The older release then starts as before, and
-its `restore` opens the older backup too. Both ways end when you first use
+This removes the empty tables of topics, decisions, the shelf and rolling
+upgrades, and the head-change table, and refuses while a Hub serves the
+database. The older release then starts as before, and its `restore` opens the
+older backup too. Both ways end once `topics_used` has a row or you first use
 `rollout add`: from then on the recovery log holds decisions that the older
 release cannot repeat. Go on with this release or a newer one.
 
