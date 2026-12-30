@@ -268,14 +268,16 @@ The published site reads the files in two versions, chosen in one place
   the version the site shows opens on GitHub instead, in the version it was
   written against. A skill that only `main` has also opens there.
 - `scripts/check-version.ts` fails the build when a page for users asks for the
-  standalone harness and the installable version does not have it.
+  standalone harness and the installable version does not have it, and when
+  nobody has read Security, Safeguards, and Models and learning against that
+  version (`READ_AT` in `security.ts`).
 
 `JIG_SITE_VERSION` says which version a build describes:
 
 | Value | The three folders come from | Used by |
 |-------|-----------------------------|---------|
 | unset | the commit being built | the gates of every pull request that reaches the site, and `bun run dev` |
-| `oldest` | the oldest version the site supports, `OLDEST` in `repository.ts` | the gates of a pull request that changes the site's own code |
+| `oldest` | the oldest version the site supports, `OLDEST` in `repository.ts` | the gates of every pull request that reaches the site |
 | `stable` | the version `stable` carries | the deployment |
 | `v0.442.6` | that tag | a person, to see the site as it will be after a promotion |
 
@@ -650,7 +652,7 @@ What a statement rests on decides who keeps it true:
 |--------------|------------|
 | The repository, read at each build | installable version, modules, skills, glossary, roadmap, statistics |
 | A test | addresses, links, the document parts each page needs, the dashboard's section names |
-| A hand | the sentences of the home page's scene, figures, the demo's sample team, the dashboard's pictures, Security, Models and learning, Why Jig |
+| A hand | the sentences of the home page's scene, figures, the demo's sample team, the dashboard's pictures, Security, Safeguards, Models and learning, Why Jig |
 
 Each new page records its sources and the date they were checked, so the
 review after a merge can flag it.

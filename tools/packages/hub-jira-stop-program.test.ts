@@ -173,9 +173,9 @@ test("the list, doctor and Health name a stopped project until the operator conf
         id: "88001",
         atMs: now(),
       } as const;
-      expect(await hub.tell(issue, evidence)).toBe(true);
+      expect(await hub.tell(issue, evidence)).toBe("taken");
       const second = { ...evidence, reason: "foreign-marker", id: "88002" };
-      expect(await hub.tell(issue, second as never)).toBe(true);
+      expect(await hub.tell(issue, second as never)).toBe("taken");
       expect(await list()).toEqual(stopped);
       expect(await cards()).toEqual([card]);
       const said = await doctor();

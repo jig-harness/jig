@@ -270,6 +270,16 @@ test("the gates build the site from the change's own documents, then for the old
     undefined,
     "oldest",
   ]);
+  // Both run for each change of the website area, whichever of its files changed.
+  const build = expect.objectContaining({
+    if: WEBSITE_STEP,
+    "working-directory": "website",
+    run: "bun run build",
+  });
+  const steps = (jobs["gate-set"]?.steps ?? []).filter(({ run }) =>
+    /\bbun run build\b/.test(run ?? ""),
+  );
+  expect(steps).toEqual([build, build]);
 });
 
 test("release, channels and website start for main alone, and no event starts a release while they are paused", () => {

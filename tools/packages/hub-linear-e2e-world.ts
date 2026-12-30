@@ -2,7 +2,13 @@
 // and killable child-host runner for Linear pickup, claim, PR, and settlement tests.
 import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keyFingerprint } from "../../packages/protocol/src/host-proof.ts";
@@ -78,6 +84,7 @@ async function enrollHostDirect(
   scratch: Scratch,
   hub: TestHub,
   asked: JoinRequest,
+  folder = "host",
 ) {
   const keys = freshKeys();
   const fingerprints = {
@@ -125,7 +132,7 @@ async function enrollHostDirect(
   if (!propagated.ok)
     throw new HubFixtureError(`propagateGrant refused: ${propagated.code}`);
   const state = openEnrollmentState(
-    join(scratch.directory, "host"),
+    join(scratch.directory, folder),
     hub.pin.instanceId,
   );
   state.write({
@@ -151,6 +158,16 @@ async function enrollHostDirect(
 export async function openE2eWorld(
   approval: boolean,
   tellAtMs: readonly number[] = [],
+  /** A stand-in Jira beside the other two: its address, and its parts of the
+   * Hub's and of the publisher's settings. */
+  jira?: {
+    readonly url: string;
+    readonly partition: string;
+    /** As the Hub storage names them. */
+    readonly projects: readonly string[];
+    readonly sources: (dir: string) => object;
+    readonly publisher: (dir: string) => object;
+  },
 ) {
   await using setup = new AsyncDisposableStack();
   const scratch = setup.use(enrollmentScratch({ realTime: true }));
@@ -182,6 +199,7 @@ export async function openE2eWorld(
       pickupLabel: "ready-for-hub",
       teamRepositories: { [TEAM_A]: REPO_ID },
     },
+    ...jira?.sources(dir),
   });
   const secrets = readSourceSecrets(parsedSources);
 
@@ -190,6 +208,7 @@ export async function openE2eWorld(
       watched: trace.watched,
       repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
       pickupLabels: ["ready-for-hub"],
+      ...(jira ? { jiraProjects: jira.projects } : {}),
     }),
   );
   const storage = hub.hub as unknown as RecoveredHubStorage;
@@ -199,6 +218,8 @@ export async function openE2eWorld(
     const { host, pathname, search } = new URL(url);
     if (host === "api.linear.app")
       return await fetch(new URL(pathname + search, linear.url), init);
+    if (jira && host === "api.atlassian.com")
+      return await fetch(new URL(pathname + search, jira.url), init);
     return await fetch(
       new URL(
         `/${host}${pathname}${search}`,
@@ -222,6 +243,7 @@ export async function openE2eWorld(
   await hub.hub.addPartition(repoPartition("github.com", REPO_ID));
   await hub.hub.addPartition(trackerPartition("github.com"));
   await hub.hub.addPartition(trackerPartition(ORG_A));
+  if (jira) await hub.hub.addPartition(jira.partition);
 
   const ghTokenFile = join(stateDir, "gh.token");
   const linearTokenFile = join(stateDir, "linear-a.token");
@@ -248,6 +270,7 @@ export async function openE2eWorld(
           },
         },
       },
+      ...jira?.publisher(stateDir),
     }),
     { mode: 0o600 },
   );
@@ -299,15 +322,27 @@ export async function openE2eWorld(
 
   async function offerPickup(issueId: string) {
     await pollLinear();
-    const host = currentHost();
-    const partition = trackerPartition(ORG_A);
-    const target = JSON.stringify([TEAM_A, issueId]);
-    const workId = `issue:${ORG_A}:${TEAM_A}:${issueId}`;
+    await offerIssue(ORG_A, TEAM_A, issueId, "ready-for-hub");
+  }
+
+  /** Offer an issue that the Hub has read, as its evaluation does. */
+  async function offerIssue(
+    source: string,
+    project: string,
+    issueId: string,
+    label: string,
+    hostId = currentHost().hostId,
+  ) {
+    const host = storage.enrollments().find((e) => e.hostId === hostId);
+    if (!host) throw new HubFixtureError(`No host ${hostId}`);
+    const partition = trackerPartition(source);
+    const target = JSON.stringify([project, issueId]);
+    const workId = `issue:${source}:${project}:${issueId}`;
     const watermarks = storage.pickupWork({
       partition,
-      repositoryIds: [TEAM_A],
-      label: "ready-for-hub",
-      workIdOf: (item) => `issue:${ORG_A}:${TEAM_A}:${JSON.parse(item)[1]}`,
+      repositoryIds: [project],
+      label,
+      workIdOf: (item) => `issue:${source}:${project}:${JSON.parse(item)[1]}`,
       host,
     });
     const found = watermarks.issues.find((i) => i.workId === workId);
@@ -319,8 +354,8 @@ export async function openE2eWorld(
       targets: [
         {
           kind: "tracker-assignment",
-          sourceInstanceId: ORG_A,
-          workspaceId: TEAM_A,
+          sourceInstanceId: source,
+          workspaceId: project,
           itemId: issueId,
         },
       ],
@@ -411,6 +446,32 @@ export async function openE2eWorld(
     await decide("release", workId, hold.requestId);
   }
 
+  /** Another dispatcher of the same Hub, with the same settings. */
+  async function addHost(label: string) {
+    const known = new Set(storage.enrollments().map((e) => e.hostId));
+    await enrollHostDirect(
+      scratch,
+      hub,
+      { ...joinRequest, scope: SCOPE, label },
+      label,
+    );
+    const added = storage.enrollments().find((e) => !known.has(e.hostId));
+    if (!added) throw new HubFixtureError("No second host enrolled");
+    const folder = mkdtempSync(join(dir, `${label}-`));
+    const file = join(folder, "host.json");
+    const first = JSON.parse(readFileSync(hostConfigFile, "utf8"));
+    const second = join(scratch.directory, label);
+    copyFileSync(
+      join(stateDir, "publisher.json"),
+      join(second, "publisher.json"),
+    );
+    writeFileSync(file, JSON.stringify({ ...first, state: second }));
+    return {
+      ...{ dir: folder, hostConfigFile: file, hostId: added.hostId },
+      publisherFile: join(second, "publisher.json"),
+    };
+  }
+
   trace.enter("the test starts");
   const reports = reportsDuringSetup.move();
   const resources = setup.move();
@@ -429,6 +490,8 @@ export async function openE2eWorld(
     pollLinear,
     recordMergedPr,
     offerPickup,
+    offerIssue,
+    addHost,
     offerFollowup,
     grantRetry,
     releaseRefusal,

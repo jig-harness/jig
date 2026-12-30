@@ -45,7 +45,7 @@ export interface PublisherSettings {
   readonly followupApproval?: boolean;
   readonly merge?: MergeSettings;
   readonly linear?: LinearSettings;
-  /** Read and checked; nothing works on a Jira issue yet. */
+  /** The sites whose issues this host has a token to claim with. */
   readonly jira?: JiraSettings;
   /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;

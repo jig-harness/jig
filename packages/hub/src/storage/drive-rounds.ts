@@ -72,6 +72,7 @@ import {
   recordPlaceWait,
   roundWaitHandoff,
 } from "./round-waits.ts";
+import { endPullWaits, type WaitsBefore } from "./pull-waits.ts";
 import { recordStandingWait, standingHandoff } from "./standing-waits.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
@@ -672,16 +673,29 @@ export function roundState(
   };
 }
 
-/** Record the decision on a whole pull read, including a wait that began or ended
- * between adoption looks. The repository transaction already owns this item. */
+/** What the pull waits for after a read, and the end of each wait that is over.
+ * The repository transaction already owns this item. */
 export function observePlaceAfterRead(
   db: Queries,
   ref: SourceItemRef,
   nowMs: number,
+  waits: WaitsBefore,
+): void {
+  if (waits.isWhole) recordWaitsOfRead(db, ref, nowMs, waits);
+  endPullWaits(db, ref, waits);
+}
+
+/** Record the decision on a whole pull read, including a wait that began or ended
+ * between adoption looks. */
+function recordWaitsOfRead(
+  db: Queries,
+  ref: SourceItemRef,
+  nowMs: number,
+  waits: WaitsBefore,
 ): void {
   const workId = workIdOf(ref);
   if (!workId) return;
-  recordStandingWait(db, ref, roundOnFacts(db, workId, nowMs), nowMs);
+  recordStandingWait(db, ref, roundOnFacts(db, workId, nowMs), nowMs, waits);
   if (!takeoverOf(db, ref)) return;
   const state = roundState(db, workId, nowMs);
   recordPlaceWait(db, ref, state?.waitToRecord ?? null, nowMs);

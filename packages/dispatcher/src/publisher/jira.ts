@@ -37,6 +37,17 @@ export interface JiraIssue {
   readonly updatedAtMs: number;
 }
 
+/** An issue and what people wrote into it, without the formatting. */
+export interface JiraText extends JiraIssue {
+  readonly description: string;
+  readonly comments: readonly {
+    readonly author: string;
+    readonly accountId: string | null | undefined;
+    readonly text: string;
+    readonly createdAtMs: number;
+  }[];
+}
+
 export interface JiraTransition {
   readonly id: string;
   readonly name: string;
@@ -68,6 +79,8 @@ interface JiraHistoryEntry {
     readonly fieldId: string;
     readonly from: string | null;
     readonly to: string | null;
+    /** The name of `from`, where Jira gives one. */
+    readonly fromText?: string;
   }[];
 }
 
@@ -128,11 +141,15 @@ const entryOf = (entry: Json): JiraHistoryEntry => ({
   author: authorOf(entry.author),
   items: (Array.isArray(entry.items) ? entry.items : [undefined])
     .map(json)
-    .map(({ fieldId, field, from, to }) => ({
-      fieldId: textOf(fieldId) ?? textOf(field) ?? "",
-      from: changedValue(from),
-      to: changedValue(to),
-    })),
+    .map(({ fieldId, field, from, fromString, to }) => {
+      const fromText = textOf(fromString);
+      return {
+        fieldId: textOf(fieldId) ?? textOf(field) ?? "",
+        from: changedValue(from),
+        to: changedValue(to),
+        ...(fromText === undefined ? {} : { fromText }),
+      };
+    }),
 });
 
 const LINES = new Set(["paragraph", "heading", "codeBlock"]);
@@ -385,6 +402,40 @@ export function jiraClient(
         issueId,
         projectId,
       );
+    },
+
+    /** The issue with its words, for an agent to read. A list of comments that
+     * moved under the read is worth reading too. */
+    async readText(
+      projectId: string,
+      issueId: string,
+      signal?: AbortSignal,
+    ): Promise<JiraText> {
+      const query = { fields: `${ISSUE_FIELDS},description` };
+      const path = issuePath(issueId);
+      const answer = await read(ask, { path, query, signal });
+      const { entries } = await wholeList(
+        ask,
+        {
+          path: issuePath(issueId, "/comment"),
+          query: { orderBy: "created" },
+        },
+        "comments",
+        (row) => ({
+          ...commentOf(row),
+          name: textOf(json(row.author).displayName),
+        }),
+        signal,
+      );
+      return {
+        ...issueOf(answer, issueId, projectId),
+        description: plainText(json(answer.fields).description) ?? "",
+        comments: entries.flatMap(({ name, author, text, createdAtMs }) => {
+          if (text === null || Number.isNaN(createdAtMs)) return [];
+          const { accountId } = author ?? {};
+          return [{ author: name ?? "unknown", accountId, text, createdAtMs }];
+        }),
+      };
     },
 
     /** Those that the workflow offers this account now. */

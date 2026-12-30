@@ -215,6 +215,8 @@ export function byOwner(
       ofRepository(repository.repositoryId).knownBase?.(repository),
     knownPolicy: (repository) =>
       ofRepository(repository.repositoryId).knownPolicy?.(repository),
+    knownSettings: (repository) =>
+      ofRepository(repository.repositoryId).knownSettings?.(repository),
     knownPriorities: (repository) =>
       ofRepository(repository.repositoryId).knownPriorities?.(repository),
     holdLabels: (repositoryId) =>

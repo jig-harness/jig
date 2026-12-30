@@ -7,7 +7,7 @@ import type { Runner } from "./config.ts";
 import { incompatibility, type Workflow } from "./harness.ts";
 import type { DeclineReason } from "./hub.ts";
 import { clip } from "./issue.ts";
-import { unsupportedSource } from "./linear-claim.ts";
+import { NO_JIRA_FOLLOWUP, unsupportedSource } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { outsideRoute, REASON_LIMIT, type Route } from "./runner-choice.ts";
 import type { AttemptRunners } from "./runners.ts";
@@ -28,7 +28,16 @@ const UNAVAILABLE = "An eligible account is unavailable.";
 export class OfferMismatch extends ProgramFailed {}
 
 export function offerRefusals(
-  { config, refuses, log, linear, ledger, disk, testPostgresReady }: HostPorts,
+  {
+    config,
+    refuses,
+    log,
+    linear,
+    jira,
+    ledger,
+    disk,
+    testPostgresReady,
+  }: HostPorts,
   seats: Seats,
   runners: AttemptRunners,
   place: (
@@ -44,17 +53,29 @@ export function offerRefusals(
     const { target, workId } = offer;
     const issue =
       target.targetKind === "followup" ? target.issueWorkId : workId;
-    const reason = issue && unsupportedSource(issue);
+    const reason =
+      issue &&
+      (unsupportedSource(issue) ??
+        (target.targetKind === "followup" && issueSourceKind(issue) === "jira"
+          ? NO_JIRA_FOLLOWUP
+          : undefined));
     return reason ? refuse(offer, "tool-mismatch", reason) : undefined;
   }
 
   function pickupRefusal(offer: Offer): Decline | undefined {
     if (offer.target.targetKind !== "pickup") return undefined;
-    if (issueSourceKind(offer.workId) === "linear" && !linear)
+    const kind = issueSourceKind(offer.workId);
+    if (kind === "linear" && !linear)
       return refuse(
         offer,
         "tool-mismatch",
         "This host reads only GitHub issues for pickup",
+      );
+    if (kind === "jira" && !jira)
+      return refuse(
+        offer,
+        "tool-mismatch",
+        "This host has no settings for this issue's tracker",
       );
     const postgres = offer.target.testPostgres;
     if (

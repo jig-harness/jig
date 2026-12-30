@@ -52,6 +52,12 @@ export class JiraRateLimited extends RateLimited {
   }
 }
 
+/** Whether an issue's own tracker asks to be left alone for a while. */
+export const isTrackerLimit = (
+  error: unknown,
+): error is LinearRateLimited | JiraRateLimited =>
+  error instanceof LinearRateLimited || error instanceof JiraRateLimited;
+
 /** GitHub refused a request for a rate limit, primary or secondary. A
  * GraphQL refusal comes in an answer of status 200, and names no status. */
 export class GitHubRateLimited extends RateLimited {
