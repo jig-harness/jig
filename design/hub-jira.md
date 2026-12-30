@@ -324,10 +324,14 @@ what stands is somebody else's.
   had the issue since. After a silence it is told again for two minutes. If it has
   not taken that in by then, the hold says what was found and that the project is
   not stopped, also when the claim wrote nothing. The issue is held then, and only
-  a person releases it. If an agent had refused, the hold gives its reason first.
-  While the lease holds, a Hub that does not take the hold is told again by
-  the host's next process. After the lease it would hold nothing, so it is not
-  asked.
+  a person releases it. The Hub cuts a long hold, so its words begin with that
+  evidence, then name what an undo replaced and what stands, and end with the
+  reason of an agent that had refused. While the lease holds, a Hub that does not
+  take the hold is told again by the host's next process. Once the Hub has said
+  that the lease is over, it would hold nothing, so it is not asked. A Hub in
+  quarantine renews no lease but takes a hold, so it is asked. Evidence that met
+  a silence stays with the host, also after the lease, and its next process tells
+  it. After a refusal for good it does not.
   An issue that somebody took over is theirs, and needs no other word.
 
 **After a restart.** The next process never goes on with a claim. It settles each

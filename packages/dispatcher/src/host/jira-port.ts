@@ -30,7 +30,11 @@ import {
   undoJiraClaim,
 } from "./jira-claim-undo.ts";
 import type { Grant } from "./hub.ts";
-import { launchBlocksClaimUndo, LinearClaimDeferred } from "./linear-claim.ts";
+import {
+  type ClaimUndoLease,
+  launchBlocksClaimUndo,
+  LinearClaimDeferred,
+} from "./linear-claim.ts";
 import { trackerReadFailure } from "./request-limit.ts";
 import type { Offer, Slots } from "./slot.ts";
 import { LookAgain, type TrackerPort } from "./tracker-port.ts";
@@ -174,6 +178,14 @@ function endOfUndo(ended: AbortSignal) {
   };
 }
 
+/** What an agent said that refused: the end that would tell it does not come.
+ * It goes last, because the Hub cuts a long hold, and the rest is nowhere else. */
+const agentWords = (refused: ClaimUndoLease["refused"]) =>
+  refused ? ` The attempt ended with: ${clip(refused.reason, 256)}` : "";
+
+/** The lease of a caller that says nothing about it. */
+const HELD: ClaimUndoLease = { live: () => true };
+
 interface JiraPortOptions {
   readonly settings: PublisherSettings;
   /** The Hub's instance ID, which its markers name. */
@@ -222,17 +234,16 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
     held: Parameters<typeof refuse>[0],
     reason: string,
     signal: AbortSignal,
-    live: () => boolean,
-    canSettle: boolean,
+    isOver: () => boolean,
+    { canSettle, isSilent }: Record<"canSettle" | "isSilent", boolean>,
   ) {
     if (signal.aborted && STOPS.has(signal.reason)) return "unsettled";
-    // The Hub would take the word and hold nothing.
-    if (!live()) return undefined;
-    if (await refuse(held, reason, signal)) return "refused";
+    // After the lease the Hub would take the word and hold nothing.
+    if (!isOver() && (await refuse(held, reason, signal))) return "refused";
     // Nobody was told. The next process tells the Hub again. No slot helps once
     // the lease is over, or if this claim wrote nothing: the next claim finds
-    // the marker that stands, and asks.
-    return canSettle && live() ? "unsettled" : undefined;
+    // the marker that stands, and asks. Evidence that met a silence is only here.
+    return isSilent || (canSettle && !isOver()) ? "unsettled" : undefined;
   }
 
   return {
@@ -276,7 +287,7 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       unwritten.delete(leaseId);
       const disk = claimOnDisk(slots, leaseId);
       if (!(record.intent || alone) || !offer || !disk) return undefined;
-      const { afterLaunch, live = () => true, holds, refused } = lease ?? {};
+      const { afterLaunch, live, holds, refused, isOver } = lease ?? HELD;
       if (
         afterLaunch === "shutdown" &&
         launchBlocksClaimUndo(ledger.history(workId, attempt), afterLaunch)
@@ -294,12 +305,9 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       const unheard = await tellUntold(undo);
       // The undo has waited for what a killed process or a slow Jira left open.
       await recover();
-      const words = [unheard ?? [], left.map((part) => part.reason)].flat();
+      const words = unheard ? [unheard.words] : [];
+      words.push(...left.map((part) => part.reason));
       const reason = words.join(" ") || alone;
-      // Its words come first: the end that would tell them does not come.
-      const agent = refused
-        ? `The attempt ended with: ${clip(refused.reason, 256)} `
-        : "";
       log(reason ? "claim-left" : "claim-undone", {
         ...about,
         ...(reason ? { reason } : {}),
@@ -307,12 +315,16 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       // An issue that somebody took over is theirs, and needs no other word.
       const isTheirs = !alone && left.every(({ isOthers }) => isOthers);
       if (!reason || (isTheirs && !unheard)) return undefined;
+      const said = reason + agentWords(refused);
       return await askPerson(
         { offer, grant },
-        agent + reason,
+        said,
         signal,
-        live,
-        !alone,
+        isOver ?? (() => !live()),
+        {
+          canSettle: !alone,
+          isSilent: unheard?.isSilent === true,
+        },
       );
     },
   };

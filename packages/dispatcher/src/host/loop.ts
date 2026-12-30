@@ -69,6 +69,17 @@ const stillOurs = (renewal: Renewal, nowMs: number) => {
   return nowMs < renewal.endsAtMs;
 };
 
+/** How the agent of an earlier process ended, if there was one. */
+const agentEnd = (
+  held: Extract<Held, { phase: "granted" | "launched" }>,
+): Pick<ClaimUndoLease, "afterLaunch" | "refused"> =>
+  held.phase === "launched"
+    ? {
+        afterLaunch: held.refused ? "refusal" : "shutdown",
+        refused: held.refused,
+      }
+    : {};
+
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
 export interface LoopPorts extends Omit<HostPorts, "disk"> {
@@ -262,13 +273,12 @@ export async function runHost(
     };
     const live = (needsMs = 0) =>
       last !== undefined && stillOurs(last, clock.now() + needsMs);
+    // In quarantine the Hub renews nothing, which says nothing of the lease.
+    const isOver = () =>
+      last !== undefined && last.status !== "quarantine-active" && !live();
     // Without the lease nothing is written. What a Jira claim left is told.
     if (!(await holds()) && !claim.intent) return;
-    const refused = held.phase === "launched" ? held.refused : undefined;
-    const workerEnd =
-      held.phase === "launched" && (refused ? "refusal" : "shutdown");
-    const afterLaunch = workerEnd || undefined;
-    const lease: ClaimUndoLease = { holds, live, afterLaunch, refused };
+    const lease = { holds, live, isOver, ...agentEnd(held) };
     return await tracker.undoClaim(grant, claim, ending, lease, held.offer);
   }
 

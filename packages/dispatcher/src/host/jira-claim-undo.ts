@@ -139,25 +139,29 @@ const FOUND = {
 
 /** Tell the Hub what stops the project, for as long as that can help. Returns
  * what a person has to hear if it did not take that in: nobody else knows it
- * once the attempt has ended. */
+ * once the attempt has ended. After a silence a later process may tell it. */
 export async function tellUntold(
   options: Parameters<typeof tellOnce>[0] &
     Pick<JiraUndoOptions, "now" | "wait">,
-): Promise<string | undefined> {
+): Promise<{ readonly words: string; readonly isSilent: boolean } | undefined> {
   const { record, now, signal, wait = pause } = options;
   const { patiently } = patience({ now, wait, signal, endsAtMs: Infinity });
+  let isSilent = true;
   await patiently(async () => {
-    if (await tellOnce(options)) throw new Unanswered("The Hub did not answer");
+    isSilent = await tellOnce(options);
+    if (isSilent) throw new Unanswered("The Hub did not answer");
   }, now() + SHOWN_WITHIN_MS).catch((error: unknown) => {
     if (!isReason(error)) throw error;
   });
   if (!record.untold) return undefined;
   const found = record.untold.map(({ reason, id }) => `${FOUND[reason]} ${id}`);
-  return `On this issue Jig found ${found.join(", and ")}. The Hub did not take that in, so this Jira project is not stopped. Take it out of the Hub's sources.jira, look for the other server, and put it back once that is gone.`;
+  const words = `On this issue Jig found ${found.join(", and ")}. The Hub did not take that in, so this Jira project is not stopped. Take it out of the Hub's sources.jira, look for the other server, and put it back once that is gone.`;
+  return { words, isSilent };
 }
 
 /** Take back what stands of a claim that has no agent. Returns what it had to
- * leave; an empty list says that nothing of the claim stands any more. */
+ * leave; an empty list says that nothing of the claim stands any more. What an
+ * undo replaced comes first, because nothing on the issue shows it. */
 export async function undoJiraClaim(
   options: JiraUndoOptions,
 ): Promise<readonly JiraClaimLeft[]> {
@@ -189,8 +193,8 @@ export async function undoJiraClaim(
   const parts = PARTS.filter(stands);
   if (!intent) return [];
   const all = (error: Error) => [
-    ...parts.map((part) => leftOver(part, error)),
     ...replaced(),
+    ...parts.map((part) => leftOver(part, error)),
   ];
   if (parts.length === 0) return replaced();
   const agentMayRun = () =>
@@ -425,7 +429,7 @@ export async function undoJiraClaim(
         if (error instanceof AllStays) end = error;
         left.push(leftOver(part, error));
       }
-    return [...left, ...replaced()];
+    return [...replaced(), ...left];
   }
 
   try {

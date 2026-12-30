@@ -164,7 +164,10 @@ export function keepUntold(
   { record, save }: Pick<Telling, "record" | "save">,
   found: JiraEvidence,
 ) {
-  const others = record.untold?.filter(({ id }) => id !== found.id) ?? [];
+  const others =
+    record.untold?.filter(
+      ({ reason, id }) => reason !== found.reason || id !== found.id,
+    ) ?? [];
   record.untold = [...others, found];
   save();
 }

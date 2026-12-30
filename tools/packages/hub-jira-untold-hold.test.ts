@@ -299,8 +299,20 @@ test.each(WORDS)(
   },
 );
 
-test("after the lease the Hub still hears of another server, and nothing says that a person was told", async () => {
-  await using world = await openJiraWorld();
+/** Take the newest offer. A host that is told to stop has 25 seconds for its
+ * last words, and this one nearly none. */
+async function endSoon(host: Host, stopped: AbortSignal) {
+  const timer = globalThis.setTimeout;
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+    act: () => void,
+    ms: number,
+  ) => timer(act, ms === 25_000 ? 10 : ms)) as never);
+  await host.takeNewest(stopped).finally(() => timers.mockRestore());
+}
+
+/** A host that was stopped before the Hub heard of another server or held the
+ * issue, and a way to say how the Hub answers the word from then on. */
+async function stoppedUnheard(world: JiraWorld) {
   let marked: Promise<void> | undefined;
   world.jira.state.override = async ({ method }) => {
     if (method === "GET") await marked;
@@ -324,36 +336,157 @@ test("after the lease the Hub still hears of another server, and nothing says th
     stop.abort("host-shutdown");
     throw new EnrollmentFailure("hub-unreachable", "No answer");
   };
-  // A stopped host gives its last word 25 seconds.
-  const timer = globalThis.setTimeout;
-  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
-    act: () => void,
-    ms: number,
-  ) => timer(act, ms === 25_000 ? 10 : ms)) as never);
-  await host.takeNewest(stop.signal).finally(() => timers.mockRestore());
-  client.signed = signed;
+  await endSoon(host, stop.signal);
   expect(slotsOf(host)).toBe(1);
   expect(await isStopped(world)).toBe(false);
+  let stops = 0;
+  /** Returns how often the Hub is told until the host follows its feed. */
+  async function comeBack(refusal?: Error) {
+    stops = 0;
+    client.signed = async (path, ...of) => {
+      if (path === JIRA_STOP_PATH) {
+        stops += 1;
+        if (refusal) throw refusal;
+      }
+      return await signed(path, ...of);
+    };
+    const events = await restart(host);
+    return { events, stops };
+  }
+  return { host, comeBack };
+}
+
+test("after the lease the Hub still hears of another server, and nothing says that a person was told", async () => {
+  await using world = await openJiraWorld();
+  const { host, comeBack } = await stoppedUnheard(world);
   await world.lapse();
-  const since = await restart(host);
+  const { events } = await comeBack();
   expect(slotsOf(host)).toBe(0);
   expect(await isStopped(world)).toBe(true);
-  expect(since).toContain("claim-left");
-  expect(since).not.toContain("finished");
+  expect(events).toContain("claim-left");
+  expect(events).not.toContain("finished");
   expect(world.work()?.refusalHold).toBeUndefined();
 });
 
-test("the agent's own reason comes before what of the claim was left", async () => {
+test("after the lease a silence of the Hub keeps the slot, and a refusal for good does not", async () => {
   await using world = await openJiraWorld();
+  const { host, comeBack } = await stoppedUnheard(world);
+  await world.lapse();
+  const silence = new EnrollmentFailure("hub-unreachable", "No answer");
+  for (const _ of [1, 2]) {
+    // The host goes on with its feed after a few tries.
+    const { stops } = await comeBack(silence);
+    expect(stops).toBeGreaterThan(1);
+    expect(stops).toBeLessThan(12);
+    expect(slotsOf(host)).toBe(1);
+  }
+  const { stops } = await comeBack(new HubRefusal("invalid-request", "No"));
+  expect(stops).toBe(1);
+  expect(slotsOf(host)).toBe(0);
+  expect(await isStopped(world)).toBe(false);
+});
+
+test("the silence is over at the next start, and the project stops", async () => {
+  await using world = await openJiraWorld();
+  const { host, comeBack } = await stoppedUnheard(world);
+  await world.lapse();
+  await comeBack(new EnrollmentFailure("hub-unreachable", "No answer"));
+  await comeBack();
+  expect(slotsOf(host)).toBe(0);
+  expect(await isStopped(world)).toBe(true);
+});
+
+test("a Hub in quarantine renews no lease, and is still asked for the hold", async () => {
+  await using world = await openJiraWorld();
+  const host = await leaveAssigned(world, () => moveEvidence(world, 1));
+  expect(slotsOf(host)).toBe(1);
+  const { hub } = host.ports;
+  hub.renew = ({ leaseId }) =>
+    Promise.resolve({ leaseId, status: "quarantine-active", endsAtMs: 0 });
+  // Not taken: the lease may still live, so the next process tells it again.
+  await restart(host);
+  expect(slotsOf(host)).toBe(1);
+  moveEvidence(world, -1);
+  await restart(host);
+  expect(world.work()?.refusalHold).toBeDefined();
+  expect(slotsOf(host)).toBe(0);
+});
+
+/** An agent that refuses at length on an issue whose status has no way back.
+ * `beside` happens once the agent has run, right before the first write. */
+async function refuseAtLength(
+  world: JiraWorld,
+  beside: () => unknown = () => undefined,
+) {
   const { state } = world.jira;
   state.transitions = { ...(state.transitions as object), "3": [] } as never;
-  const said = `Which of the two queues is meant? ${"More. ".repeat(40)}`;
-  const answer = { code: "outside-scope", reason: said };
-  const host = openAttempts(world, answer as never, {}, soon);
+  const reason = `Which of the two queues is meant? ${"More. ".repeat(40)}`;
+  let isDone = false;
+  state.beforeWrite = async ({ rawPath }) => {
+    if (isDone || !world.agentRan() || !rawPath.endsWith("/assignee"))
+      return undefined;
+    isDone = true;
+    await beside();
+    return undefined;
+  };
+  const answer = { code: "outside-scope", reason };
+  return openAttempts(world, answer as never, {}, soon);
+}
+const AGENT = "The attempt ended with: Which of the two queues is meant?";
+const refusalOf = (world: JiraWorld) => {
+  expect(world.work()?.refusalHold).toBeDefined();
+  return world.work()?.attempt?.refusal ?? "";
+};
+
+test("a long reason of the agent comes last in the hold, after what an undo replaced and what stands", async () => {
+  await using world = await openJiraWorld();
+  const host = await refuseAtLength(world, () =>
+    world.jira.change(ISSUE, { assignee: PERSON }, PERSON),
+  );
   await host.takeNewest();
-  const work = world.work();
-  expect(work?.refusalHold).toBeDefined();
-  const reason = work?.attempt?.refusal ?? "";
-  expect(reason).toContain("Which of the two queues is meant?");
-  expect(reason).toContain("Jig could not take back its status");
+  const reason = refusalOf(world);
+  const places = [
+    'Somebody changed the assignee to "person-2"',
+    "Jig could not take back its status",
+    AGENT,
+  ].map((words) => reason.indexOf(words));
+  expect(places).not.toContain(-1);
+  expect(places).toEqual(places.toSorted((left, right) => left - right));
+});
+
+test("evidence that the Hub did not take comes first in the hold, whole", async () => {
+  await using world = await openJiraWorld();
+  let marked: Promise<void> | undefined;
+  world.jira.state.override = async ({ method }) => {
+    if (method !== "GET" || !world.agentRan()) return undefined;
+    marked ??= markAsAnother(world);
+    await marked;
+    return undefined;
+  };
+  const host = await refuseAtLength(world);
+  hear(world, host, { tell: "refused for good", hold: "taken" });
+  await host.takeNewest();
+  const reason = refusalOf(world);
+  expect(reason).toStartWith(
+    "claim-not-undone: On this issue Jig found another server's claim marker",
+  );
+  expect(reason).toContain("put it back once that is gone.");
+  expect(reason).toContain("take back its status");
+});
+
+test("a restart between the agent's saved refusal and the report still gives its reason", async () => {
+  await using world = await openJiraWorld();
+  const stop = new AbortController();
+  const host = await refuseAtLength(world, async () => {
+    stop.abort("host-shutdown");
+    await sleep(100);
+  });
+  await endSoon(host, stop.signal);
+  expect(slotsOf(host)).toBe(1);
+  // Nothing was reported yet, which a next process would only send again.
+  expect(host.events.map(({ event }) => event)).not.toContain("unpublished");
+  expect(world.work()?.refusalHold).toBeUndefined();
+  await restart(host);
+  expect(refusalOf(world)).toContain(AGENT);
+  expect(slotsOf(host)).toBe(0);
 });

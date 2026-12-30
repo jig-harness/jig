@@ -842,17 +842,22 @@ test("an attempt without its lease asks Jira nothing, and tells the Hub what it 
   expect(it.on.told).toEqual([evidence]);
 });
 
-test("a second piece of evidence stands beside one that the Hub has not taken in", async () => {
+test("a new piece of evidence stands beside those that the Hub has not taken in", async () => {
   await using it = await taken();
-  const first = { reason: "foreign-marker", id: "77001", atMs: 1 } as const;
-  it.on.record.untold = [first];
+  const before = [
+    { reason: "foreign-marker", id: "77001", atMs: 1 },
+    // A history entry may have the number of a comment.
+    { reason: "unexplained-change", id: "9001", atMs: 1 },
+  ] as const;
+  const all = [...before, { reason: "foreign-marker", id: "9001" }];
+  it.on.record.untold = before;
   foreignComment(it.site, PERSON, markerText("hub-2", "lease-7"));
   it.on.says.hears = () => false;
   await undo(it.on);
-  expect(it.on.record.untold).toMatchObject([first, { id: "9001" }]);
+  expect(it.on.record.untold).toMatchObject(all);
   it.on.says.hears = () => true;
   await undo(it.on);
-  expect(it.on.told).toMatchObject([first, { id: "9001" }]);
+  expect(it.on.told).toMatchObject(all);
   expect(it.on.record.untold).toBeUndefined();
 });
 

@@ -510,6 +510,8 @@ export interface ClaimUndoLease {
   readonly holds?: Holds;
   /** Also for `needsMs` more, where a write needs that long. */
   readonly live: (needsMs?: number) => boolean;
+  /** Whether no renewal can come any more. Without it, whether it is not live. */
+  readonly isOver?: () => boolean;
   readonly afterLaunch?: "refusal" | "shutdown" | undefined;
   /** What the agent said when it refused. */
   readonly refused?: Pick<Refused, "reason"> | undefined;
