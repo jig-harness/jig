@@ -3493,8 +3493,9 @@ until you choose them.
 A refresh keeps these terms and adds nothing to them. A token that an
 administrator made, a service's token and one from before this choice existed
 are a program's. So is a token that an earlier version of the Hub refreshed. To
-get the right, make a new token. The list says who each token is for. A front of
-an earlier version leaves that out, so the dashboard revokes a new agent's token
+get the right, make a new token. The list says which token is for an agent, and
+once the choice is there, also which is for a program. A front of an earlier
+version leaves that out, so the dashboard revokes a new agent's token
 at once and says that Jig needs an update. Update the front with the Hub.
 
 #### An export

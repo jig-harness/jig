@@ -34,6 +34,10 @@ type Listed = ViewerTokenListReply["payload"]["items"][number];
 const READS: readonly Capability[] = ["work.read", "health.read", "fleet.read"];
 type AgentTerms = Listed["forAgent"];
 const PAGES_MAX = 10;
+/** Whether an operation on topics exists. Until then an agent’s token opens
+ * nothing more, so the form hides the choice and the list calls no token a
+ * program’s. The first such operation takes this constant away. */
+const TOPICS_USED: boolean = false;
 const FOR_PROGRAM =
   "A program’s token cannot lead a topic, ask you questions or report your answers.";
 const FOR_AGENT =
@@ -54,10 +58,11 @@ const sameTerms = (made: AgentTerms, asked: AgentTerms): boolean =>
 const askedTerms = (terms: AgentTerms) =>
   terms ? { forAgent: { createTopics: terms.createTopics } } : {};
 
-/** Who a listed token is for, unless an older Hub or front left it out. */
+/** Who a listed token is for, unless an older Hub or front left it out. One for
+ * an agent always says so. */
 function termsText(terms: AgentTerms): string {
   if (terms === undefined) return "";
-  if (terms === null) return "for a program · ";
+  if (terms === null) return TOPICS_USED ? "for a program · " : "";
   const { createTopics, namedTopics } = terms;
   const topics = `${namedTopics} named ${namedTopics === 1 ? "topic" : "topics"}`;
   return `for an agent · ${createTopics ? "creates topics" : "creates no topics"} · ${topics} · `;
@@ -143,9 +148,7 @@ export class CommandTokens {
     this.#topics.type = "checkbox";
     this.#holder.addEventListener("change", () => this.#paintHolder());
     this.#paintHolder();
-    // An agent’s token opens nothing more until there is an operation on topics.
-    // The first one takes this line away; until then every token is a program’s.
-    this.#holderField.hidden = this.#holderText.hidden = true;
+    this.#holderField.hidden = this.#holderText.hidden = !TOPICS_USED;
     this.#issue.type = "submit";
     this.#status.tabIndex = -1;
     const form = h(

@@ -107,16 +107,18 @@ const honest = (asked: unknown): Terms =>
       }
     : null;
 
-test("the form offers the choice only once an operation on topics exists", async () => {
+test("the page speaks of programs and agents only once an operation on topics exists", async () => {
   const form = await openForm(honest);
   const exists = /topic/i.test(Object.keys(apiDescription.paths).join(" "));
   // Red when an operation is added: show the choice, in command-tokens.ts.
   expect(form.holder.closest("label")?.hidden).toBe(!exists);
   expect(form.holderText()?.hidden).toBe(!exists);
-  // What is hidden asks for nothing.
+  // What is hidden asks for nothing, and the list calls no token a program's.
   submit(form.root);
   await until(() => form.text().includes("shown-once"));
   expect(form.sent[0]?.payload).not.toHaveProperty("forAgent");
+  expect(form.text()).toContain("abababab");
+  expect(form.text().includes("for a program")).toBe(exists);
   form.tokens.dispose();
 });
 
@@ -129,7 +131,6 @@ test("the form asks for no right until it is turned on", async () => {
   submit(form.root);
   await until(() => form.text().includes("shown-once"));
   expect(form.sent[0]?.payload).not.toHaveProperty("forAgent");
-  expect(form.text()).toContain("for a program");
   form.tokens.dispose();
 });
 
