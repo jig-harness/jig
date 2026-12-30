@@ -27,7 +27,7 @@ import type {
   RepoHoldLabels,
 } from "../storage/index.ts";
 import type { KeptPickup, PickupQuery } from "../storage/pickups.ts";
-import { reofferDispatches } from "./dispatch.ts";
+import { createHeldReads, reofferDispatches } from "./dispatch.ts";
 import {
   type HostChoices,
   hostChoice,
@@ -721,14 +721,16 @@ export function startPickups(
     source,
     label: githubLabel,
   });
+  const readHeld = createHeldReads(options, source);
   const stopping = new AbortController();
   const { signal } = stopping;
 
   async function evaluateWaiting(from: IssueSource) {
     await storage.endQuestions();
+    const held = await readHeld(signal);
     const retry = await reofferDispatches(options, from, signal);
     const due = await evaluate(signal);
-    return earlier(due, retry);
+    return earlier(earlier(due, retry), held);
   }
 
   async function run(from: IssueSource): Promise<void> {

@@ -1,4 +1,8 @@
-import { issueSourceKind, sourceKindOf } from "@jig/protocol/source-kind";
+import {
+  issueSourceKind,
+  JIRA_PUBLICATION,
+  sourceKindOf,
+} from "@jig/protocol/source-kind";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 // Scope: the one follow-up that a merge of a pull request of this Hub is owed:
 // whether it is due, whether an offered or a running one still stands, and what
@@ -688,8 +692,68 @@ export function appliedFollowupWrite(
 
 type TrackerTarget = Extract<EffectTarget, { sourceInstanceId: string }>;
 
-function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
-  if (issueSourceKind(workId) !== "linear") return false;
+/** Whether this attempt opened its pull request, as its proof or its owner says. */
+const openedPull = (tx: Queries, workId: string, attempt: number): boolean =>
+  !!first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND effect_kind='forge.write' AND json_extract(target_body,'$.action')='pr-open'
+      AND ${madeEffect} LIMIT 1`,
+  );
+
+/** What a pickup may write on its own Jira issue. An attempt makes a write of
+ * one name once, and a Jira one moves the status and comments twice. So the
+ * claim uses `assign`, `state-transition` and `comment`, and the publication,
+ * after the pull request was opened, the names of `JIRA_PUBLICATION`. */
+function withinJiraPickup(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  target: TrackerTarget,
+): boolean {
+  const [, site, project, item, ...rest] = workId.split(":");
+  if (
+    !project ||
+    !item ||
+    rest.length ||
+    target.sourceInstanceId !== site ||
+    target.itemId !== item
+  )
+    return false;
+  switch (target.action) {
+    case "assign":
+      return !!target.assignee?.trim() && !openedPull(tx, workId, attempt);
+    case "state-transition":
+      return (
+        !!target.targetState.trim() &&
+        !target.removeLabels?.length &&
+        !openedPull(tx, workId, attempt)
+      );
+    case "comment":
+      return !openedPull(tx, workId, attempt);
+    case JIRA_PUBLICATION.status:
+      return (
+        !!target.targetState.trim() &&
+        !target.removeLabels.length &&
+        openedPull(tx, workId, attempt)
+      );
+    case JIRA_PUBLICATION.link:
+      return openedPull(tx, workId, attempt);
+    case "label-set":
+    case "create-followup":
+      return false;
+  }
+}
+
+function withinPickupClaim(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  target: TrackerTarget,
+): boolean {
+  const kind = issueSourceKind(workId);
+  if (kind === "jira") return withinJiraPickup(tx, workId, attempt, target);
+  if (kind !== "linear") return false;
   const [, sourceInstanceId, , itemId] = workId.split(":");
   if (target.sourceInstanceId !== sourceInstanceId || target.itemId !== itemId)
     return false;
@@ -762,7 +826,8 @@ const WRITABLE: ReadonlySet<string> = new Set(["github", "linear"]);
 /** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
  * the tracker only what is listed here, on the issue whose change was merged.
  * A pickup attempt for an external tracker (such as Linear) may also perform
- * an idempotent claim write (state move or assignee) on its own issue. */
+ * an idempotent claim write (state move or assignee) on its own issue, and one
+ * for Jira what `withinJiraPickup` lists. */
 export function withinFollowup(
   tx: Queries,
   workId: string,
@@ -774,7 +839,7 @@ export function withinFollowup(
   if ("workflow" in target)
     return (target.workflow === "followup.execute") === !!followup;
   if (!("sourceInstanceId" in target)) return !followup;
-  if (!followup) return withinPickupClaim(workId, target);
+  if (!followup) return withinPickupClaim(tx, workId, attempt, target);
   return mayWrite(issueTargetOf(followup), target, authorized);
 }
 

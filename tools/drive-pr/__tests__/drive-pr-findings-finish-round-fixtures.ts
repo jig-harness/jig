@@ -1,3 +1,4 @@
+import { withFixturePolicy } from "./drive-pr-harness.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
 import assert from "node:assert/strict";
@@ -215,7 +216,7 @@ export function createFindingsFinishRoundFixtures() {
           ...stateEnv(stateDir, dir),
           PATH: `${gitBin}${delimiter}${binDir}${delimiter}${process.env.PATH}`,
           DRIVE_PR_FIXTURES: dir,
-          ...(opts.env ?? {}),
+          ...withFixturePolicy(repo.dir, opts.env),
         },
         stdout: "pipe",
         stderr: "pipe",

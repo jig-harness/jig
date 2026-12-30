@@ -592,10 +592,22 @@ export function effectOperations(
   now: () => number,
   pickupLabels: readonly string[] = [],
   spendCaps: SpendCaps = new Map(),
+  /** Whether the Jira project of this work is stopped. */
+  isStopped: (db: Queries, workId: string) => boolean = () => false,
   askPayer?: AskPayer,
 ) {
   const ready = (tx: Queries, input: EffectAttempt, target: EffectTarget) =>
     readyAttempt(tx, input, target, pickupLabels);
+  /** The refusal of a launch in a stopped project is final, so the dispatcher
+   * ends the attempt and takes its claim back. What was launched before goes on. */
+  const startableReservation = (tx: Queries, input: ConsumeEffect) => {
+    const checked = unspentReservation(tx, input);
+    return checked.ok &&
+      checked.effect.effect_kind === "launch" &&
+      isStopped(tx, input.workId)
+      ? conflict("stale-evidence")
+      : checked;
+  };
   const issuable = new WeakSet<AdmissionReceipt>();
   return {
     reserveEffect(
@@ -778,7 +790,7 @@ export function effectOperations(
         const { nowMs } = input;
         const refusal = workAdmissionRefusal(tx, input, "continue");
         if (refusal) return refusal;
-        const checked = unspentReservation(tx, input);
+        const checked = startableReservation(tx, input);
         if (!checked.ok) return checked;
         const { effect } = checked;
         const target = parseStoredJson(effect.target_body) as EffectTarget;

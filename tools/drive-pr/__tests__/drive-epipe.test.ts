@@ -16,6 +16,7 @@ import {
   writeFixture,
 } from "./drive-pr-harness.ts";
 import { DRIVE_PACING_ENV, PASS_NOOP } from "./drive-loop-harness.ts";
+import { scratchPolicyArgv } from "./scratch-policy.ts";
 import { spawn } from "node:child_process";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 
@@ -26,7 +27,7 @@ async function closedConsole(
   argv: string[],
   options: { cwd: string; env: NodeJS.ProcessEnv },
 ) {
-  const child = spawn(process.execPath, argv, {
+  const child = spawn(process.execPath, argv.slice(1), {
     ...options,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -54,7 +55,13 @@ describe("a closed console", () => {
       scratchClean.dir,
     );
     const result = await closedConsole(
-      [join(SCRIPTS, "drive.ts"), "999", "--no-head-sync", "--", ...PASS_NOOP],
+      scratchPolicyArgv(
+        join(SCRIPTS, "drive.ts"),
+        "999",
+        "--no-head-sync",
+        "--",
+        ...PASS_NOOP,
+      ),
       {
         cwd: scratchClean.dir,
         env: {
@@ -84,7 +91,13 @@ describe("a closed console", () => {
     // A directory squatting on the log's path: the log is unavailable.
     mkdirSync(join(stateDir, "drive-pr-999.log"), { recursive: true });
     const result = await closedConsole(
-      [join(SCRIPTS, "drive.ts"), "999", "--no-head-sync", "--", ...PASS_NOOP],
+      scratchPolicyArgv(
+        join(SCRIPTS, "drive.ts"),
+        "999",
+        "--no-head-sync",
+        "--",
+        ...PASS_NOOP,
+      ),
       {
         cwd: scratchClean.dir,
         env: {

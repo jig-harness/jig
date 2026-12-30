@@ -410,6 +410,7 @@ export function hostEffects(
         ]
       : []),
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),
+    ...Object.values(settings.jira ?? {}).map(({ tokenFile }) => tokenFile),
   ];
   const resume: ResumePublication = (held) => {
     const { grant } = held;

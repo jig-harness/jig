@@ -1071,7 +1071,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
 | `not-bound` | The configuration does not name the repository, nobody [bound it](#binding-a-source), or its registry gives it to another Hub. |
 | `restore-unconfirmed` | The Hub was restored, and [nobody confirmed the owner](#source-bindings-at-a-restore) yet. |
-| `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. |
+| `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. A Jira project can be [stopped by a dispatcher's evidence](#a-stopped-jira-project). |
 | `registry-required` | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names. |
 | `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
 | `recovery-paused` | The repository is [being given back](#give-a-repository-back), or its binding ended meanwhile. |
@@ -4462,6 +4462,45 @@ you last confirmed the owner, counts. Stop one of the two Hubs. If this one stay
 bun main.js bind-source hub.json confirm example-owner
 ```
 
+#### A stopped Jira project
+
+No dispatcher of this release claims a Jira issue, so nothing reports a project
+yet. What follows is what the Hub does with a report.
+
+A dispatcher that claims a Jira issue will look for another server at work in the
+project: a claim marker that names a lease this Hub never gave out, or a change
+by the Hub's own account that the dispatcher did not make. It reports what it
+finds, and the Hub stops that one project. It offers no issue there and refuses a
+claim of an offer made before. An attempt that has claimed an issue and not yet
+launched an agent ends without one. That costs the issue no try, unless it is the
+third such end in a row. An agent that is at work goes on, and so do the site's
+other projects. A change by a person, another app or an automation rule stops
+nothing.
+
+`list` shows `another-hub` with the project's key, every piece of evidence and a
+`hint`. `doctor` names every piece too. The page's Health shows the first one and
+how many more there are. Each may come from a different server, so look at every
+issue in Jira and stop each other server. The Hub keeps 50 pieces for a project.
+If more came, `list` has `notListed`, and `doctor` and Health say it too: the rest
+is not listed, and your confirmation covers it as well, up to five minutes before
+the confirmation. Then look through the project in Jira yourself before you
+confirm. Then:
+
+```sh
+bun main.js bind-source hub.json confirm "jira.<cloudId>"
+```
+
+This confirms every configured project of the site, so look first at the others
+that the hint names. A stopped project that you took out of the configuration
+stays stopped, and your confirmation does not count for it: configure it again to
+see and confirm it. The first confirmation after that covers it. The answer has
+every piece that the Hub kept under `settled`, and `notListed` if more came: read
+it once more for what you had not seen. The same evidence does not stop the
+project again. Newer evidence does, and so does what Jira dates after the
+confirmation, even if a report had named it before. Binding another repository
+to the project counts as a confirmation of that project's older evidence. Evidence from up to five minutes before the confirmation that the Hub had not
+seen yet counts as newer, because the Hub's clock may run ahead of Jira's.
+
 This is a detection and no guarantee. It comes after the other Hub's first pull
 request, so both may have worked on an issue by then. It does not see a Hub that
 has opened none, one restored from a copy of this Hub, which has the same name, or
@@ -6037,6 +6076,75 @@ minutes, and no older backup can be used after that. It does not erase a person:
 titles, authors and reviewers of current issues and pull requests stay on
 purpose.
 
+Each claim keeps what was in force when it was granted: the packages of the Hub
+and of the host's process, and the type, size, areas, priority and parent of the
+item. No figure uses these facts yet.
+
+A label and a native issue type are free text, so a claim keeps such a value only
+if `.config/jig.yaml` on the managed base of the item's repository lists it, as
+the Hub last read that file:
+
+| Kept | Listed in |
+| --- | --- |
+| Type | `issue_tracker.types`, `issue_tracker.facets.type`, `issue_tracker.labels.bug`, `issue_tracker.labels.epic_types`, `review.taxonomy.types` |
+| Size | `work_batch.sizes`, `issue_tracker.facets.size`, `issue_tracker.labels.batch_sizes`, `review.taxonomy.sizes` |
+| Areas | The `area:` labels in `do_item.agents.codearea_areas` |
+| Priority | `issue_tracker.facets.priority`, `issue_tracker.github.priority_labels`, `issue_tracker.jira.priorities` |
+
+The label taxonomy file is not read, and a default counts as no listing. Of any
+other value the claim keeps that there was one, never its text: not listed, or
+not known when the Hub had not read the file yet. That is different from an item
+whose labels were read and name none. Two areas that are not listed are not told
+apart. Of more than eight listed areas the claim keeps the first eight and that
+there were more.
+
+A native type or priority decides before a label. A label speaks where the source
+or the repository has no such field, as with every pull request. If a field
+could not be read, the claim leaves the value out and doesn't take a label for
+it.
+
+A native priority that is a rank from 0 to 4 is kept without a listing, since a
+number can't hold a name. A priority that a Jira site named itself is kept if the
+file listed it when the Hub read the issue and still lists it at the claim.
+
+A host chooses the names in its hello, so the Hub keeps of its packages only
+the digests under the tools that Jig starts (Claude Code, Codex, Antigravity and
+OpenCode) and the platforms it runs them on (Linux and macOS, x64 and arm64).
+Any other tool stands as `other`, without a digest or a number, and any other
+platform as `other`. The host is served as before. This holds for what claims
+name; during a rolling upgrade the Hub also stores each host's newest report as
+it was sent.
+
+No fault in these facts refuses a claim. Facts that can't be written are left
+out. If the newest word of a host's process on its packages can't be kept, its
+later claims name no packages, not the older ones. If the database refuses even
+to take the older ones out of use, only the running Hub remembers that. After a
+restart in that state claims name the older ones, until the host states its
+packages again.
+
+A purge removes the facts of every claim whose item was in the repository at the
+claim or is in it now, or whose work was offered on something in it. It also
+removes those of a claim whose repository can't be read or that nothing gives a
+repository, whichever repository is purged. A claim on another repository's item
+keeps its facts and loses only a parent that belongs to the purged repository,
+that can't be read or that nothing gives a repository. An earlier claim whose
+item moves into the purged repository after the purge goes at the next start of
+the Hub at the latest. So does a field that a newer release added, once that
+release starts.
+
+A purge does not reach these copies:
+
+- **The recovery log and its synchronous copy.** They keep the images of all
+  removed rows, with the listed values, parents and token counts in them, until
+  the Hub can begin a new log as described above. They also keep the items as
+  they were read, with every label.
+- **Backups made before the purge.** A restore of one removes the rows again,
+  but the backup file keeps them.
+- **The items themselves.** An issue's labels, priority and parent stay in the
+  database as the source last stated them, for as long as the Hub reads that
+  repository. So do its work orders, offers and attempts, whose IDs can name the
+  repository, and the purge's own marker, which has to name it.
+
 ### Limits of the measurements
 
 - Nothing records the findings in the summary of a review yet. A running Hub
@@ -6096,6 +6204,8 @@ for them:
 | `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
 | `effect.sent-text` | Hands over an excerpt of the reply or pull request that the host is about to escalate. |
 | `effect.status` | Returns the state of one of the host's own effects. |
+| `jira-claim.facts` | Says what the Hub knows of the claim markers that the host found on the Jira issue it holds. |
+| `jira-claim.stop` | Hands over what shows that another server serves the Jira project of that issue. The Hub [stops the project](#a-stopped-jira-project). |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
 push and then open its pull request. A reservation that expires unconsumed

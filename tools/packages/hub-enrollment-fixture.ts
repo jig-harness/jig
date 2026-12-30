@@ -299,6 +299,7 @@ export async function openHub(
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
+    readonly claimRules?: HubIdentityOptions["claimRules"];
     /** A private Unix socket for the `auth` listener, as behind a front. */
     readonly authSocket?: string;
     /** The address people open, when a test needs another than `ORIGIN`. */
@@ -315,6 +316,8 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** The pickup labels that the storage knows from the configuration. */
     readonly pickupLabels?: readonly string[];
+    /** The IDs of the Jira projects that the storage knows. */
+    readonly jiraProjects?: readonly string[];
     /** Whether the stored claim keys name the source instance. */
     readonly sourceInstanceClaimKeys?: boolean;
     /** The spend caps of metered accounts. */
@@ -360,6 +363,7 @@ export async function openHub(
     pickupLabels: options.pickupLabels ?? [],
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
+    ...(options.jiraProjects ? { jiraProjects: options.jiraProjects } : {}),
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
     ...(options.postgres ? { postgres: options.postgres } : {}),
     ...(options.payingAccounts
@@ -473,6 +477,7 @@ export async function openHub(
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
       providerRefusal: options.providerRefusal,
+      claimRules: options.claimRules,
       merge: {
         repositories,
         ...options.merge,

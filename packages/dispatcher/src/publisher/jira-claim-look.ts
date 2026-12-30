@@ -1,0 +1,188 @@
+// Scope: one look at a Jira issue that is being claimed: its history, its
+// comments, what the Hub knows of the claim markers in them, and the issue
+// itself, in this order, with the proof's verdict on all of it. It also holds
+// the marker's text. It reads and never writes.
+import type { JiraEvidence } from "@jig/protocol/jira-claim";
+import {
+  isReadable,
+  type JiraClaimField,
+  type JiraClaimIntent,
+  type JiraClaimVerdict,
+  jiraClaimVerdict,
+  type JiraHistoryEntry,
+  type JiraMarkerComment,
+  type JiraSentWrite,
+} from "./jira-claim-history.ts";
+import type { ClaimedIssue, JiraClaimHub } from "./jira-claim-hub.ts";
+import type { jiraClient, JiraIssue, JiraList } from "./jira.ts";
+import { Unanswered } from "./problem.ts";
+
+type JiraClient = ReturnType<typeof jiraClient>;
+type JiraComment = Awaited<
+  ReturnType<JiraClient["comments"]>
+>["entries"][number];
+
+const MARKER = /\[jig-claim hub=([^\s\]]+) lease=([^\s\]]+)\]/g;
+
+/** The comment that tells other servers, and people, who works on the issue. */
+export const markerText = (hubId: string, leaseId: string) =>
+  `Jig is working on this issue. Please leave this comment here: it tells other servers that the issue is taken.\n[jig-claim hub=${hubId} lease=${leaseId}]`;
+
+/** The markers in a comment. An edit can put one into an old comment, so the
+ * later of its two times counts. A comment that cannot be read may hold one,
+ * and stands as a marker without names, which the proof never takes. */
+function markersOf({
+  id,
+  author,
+  createdAtMs,
+  updatedAtMs,
+  text,
+}: JiraComment): JiraMarkerComment[] {
+  const comment = {
+    id,
+    author,
+    createdAtMs: Math.max(createdAtMs, updatedAtMs),
+  };
+  if (text === null) return [{ ...comment, hubId: "", leaseId: "" }];
+  return [...text.matchAll(MARKER)].map(([, hubId = "", leaseId = ""]) => ({
+    ...comment,
+    hubId,
+    leaseId,
+  }));
+}
+
+/** When Jira shows that a write arrived: the time of its new history entry.
+ * One that fits exactly comes before one that landed on another value. */
+export function writtenAtMs(
+  { entries }: JiraList<JiraHistoryEntry>,
+  intent: JiraClaimIntent,
+  write: JiraSentWrite,
+): number | undefined {
+  const seen = new Set(intent.seenEntryIds);
+  const fits = (isExact: boolean) =>
+    entries.find(
+      ({ id, author, items, createdAtMs }) =>
+        !seen.has(id) &&
+        author?.accountId === intent.accountId &&
+        Number.isSafeInteger(createdAtMs) &&
+        items.some(
+          ({ fieldId, from, to }) =>
+            fieldId === write.field &&
+            to === write.to &&
+            (!isExact || from === write.from),
+        ),
+    );
+  return (fits(true) ?? fits(false))?.createdAtMs;
+}
+
+/** When Jira shows the marker of this very claim. */
+export function markedAtMs(
+  { entries }: JiraList<JiraComment>,
+  { accountId, hubId, leaseId }: JiraClaimIntent,
+): { readonly commentId: string; readonly atMs: number } | undefined {
+  const own = entries.find(
+    (comment) =>
+      comment.author?.accountId === accountId &&
+      Number.isSafeInteger(comment.createdAtMs) &&
+      markersOf(comment).some(
+        (marker) => marker.hubId === hubId && marker.leaseId === leaseId,
+      ),
+  );
+  return own && { commentId: own.id, atMs: own.createdAtMs };
+}
+
+export interface JiraClaimLook {
+  readonly verdict: JiraClaimVerdict;
+  readonly issue: JiraIssue;
+  /** Whether the history and the comments were read to their ends, and all
+   * that is new in them can be understood. */
+  readonly isWhole: boolean;
+  /** The fields that stand as this claim needs them now: what it wrote is
+   * shown as its own, and the rest is as it was before. */
+  readonly stands: Readonly<Record<JiraClaimField, boolean>>;
+  /** What the Hub has to hear when the project stops. */
+  readonly evidence: JiraEvidence | undefined;
+}
+
+export interface JiraClaimPlace {
+  readonly client: JiraClient;
+  readonly hub: JiraClaimHub;
+  readonly claimed: ClaimedIssue;
+  readonly projectId: string;
+  readonly itemId: string;
+  readonly now: () => number;
+}
+
+/** The issue comes last, so a change that the history shows late still shows
+ * there. It throws when the issue is in another project. */
+export async function lookAtClaim(
+  { client, hub, claimed, projectId, itemId, now }: JiraClaimPlace,
+  intent: JiraClaimIntent,
+  sent: readonly JiraSentWrite[],
+  signal: AbortSignal,
+): Promise<JiraClaimLook> {
+  const history = await client.history(itemId, signal);
+  const comments = await client.comments(itemId, signal);
+  const found = comments.entries.flatMap(markersOf);
+  const leaseIds = found.map(({ leaseId }) => leaseId).filter(Boolean);
+  const facts = await hub.facts(claimed, [...new Set(leaseIds)], signal);
+  if (!facts)
+    throw new Unanswered(
+      "The Hub did not say what it knows of the issue's claim markers",
+    );
+  const issue = await client.readIssue(projectId, itemId, signal);
+  const isSettled = ({ id, createdAtMs }: JiraMarkerComment) =>
+    facts.settled.some(
+      (one) =>
+        one.reason === "foreign-marker" &&
+        one.id === id &&
+        createdAtMs <= one.atMs,
+    );
+  const markers = found.filter((marker) => !isSettled(marker));
+  const evidence = {
+    intent,
+    sent,
+    history,
+    issue,
+    markers: { comments: markers, complete: comments.complete },
+    knownLeaseIds: facts.knownLeaseIds,
+    confirmedAtMs: facts.confirmedAtMs,
+  };
+  const verdict = jiraClaimVerdict(evidence);
+  const isSent = (field: JiraClaimField) =>
+    sent.some((write) => write.field === field);
+  return {
+    verdict,
+    issue,
+    isWhole: history.complete && comments.complete && isReadable(evidence),
+    stands: {
+      assignee: isSent("assignee")
+        ? verdict.mayTakeBack.assignee
+        : issue.assigneeId === intent.assigneeId,
+      status: isSent("status")
+        ? verdict.mayTakeBack.status
+        : issue.statusId === intent.statusId,
+    },
+    evidence: evidenceOf(verdict, history.entries, markers, now),
+  };
+}
+
+function evidenceOf(
+  { kind, restsOn }: JiraClaimVerdict,
+  entries: readonly JiraHistoryEntry[],
+  markers: readonly JiraMarkerComment[],
+  now: () => number,
+): JiraEvidence | undefined {
+  if (kind !== "project-stops" || !restsOn) return undefined;
+  const isEntry = restsOn.in === "history";
+  const shown: readonly { id: string; createdAtMs: number }[] = isEntry
+    ? entries
+    : markers;
+  const atMs = shown.find(({ id }) => id === restsOn.id)?.createdAtMs;
+  return {
+    reason: isEntry ? "unexplained-change" : "foreign-marker",
+    id: restsOn.id,
+    // Without a readable time it is news.
+    atMs: atMs !== undefined && Number.isSafeInteger(atMs) ? atMs : now(),
+  };
+}

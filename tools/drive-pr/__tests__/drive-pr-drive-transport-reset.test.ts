@@ -48,36 +48,6 @@ function writeWallOverlay(dir: string): string {
   return overlay;
 }
 
-/**
- * A preload that lets a CI-repair pass read the policy base at the tree's own
- * HEAD: the scratch fixture has no fetchable origin to resolve it from.
- */
-function policyBasePreload(dir: string): string {
-  const module = join(
-    import.meta.dir,
-    "../../../packages/harness/src/skills/drive-pr/lib/driver/policy-base.ts",
-  );
-  const preload = join(dir, "policy-preload.ts");
-  writeFileSync(
-    preload,
-    [
-      'import { mock } from "bun:test";',
-      `const path = ${JSON.stringify(module)};`,
-      "const m = await import(path);",
-      "mock.module(path, () => ({",
-      "  ...m,",
-      "  announcePolicyBase: async () => {",
-      '    const r = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: process.cwd() });',
-      "    process.env.DRIVE_PR_POLICY_BASE = r.stdout.toString().trim();",
-      "    delete process.env.DRIVE_PR_POLICY_BASE_UNREADABLE;",
-      "  },",
-      "}));",
-      "",
-    ].join("\n"),
-  );
-  return preload;
-}
-
 describe("drive.ts restarts a pass after a transient provider transport reset", () => {
   it("restarts a review pass within drive.pass_transport_retries, then stops naming the budget", async () => {
     const { dir, stateDir } = writeFixture(
@@ -164,7 +134,6 @@ describe("drive.ts restarts a pass after a transient provider transport reset", 
       },
       scratchClean.dir,
     );
-    const preload = policyBasePreload(dir);
     const overlay = writeWallOverlay(dir);
     const r = await runDriveIn(
       dir,
@@ -180,7 +149,6 @@ describe("drive.ts restarts a pass after a transient provider transport reset", 
       ],
       scratchClean.dir,
       {
-        preload,
         env: {
           ...ENV,
           JIG_OVERLAY: overlay,
@@ -237,7 +205,7 @@ describe("drive.ts restarts a pass after a transient provider transport reset", 
     const r = await runDriveIn(
       dir,
       stateDir,
-      ["--no-head-sync", "--", "sh", "-c", "echo RAN_THE_PASS; exit 0"],
+      ["--no-head-sync", "--", "sh", "-c", "echo RAN_THE_PASS 999; exit 0"],
       scratchClean.dir,
       { env: { JIG__DRIVE__PASS_TRANSPORT_RETRIES: "ten" } },
     );

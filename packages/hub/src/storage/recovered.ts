@@ -142,8 +142,8 @@ import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import {
   heldSources,
-  sourceBindingOperations,
-  sourceBindingReads,
+  jiraLaunchStopped,
+  sourceBindings,
 } from "./source-bindings.ts";
 import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
@@ -730,8 +730,7 @@ export async function recoverStorage(
         baseMergeabilityOperations(read, mutate),
         deliveryRepairOperations(read, mutate, now),
         Object.assign(
-          sourceBindingReads(read),
-          sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
+          sourceBindings(read, writer, fence, now, config),
           giveBackReads(read),
           giveBackOperations(writer.mutate),
         ),
@@ -772,7 +771,7 @@ export async function recoverStorage(
     const decisions = Object.assign(
       work,
       Object.assign(
-        claimOperations(writer.mutate, read, now, held, config),
+        claimOperations(writer.mutate, read, now, held, config, options.start),
         offerOperations(writer.mutate, read, now, held, config),
         resultOperations(writer.mutate, now, config),
         Object.assign(
@@ -877,6 +876,7 @@ export async function recoverStorage(
         now,
         config.pickupLabels,
         config.spendCaps,
+        jiraLaunchStopped(fence.recoveryEpoch),
         payerCheck(config.payingAccounts, load.hasGone),
       ),
       Object.assign(

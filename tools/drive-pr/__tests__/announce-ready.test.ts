@@ -751,8 +751,10 @@ describe("announce-merge-ready.ts and the reviewers that skip drafts", () => {
       },
     );
     expectSpawnExit(r, 1);
-    expect(r.stderr).toContain("autonomy policy:");
-    expect(r.stderr).toContain("the driver named no base-branch commit");
+    expect(r.stderr).toContain(
+      "drive policy cannot read the base configuration",
+    );
+    expect(r.stderr).toContain("no fetch URL");
     expect(r.posted).toBe(false);
   });
 
