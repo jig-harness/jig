@@ -664,6 +664,7 @@ test("checkpoint and retry phases exist explicitly and every required case match
   expect(checkpoint.map((p) => p.files)).toEqual([
     [
       "tools/packages/recovery-log/postgres-checkpoint.test.ts",
+      "tools/packages/recovery-log/multi-evidence.test.ts",
       "tools/packages/recovery-log/hub-start.test.ts",
       "tools/packages/hub-postgres-schema.test.ts",
       "tools/packages/hub-head-changes.test.ts",

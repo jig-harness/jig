@@ -30,11 +30,14 @@ export interface AppendRecoveryEntry extends RecoveryPartition {
   readonly decidedTransition: string;
   /** Optional sensitive bytes are stored apart from immutable replay data. */
   readonly evidence?: RecoveryEvidence;
+  /** Up to five independently erasable texts committed in the same transaction
+   * as the entry. Must match the manifest in `decidedTransition` 1:1. */
+  readonly evidenceList?: readonly RecoveryEvidence[];
 }
 
 export type RecoveryEntry = Omit<
   AppendRecoveryEntry,
-  "recoveryEpoch" | "evidence"
+  "recoveryEpoch" | "evidence" | "evidenceList"
 > &
   RecoveryCheckpoint;
 
@@ -99,10 +102,24 @@ export interface RecoveryEvidenceKey {
   readonly revision: number;
 }
 
+/** Maximum erasable evidence items one recovery-log entry may carry. */
+export const MAX_ENTRY_EVIDENCE = 5;
+
+/** Maximum total bytes of an entry's `evidenceList`, alike on both engines: the
+ * smaller of their two default limits. */
+export const MAX_ENTRY_EVIDENCE_BYTES = 64 * 1024 * 1024;
+
+/** Maximum UTF-8 bytes of an `objectId` in an `evidenceList`: PostgreSQL cannot
+ * index a much longer one, SQLite could. */
+export const MAX_EVIDENCE_OBJECT_ID_BYTES = 1024;
+
 export interface RecoveryEvidence extends RecoveryEvidenceKey {
   readonly digest: string;
   readonly bytes: Uint8Array;
 }
+
+/** Immutable reference to one erasable evidence item, covered by `entry_digest`. */
+export type RecoveryEvidenceRef = Omit<RecoveryEvidence, "bytes">;
 
 export interface RecoveryPurgeMarker {
   readonly objectId: string;
