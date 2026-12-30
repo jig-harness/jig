@@ -17,6 +17,7 @@ import {
   type RepoHoldLabels,
   trackerPartition,
 } from "../storage/index.ts";
+import { type PlaceNotes, placeNotes } from "../storage/place-waits.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
@@ -579,6 +580,8 @@ export async function reofferDispatches(
   options: DispatchOptions,
   source: IssueSource,
   signal: AbortSignal,
+  /** Takes the work that lacks a place. */
+  places: PlaceNotes = placeNotes(),
 ): Promise<number | null> {
   const { storage, clock, random } = options;
   async function reoffer(previous: OfferedWork) {
@@ -587,17 +590,18 @@ export async function reofferDispatches(
     const repository = source.repositories.find(
       (candidate) => repoName(candidate) === repo,
     );
-    if (
-      !repository ||
-      !hostChoice(storage, clock.wallMs()).pick(
-        repo,
-        undefined,
-        workId,
-        false,
-        "pickup",
-      ).host
-    )
+    if (!repository) return;
+    const picked = hostChoice(storage, clock.wallMs()).pick(
+      repo,
+      undefined,
+      workId,
+      false,
+      "pickup",
+    );
+    if (!picked.host) {
+      if (picked.lacks) places[picked.lacks].push(workId);
       return;
+    }
     if (!(await stillBound(storage, source, repository, workId))) return;
     await readClosers(options, source, workId, signal);
     const policy = await readProviderPolicy(source, repository, signal);
@@ -613,6 +617,7 @@ export async function reofferDispatches(
         workId,
         target.itemId,
         signal,
+        places,
       );
     let stale = false;
     const result = await offerToHost(
@@ -630,6 +635,8 @@ export async function reofferDispatches(
         stale = !result.ok && result.code === "stale-evidence";
         return result;
       },
+      undefined,
+      places,
     );
     if (result === "provider-not-allowed")
       return keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
@@ -648,6 +655,7 @@ export async function reofferDispatches(
         workId,
         target.itemId,
         signal,
+        places,
       );
   }
   let due = Infinity;
@@ -685,6 +693,7 @@ async function renewDispatch(
   workId: string,
   number: string,
   signal: AbortSignal,
+  places: PlaceNotes,
 ) {
   const { storage, random } = options;
   const issue = readDispatchIssue(source, repository, workId, number);
@@ -739,6 +748,8 @@ async function renewDispatch(
           ...(linear ? { checkTrackerQueue: true } : {}),
         });
       },
+      undefined,
+      places,
     );
     if (result === "test-postgres-unavailable" && testPostgres)
       await keepWorkProviderRefusal(

@@ -1,6 +1,7 @@
 // Scope: the measurement operations of a recovered Hub: recording what was
 // measured, keeping its totals, and reading both under a current grant.
 import { sql } from "drizzle-orm/sql";
+import { sweepPlaceWaits } from "../place-waits.ts";
 import { approvalReceiptUpkeep } from "../approval-receipt.ts";
 import {
   changed,
@@ -148,6 +149,7 @@ function upkeep(
       compactApprovals(tx, partition, horizons(nowMs).evidenceMs),
     expireTotals,
     cycles.advance,
+    sweepPlaceWaits,
   ] as const;
   return {
     /** The partitions that hold measurements. */

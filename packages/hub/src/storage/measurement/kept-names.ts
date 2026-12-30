@@ -14,7 +14,7 @@ import {
   repositoryPartitions,
 } from "./boundary.ts";
 import { measurementPurges, purgeReader } from "./erased.ts";
-import { fields } from "./model.ts";
+import { type Fields, fields } from "./model.ts";
 
 /** An empty text names no repository. */
 export const isName = (value: unknown): value is string =>
@@ -23,6 +23,15 @@ export const isName = (value: unknown): value is string =>
 /** Any other list of names can't be read. An empty one says that none is known. */
 export const isNames = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every(isName);
+
+/** The repositories that a wait for a place names. An older row has none, and
+ * undefined says that they can't be read. */
+export function placeNames(
+  body: Fields | undefined,
+): readonly string[] | undefined {
+  const { repositories: names = [] } = body ?? {};
+  return isNames(names) ? names : undefined;
+}
 
 /** The forge of a repository's partition. */
 function forgeOf(partition: string): unknown {

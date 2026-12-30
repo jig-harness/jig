@@ -38,6 +38,7 @@ import {
   takenNumbers,
   takeoverOfWork,
 } from "./pull-takeover.ts";
+import { carriedWaits, type WaitsBefore, waitsBefore } from "./pull-waits.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { unconfirmedDeliveries } from "./source-fence.ts";
 import { pullItem } from "./source-facts.ts";
@@ -106,11 +107,13 @@ function hasTrustedComparison(row: ReturnType<typeof readRow>): boolean {
   );
 }
 
+/** Keep what a read says of a pull. Answers what the pull waited for until
+ * then. */
 export function recordPullReadiness(
   db: Queries,
   input: TrustedReadCommit,
   now: (() => number) | undefined,
-) {
+): WaitsBefore {
   const {
     captured: { partition, target },
     pullReadiness,
@@ -118,7 +121,8 @@ export function recordPullReadiness(
     reads,
   } = input;
   const read = reads[0];
-  if (!pullReadiness || read?.kind !== "forge") return;
+  if (!pullReadiness || read?.kind !== "forge")
+    return { open: {}, atMs: 0, isWhole: false };
   const pull = read.observation;
   const sameBase = matchesOpeningBase(
     db,
@@ -133,8 +137,15 @@ export function recordPullReadiness(
     hasTrustedComparison(readRow(db, partition, target));
   const verdict = judgePull(pull, pullReadiness, complete);
   const ref = { partition, item: target };
+  const waits = waitsBefore(db, ref, pull, coverage === "complete");
   // This read ends a run of failed ones, which the wait has to see first.
-  const roundWait = roundWaitOfRead(db, ref, pull, pullReadiness, complete);
+  const { wait: roundWait, checks } = roundWaitOfRead(
+    db,
+    ref,
+    pull,
+    pullReadiness,
+    complete,
+  );
   noteReadinessAttempt(db, input.captured, {
     atMs: observedAtMs,
     askedAtMs:
@@ -182,6 +193,7 @@ export function recordPullReadiness(
       verdict,
       quiet,
       ...(roundWait ? { roundWait } : {}),
+      ...carriedWaits(waits.open, checks, observedAtMs),
       ...reviewerReadFields(
         db,
         partition,
@@ -198,19 +210,14 @@ export function recordPullReadiness(
   // is later retargeted back. Only a merge into the recorded base can settle.
   if (!sameBase) {
     withholdPullReadiness(db, { partition, target });
-    return recordReviewerHealth(
-      db,
-      partition,
-      pull,
-      pullReadiness,
-      nowMs,
-      false,
-    );
+    recordReviewerHealth(db, partition, pull, pullReadiness, nowMs, false);
+    return waits;
   }
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
   recordReviewerHealth(db, partition, pull, pullReadiness, nowMs, complete);
   settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
+  return waits;
 }
 
 /** The latest governed read of a pull in an alias named i. */

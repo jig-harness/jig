@@ -2,7 +2,11 @@
 // review. The readiness read keeps the start so the deadline survives restart.
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
-import { headChecks, type PullReadinessFacts } from "../core/pull-readiness.ts";
+import {
+  awaitsChecks,
+  headChecks,
+  type PullReadinessFacts,
+} from "../core/pull-readiness.ts";
 import {
   awaitsReviewWitness,
   conflictBase,
@@ -16,6 +20,7 @@ import {
 } from "../drives/round.ts";
 import { first, type Queries } from "./connection.ts";
 import { answeredPoints } from "./publication.ts";
+import type { ChecksRead } from "./pull-waits.ts";
 import {
   failedReadinessSince,
   openPullsWithLatest,
@@ -151,31 +156,41 @@ export function roundWaitOfRead(
   pull: Pull,
   facts: PullReadinessFacts,
   complete: boolean,
-): Wait | undefined {
-  if (pull.state !== "open" || !pull.headSha) return undefined;
+): { readonly wait?: Wait; readonly checks: ChecksRead } {
+  const none = { checks: { awaited: false, isUnchanged: false } };
+  if (pull.state === undefined)
+    return { checks: { awaited: undefined, isUnchanged: false } };
+  if (pull.state !== "open" || !pull.headSha) return none;
   const found = reasonOfRead(
     db,
     ref,
     complete ? reviewEvidenceAt(facts, pull.observedAtMs) : undefined,
     pull,
   );
-  if (!found) return undefined;
+  if (!found) return none;
   const isOlder = found === "older-conflict";
   const reason = isOlder ? "evidence" : found;
   const prior = latestEvent(db, ref.partition, PULL_READINESS, ref.item);
   const known = waitOn(db, ref, prior, pull.headSha);
   // An incomplete page of checks or comments cannot prove the known wait
   // ended. Keep it until a sufficient read shows a change.
+  const unknown = { checks: { awaited: undefined, isUnchanged: false } };
   if (reason === "evidence" && known)
-    return keptWait(known, pull.observedAtMs, isOlder);
+    return { wait: keptWait(known, pull.observedAtMs, isOlder), ...unknown };
   const evidence = evidenceOf(pull, facts, complete);
   const continues =
     known?.wait.reason === reason && known.wait.evidence === evidence;
-  return {
+  const wait = {
     reason,
     evidence,
     since: continues ? confirmedStart(known) : pull.observedAtMs,
     ...(isOlder ? { withLook: null } : {}),
+  };
+  if (reason === "evidence") return { wait, ...unknown };
+  // A reviewer hides a check that still runs beside it.
+  return {
+    wait,
+    checks: { awaited: awaitsChecks(facts), isUnchanged: !!continues },
   };
 }
 

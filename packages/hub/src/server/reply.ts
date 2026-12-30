@@ -405,6 +405,20 @@ function withoutHealthField(reply: HubReply, field: string): HubReply {
   };
 }
 
+/** Older viewers use closed schemas for a new token and for the list. */
+export function withoutTokenAgent(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  if (!message || !payload) return reply;
+  const strip = without("forAgent");
+  if (message.kind === "viewer.token.issued")
+    return { ...reply, message: { ...message, payload: strip(payload) } };
+  if (message.kind !== "viewer.token.list" || !Array.isArray(payload.items))
+    return reply;
+  const items = payload.items.map(strip);
+  return { ...reply, message: { ...message, payload: { ...payload, items } } };
+}
+
 export const withoutTokenRenewals = (reply: HubReply) =>
   withoutHealthField(reply, "tokenRenewals");
 

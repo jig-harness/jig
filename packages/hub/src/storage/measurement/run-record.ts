@@ -294,7 +294,7 @@ function withRun(
 
 /** How long the binding may be. It is part of an index, and PostgreSQL refuses
  * an entry of one above 2,704 bytes. */
-const MAX_BINDING = 1_000;
+export const MAX_BINDING = 1_000;
 
 interface Attempt {
   readonly workId: string;

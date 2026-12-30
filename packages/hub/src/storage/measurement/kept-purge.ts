@@ -1,14 +1,15 @@
 // Scope: ending what the Hub keeps for good of a purged repository: what claims
-// copied, what reports said of their runs, the waits that ended and the answers
-// to reviews. No total and no evidence names these rows, so a purge looks for
-// them on its own, in the partition of the work and in each repository's own.
-// How far it has come is held in memory: a Hub that starts again looks once
-// more, because a restored copy or an older Hub may have left some of them.
+// copied, what reports said of their runs, the waits that ended, those for a
+// place that stand, and the answers to reviews. No total and no evidence names
+// these rows, so a purge looks for them on its own, in the partition of the work
+// and in each repository's own. How far it has come is held in memory: a Hub that
+// starts again looks once more, because a restored copy or an older Hub may have
+// left some of them.
 import { sql } from "drizzle-orm/sql";
 import { CLAIM_FACTS } from "../claim-facts.ts";
 import type { Queries } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
-import { ENDED_WAIT, REVIEW_ANSWERS } from "../source-events.ts";
+import { ENDED_WAIT, PLACE_WAIT, REVIEW_ANSWERS } from "../source-events.ts";
 import type { SourceItemRef } from "../source-model.ts";
 import { sourceItemOf, workIdOf } from "../work-id.ts";
 import { ofRepository } from "./boundary.ts";
@@ -19,6 +20,7 @@ import {
   isNames,
   itemRepositories,
   lastPurge,
+  placeNames,
   repositoriesNow,
 } from "./kept-names.ts";
 import { type Fields, fields } from "./model.ts";
@@ -133,6 +135,20 @@ function endedWhole(tx: Queries, page: readonly KeptRow[]): Ended {
   };
 }
 
+/** The waits for a place that a purge ends while they stand, and the marks of a
+ * pause. Their binding names a loop, so the body has the repositories. */
+function endedPlaces(tx: Queries, page: readonly KeptRow[]): Ended {
+  const ends = wholeEnds(tx, page);
+  return {
+    gone: page.filter((row) => {
+      const body = fields(parseStoredJson(row.body));
+      const names = placeNames(body);
+      return ends({ ...row, binding: names ? canonicalJson(names) : "" }, body);
+    }),
+    shorter: [],
+  };
+}
+
 /** Which claims a purge ends, and which only name one of its items as their
  * parent. Those are of another repository and lose the parent alone. */
 function endedClaims(tx: Queries, page: readonly KeptRow[]): Ended {
@@ -194,6 +210,7 @@ function endedRuns(tx: Queries, page: readonly KeptRow[]): Ended {
 const FAMILIES = [
   [CLAIM_FACTS, endedClaims],
   [ENDED_WAIT, endedWhole],
+  [PLACE_WAIT, endedPlaces],
   [REVIEW_ANSWERS, endedWhole],
   [RUN_RECORD, endedRuns],
 ] as const;
@@ -233,7 +250,7 @@ export function forgetKept(tx: Queries, partition: string, nowMs: number) {
   const [family, workId, attempt] = walk.after;
   const page = tx.all<KeptRow>(
     sql`SELECT p,family,entity,revision,binding,occurred_ms,body FROM event_record
-      WHERE p=${partition} AND family IN (${CLAIM_FACTS},${ENDED_WAIT},${REVIEW_ANSWERS},${RUN_RECORD})
+      WHERE p=${partition} AND family IN (${CLAIM_FACTS},${ENDED_WAIT},${PLACE_WAIT},${REVIEW_ANSWERS},${RUN_RECORD})
         AND (family,entity,revision)>(${family},${workId},${attempt})
       ORDER BY family,entity,revision LIMIT ${PAGE}`,
   );

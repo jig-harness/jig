@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ViewerCapability } from "@jig/protocol/contract";
 import { clientSecret, readOidc } from "../oidc-config.ts";
 
 const grant = {
@@ -51,6 +52,25 @@ test("a group may see the machines of its teams", () => {
 const mapped = (change: object) => ({
   ...oidc,
   groupGrants: [{ ...grant, ...change }],
+});
+
+test("a group can give the rights to see and to operate, and no other right", () => {
+  // Every right has to be named here, so a new one is decided on purpose.
+  const given: Record<ViewerCapability, boolean> = {
+    "work.read": true,
+    "health.read": true,
+    "fleet.read": true,
+    "work.operate": true,
+    "work.merge": false,
+    "fleet.admin": false,
+    "hub.export": false,
+    "teams.configure": false,
+  };
+  for (const [right, may] of Object.entries(given)) {
+    const read = () => readOidc(mapped({ capabilities: [right] }), HUB);
+    if (may) expect(read).not.toThrow();
+    else expect(read).toThrow(`${right} is given per person`);
+  }
 });
 
 test.each([

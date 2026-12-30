@@ -85,6 +85,7 @@ import {
   recordPlaceWait,
   roundWaitHandoff,
 } from "./round-waits.ts";
+import { endPullWaits, type WaitsBefore } from "./pull-waits.ts";
 import { recordStandingWait, standingHandoff } from "./standing-waits.ts";
 
 /** How long a row says what came of a request for one more round. */
@@ -697,18 +698,32 @@ function stateOfRounds(
   };
 }
 
-/** Record the decision on a whole pull read, including a wait that began or ended
- * between adoption looks. The repository transaction already owns this item. */
+/** What the pull waits for after a read, and the end of each wait that is over.
+ * The repository transaction already owns this item. */
 export function observePlaceAfterRead(
   db: Queries,
   ref: SourceItemRef,
   nowMs: number,
+  waits: WaitsBefore,
+  served?: RepairServing,
+): void {
+  if (waits.isWhole) recordWaitsOfRead(db, ref, nowMs, waits, served);
+  endPullWaits(db, ref, waits);
+}
+
+/** Record the decision on a whole pull read, including a wait that began or ended
+ * between adoption looks. */
+function recordWaitsOfRead(
+  db: Queries,
+  ref: SourceItemRef,
+  nowMs: number,
+  waits: WaitsBefore,
   served?: RepairServing,
 ): void {
   const workId = workIdOf(ref);
   if (!workId) return;
   const found = roundOnFacts(db, workId, nowMs, { served });
-  recordStandingWait(db, ref, found, nowMs);
+  recordStandingWait(db, ref, found, nowMs, waits);
   const waiting = found && standingOf(db, workId, found, nowMs);
   const holding =
     found && waiting

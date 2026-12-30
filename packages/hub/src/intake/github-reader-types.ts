@@ -152,6 +152,9 @@ export interface GithubReader extends SourceReader {
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
   /** The configuration in the last base that was read whole. */
   knownPolicy?(repository: GithubRepository): RepositoryPolicy | undefined;
+  /** What the last full read of the managed branch says of who may do its work.
+   * Undefined before one, and while its settings can't be honored. */
+  knownSettings?(repository: GithubRepository): ManagedBase | undefined;
   /** The priorities record in the last answer that carried the base. */
   knownPriorities?(repository: GithubRepository): PrioritiesFile | undefined;
   /** The last verified hold labels observed for `repositoryId`, or `null` when invalid. */

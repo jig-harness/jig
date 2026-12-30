@@ -1845,9 +1845,11 @@ cleared. Start the dispatcher and resume claims. The trial interval and any
 outside consumer's report still apply.
 
 An attempt moves to another runner only while no agent was started for it. When
-no runner can work, a claimed attempt keeps its lease and waits. An agent that
-meets the limit at work has spent its attempt: grant another one with `jig hub
-work retry`.
+no runner can work, a claimed attempt keeps its lease and waits. When an agent
+meets the limit at work, its attempt ends. An issue gets its try back, and the
+Hub offers it again. A repair round counts toward
+[its limits](#repair-the-pull-request), and a follow-up spends one of its three
+tries. The Hub starts the next one by itself while the limits allow it.
 
 Work shows each attempt and repair round with its agent and model, such as
 `Attempt 1 (Codex, gpt-6.2-sol) is running`, to whoever may see the host.
@@ -3553,6 +3555,21 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 `POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
 and answers any valid token. `jig hub api` prints it.
 
+This command always makes a token for a program, and cannot make one for an
+agent that a person talks to. Only the person can, in the dashboard, and the
+dashboard does not offer it until there is an operation on topics. Then *Used by*
+in *Jig tokens* gets the choice *An agent I talk to*, and *Let it create topics*
+opens the topics that the token creates and no other topic of yours. Both are off
+until you choose them.
+
+A refresh keeps these terms and adds nothing to them. A token that an
+administrator made, a service's token and one from before this choice existed
+are a program's. So is a token that an earlier version of the Hub refreshed. To
+get the right, make a new token. The list says which token is for an agent, and
+once the choice is there, also which is for a program. A front of an earlier
+version leaves that out, so the dashboard revokes a new agent's token
+at once and says that Jig needs an update. Update the front with the Hub.
+
 #### An export
 
 A token made with `--capability hub.export` can copy what its viewer may read,
@@ -3599,7 +3616,7 @@ release leaves the history of exports where it is.
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
 | `exports hub.json` | Lists the newest 200 exports: who began each, when, with which token and of which collections. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
-| `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
+| `revoke hub.json token <token ID>` | Ends one token, every token it replaced and every token that a refresh made from it. |
 | `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
 | `reason hub.json remove <request ID>` | Permanently removes the free-text reason from the independent store (even after a restore), records who removed it and when without the text, and leaves the control in force. |
 
@@ -6067,7 +6084,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
-| What was in force at a claim, and what its runs used | Nothing removes it by age yet |
+| What was in force at a claim, what its runs used, and the waits that ended | Nothing removes it by age yet |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6261,6 +6278,64 @@ program raised it.
 - The first statement of an attempt stands. Another one only marks it.
 - Nothing removes these rows by age yet.
 
+The Hub also keeps one record of each wait that no person ends, once it is over:
+for a host with a free slot, for a required check of a pull request, and for a
+base branch on which the check fails too. The record holds the reason, the start,
+the end and the pull request or work ID, and no name of a check, branch or person.
+A check that failed for a reason outside the change counts as a wait for checks.
+
+- One stretch is one record. Another commit, base commit or check doesn't end it.
+- When the Hub was stopped or could not look, nobody knows whether the wait ended
+  in between. The record then ends where the last look stopped to speak and is
+  marked as cut, and what still waits begins anew. A check or a red base goes on
+  if the same run stands in the same state.
+- A clock that steps back ends no wait by itself. If a wait is then found over at
+  a time before it began, the record ends where it began and is marked as cut. A
+  wait for a free slot that is found over at a time before its last note ends at
+  that note and is marked as cut too.
+- A pull request that conflicts with its present base doesn't wait for a check that
+  has not ended, because the conflict is work to do. So the conflict ends such a
+  wait, and if the check still runs once it is gone, another one begins.
+- After a time without reads, the wait for a check that has not ended goes on only
+  if nothing changed that can change the next round. That includes the review
+  comments, the reviewer and the answer on conflicts. Otherwise the record is cut.
+- Only an offer ends the wait for a free slot at a known time. A look that
+  doesn't find the work waiting changes nothing, because it often can't tell why.
+  The wait is noted every five minutes. When no look has found it for seven
+  minutes after a note, it ends at that note and is marked as cut, up to five
+  minutes early. So it does when the work was closed, withdrawn or left the
+  Hub's scope, and when no host was connected. A look that an offer overtook
+  begins no wait.
+- While a wait for a free slot stands, its row names the repositories that the
+  work was in, and so does the record once the wait is over. A purge of any of
+  them removes both.
+- A host also has no free slot while its disk or its accounts let it take
+  nothing.
+- A pause is no wait for a free slot, because a person ends it. While each host
+  that could take the work is paused, no such wait begins. One that stood ends
+  where it was last noted and is marked as cut. After that nothing is recorded
+  for the work until its next offer, also when the pause ends and the host is
+  still full. So no record of a wait tells when a person paused a host or ended
+  the pause.
+  Until the offer a small row marks the work as paused, with the time of the last
+  look rounded down to five minutes. If no loop finds the work for 7 to 12
+  minutes after a look, the mark goes and a later wait counts again.
+  The recovery log keeps the mark until the Hub begins a new log. Where push
+  messages are set up, it also keeps the exact time of the decision that wrote
+  the mark.
+  If another host is only full, the work waits for a free slot.
+  An older host that doesn't say why it has no slot counts as full, and one whose
+  disk is full too says only that.
+- While each host is full, the Hub doesn't read a repository's settings again for
+  an issue with the pickup label. Whether the issue waits, and for which hosts,
+  goes by the settings that it read last. As long as it has read none since its
+  start, or can't honor them, no such wait begins, and one that stood ends as
+  one that no look has found.
+- A single host counts like several, because it says how many slots it can use.
+  One of an older release that doesn't say so is offered work at once and claims
+  it when it has room. That wait isn't recorded.
+- Waits for a reviewer or a person are never recorded.
+
 No fault in these facts refuses a claim. Facts that can't be written are left
 out. If the newest word of a host's process on its packages can't be kept, its
 later claims name no packages, not the older ones. If the database refuses even
@@ -6295,6 +6370,13 @@ unless its first comment is deleted after the purge and the oldest one left is
 from after it: the thread then looks like a new comment of that reply's day.
 Nothing from before the purge comes back.
 
+It removes the waits that ended until the purge, by the same repositories. It also
+removes the waits for a free slot that go on and the marks of a pause. What still
+waits then begins anew. A wait for a check or a red base that goes on leaves no
+record when it ends. Until then its start stays, because the Hub still decides by
+it or has to end it. Nothing removes these records, or those of runs and claims,
+by age yet.
+
 A purge does not reach these copies:
 
 - **The recovery log and its synchronous copy.** They keep the images of all
@@ -6303,10 +6385,11 @@ A purge does not reach these copies:
   they were read, with every label.
 - **Backups made before the purge.** A restore of one removes the rows again,
   but the backup file keeps them.
-- **The items themselves.** An issue's labels, priority and parent stay in the
-  database as the source last stated them, for as long as the Hub reads that
-  repository. So do its work orders, offers and attempts, whose IDs can name the
-  repository, and the purge's own marker, which has to name it.
+- **The items themselves.** An issue's title, labels, priority and parent stay in
+  the database as the source last stated them, with no end date. They go only
+  when the source no longer has the issue. Its work orders, offers and attempts
+  stay as well, whose IDs can name the repository, and so does the purge's own
+  marker, which has to name it.
 
 ### Limits of the measurements
 

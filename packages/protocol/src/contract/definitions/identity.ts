@@ -3,6 +3,19 @@
 import { Type } from "typebox";
 import { type ContractDocument, OneOf, OpaqueMap } from "../portable.ts";
 
+/** What a reply says of a token for an agent, and `null` for a program's. The
+ * topics stay unnamed: whoever holds the list learns how many there are. */
+const agentTermsShown = OneOf([
+  Type.Object(
+    {
+      createTopics: Type.Boolean(),
+      namedTopics: Type.Integer({ minimum: 0, maximum: 50 }),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Null(),
+]);
+
 export const identity: ContractDocument = {
   file: "identity.schema.json",
   id: "https://jig-harness.dev/design/hub-protocol/schemas/identity.schema.json",
@@ -536,6 +549,20 @@ export const identity: ContractDocument = {
             clientCorrelationId: Type.Optional(
               Type.Ref("common.schema.json#/$defs/idToken"),
             ),
+            forAgent: Type.Optional(
+              Type.Object(
+                {
+                  createTopics: Type.Boolean(),
+                  topics: Type.Optional(
+                    Type.Array(
+                      Type.Ref("common.schema.json#/$defs/subjectId"),
+                      { maxItems: 50 },
+                    ),
+                  ),
+                },
+                { additionalProperties: false },
+              ),
+            ),
           },
           { additionalProperties: false },
         ),
@@ -571,6 +598,7 @@ export const identity: ContractDocument = {
             ),
             expiresAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
             serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+            forAgent: Type.Optional(agentTermsShown),
           },
           { additionalProperties: false },
         ),
@@ -679,6 +707,7 @@ export const identity: ContractDocument = {
                   revokedAtMs: Type.Ref(
                     "common.schema.json#/$defs/nullableEpochMs",
                   ),
+                  forAgent: Type.Optional(agentTermsShown),
                 },
                 { additionalProperties: false },
               ),

@@ -430,7 +430,7 @@ function commitRead(
     links,
   );
   keepEpicWork(tx, input);
-  recordPullReadiness(tx, input, now);
+  const waits = recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input, config);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
@@ -446,8 +446,7 @@ function commitRead(
     ...closedByDelta(input, observedAtMs),
   });
   addInvalidation(tx, partition, target, confirmed);
-  if (input.pullReadiness && coverage === "complete")
-    observePlaceAfterRead(tx, { partition, item: target }, nowMs, served);
+  observePlaceAfterRead(tx, { partition, item: target }, nowMs, waits, served);
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
