@@ -1,0 +1,23 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "res-review-answers-01",
+  "payload": {
+    "idempotencyKey": "proposal:rev-answers-1",
+    "workId": "pull:github:1:7",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "proposal",
+    "outcome": "proposed",
+    "evidenceRevision": 1,
+    "reviewAnswers": [
+      { "threadId": "PRRT_1", "answer": "fixed" },
+      { "threadId": "PRRT_2", "answer": "answered" },
+      { "threadId": "PRRT_3", "answer": "deferred" },
+      { "threadId": "PRRT_4", "answer": "person" },
+      { "threadId": "PRRT_5", "answer": "rejected" }
+    ],
+    "summary": "Answered five review threads",
+    "completedAtMs": 1765900040000
+  }
+}

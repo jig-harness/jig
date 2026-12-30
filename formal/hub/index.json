@@ -2001,10 +2001,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "90fd3c456f7f84ac0abb61cfbfe4bd4e160e95b66fb60e0c725acd1a78aa34ac",
+      "specSha256": "8baa97e8744e4286f025116651760685be0eebd7d08c77abf8efde6003201ce9",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Adds optional terminal work.result flag roundConflictGone; effect admission, terminal idempotency, and lease closure invariants are unchanged."
+      "unchangedReason": "Adds optional proposal work.result field reviewAnswers; effect admission, proposal idempotency, and lease invariants are unchanged."
     },
     {
       "id": "OP-HOST-08",
@@ -2687,9 +2687,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "6871b429e370ba881116c7755cf9bc873229ecebd702accd33c9696705218470",
+      "specSha256": "b64fdda750861e97c644ae8c6eb1c4b726b422df4710fdf9c0845f2a25a5a5c7",
       "disposition": "modeled",
-      "rules": ["publication", "review-pages"]
+      "rules": ["publication", "review-pages"],
+      "unchangedReason": "Adds rejected to review.proposed threadOutcomes[].disposition; review page coverage, reply binding, and forge resolution invariants are unchanged."
     },
     {
       "id": "OP-WORK-05",
