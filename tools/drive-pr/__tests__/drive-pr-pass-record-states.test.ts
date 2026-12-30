@@ -23,6 +23,7 @@ import {
   pendingPassReason,
   rememberPendingPass,
 } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pending-pass-record.ts";
+import { pendingPassStart } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-processes.ts";
 import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state/db.ts";
 import { refuseWrites, runDriveIn } from "./drive-loop-harness.ts";
 import { useDrivePrSuite, writeFixture } from "./drive-pr-harness.ts";
@@ -179,6 +180,30 @@ describe("the record of a pass", () => {
     expect(fallbacks(stateDir)).toEqual([]);
     expect(reasonOf(lock)).toBeNull();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "is the row's beside a file of the same pass that names no group",
+    async () => {
+      const { stateDir } = fixture("no-group");
+      const locks = taken(stateDir);
+      const [lock] = locks;
+      // What is left of the pass: in its group, without its token.
+      const left = Bun.spawn(["sleep", "60"], { detached: true });
+      try {
+        const started = { pgid: left.pid, start: pendingPassStart(left.pid) };
+        rememberPendingPass(locks, { ...PASS, ...started }, RUNNING);
+        const row = JSON.parse(lockRow(stateDir, lock.name)?.detail ?? "{}");
+        const { pgid: _, ...early } = row.pendingPass;
+        writeFileSync(fallbackOf(lock), JSON.stringify({ ...early, seq: 1 }));
+        await killHolder(stateDir);
+        expect((await faultOf(lock)) ?? "clear").toContain("sleep");
+      } finally {
+        left.kill("SIGKILL");
+        await left.exited;
+      }
+      expect(await faultOf(lock)).toBeNull();
+    },
+  );
 
   it.each(["cut", "of another pass"])(
     "refuses beside a fallback file that is %s, until the host has restarted",

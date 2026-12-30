@@ -131,7 +131,8 @@ function recordedPass(row: LockRow, stateDir: string) {
   const fallback = fallbackPendingPass({ stateDir, nonce: row.token });
   if (stored === null || fallback === null) return stored ?? fallback;
   if (stored === "unreadable" || fallback === "unreadable") return "unreadable";
-  return stored.token === fallback.token ? fallback : "unreadable";
+  if (stored.token !== fallback.token) return "unreadable";
+  return fallback.pgid === undefined ? stored : fallback;
 }
 
 /** Update both exact acquisitions together, or preserve their existing records; `"lost"`: one is no longer this driver's. */
