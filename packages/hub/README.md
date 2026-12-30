@@ -6162,7 +6162,15 @@ program raised it.
   `.config/jig.yaml` names. An account that posts for a program and isn't named
   there counts as a person. The Hub reads that file only for a pull request
   that it drives. Without it the row says who raised a comment only for an app.
-  What the Hub knew first stands.
+  The same holds when an entry of that list can't be read, because it could be
+  anyone. What the Hub knew first stands.
+- A comment gets its row when a read shows its whole thread, also beside others
+  that it doesn't show whole. One that has more than 50 comments when the Hub
+  first reads it gets none.
+- The first comment of a thread can be deleted. The next one is then the first,
+  and adds nothing to the row if it is of another day, on another version or
+  from the other kind of account. If the row lacks one of these facts, a reply of
+  the same day can still fill it in.
 - A comment is found by a digest of its thread's ID and its repository. The Hub
   makes it with a key derived from its signing key, because the ID itself leads
   to the account that raised the comment. The version is a digest of the same
@@ -6212,7 +6220,10 @@ repository. A report from before the purge that arrives later leaves nothing.
 It removes the answers of runs that ended until the purge, and the comments
 raised up to the end of that day, because their rows have no time. A run that
 answers an old comment after the purge keeps its answer, without who raised the
-comment or on which version.
+comment or on which version. The next read of an old thread writes nothing again,
+unless its first comment is deleted after the purge and the oldest one left is
+from after it: the thread then looks like a new comment of that reply's day.
+Nothing from before the purge comes back.
 
 A purge does not reach these copies:
 

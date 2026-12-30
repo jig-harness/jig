@@ -324,6 +324,26 @@ describe("point 2: reviewAnswers in machine work.result", () => {
     ) as Payload & { reviewAnswers?: unknown[] };
     expect(capped.reviewAnswers).toHaveLength(200);
 
+    // A round without a thread says so. One whose entries can't be read
+    // doesn't: nobody knows what it answered.
+    const said = (threadOutcomes: unknown) =>
+      proposalResult(
+        {
+          claim,
+          proposal: {
+            ...reviewProposalPayload,
+            threadOutcomes,
+          } as unknown as Proposal,
+          measured: MEASURED,
+        },
+        prepared,
+        false,
+        undefined,
+      );
+    expect(said([])).toHaveProperty("reviewAnswers", []);
+    for (const unreadable of [[null], [{ threadId: "t-1" }, 7], "none"])
+      expect(said(unreadable)).not.toHaveProperty("reviewAnswers");
+
     // Non-review round (CI/conflict) and pickup omit reviewAnswers.
     const ciProposal = {
       workId: claim.workId,

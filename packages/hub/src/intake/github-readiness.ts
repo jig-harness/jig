@@ -238,14 +238,16 @@ function readPolicy(value: unknown): MergePolicy | null {
 }
 
 /** The accounts that the repository names as its reviewers, in lower case, or
- * undefined when its configuration can't be read. */
+ * undefined when its configuration or any of them can't be read. */
 export function namedReviewers(value: unknown): readonly string[] | undefined {
   if (value === null) return [];
   const root = object(readConfig(value)?.doc);
   const review = root?.review === undefined ? {} : object(root.review);
   if (!root || !review) return undefined;
   const { bots = [] } = review;
-  return Array.isArray(bots) ? reviewerLogins(bots) : undefined;
+  if (!Array.isArray(bots)) return undefined;
+  const logins = reviewerLogins(bots);
+  return logins.length === bots.length ? logins : undefined;
 }
 
 function pullCheck(check: Json): PullCheck | undefined {

@@ -124,6 +124,8 @@ export interface TrustedReadCommit {
   /** Every review thread of the pull, or null when the read missed a part or
    * a review is still being written. */
   readonly reviewThreads?: readonly ReadThread[] | null;
+  /** Those that a review which was not read whole does show whole. */
+  readonly reviewThreadsShown?: readonly ReadThread[];
   /** When the first thing this read rests on expires. An approval it confirms
    * lives no longer than that, nor than ten minutes from its observation. */
   readonly evidenceExpiresAtMs?: number;

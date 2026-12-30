@@ -138,10 +138,12 @@ export async function reviewedPull(
   await offerToRunner(hub, runner, expiresAtMs);
   let sent = 0;
 
-  /** A read of the pull that shows these threads. */
+  /** A read of the pull that shows these threads, or null and those that it
+   * shows whole beside one that it doesn't. */
   const read = async (
     threads: readonly ReadThread[] | null,
     headSha = HEAD,
+    reviewThreadsShown?: readonly ReadThread[],
   ) => {
     expect(
       await hub.recordTrustedRead(
@@ -153,7 +155,11 @@ export async function reviewedPull(
               repositoryId: "repository",
             },
           ],
-          { sourceUpdatedAtMs: clock.ms, reviewThreads: threads },
+          {
+            sourceUpdatedAtMs: clock.ms,
+            reviewThreads: threads,
+            ...(reviewThreadsShown && { reviewThreadsShown }),
+          },
         ),
       ),
     ).toEqual(accepted);

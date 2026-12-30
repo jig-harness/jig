@@ -95,11 +95,18 @@ function seenComments(
   );
 }
 
+/** Whether a comment can be the one that a row holds, as far as the row tells. A
+ * comment never moves to another version. */
+const canBe = (held: Raised, said: Raised) =>
+  (!held.seenOn || held.seenOn === said.seenOn) &&
+  (!held.raisedBy || !said.raisedBy || held.raisedBy === said.raisedBy);
+
 /** Keep each comment that a read of a pull showed, answered or not, in the
  * decision that keeps the read. What was known first stands, because a thread
- * whose first comment was deleted shows the next one as its first, and one of
- * another day tells nothing of it. Its day is the one on which it was raised:
- * it stays the same after a restore, and no later read makes an old comment new.
+ * whose first comment was deleted shows the next one as its first, and one that
+ * differs in what the row holds tells nothing of it. Its day is the one on which
+ * it was raised: it stays the same after a restore, and no later read makes an
+ * old comment new.
  * They are written in the order of the digests, since GitHub's order would tell
  * which comment is which. */
 export function keepSeenComments(
@@ -135,7 +142,7 @@ export function keepSeenComments(
     const before = known.get(thread);
     const row = before?.row;
     const held = raisedIn(row);
-    if (held && before?.dayMs !== dayMs) continue;
+    if (held && (before?.dayMs !== dayMs || !canBe(held, said))) continue;
     const body = canonicalJson({
       version: 1,
       ...said,

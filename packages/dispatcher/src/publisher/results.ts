@@ -196,7 +196,10 @@ function reviewAnswersOf(
     if (byThread.size >= 200 && !byThread.has(valid.threadId)) continue;
     byThread.set(valid.threadId, valid.answer);
   }
-  if (byThread.size === 0) return undefined;
+  // An empty list says that the round answered none. Entries that can't be read
+  // say nothing.
+  if (byThread.size === 0 && proposal.threadOutcomes.length > 0)
+    return undefined;
   return [...byThread].map(([threadId, answer]) => ({ threadId, answer }));
 }
 

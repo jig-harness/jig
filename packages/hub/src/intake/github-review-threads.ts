@@ -74,27 +74,37 @@ function threadOf(
   };
 }
 
+interface ReadThreads {
+  readonly threads: readonly unknown[];
+  readonly reviewers?: readonly string[] | undefined;
+}
+
+/** Each thread that the answer shows whole, once, whatever it leaves out. */
+export function shownThreadsOf({
+  threads: nodes,
+  reviewers,
+}: ReadThreads): readonly ReadThread[] {
+  const threads = nodes
+    .map((node) => threadOf(node, reviewers))
+    .filter((thread) => thread !== undefined);
+  return [...new Map(threads.map((one) => [one.threadId, one])).values()];
+}
+
 /** Every thread, or null when the answer leaves out a part of any of them or the
  * timeline has a review that is still being written. */
 export function reviewThreadsOf(
   {
-    threads: nodes,
     timeline,
-    reviewers,
-  }: {
-    readonly threads: readonly unknown[];
+    ...read
+  }: ReadThreads & {
     readonly timeline: readonly unknown[];
-    readonly reviewers?: readonly string[] | undefined;
   },
   totalCount: unknown,
 ): readonly ReadThread[] | null {
-  const threads = nodes
-    .map((node) => threadOf(node, reviewers))
-    .filter((thread) => thread !== undefined);
-  return threads.length === nodes.length &&
-    nodes.length === totalCount &&
-    !timeline.some((entry) => isBeingWritten(object(entry))) &&
-    new Set(threads.map(({ threadId }) => threadId)).size === threads.length
+  const threads = shownThreadsOf(read);
+  return threads.length === read.threads.length &&
+    threads.length === totalCount &&
+    !timeline.some((entry) => isBeingWritten(object(entry)))
     ? threads
     : null;
 }

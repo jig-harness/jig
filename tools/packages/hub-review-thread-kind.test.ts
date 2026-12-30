@@ -83,6 +83,10 @@ test("the reviewers are those that the configuration names, in every form of it"
   // What can't be read names nobody either way.
   for (const text of ["review: [", "review: 7\n", "review:\n  bots: 7\n", "7"])
     expect(named(text)).toBeUndefined();
+  // One entry that can't be read could be anyone, so the others don't tell.
+  for (const entry of ["{ name: second }", "7", '""', "[second]"])
+    expect(named(`review:\n  bots: [ci-reviewer, ${entry}]\n`)).toBeUndefined();
+  expect(named("review:\n  bots: []\n")).toEqual([]);
   for (const blob of [
     undefined,
     {},
@@ -180,4 +184,46 @@ test("a read of a pull that the Hub drives says by its configuration who raised 
     undefined,
     "automatic",
   ]);
+});
+
+test("a thread that isn't shown whole hides no other one from the kept comments", async () => {
+  await using on = await openOffers();
+  const { hub, reads } = on;
+  expect((await hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  const record = hub.hub.recordTrustedRead.bind(hub.hub);
+  const told: Parameters<typeof record>[0][] = [];
+  hub.hub.recordTrustedRead = (commit) => {
+    told.push(commit);
+    return record(commit);
+  };
+  const one = { ...node(bot("review-app")), id: "thread-0" };
+  const long = { ...node(user("octocat")), id: "thread-1" };
+  long.comments.totalCount = 51;
+  const shown = async (nodes: readonly unknown[], totalCount: number) => {
+    reads.answer("JigPull", () =>
+      pullAnswer({ reviewThreads: { ...list(nodes), totalCount } }),
+    );
+    on.scratch.advance(60_000);
+    expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    const last = told.at(-1);
+    return {
+      whole: last?.reviewThreads?.map(({ threadId }) => threadId) ?? null,
+      shown: last?.reviewThreadsShown?.map(({ threadId }) => threadId),
+    };
+  };
+  // Whoever reads the review itself still learns that a part is missing.
+  expect(await shown([one, long], 2)).toEqual({
+    whole: null,
+    shown: ["thread-0"],
+  });
+  expect(await shown([one], 2)).toEqual({ whole: null, shown: ["thread-0"] });
+  // Two pages between which the list moved show a thread twice.
+  expect(await shown([one, one], 2)).toEqual({
+    whole: null,
+    shown: ["thread-0"],
+  });
+  expect(await shown([one], 1)).toEqual({
+    whole: ["thread-0"],
+    shown: undefined,
+  });
 });

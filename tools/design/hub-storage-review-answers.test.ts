@@ -109,7 +109,10 @@ test("a later read adds what was not known and takes nothing back", async () => 
   const first = seen(on.f);
   on.clock.ms += DAY;
   await on.read(
-    cases.map(([, then], n) => thread(`T${n}`, then, { headSha: NEXT_HEAD })),
+    cases.map(([before, then], n) =>
+      // Another comment is on the next version, and the same one stays on its own.
+      thread(`T${n}`, then, { headSha: before ? NEXT_HEAD : HEAD }),
+    ),
     NEXT_HEAD,
   );
   for (const [n, [, , stays]] of cases.entries())
@@ -125,6 +128,83 @@ test("a later read adds what was not known and takes nothing back", async () => 
   const rows = seen(on.f);
   on.clock.ms += DAY;
   await on.read(null, NEXT_HEAD);
+  expect(seen(on.f)).toEqual(rows);
+});
+
+test("a fact is filled in only by what can be the same comment", async () => {
+  type Shown = readonly [Kind, string | null];
+  const cases: readonly (readonly [Shown, Shown, Shown])[] = [
+    // Before, then on the same day, and what stays.
+    [
+      [undefined, HEAD],
+      ["person", HEAD],
+      ["person", HEAD],
+    ],
+    [
+      ["person", null],
+      [undefined, HEAD],
+      ["person", HEAD],
+    ],
+    [
+      ["person", null],
+      ["person", HEAD],
+      ["person", HEAD],
+    ],
+    // The first comment was deleted, and the next one is on another version,
+    // on one that nobody knows, or from the other kind.
+    [
+      [undefined, HEAD],
+      ["person", NEXT_HEAD],
+      [undefined, HEAD],
+    ],
+    [
+      [undefined, HEAD],
+      ["person", null],
+      [undefined, HEAD],
+    ],
+    [
+      ["person", null],
+      ["automatic", HEAD],
+      ["person", null],
+    ],
+  ];
+  using on = await reviewedPull();
+  const shown = (of: 0 | 1) =>
+    cases.map((one, n) => {
+      const [kind, headSha] = one[of];
+      return thread(`T${n}`, kind, { headSha });
+    });
+  await on.read(shown(0));
+  on.clock.ms += HOUR;
+  await on.read(shown(1));
+  for (const [n, [, , [kind, headSha]]] of cases.entries())
+    expect(seenOf(on.f, `T${n}`)).toEqual({
+      version: 1,
+      ...(kind && { raisedBy: kind }),
+      ...(headSha && { seenOn: versionMark(headSha) }),
+    });
+});
+
+test("a read that shows some threads whole keeps their comments and no review", async () => {
+  using on = await reviewedPull();
+  const facts = () =>
+    on.f.db
+      .query<{ source: string; coverage: string }, []>(
+        "SELECT source,coverage FROM observation WHERE source LIKE 'forge-%' ORDER BY observed_ms,source",
+      )
+      .all();
+  const before = facts();
+  on.clock.ms += HOUR;
+  await on.read(null, HEAD, [thread("T1", "person")]);
+  expect(seen(on.f).map(({ entity }) => entity)).toEqual([mark("T1")]);
+  // The review itself stays unread, and none of its threads is a fact.
+  expect(facts()).toEqual([
+    ...before,
+    { source: "forge-review-page", coverage: "partial" },
+  ]);
+  const rows = seen(on.f);
+  on.clock.ms += HOUR;
+  await on.read(null, HEAD, [thread("T1", "person")]);
   expect(seen(on.f)).toEqual(rows);
 });
 

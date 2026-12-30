@@ -179,10 +179,16 @@ function readThreadFact(
 
 /** Store the review that a trusted read of a pull showed, in the decision that
  * keeps the read itself. An unchanged review adds nothing. One that was not
- * read whole leaves a page that says so, and none of its threads. */
+ * read whole leaves a page that says so, and none of its threads. Only who
+ * raised the comments that it does show is kept. */
 export function foldReviewRead(
   tx: Queries,
-  { captured, reads, reviewThreads }: TrustedReadCommit,
+  {
+    captured,
+    reads,
+    reviewThreads,
+    reviewThreadsShown = [],
+  }: TrustedReadCommit,
   { reviewDigest }: ReviewConfig,
 ) {
   const read = reads[0];
@@ -198,7 +204,12 @@ export function foldReviewRead(
     keepReadThread(tx, thread, (some) => changes.push(...some)),
   );
   evidenceChanged(tx, partition, ["thread"], changes, observedAtMs);
-  keepSeenComments(tx, shared, reviewThreads ?? [], reviewDigest);
+  keepSeenComments(
+    tx,
+    shared,
+    reviewThreads ?? reviewThreadsShown,
+    reviewDigest,
+  );
   // A thread from before a purge stays out, and its later comments with it.
   const isWhole =
     reviewThreads !== null &&
