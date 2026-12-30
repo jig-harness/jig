@@ -148,18 +148,28 @@ test("the shard plan has no single test file whose known seconds reach the limit
 });
 
 test("every discovered storage-test part is scheduled without two parts running in opposite halves, and the longest walkthrough shard has none", () => {
-  const parts = planned.flatMap(({ name, phases }) =>
-    phases
-      .flatMap((phase) => phase.files)
-      .filter((file) => PART_FILE_RE.test(file))
-      .map((file) => [name, file]),
-  );
+  const partNumberOf = (file: string) =>
+    Number(file.match(PART_FILE_RE)?.[1] ?? 0);
+  const parts = planned
+    .flatMap(({ name, phases }) =>
+      phases
+        .flatMap((phase) => phase.files)
+        .filter((file) => PART_FILE_RE.test(file))
+        .map((file): [string, string] => [name, file]),
+    )
+    .sort(([, a], [, b]) => partNumberOf(a) - partNumberOf(b));
   const shardByPart = [
     "first-run",
     "repair-base",
     "after-merge",
     "program",
     "hub-postgres",
+    "repair-base",
+    "hub-storage",
+    "hub-storage",
+    "hub-storage",
+    "hub-storage",
+    "program",
   ];
   expect(parts).toEqual(
     storagePartFiles.map((file, index) => [

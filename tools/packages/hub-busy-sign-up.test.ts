@@ -525,7 +525,7 @@ test("a revocation leaves an approval from before a recovery alone", async () =>
     (cause) => cause,
   );
   const [, hostId = ""] = /revoke host (\w+)/.exec(error.message) ?? [];
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  await hub.restart(0, "restore");
   // Nobody can redeem it any more, so there is nothing to end.
   await expect(
     hub.admin.revokeHost({ hostId, actor: "operator" }),

@@ -57,6 +57,7 @@ import { observationEntity } from "./source.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import type { WorkRepository } from "./work-repositories.ts";
+import { RELEASED_BEFORE_START, UNFUNDED } from "./unstarted.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -66,8 +67,6 @@ const FOLLOWUP_TRIES = 3;
 const THROTTLED = "released:tracker-rate-limited";
 /** How a follow-up ends when the host's pre-launch read found the issue held. */
 const INELIGIBLE = "released:source-ineligible";
-/** And when the agent's account had no budget left before the launch. */
-const UNFUNDED = "released:runner-budget-exhausted";
 /** How a follow-up ends whose host's process stopped under it. */
 const INTERRUPTED = "released:host-shutdown";
 /** How many ends in a row that never started an agent, and cost no try, before a
@@ -203,7 +202,8 @@ function attemptsOn(tx: Queries, workId: string) {
   }>(
     sql`SELECT a.terminal,a.granted_ms,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
       EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched,
+        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch')
+        AND NOT ${RELEASED_BEFORE_START} AS launched,
       EXISTS (SELECT 1 FROM event_record AS v WHERE v.p='work' AND v.family=${FOLLOWUP_WAIT}
         AND v.entity=a.work_id AND v.revision=a.attempt_no) AS waited
       FROM attempt AS a

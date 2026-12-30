@@ -4,10 +4,7 @@
 import { expect, test } from "bun:test";
 import { databaseAt } from "../design/hub-storage-fixture.ts";
 import { randomBytes } from "node:crypto";
-import {
-  createPickups,
-  startPickups,
-} from "../../packages/hub/src/program/pickups.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import {
   createGithubReader,
   createIssueLister,
@@ -46,6 +43,7 @@ import {
   openPickups,
   type Pickups,
   signal,
+  steppedPickups,
   target,
   workId,
 } from "./hub-pickups-fixture.ts";
@@ -140,70 +138,6 @@ async function seedClosingPull(
   await on.change(12, { ...CLOSED_BY, labels: names(labels) });
   await on.evaluate();
   expect(await on.offered()).toEqual([]);
-}
-
-function steppedPickups(
-  on: Pick<Pickups, "hub" | "options" | "scratch" | "source">,
-) {
-  const { hub, scratch, source } = on;
-  const options = on.options();
-  const passes: number[] = [];
-  const refusals: string[] = [];
-  const defects: number[] = [];
-  let sleeping = Promise.withResolvers<() => void>();
-  const loop = startPickups({
-    ...options,
-    clock: {
-      wallMs: scratch.clock.now,
-      async sleep(ms, signal) {
-        expect(ms).toBe(1_000);
-        const step = Promise.withResolvers<"elapsed" | "aborted">();
-        const abort = () => step.resolve("aborted");
-        signal?.addEventListener("abort", abort, { once: true });
-        sleeping.resolve(() => step.resolve("elapsed"));
-        if (signal?.aborted) abort();
-        try {
-          return await step.promise;
-        } finally {
-          signal?.removeEventListener("abort", abort);
-        }
-      },
-    },
-    source: { ...source, pickupLabel: LABEL },
-    storage: {
-      ...hub.hub,
-      endQuestions() {
-        passes.push(scratch.clock.now());
-        return hub.hub.endQuestions();
-      },
-      async offerWork(...args) {
-        const outcome = await hub.hub.offerWork(...args);
-        refusals.push(outcome.ok ? "offered" : outcome.code);
-        return outcome;
-      },
-    },
-    onDefect: () => defects.push(scratch.clock.now()),
-  });
-  return {
-    passes,
-    refusals,
-    settled: async () => {
-      await sleeping.promise;
-    },
-    async step() {
-      const wake = await sleeping.promise;
-      const before = passes.length;
-      sleeping = Promise.withResolvers<() => void>();
-      scratch.advance(1_000);
-      wake();
-      await sleeping.promise;
-      return passes.length - before;
-    },
-    async [Symbol.asyncDispose]() {
-      await loop?.[Symbol.asyncDispose]();
-      expect(defects).toEqual([]);
-    },
-  };
 }
 
 test("a closing pull keeps its issue on the ordinary pickup retry", async () => {

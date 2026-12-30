@@ -25,7 +25,12 @@ import {
 } from "./orders.ts";
 import { unconcludedGitOpMarker } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { propose } from "./propose.ts";
-import { refuse, type RoundTaskResult } from "./reply.ts";
+import {
+  clipReason,
+  REFUSAL_REASON_MAX,
+  refuse,
+  type RoundTaskResult,
+} from "./reply.ts";
 import { readOrder } from "./validate.ts";
 import {
   abortMerge,
@@ -205,7 +210,27 @@ async function runOrder(
   const run = await runProcedure(order, workspace, outDir, deps);
   if ("refusal" in run) return refuse(order, run.code, run.refusal);
   const usage = usageOf(order, run.agent, startedAtMs, deps.nowMs());
-  return propose(order, workspace, outDir, run.agent, usage);
+  const proposed = await propose(order, workspace, outDir, run.agent, usage);
+  return noteStayingCommit(order, workspace, proposed);
+}
+
+async function noteStayingCommit(
+  order: RoundOrder,
+  workspace: string,
+  proposed: RoundTaskResult,
+): Promise<RoundTaskResult> {
+  if (proposed.reply?.kind !== "worker.refused") return proposed;
+  const refusedHead = await headOf(workspace);
+  if (refusedHead === null || refusedHead === order.payload.headSha)
+    return proposed;
+  const note = `commit ${refusedHead} stays in this checkout (git show ${refusedHead}); the next start needs a clean checkout at the pull request's head ${order.payload.headSha}; first save your work here, also ignored files, as changing commits can overwrite them`;
+  const suffix = `; ${note}`;
+  const budget = REFUSAL_REASON_MAX - Array.from(suffix).length;
+  const reason =
+    budget > 0
+      ? `${clipReason(proposed.reply.payload.reason, budget)}${suffix}`
+      : note;
+  return refuse(order, proposed.reply.payload.code, reason);
 }
 
 type Refusal = { refusal: string; code: RefusalCode };

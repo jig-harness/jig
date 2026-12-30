@@ -1,13 +1,16 @@
 // Scope: the way back from this release to an earlier one, by the schema that it
-// knows: `provision <configuration> --schema 12`, or 7 for a database that never
-// recorded a rollout.
+// knows: `provision <configuration> --schema 13` (before topics), 12 (before
+// head changes), or 7 for a database that never recorded topics or a rollout.
 import { Database } from "bun:sqlite";
 import { settleLog, verifyStored } from "../storage/connection.ts";
 import {
   BEFORE_HEAD_CHANGES,
   BEFORE_ROLLOUTS,
+  BEFORE_TOPICS,
+  TOPIC_TABLES,
   withoutHeadChanges,
   withoutRollouts,
+  withoutTopics,
 } from "../storage/schema.ts";
 import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
@@ -15,10 +18,13 @@ import { checked, diagnostic, Refusal } from "./failure.ts";
 /** What takes each version's later parts away, or names what forbids it. */
 const ways: ReadonlyMap<string, (db: Database) => string | undefined> = new Map(
   [
+    [String(BEFORE_TOPICS), withoutTopics],
     [String(BEFORE_HEAD_CHANGES), withoutHeadChanges],
     [String(BEFORE_ROLLOUTS), withoutRollouts],
   ],
 );
+
+const TOPIC_TABLE_SET: ReadonlySet<string> = new Set(TOPIC_TABLES);
 
 /** Refuse while any other connection has the database open, before anything is
  * written. SQLite gives this lock only to the one connection that is left, and
@@ -62,7 +68,9 @@ export function returnTo(
       undefined,
       used === "push_seed_boundary"
         ? "this Hub has an unapplied Push seed. Let Push finish applying it before returning to schema 7"
-        : `this Hub has recorded a rollout (${used}), and the release before it cannot repeat that from the recovery log. Go on with this release or a newer one`,
+        : TOPIC_TABLE_SET.has(used)
+          ? `this Hub has recorded topics or shelf data (${used}), and the release before it cannot repeat that from the recovery log. Go on with this release or a newer one`
+          : `this Hub has recorded a rollout (${used}), and the release before it cannot repeat that from the recovery log. Go on with this release or a newer one`,
     );
   }
   db.run("COMMIT");

@@ -213,6 +213,7 @@ test("Health counts every host of a large fleet, and builds a row only for those
       const report = { totalSlots: 1, availableSlots: 1, activeAttempts: 0 };
       return {
         sample: { report, seen: reportedAt(hostId), boot: "boot" },
+        payerBarred: new Map(),
         attempts: [],
         effects: [],
         ownerLeaseRepos: [],
@@ -353,9 +354,7 @@ test("a Hub that restarts gives its hosts time to call again before it calls the
   await using hub = await openHub(scratch, "restarted");
   const { read } = await reportedOnce(scratch, hub);
   // Down for ten minutes: the host's last report is old when the Hub is back.
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port), undefined, () =>
-    scratch.advance(600_000),
-  );
+  await hub.restart(0, undefined, () => scratch.advance(600_000));
   expect(await read()).toMatchObject({
     payload: { items: [{ status: "online" }] },
   });
@@ -620,6 +619,7 @@ test("a host whose disk is full names the results it holds up, to who may read t
             ],
           },
         },
+        payerBarred: new Map(),
         attempts: [{ work_id: workId }, { work_id: "issue:21" }],
         effects: [],
         ownerLeaseRepos: [],
@@ -719,6 +719,7 @@ test("a machine's card names a held result only by the parts that show this mach
           unplacedWork: HELD.map((workId) => ({ workId, reason: "The disk" })),
         },
       },
+      payerBarred: new Map(),
       attempts: HELD.map((work_id) => ({ work_id })),
       effects: [],
       ownerLeaseRepos: [],

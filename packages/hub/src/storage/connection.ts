@@ -11,10 +11,20 @@ import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import { openAlone } from "./alone.ts";
 import type { CopyPace } from "./copy.ts";
 import { rewriteFlushed, walPath } from "./disk-flush.ts";
+import type { PayingAccounts } from "./launch-payer.ts";
 import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
 import { endStatements } from "./statements.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
+
+/** What stands for a review thread, or for the version that a comment was
+ * written on, in the rows that the Hub keeps for good: the same for the same one
+ * of a repository's partition, and made by a key that no row holds. */
+export type ReviewDigest = (
+  kind: "thread" | "version",
+  partition: string,
+  value: string,
+) => string;
 
 export interface ListenerStorageConfig {
   /** The SQLite file, or without one the path that the Hub's own files beside
@@ -48,6 +58,10 @@ export interface ListenerStorageConfig {
   readonly sourceInstanceClaimKeys?: boolean;
   /** The spend caps of metered accounts, by the account's public name. */
   readonly spendCaps?: SpendCaps;
+  /** Without it the Hub keeps nothing of review comments and their answers. */
+  readonly reviewDigest?: ReviewDigest;
+  /** The accounts that may pay for a launch. Without it, every one. */
+  readonly payingAccounts?: PayingAccounts;
 }
 
 /** How long a statement waits for another program's lock. */

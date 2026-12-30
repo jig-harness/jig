@@ -28,11 +28,43 @@ import {
   type ScopeStore,
   withScope,
 } from "./storage-scope.ts";
+import { TOPICS_USED } from "./topics-used.ts";
 
 type Capability = ViewerHelloReply["payload"]["capabilities"][number];
 type Listed = ViewerTokenListReply["payload"]["items"][number];
 const READS: readonly Capability[] = ["work.read", "health.read", "fleet.read"];
+type AgentTerms = Listed["forAgent"];
 const PAGES_MAX = 10;
+const FOR_PROGRAM =
+  "A program’s token cannot lead a topic, ask you questions or report your answers.";
+const FOR_AGENT =
+  "An agent you talk to can lead a topic, ask you questions and report your answers. Never give this token to a program.";
+const NOT_KNOWN =
+  "Jig refused a token for an agent. An older version does not know them. Nothing was made.";
+const NOT_CONFIRMED =
+  "Jig did not confirm who this token is for, so you do not see it.";
+
+/** Whether the Hub made the token on the terms that were asked for. A Hub that
+ * says nothing knows no terms, so its token is a program's. */
+const sameTerms = (made: AgentTerms, asked: AgentTerms): boolean =>
+  made?.createTopics === asked?.createTopics &&
+  made?.namedTopics === asked?.namedTopics;
+
+/** An older Hub refuses a field it does not know, so a request for a program’s
+ * token names none. */
+const askedTerms = (terms: AgentTerms) =>
+  terms ? { forAgent: { createTopics: terms.createTopics } } : {};
+
+/** Who a listed token is for, unless an older Hub or front left it out. One for
+ * an agent always says so. */
+function termsText(terms: AgentTerms): string {
+  if (terms === undefined) return "";
+  if (terms === null) return TOPICS_USED ? "for a program · " : "";
+  const { createTopics, namedTopics } = terms;
+  const topics = `${namedTopics} named ${namedTopics === 1 ? "topic" : "topics"}`;
+  return `for an agent · ${createTopics ? "creates topics" : "creates no topics"} · ${topics} · `;
+}
+
 const PENDING_KEY = "jig-relay-pending-token";
 
 interface PendingEntry {
@@ -70,6 +102,25 @@ export class CommandTokens {
     choice("8", "8 hours"),
     choice("24", "24 hours"),
   );
+  readonly #holder = h(
+    "select",
+    "",
+    choice("program", "A program"),
+    choice("agent", "An agent I talk to"),
+  );
+  readonly #holderField = h("label", "facet-field", "Used by", this.#holder);
+  readonly #topics = h("input");
+  readonly #topicsField = h(
+    "label",
+    "check-field",
+    this.#topics,
+    h(
+      "span",
+      "",
+      "Let it create topics. This opens the topics it creates, and no other topic of yours.",
+    ),
+  );
+  readonly #holderText = h("p", "muted");
   readonly #issue = button("Create token");
   readonly #status = h("div", "token-status");
   #tokens: readonly Listed[] | undefined;
@@ -91,6 +142,10 @@ export class CommandTokens {
     this.#label.type = "text";
     this.#label.required = true;
     this.#label.maxLength = 64;
+    this.#topics.type = "checkbox";
+    this.#holder.addEventListener("change", () => this.#paintHolder());
+    this.#paintHolder();
+    this.#holderField.hidden = this.#holderText.hidden = !TOPICS_USED;
     this.#issue.type = "submit";
     this.#status.tabIndex = -1;
     const form = h(
@@ -100,6 +155,9 @@ export class CommandTokens {
       h("label", "facet-field", "For", this.#use),
       h("label", "facet-field", "Access", this.#access),
       h("label", "facet-field", "Lasts", this.#hours),
+      this.#holderField,
+      this.#holderText,
+      this.#topicsField,
       this.#issue,
     );
     form.addEventListener("submit", (event) => {
@@ -140,6 +198,20 @@ export class CommandTokens {
     if (live && !this.#tokens && !this.#task.message)
       this.#task.run((signal) => this.#load(signal, true));
     this.#paint();
+  }
+
+  /** Only an agent’s token can have a right to topics. */
+  #paintHolder(): void {
+    const agent = this.#holder.value === "agent";
+    this.#holderText.textContent = agent ? FOR_AGENT : FOR_PROGRAM;
+    this.#topicsField.hidden = !agent;
+    if (!agent) this.#topics.checked = false;
+  }
+
+  #agentTerms(): AgentTerms {
+    return this.#holder.value === "agent"
+      ? { createTopics: this.#topics.checked, namedTopics: 0 }
+      : undefined;
   }
 
   dispose(): void {
@@ -272,6 +344,7 @@ export class CommandTokens {
     const granted = this.#viewer.state.authority?.capabilities ?? [];
     const asked: readonly Capability[] =
       this.#access.value === "operate" ? [...READS, "work.operate"] : READS;
+    const terms = this.#agentTerms();
     const clientCorrelationId = `relay-${randomHex(16)}`;
     this.#addPending(clientCorrelationId);
     const locks = this.#locks;
@@ -282,6 +355,7 @@ export class CommandTokens {
         "This browser cannot keep what is needed to revoke a lost token. Nothing was made.";
       return;
     }
+    let unconfirmed: string | undefined;
     try {
       const issued = await locks.request(
         `jig-relay-token-issue/${clientCorrelationId}`,
@@ -296,20 +370,24 @@ export class CommandTokens {
                 this.#use.value === "human-mcp" ? "human-mcp" : "human-cli",
               capabilities: asked.filter((name) => granted.includes(name)),
               ttlMs: Number(this.#hours.value) * 3_600_000,
+              ...askedTerms(terms),
             },
             signal,
           );
           // Still under the lock, so no other tab takes it for an orphan.
-          this.#removePending(clientCorrelationId);
+          // One on other terms stays noted until it is revoked.
+          if (sameTerms(reply.forAgent, terms))
+            this.#removePending(clientCorrelationId);
           return reply;
         },
       );
-      this.#secret = issued.token;
-      this.#label.value = "";
+      if (sameTerms(issued.forAgent, terms)) this.#show(issued.token);
+      else unconfirmed = issued.tokenId;
     } catch (error) {
       if (error instanceof ViewerRefusal) {
         this.#removePending(clientCorrelationId);
-        throw error;
+        this.#explainRefusal(error, terms);
+        return;
       }
       signal.throwIfAborted();
       const lost = diagnostic(error, "Jig’s answer was lost.");
@@ -317,6 +395,38 @@ export class CommandTokens {
       if (await this.#revokeOrphan(clientCorrelationId, signal))
         this.#notice = `${lost} The token it made was revoked, so you can try again.`;
     }
+    if (unconfirmed)
+      await this.#endUnconfirmed(unconfirmed, clientCorrelationId, signal);
+    else await this.#load(signal);
+  }
+
+  /** The panel shows every refusal but one: what an older Hub says to a request
+   * for an agent’s token doesn’t name the cause. */
+  #explainRefusal(error: ViewerRefusal, terms: AgentTerms): void {
+    if (!terms || error.code !== "invalid-request") throw error;
+    this.#notice = NOT_KNOWN;
+  }
+
+  /** Shows the new token, and starts the form over for the next one. */
+  #show(secret: string): void {
+    this.#secret = secret;
+    this.#label.value = "";
+    this.#holder.value = "program";
+    this.#paintHolder();
+  }
+
+  /** Ends a token that the Hub made on other terms than the person chose. It
+   * comes before any read, which could fail and leave the token alive. */
+  async #endUnconfirmed(tokenId: string, id: string, signal: AbortSignal) {
+    this.#notice = `${NOT_CONFIRMED} It still works: revoke ${tokenId.slice(0, 8)} below.`;
+    try {
+      await this.#revoke(tokenId, signal);
+    } catch (error) {
+      await this.#load(signal);
+      throw error;
+    }
+    this.#removePending(id);
+    this.#notice = `${NOT_CONFIRMED} It is revoked. Jig needs an update first. Ask whoever runs it.`;
     await this.#load(signal);
   }
 
@@ -377,7 +487,7 @@ export class CommandTokens {
       h(
         "span",
         "muted",
-        ` ${token.tokenClass === "human-mcp" ? "Private tools" : "Command line"} · expires `,
+        ` ${token.tokenClass === "human-mcp" ? "Private tools" : "Command line"} · ${termsText(token.forAgent)}expires `,
         timestamp(token.expiresAtMs),
       ),
       revoke,

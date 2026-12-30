@@ -1,0 +1,21 @@
+{
+  "kind": "viewer.token.issue",
+  "v": 1,
+  "id": "vt-agent-2",
+  "payload": {
+    "idempotencyKey": "vtok:alice:agent:01",
+    "label": "planning agent",
+    "tokenClass": "human-cli",
+    "capabilities": [
+      "work.read"
+    ],
+    "ttlMs": 3600000,
+    "forAgent": {
+      "createTopics": true,
+      "topics": [
+        "topic-01"
+      ],
+      "everyTopic": true
+    }
+  }
+}

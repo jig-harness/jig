@@ -34,7 +34,7 @@ import {
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
-import { foldReviewRead } from "./measurement/review.ts";
+import { foldReviewRead, type ReviewConfig } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
 import {
   appendEvent,
@@ -380,6 +380,7 @@ function commitRead(
   input: TrustedReadCommit,
   entities: ReadonlySet<string>,
   now: (() => number) | undefined,
+  config: ReviewConfig,
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
@@ -428,7 +429,7 @@ function commitRead(
   );
   keepEpicWork(tx, input);
   recordPullReadiness(tx, input, now);
-  foldReviewRead(tx, input);
+  foldReviewRead(tx, input, config);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
   const nowMs = now?.() ?? observedAtMs;
@@ -717,6 +718,7 @@ export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
+  config: ReviewConfig = {},
 ) {
   const firstPages = new Map<string, RefreshPage>();
   return {
@@ -762,7 +764,7 @@ export function sourceReadOperations<Result>(
             overtakenEpicWork(tx, read)
           )
             return refuse("stale-evidence");
-          commitRead(tx, read, entities, now);
+          commitRead(tx, read, entities, now, config);
           return changed;
         },
       );

@@ -6,6 +6,7 @@ import {
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
   PULL_STANDING_HEADER,
+  TOKEN_AGENT_HEADER,
   WORK_PARENT_REF_HEADER,
 } from "@jig/protocol/contract";
 import {
@@ -116,6 +117,7 @@ const PASSED = [
   "x-jig-review-open-comments",
   "x-jig-partial-machine-metrics",
   "x-jig-work-run-facts",
+  TOKEN_AGENT_HEADER,
   WRITE_TEXT_HEADER,
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];

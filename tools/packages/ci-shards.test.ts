@@ -667,6 +667,7 @@ test("checkpoint and retry phases exist explicitly and every required case match
       "tools/packages/recovery-log/hub-start.test.ts",
       "tools/packages/hub-postgres-schema.test.ts",
       "tools/packages/hub-head-changes.test.ts",
+      "tools/packages/hub-topics-schema.test.ts",
     ],
   ]);
   for (const { file, cases } of checkpoint.flatMap(({ files, requiredCases }) =>

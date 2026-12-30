@@ -57,7 +57,7 @@ export const ORDER_KINDS: Readonly<Record<OrderName, OrderKind>> = {
     },
     fields: {
       threadOutcomes:
-        "one entry for each assigned thread, in the assigned order: { threadId, threadRevision, disposition }, where disposition is fixed, replied, deferred or needs-human",
+        "one entry for each assigned thread, in the assigned order: { threadId, threadRevision, disposition }, where disposition is fixed, replied, deferred, needs-human or rejected",
       summaryOutcomes:
         "one entry for each assigned summary finding, in the assigned order: { sourceKind, sourceId, sourceRevision, findingId, disposition }, where disposition is fixed, deferred or needs-human; an empty list when none is assigned",
     },
@@ -127,8 +127,18 @@ function reviewFields(
     outcomeProblem(targets, threads, findings) ??
     replyProblem(targets, threads, replies);
   if (problem !== undefined) return unusable(problem);
+  // Older dispatchers refuse "rejected" on review.proposed; fall back to "replied"
+  // unless the dispatcher advertised support when starting this harness.
+  const threadOutcomes =
+    process.env.JIG_REVIEW_REJECTED === "1"
+      ? threads
+      : threads.map((one) =>
+          one.disposition === "rejected"
+            ? { ...one, disposition: "replied" as const }
+            : one,
+        );
   return ok({
-    threadOutcomes: threads,
+    threadOutcomes,
     ...(order.reviewPage === undefined
       ? {}
       : { reviewPage: order.reviewPage, summaryOutcomes: findings }),

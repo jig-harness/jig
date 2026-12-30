@@ -173,9 +173,8 @@ export async function openDirectDispatch(options: FixtureOptions = {}) {
     dispatchRequest,
     storage,
     async restart() {
-      const { port } = new URL(hub.listeners.host.origin);
       closeFront();
-      await hub.restart(Number(port));
+      await hub.restart();
       await openFront();
     },
     async seedIssue(number = 12, extra: Record<string, unknown> = {}) {

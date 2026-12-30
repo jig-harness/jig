@@ -262,6 +262,7 @@ WHEN ((OLD.source='forge' OR NEW.source='forge')
 EXECUTE FUNCTION refuse_forge_read();`,
     },
   ],
+  [],
 ] as const satisfies readonly (readonly Difference[])[] & {
   readonly length: typeof HUB_SCHEMA_VERSION;
 };
