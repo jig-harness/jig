@@ -7,6 +7,7 @@ import {
   HOUR,
   helpersOf,
   type MeasuredHub,
+  NOON,
   startedHub,
 } from "./hub-measurement-fixture.ts";
 import { onPostgres } from "./hub-storage-fixture.ts";
@@ -174,7 +175,7 @@ test("a purge ends the rows it means, whatever numbers they have", async () => {
   const add = (rowid: string, entity: string, binding: string, body: string) =>
     f.db.run(
       `INSERT INTO event_record(rowid,p,family,entity,revision,binding,occurred_ms,body)
-        ${onPostgres ? "OVERRIDING SYSTEM VALUE " : ""}VALUES (${rowid},'work','claim-facts',?,1,?,1,?)`,
+        ${onPostgres ? "OVERRIDING SYSTEM VALUE " : ""}VALUES (${rowid},'work','claim-facts',?,1,?,${NOON},?)`,
       [entity, binding, body],
     );
   const mine = '["repository"]';

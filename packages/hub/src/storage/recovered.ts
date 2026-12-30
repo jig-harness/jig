@@ -909,13 +909,7 @@ export async function recoverStorage(
         options.random,
       ),
     );
-    const measured = measurementOperations(
-      writer.mutate,
-      read,
-      writer.purge,
-      now,
-      cycles,
-    );
+    const measured = measurementOperations(writer, read, now, config, cycles);
     return success(
       Object.assign(
         connectors,

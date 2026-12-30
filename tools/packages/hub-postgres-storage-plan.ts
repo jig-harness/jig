@@ -51,6 +51,9 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * `held-back`, `held-back-stops`, `held-back-changes` and `held-back-one-more`
  * scaled from a 3-worker PostgreSQL 18 run beside `measurement-retention`,
  * `measurement-scope` and `jira-sick-site` (factor 176 / 43.7 = 4.03x).
+ * `kept-removal`, `pull-purge`, `purged-totals` and `whole-purge` from local
+ * runs beside `kept-runs`, `measurement-retention`, `older-base-conflict` and
+ * `closing-unread` on 2026-12-30.
  * The two SQLite-only files retain one second of startup. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "jira-claim": 76,
@@ -90,15 +93,18 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-lineage": 40,
   "held-back-one-more": 39,
   "review-answers": 39,
+  "purged-totals": 39,
   "older-base-conflict": 38,
   "kept-purge": 36.2,
   quarantine: 34,
   "closing-unread": 33,
   "jira-awaited-recovery": 33,
+  "kept-removal": 33,
   clock: 32,
   "jira-keys": 29,
   "measurement-old-work": 29,
   "standing-waits": 27,
+  "pull-purge": 27,
   recovery: 26,
   admission: 23,
   "hub-working-set": 22,
@@ -116,6 +122,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   shutdown: 13,
   "older-base-rounds": 12,
   "sent-text": 11,
+  "whole-purge": 10,
   "gathered-crash": 9,
   "round-waits": 9,
   "source-items": 9,

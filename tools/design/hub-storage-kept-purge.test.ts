@@ -147,7 +147,7 @@ test("a purge reads every page of a repository's partition", async () => {
     f.db.run(
       `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1100)
-        SELECT ?,?,?,i,CASE WHEN i>1000 THEN '["other","repository"]' ELSE '["repository"]' END,1,'{"version":1}' FROM n`,
+        SELECT ?,?,?,i,CASE WHEN i>1000 THEN '["other","repository"]' ELSE '["repository"]' END,${NOON},'{"version":1}' FROM n`,
       [OWN, family, PULL],
     );
   await purge(m);

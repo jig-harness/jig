@@ -4,10 +4,16 @@
 import { byCodeUnit } from "../core/source-bindings/checkpoint.ts";
 import type { Queries } from "./connection.ts";
 import { ofRepository } from "./measurement/boundary.ts";
-import { coveredBy, repositoriesNow } from "./measurement/kept-names.ts";
+import {
+  coveredBy,
+  endedWithPull,
+  repositoriesNow,
+} from "./measurement/kept-names.ts";
+import { keptAfter } from "./measurement/periods.ts";
 import { MAX_BINDING } from "./measurement/run-record.ts";
 import { canonicalJson } from "./records.ts";
 import { appendEvent, ENDED_WAIT } from "./source-events.ts";
+import { workIdOf } from "./work-id.ts";
 
 export type EndedReason = "place" | "checks" | "base-red";
 
@@ -59,19 +65,28 @@ function endOf(
 }
 
 /** Keep a wait that this look found over. When it was last known too long ago,
- * or the look can't say when it ended, the row ends there and says so. Nothing
- * stays of a wait that began before a purge of a repository it was in. */
+ * or nobody saw its end, the row ends there and says so. Nothing stays of a wait
+ * that began before a purge of a repository it was in or of its pull request, or
+ * so long ago that a row of that time would be gone. */
 export function keepEndedWait(
   tx: Queries,
   waited: Waited,
   reason: EndedReason,
   wait: OpenWait,
-  atMs: number | undefined,
+  nowMs: number,
+  isCut = false,
 ): void {
   const names = inOrder([...(wait.names ?? []), ...namesOf(tx, waited)]);
-  if (coveredBy(tx)(names, wait.sinceMs)) return;
+  const { partition, entity } = waited;
+  const workId = workIdOf({ partition, item: entity }) ?? entity;
+  if (
+    wait.sinceMs <= keptAfter(nowMs) ||
+    coveredBy(tx)(names, wait.sinceMs) ||
+    endedWithPull(tx, [workId])(workId, wait.sinceMs)
+  )
+    return;
   const binding = canonicalJson(names);
-  const { endMs, isSeen } = endOf(wait, atMs);
+  const { endMs, isSeen } = endOf(wait, isCut ? undefined : nowMs);
   appendEvent(tx, {
     ...waited,
     family: ENDED_WAIT,
