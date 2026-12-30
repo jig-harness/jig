@@ -532,6 +532,7 @@ test("a topic of somebody else and one that isn't there are refused alike", asyn
   // Among good ones too, wherever it stands, and it names none of them.
   expect(await answer([MINE, OTHERS])).toEqual(closed);
   expect(await answer([ABSENT, MINE])).toEqual(closed);
+  expect(await answer([ABSENT, OTHERS])).toEqual(closed);
   expect(spied.join("")).not.toContain("topic-of");
   // Each name is looked up once, also after one that failed, so the time a
   // refusal takes doesn't say which name it was.
@@ -541,6 +542,7 @@ test("a topic of somebody else and one that isn't there are refused alike", asyn
     ABSENT,
     ...inOrder(MINE, OTHERS),
     ...inOrder(ABSENT, MINE),
+    ...inOrder(ABSENT, OTHERS),
   ]);
   // Nothing was made.
   expect(hub.hub.tokensOf(principalOfAlice, 0)).toEqual([]);
