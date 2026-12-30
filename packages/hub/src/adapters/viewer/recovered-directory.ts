@@ -81,6 +81,13 @@ export interface GrantSources {
   readonly now: () => number;
 }
 
+/** Whether a person may use a topic now, in one read that answers the same for
+ * a topic that is closed to them and for one that does not exist. */
+export type PersonReachesTopic = (
+  principalId: string,
+  topicId: string,
+) => boolean;
+
 /** What a person holds now: their own terms, and through this session what the
  * running mapping gives its groups. Without a group part it is the stored
  * grant, whose end date the caller checks. */
@@ -166,8 +173,12 @@ function viewerChanges() {
 /** Viewer tokens as decisions of the recovered coordinator. */
 export function createRecoveredViewerDirectory(
   hub: RecoveredHubStorage,
-  sources: GrantSources,
+  sources: GrantSources & {
+    /** Left out, as long as the Hub stores no topics, nobody reaches one. */
+    readonly personReachesTopic?: PersonReachesTopic | undefined;
+  },
 ) {
+  const { personReachesTopic = () => false } = sources;
   const grantNow = grantReader(hub, sources);
   const turn = inTurn();
   const changes = viewerChanges();
@@ -215,6 +226,7 @@ export function createRecoveredViewerDirectory(
         const token = hub.findToken(tokenId);
         return token?.principalId === principalId ? token : undefined;
       },
+      reachesTopic: (topicId) => personReachesTopic(principalId, topicId),
       activeCount: (nowMs) => hub.tokensOf(principalId, nowMs).length,
       listAfter: (after, limit) => hub.tokensAfter(principalId, after, limit),
       spent: (operation, key) =>

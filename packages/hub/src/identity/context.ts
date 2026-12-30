@@ -12,6 +12,7 @@ import {
   signJoinGrant,
   wirePublicKey,
 } from "@jig/protocol/host-proof";
+import type { PersonReachesTopic } from "../adapters/viewer/recovered-directory.ts";
 import type { GroupGrant } from "../core/viewer/group-access.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import type { FollowupThreadsRead } from "../program/adoptions.ts";
@@ -72,6 +73,8 @@ export interface HubIdentityOptions {
   readonly claimRules?: ClaimRules | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
   readonly agentQuestions?: boolean;
+  /** Without it no topic can be named for a token. */
+  readonly personReachesTopic?: PersonReachesTopic | undefined;
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
   /** Synchronous cleanup hooks invoked before acknowledging revocation,

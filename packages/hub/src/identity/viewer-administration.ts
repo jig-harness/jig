@@ -5,6 +5,7 @@ import type { WorkIdentities } from "../core/viewer/ports.ts";
 // applied it.
 import type { ViewerCapability } from "@jig/protocol/contract";
 import type { FleetScope, TokenClass } from "../core/viewer/ports.ts";
+import { shownTerms } from "../core/viewer/tokens.ts";
 import { unnamedCapabilities } from "../core/viewer/token-rights.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { StoredViewer } from "../storage/index.ts";
@@ -60,6 +61,7 @@ export function viewerAdministration(
           capabilities: token.capabilities,
           repositories: token.repositories,
           expiresAtMs: token.expiresAtMs,
+          forAgent: shownTerms(token),
         })),
       })),
 

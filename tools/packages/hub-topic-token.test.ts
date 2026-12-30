@@ -1,0 +1,721 @@
+// Scope: a token that a person makes for an agent, and its right to topics.
+// Only the person's own session gives either, a refresh only keeps them, and
+// nothing that a token could do before changes. On SQLite, and on PostgreSQL
+// where a test server is given.
+import { strict as assert } from "node:assert";
+import { copyFileSync, existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { SQL } from "bun";
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { createFront } from "../../packages/front/src/front.ts";
+import { topicReach } from "../../packages/hub/src/core/viewer/topic-reach.ts";
+import { apiDescription } from "../../packages/protocol/generated/contract/api-description.ts";
+import { TOKEN_AGENT_HEADER } from "../../packages/protocol/src/contract/entry.ts";
+import {
+  enrollmentScratch,
+  FRONT_SECRET,
+  openHub,
+  ORIGIN,
+  type Scratch,
+  type TestHub,
+} from "./hub-enrollment-fixture.ts";
+import { ROUTES } from "./hub-viewer-questions.ts";
+import {
+  ALICE,
+  ask,
+  bearer,
+  browser,
+  hello,
+  HOUR,
+  issue,
+  principalOfAlice,
+  refreshOf,
+  refused,
+  revokeOf,
+  signIn,
+  terms,
+  tokens,
+} from "./hub-viewer-requests.ts";
+import { disposableDatabase } from "./postgres-test-database.ts";
+
+const MINE = "topic-of-alice";
+const OTHERS = "topic-of-bob";
+const ABSENT = "topic-of-nobody";
+const asks = { [TOKEN_AGENT_HEADER]: "1" };
+const RIGHT = { forAgent: { createTopics: true } };
+const NAMED = { forAgent: { createTopics: true, topics: [MINE] } };
+const shown = (createTopics: boolean, namedTopics = 0) => ({
+  createTopics,
+  namedTopics,
+});
+
+/** What a reply says of the terms. The fixture's type names no such field. */
+const termsIn = (payload: object): unknown => Reflect.get(payload, "forAgent");
+const itemsIn = (payload: object) =>
+  Reflect.get(payload, "items") as readonly { readonly tokenId: string }[];
+
+const server = process.env.JIG_HUB_POSTGRES_TEST_URL;
+const ENGINES = server ? (["SQLite", "PostgreSQL"] as const) : ["SQLite"];
+
+async function openTopics(engine: string, scratch: Scratch) {
+  const database =
+    engine === "PostgreSQL"
+      ? await disposableDatabase(server ?? "", "storage", [], "C")
+      : undefined;
+  const lost = new Set<string>();
+  const lookedUp: string[] = [];
+  const hub = await openHub(scratch, "hub", {
+    ...(database ? { postgres: { url: database.url.href } } : {}),
+    personReachesTopic(principalId, topicId) {
+      lookedUp.push(topicId);
+      return (
+        principalId === principalOfAlice &&
+        topicId === MINE &&
+        !lost.has(topicId)
+      );
+    },
+  });
+  await hub.admin.allowViewer(terms);
+  const { databasePath } = hub.config;
+  const copy = database ? undefined : `${databasePath}.before`;
+  const name = database?.url.pathname.slice(1) ?? "";
+  /** As the server's owner, while nobody is connected to the database. */
+  async function onServer(...statements: readonly string[]) {
+    await database?.owner.close({ timeout: 1 });
+    await using sql = new SQL(server ?? "", { max: 1 });
+    for (const statement of statements) await sql.unsafe(statement);
+  }
+  return {
+    hub,
+    lost,
+    /** Every topic that the Hub asked its storage for. */
+    lookedUp,
+    /** Keeps the database as it is now, before the tokens of the test. */
+    keep: () =>
+      hub.restart(0, "reconcile", async () => {
+        if (copy) {
+          for (const suffix of ["", "-wal"])
+            if (existsSync(databasePath + suffix))
+              copyFileSync(databasePath + suffix, copy + suffix);
+        } else
+          await onServer(`CREATE DATABASE ${name}_before TEMPLATE ${name}`);
+      }),
+    /** Loses the database, puts the kept one back and restores the rest. */
+    restore: () =>
+      hub.restart(0, "restore", async () => {
+        if (copy) {
+          for (const suffix of ["", "-wal", "-shm"])
+            rmSync(databasePath + suffix, { force: true });
+          for (const suffix of ["", "-wal"])
+            if (existsSync(copy + suffix))
+              copyFileSync(copy + suffix, databasePath + suffix);
+        } else
+          await onServer(
+            `DROP DATABASE ${name} WITH (FORCE)`,
+            `ALTER DATABASE ${name}_before RENAME TO ${name}`,
+          );
+      }),
+    async [Symbol.asyncDispose]() {
+      await hub[Symbol.asyncDispose]();
+      await database?.[Symbol.asyncDispose]();
+    },
+  };
+}
+
+const stored = (hub: TestHub, tokenId: string) =>
+  hub.hub.findToken(tokenId) ?? assert.fail("the token is not stored");
+
+/** What the function says of a topic that this token created, for the token
+ * `asked`, with everything as the Hub's storage has it. */
+function reachOf(hub: TestHub, asked: string, createdByTokenId?: string) {
+  const token = stored(hub, asked);
+  const grant = hub.viewers.directory.currentGrant(
+    token.principalId,
+    token.sessionHash,
+  );
+  assert(grant.ok);
+  return topicReach({
+    token,
+    replaced: hub.hub.replacedBy(token.principalId, asked),
+    grant: grant.value,
+    nowMs: token.createdAtMs,
+    topic: { topicId: MINE, createdByTokenId, personReaches: true },
+  });
+}
+
+async function listed(
+  hub: TestHub,
+  headers: Record<string, string>,
+  tokenId: string,
+) {
+  const { payload } = await tokens(hub, headers, "list", {
+    kind: "viewer.token.list",
+    v: 1,
+    id: "list",
+    payload: {},
+  });
+  return itemsIn(payload).find((item) => item.tokenId === tokenId);
+}
+
+describe.each(ENGINES)("on %s", (engine) => {
+  test("only the person's own session gives the right and the mark", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopics(engine, scratch);
+    const { hub } = opened;
+    const alice = { ...(await browser(hub)), ...asks };
+    const signedIn = { ...(await signIn(hub)).write, ...asks };
+
+    // Behind the trusted front, and in a session of the Hub's own.
+    const issuedTo = (key: string, message: object) =>
+      key === "own"
+        ? ask(hub, "auth", "/feed/tokens/issue", signedIn, message)
+        : tokens(hub, alice, "issue", message);
+    for (const key of ["front", "own"]) {
+      const made = await issuedTo(key, issue(key, RIGHT));
+      expect(made.status).toBe(200);
+      expect(termsIn(made.payload)).toEqual(shown(true));
+      expect(stored(hub, made.payload.tokenId).forAgent).toEqual({
+        createTopics: true,
+        topics: [],
+      });
+      // Without an answer it is a program's, though Alice may do everything.
+      const program = await issuedTo(key, issue(`${key}-none`));
+      expect(program.status).toBe(200);
+      expect(termsIn(program.payload)).toBeNull();
+      expect(stored(hub, program.payload.tokenId).forAgent).toBeUndefined();
+      expect(
+        reachOf(hub, program.payload.tokenId, program.payload.tokenId),
+      ).toBe("closed");
+    }
+    // The mark alone gives no right to create.
+    const marked = await tokens(
+      hub,
+      alice,
+      "issue",
+      issue("mark", { forAgent: { createTopics: false } }),
+    );
+    expect(termsIn(marked.payload)).toEqual(shown(false));
+
+    // A token never makes another one, with the right or without.
+    const agent = await tokens(hub, alice, "issue", issue("agent", RIGHT));
+    const itself = { ...bearer(agent.payload.token), ...asks };
+    for (const body of [issue("t1"), issue("t2", RIGHT)])
+      expect(await tokens(hub, itself, "issue", body)).toEqual(
+        refused(403, "outside-scope"),
+      );
+    // Nor does one replace itself.
+    expect(
+      await tokens(
+        hub,
+        itself,
+        "refresh",
+        refreshOf(agent.payload.tokenId, "t3"),
+      ),
+    ).toEqual(refused(403, "outside-scope"));
+
+    // Shapes that say more than the form can.
+    for (const forAgent of [
+      {},
+      true,
+      "agent",
+      { createTopics: "yes" },
+      { createTopics: true, everyTopic: true },
+      { topics: [MINE] },
+      { createTopics: true, topics: "all" },
+      { createTopics: true, topics: ["*"] },
+      { createTopics: true, topics: Array(51).fill(MINE) },
+    ])
+      expect(
+        await tokens(hub, alice, "issue", issue("shape", { forAgent })),
+      ).toEqual(refused(400, "invalid-request"));
+  });
+
+  test("an administrator's and a service's token get neither", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopics(engine, scratch);
+    const { hub } = opened;
+    const service = "service:nightly";
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer: service,
+      capabilities: ["work.read"],
+    });
+    const wanted = {
+      viewer: ALICE,
+      tokenClass: "human-cli",
+      label: "made for Alice",
+      lifetimeMs: HOUR,
+      ...RIGHT,
+    } as const;
+    // The command's own message with the field slipped in: it is not read.
+    const forAlice = await hub.admin.issueToken(wanted);
+    const forService = await hub.admin.issueToken({
+      ...wanted,
+      viewer: service,
+      tokenClass: "service-read",
+    });
+    for (const { tokenId } of [forAlice, forService]) {
+      expect(stored(hub, tokenId).forAgent).toBeUndefined();
+      expect(reachOf(hub, tokenId, tokenId)).toBe("closed");
+    }
+    // Neither has a session's hash, and neither has a token of the front. Who
+    // issues decides, so the same request is refused to the administrator.
+    const alice = { ...(await browser(hub)), ...asks };
+    const fromFront = await tokens(hub, alice, "issue", issue("front", RIGHT));
+    expect(stored(hub, fromFront.payload.tokenId).sessionHash).toBeUndefined();
+    expect(stored(hub, forAlice.tokenId).sessionHash).toBeUndefined();
+    const { payload } = issue("admin", RIGHT) as {
+      payload: Parameters<typeof hub.viewers.tokens.issue>[1];
+    };
+    expect(
+      await hub.viewers.tokens.issue(
+        { administratorFor: principalOfAlice },
+        payload,
+        AbortSignal.timeout(5_000),
+      ),
+    ).toEqual(expect.objectContaining({ ok: false, code: "outside-scope" }));
+
+    // Alice refreshes what was made for her: she keeps it, and adds nothing.
+    const next = await tokens(
+      hub,
+      alice,
+      "refresh",
+      refreshOf(forAlice.tokenId, "keep"),
+    );
+    expect(next.status).toBe(200);
+    expect(termsIn(next.payload)).toBeNull();
+    expect(stored(hub, next.payload.tokenId).forAgent).toBeUndefined();
+  });
+
+  test("a refresh keeps the terms and can't add to them", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopics(engine, scratch);
+    const { hub, lost } = opened;
+    const alice = { ...(await browser(hub)), ...asks };
+    const first = await tokens(hub, alice, "issue", issue("first", NAMED));
+    const { tokenId } = first.payload;
+    expect(termsIn(first.payload)).toEqual(shown(true, 1));
+    for (const more of [RIGHT, { topics: [MINE] }, { capabilities: [] }]) {
+      const body = refreshOf(tokenId, "more");
+      expect(
+        await tokens(hub, alice, "refresh", {
+          ...body,
+          payload: { ...body.payload, ...more },
+        }),
+      ).toEqual(refused(400, "invalid-request"));
+    }
+    // Nor does the same key with another body give a second token, whether the
+    // first one had the right or not.
+    await tokens(hub, alice, "issue", issue("plain"));
+    const held = hub.hub.tokensOf(principalOfAlice, 0).length;
+    for (const body of [
+      issue("plain", RIGHT),
+      issue("first", RIGHT),
+      issue("first"),
+    ])
+      expect(await tokens(hub, alice, "issue", body)).toEqual(
+        refused(409, "key-reused"),
+      );
+    expect(hub.hub.tokensOf(principalOfAlice, 0)).toHaveLength(held);
+    // It keeps a name whose topic Alice lost. The function asks at each use.
+    lost.add(MINE);
+    const second = await tokens(
+      hub,
+      alice,
+      "refresh",
+      refreshOf(tokenId, "second"),
+    );
+    const third = await tokens(
+      hub,
+      alice,
+      "refresh",
+      refreshOf(second.payload.tokenId, "third"),
+    );
+    const last = third.payload.tokenId;
+    expect(termsIn(third.payload)).toEqual(shown(true, 1));
+    expect(stored(hub, last).forAgent).toEqual(stored(hub, tokenId).forAgent);
+    expect([...hub.hub.replacedBy(principalOfAlice, last)].sort()).toEqual(
+      [tokenId, second.payload.tokenId].sort(),
+    );
+    expect(reachOf(hub, last, tokenId)).toBe("created");
+    // A new token of hers has only what she names for it.
+    const separate = await tokens(hub, alice, "issue", issue("other", RIGHT));
+    expect(reachOf(hub, separate.payload.tokenId, tokenId)).toBe("closed");
+    expect(
+      hub.hub.replacedBy(principalOfAlice, separate.payload.tokenId),
+    ).toEqual([]);
+    expect(hub.hub.replacedBy("front:bob", last)).toEqual([]);
+  });
+
+  test("a revocation that races a refresh leaves no token with the right", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopics(engine, scratch);
+    const { hub } = opened;
+    const alice = { ...(await browser(hub)), ...asks };
+    for (const [round, first] of (
+      ["revoke", "refresh", "administrator"] as const
+    ).entries()) {
+      const made = await tokens(
+        hub,
+        alice,
+        "issue",
+        issue(`race-${round}`, RIGHT),
+      );
+      const { tokenId } = made.payload;
+      const refresh = () =>
+        tokens(hub, alice, "refresh", refreshOf(tokenId, `next-${round}`));
+      const revoke = () => tokens(hub, alice, "revoke", revokeOf(tokenId));
+      const administrator = () => hub.admin.revokeToken({ tokenId });
+      const [refreshed] = await Promise.all(
+        first === "refresh"
+          ? [refresh(), revoke()]
+          : first === "revoke"
+            ? [revoke().then(refresh)]
+            : [refresh(), administrator()],
+      );
+      expect(stored(hub, tokenId).revokedAtMs).not.toBeNull();
+      // Either the refresh came first and its successor is listed for Alice, or
+      // it was refused. It never succeeds on a token that had ended.
+      if (refreshed.status === 200) {
+        const next = refreshed.payload.tokenId;
+        expect(stored(hub, tokenId).rotation?.successorId).toBe(next);
+        expect(await listed(hub, alice, next)).toBeDefined();
+        await tokens(hub, alice, "revoke", revokeOf(next));
+        expect(stored(hub, next).revokedAtMs).not.toBeNull();
+        expect(reachOf(hub, next, next)).toBe("closed");
+      } else expect(refreshed.status).toBeGreaterThanOrEqual(401);
+      expect(reachOf(hub, tokenId, tokenId)).toBe("closed");
+      expect(await hello(hub, bearer(made.payload.token), "cli")).toEqual(
+        refused(401, "token-revoked"),
+      );
+    }
+  });
+
+  test("the recovery log gives back the same answers", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopics(engine, scratch);
+    const { hub } = opened;
+    await opened.keep();
+    const alice = { ...(await browser(hub)), ...asks };
+    const old = await tokens(hub, alice, "issue", issue("old", NAMED));
+    const next = await tokens(
+      hub,
+      alice,
+      "refresh",
+      refreshOf(old.payload.tokenId, "next"),
+    );
+    const ended = await tokens(hub, alice, "issue", issue("ended", NAMED));
+    await tokens(hub, alice, "revoke", revokeOf(ended.payload.tokenId));
+    const program = await tokens(hub, alice, "issue", issue("program"));
+    const ids = [old, next, ended, program].map(
+      ({ payload }) => payload.tokenId,
+    );
+    const answers = () =>
+      ids.map((tokenId) => ({
+        token: stored(hub, tokenId),
+        replaced: hub.hub.replacedBy(principalOfAlice, tokenId),
+        named: reachOf(hub, tokenId),
+        created: ids.map((by) => reachOf(hub, tokenId, by)),
+      }));
+    const before = answers();
+    expect(before.map(({ named }) => named)).toEqual([
+      "named",
+      "named",
+      "closed",
+      "closed",
+    ]);
+    expect(before.map(({ created }) => created)).toEqual([
+      ["created", "named", "named", "named"],
+      ["created", "created", "named", "named"],
+      ["closed", "closed", "closed", "closed"],
+      ["closed", "closed", "closed", "closed"],
+    ]);
+    await opened.restore();
+    expect(answers()).toEqual(before);
+  });
+});
+
+test("the real front's session gives the right, and the front can't be named", async () => {
+  using scratch = enrollmentScratch();
+  await using opened = await openTopics("SQLite", scratch);
+  const { hub } = opened;
+  const unix = join(scratch.directory, "front.sock");
+  const front = createFront({
+    hubUrl: hub.listeners.feed.origin,
+    dashboardOrigin: ORIGIN,
+    secret: FRONT_SECRET,
+  });
+  await new Promise<void>((resolve) => front.listen(unix, resolve));
+  try {
+    const post = async (
+      path: string,
+      message: object,
+      headers: Record<string, string> = {},
+    ) => {
+      const response = await fetch(`http://localhost${path}`, {
+        unix,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-Host": new URL(ORIGIN).host,
+          "Tailscale-User-Login": "alice@example.com",
+          ...asks,
+          ...headers,
+        },
+        body: JSON.stringify(message),
+      });
+      const { payload } = (await response.json()) as {
+        payload: { csrfToken: string; tokenId: string; code?: string };
+      };
+      return { status: response.status, payload };
+    };
+    const greeted = await post("/feed/hello", {
+      kind: "viewer.hello",
+      v: 1,
+      id: "hello",
+      payload: { clientKind: "browser", protocolVersions: [1] },
+    });
+    const write = {
+      Origin: ORIGIN,
+      "X-Jig-Csrf": greeted.payload.csrfToken,
+    };
+    const made = await post("/feed/tokens/issue", issue("front", RIGHT), write);
+    expect(made.status).toBe(200);
+    expect(termsIn(made.payload)).toEqual(shown(true));
+    const { tokenId } = made.payload;
+    // Like an administrator's token it names no session, and is not one.
+    expect(stored(hub, tokenId).sessionHash).toBeUndefined();
+    expect(reachOf(hub, tokenId, tokenId)).toBe("created");
+    const next = await post(
+      "/feed/tokens/refresh",
+      refreshOf(tokenId, "next"),
+      write,
+    );
+    expect(termsIn(next.payload)).toEqual(shown(true));
+    // Without the page's proof the front gives nothing.
+    expect(
+      (await post("/feed/tokens/issue", issue("forged", RIGHT))).payload.code,
+    ).toBe("csrf-failed");
+  } finally {
+    front.closeAllConnections();
+    front.close();
+  }
+});
+
+test("a topic of somebody else and one that isn't there are refused alike", async () => {
+  using scratch = enrollmentScratch();
+  await using opened = await openTopics("SQLite", scratch);
+  const { hub } = opened;
+  const alice = { ...(await browser(hub)), ...asks };
+  const spied: string[] = [];
+  const answer = async (topics: readonly string[]) => {
+    const response = await fetch(
+      `${hub.listeners.feed.origin}/feed/tokens/issue`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...alice },
+        body: JSON.stringify(
+          issue(`named-${topics.join("-")}`, {
+            forAgent: { createTopics: true, topics },
+          }),
+        ),
+      },
+    );
+    const body = await response.text();
+    spied.push(body);
+    return { status: response.status, body: withoutIds(body) };
+  };
+  const closed = await answer([OTHERS]);
+  expect(closed.status).toBe(404);
+  expect(await answer([ABSENT])).toEqual(closed);
+  // Among good ones too, wherever it stands, and it names none of them.
+  expect(await answer([MINE, OTHERS])).toEqual(closed);
+  expect(await answer([ABSENT, MINE])).toEqual(closed);
+  expect(spied.join("")).not.toContain("topic-of");
+  // Each name is looked up once, also after one that failed, so the time a
+  // refusal takes doesn't say which name it was.
+  const inOrder = (...names: string[]) => names.toSorted();
+  expect(opened.lookedUp).toEqual([
+    OTHERS,
+    ABSENT,
+    ...inOrder(MINE, OTHERS),
+    ...inOrder(ABSENT, MINE),
+  ]);
+  // Nothing was made.
+  expect(hub.hub.tokensOf(principalOfAlice, 0)).toEqual([]);
+  expect((await answer([MINE])).status).toBe(200);
+});
+
+/** A reply without what differs in every reply. */
+const withoutIds = (body: string) =>
+  body
+    .replaceAll(/"(id|traceId)":"[^"]*"/g, '"$1":""')
+    .replaceAll(/"serverTimeMs":\d+/g, '"serverTimeMs":0');
+
+test("a Hub without topics lets nobody name one", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const alice = { ...(await browser(hub)), ...asks };
+  expect(await tokens(hub, alice, "issue", issue("named", NAMED))).toEqual(
+    refused(404, "not-found"),
+  );
+  expect(
+    (await tokens(hub, alice, "issue", issue("right", RIGHT))).status,
+  ).toBe(200);
+});
+
+test("the right gives nothing else, and everything else doesn't give it", async () => {
+  using scratch = enrollmentScratch();
+  await using opened = await openTopics("SQLite", scratch);
+  const { hub } = opened;
+  const everything = [
+    "work.read",
+    "work.operate",
+    "health.read",
+    "fleet.read",
+    "hub.export",
+    "teams.configure",
+  ] as const;
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: everything,
+    fleetScope: "all",
+  });
+  const alice = { ...(await browser(hub)), ...asks };
+  const all = await tokens(
+    hub,
+    alice,
+    "issue",
+    issue("all", { capabilities: everything }),
+  );
+  expect(all.status).toBe(200);
+  expect(reachOf(hub, all.payload.tokenId, all.payload.tokenId)).toBe("closed");
+
+  const [narrow, agent] = [
+    await tokens(hub, alice, "issue", issue("narrow")),
+    await tokens(hub, alice, "issue", issue("agent", NAMED)),
+  ];
+  // The greeting is the same but for what names the token's time.
+  const greeting = async (token: string) => {
+    const { payload } = await hello(hub, bearer(token), "cli");
+    return payload;
+  };
+  expect(await greeting(agent.payload.token)).toEqual(
+    await greeting(narrow.payload.token),
+  );
+  // A token for topics alone is refused: every reader of the frozen contract
+  // expects a capability in each listed token.
+  for (const capabilities of [[], undefined])
+    expect(
+      await tokens(
+        hub,
+        alice,
+        "issue",
+        issue("alone", { ...RIGHT, capabilities }),
+      ),
+    ).toEqual(refused(400, "invalid-request"));
+  // The right widens no scope that the person lacks.
+  expect(
+    await tokens(
+      hub,
+      alice,
+      "issue",
+      issue("wide", { ...RIGHT, repositories: ["sample/secrets"] }),
+    ),
+  ).toEqual(refused(403, "outside-scope"));
+});
+
+test("a token stored before the change is a program's, and unreadable terms give nothing", async () => {
+  using scratch = enrollmentScratch();
+  await using opened = await openTopics("SQLite", scratch);
+  const { hub } = opened;
+  const alice = { ...(await browser(hub)), ...asks };
+  const made = await tokens(hub, alice, "issue", issue("first", NAMED));
+  const { tokenId } = made.payload;
+  // As an earlier Hub wrote it, and as no Hub does.
+  const damaged = [
+    undefined,
+    null,
+    true,
+    { createTopics: true },
+    { topics: [MINE] },
+  ];
+  for (const forAgent of damaged) {
+    await hub.restart(0, "reconcile", async () => {
+      using db = new Database(hub.config.databasePath);
+      const { terms: body } = db
+        .query(
+          "SELECT scope_body AS terms FROM credential WHERE credential_id=?",
+        )
+        .get(tokenId) as { terms: string };
+      const { forAgent: _was, ...rest } = JSON.parse(body);
+      db.run("UPDATE credential SET scope_body=? WHERE credential_id=?", [
+        JSON.stringify({
+          ...rest,
+          ...(forAgent === undefined ? {} : { forAgent }),
+        }),
+        tokenId,
+      ]);
+    });
+    expect(stored(hub, tokenId).forAgent).toBeUndefined();
+    expect(reachOf(hub, tokenId)).toBe("closed");
+    expect(reachOf(hub, tokenId, tokenId)).toBe("closed");
+    const again = { ...(await browser(hub)), ...asks };
+    expect(await listed(hub, again, tokenId)).toHaveProperty("forAgent", null);
+  }
+});
+
+test("no operation offers topics yet", () => {
+  const names = ROUTES.map(({ route }) => route.name);
+  expect(names.length).toBeGreaterThan(20);
+  expect(names.filter((name) => /topic/i.test(name))).toEqual([]);
+  expect(Object.keys(Object(apiDescription).paths).join(" ")).not.toMatch(
+    /topic/i,
+  );
+});
+
+test("only a client that asks is told of the terms", async () => {
+  using scratch = enrollmentScratch();
+  await using opened = await openTopics("SQLite", scratch);
+  const { hub } = opened;
+  const older = await browser(hub);
+  const newer = { ...older, ...asks };
+  const made = await tokens(hub, older, "issue", issue("older", NAMED));
+  expect(termsIn(made.payload)).toBeUndefined();
+  const { tokenId } = made.payload;
+  // An earlier client refuses a reply with any other field.
+  const known = [
+    "capabilities",
+    "createdAtMs",
+    "expiresAtMs",
+    "repositories",
+    "revokedAtMs",
+    "tokenClass",
+    "tokenId",
+  ];
+  expect(Object.keys((await listed(hub, older, tokenId)) ?? {}).sort()).toEqual(
+    known,
+  );
+  expect(await listed(hub, newer, tokenId)).toHaveProperty(
+    "forAgent",
+    shown(true, 1),
+  );
+  // The token's own list, as `jig hub token list` reads it.
+  const itself = bearer(made.payload.token);
+  expect(await listed(hub, itself, tokenId)).not.toHaveProperty("forAgent");
+  expect(await listed(hub, { ...itself, ...asks }, tokenId)).toHaveProperty(
+    "forAgent",
+    shown(true, 1),
+  );
+  // Nobody reads a topic's name there.
+  const raw = JSON.stringify(await listed(hub, newer, tokenId));
+  expect(raw).not.toContain(MINE);
+  expect(
+    hub.admin
+      .viewers()
+      .flatMap((viewer) => viewer.tokens)
+      .find((token) => token.tokenId === tokenId) ?? {},
+  ).toHaveProperty("forAgent", shown(true, 1));
+});

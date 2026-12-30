@@ -20,6 +20,7 @@ import {
   type GroupMapping,
   narrows,
 } from "../core/viewer/group-access.ts";
+import { storedAgentTerms } from "../core/viewer/topic-reach.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import {
   changed,
@@ -109,6 +110,7 @@ type TokenBody = Pick<
   | "grantRevision"
   | "sessionHash"
   | "rotation"
+  | "forAgent"
 > & { readonly requestKey: string };
 
 /** A host's grants are stored under its ID, so viewers get a name of their own. */
@@ -227,11 +229,15 @@ interface TokenRow {
 const TOKEN_COLUMNS = sql`credential_id,subject,secret_hash,predecessor,correlation,scope_body,expires_ms,revoked_ms`;
 
 function readToken(row: TokenRow): ViewerTokenRecord {
-  const { requestKey: _key, ...body } = parseStoredJson(
-    row.scope_body,
-  ) as TokenBody;
+  const {
+    requestKey: _key,
+    forAgent: stored,
+    ...body
+  } = parseStoredJson(row.scope_body) as TokenBody;
+  const forAgent = storedAgentTerms(stored);
   return {
     ...body,
+    ...(forAgent ? { forAgent } : {}),
     tokenId: row.credential_id,
     principalId: row.subject,
     secretHash: row.secret_hash,
@@ -262,6 +268,7 @@ function insertToken(
     renewedUntilMs: record.renewedUntilMs,
     grantRevision: record.grantRevision,
     ...(record.sessionHash ? { sessionHash: record.sessionHash } : {}),
+    ...(record.forAgent ? { forAgent: record.forAgent } : {}),
     requestKey,
   };
   tx.run(sql`INSERT INTO credential(p,credential_id,subject,secret_hash,kind,predecessor,correlation,scope_body,expires_ms)
@@ -812,6 +819,21 @@ function viewerReads(read: Queries, clock: () => number) {
 
     findTokenByHash: (hash: string) => tokens(sql`secret_hash=${hash}`)[0],
     findToken: (tokenId: string) => tokens(sql`credential_id=${tokenId}`)[0],
+    /** The tokens that this one replaced, directly or through others. */
+    replacedBy: (principalId: string, tokenId: string): readonly string[] =>
+      readQuery(() =>
+        read
+          .all<{ id: string }>(
+            sql`WITH RECURSIVE replaced(id) AS (
+                SELECT predecessor FROM credential WHERE p='directory' AND kind='viewer-token'
+                  AND subject=${principalId} AND credential_id=${tokenId} AND predecessor IS NOT NULL
+                UNION SELECT predecessor FROM credential JOIN replaced ON credential_id=id
+                  WHERE p='directory' AND kind='viewer-token' AND subject=${principalId}
+                    AND predecessor IS NOT NULL)
+              SELECT id FROM replaced`,
+          )
+          .map(({ id }) => id),
+      ),
     tokensOf: (principalId: string, nowMs: number) =>
       tokens(
         sql`subject=${principalId} AND ${isLive(nowMs)} ORDER BY credential_id`,

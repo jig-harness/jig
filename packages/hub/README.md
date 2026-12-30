@@ -3483,6 +3483,20 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 `POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
 and answers any valid token. `jig hub api` prints it.
 
+This command always makes a token for a program, and cannot make one for an
+agent that a person talks to. Only the person can, in the dashboard: open your
+account, go to *Jig tokens* and set *Used by* to *An agent I talk to*. *Let it
+create topics* then opens the topics that the token creates and no other topic
+of yours. Both are off until you choose them. No operation offers topics yet, so
+until one does, such a token can do what any other token of yours can.
+
+A refresh keeps these terms and adds nothing to them. A token that an
+administrator made, a service's token and one from before this choice existed
+are a program's. So is a token that an earlier version of the Hub refreshed. To
+get the right, make a new token. The list says who each token is for. A front of
+an earlier version leaves that out, so the dashboard revokes a new agent's token
+at once and says that Jig needs an update. Update the front with the Hub.
+
 #### An export
 
 A token made with `--capability hub.export` can copy what its viewer may read,
