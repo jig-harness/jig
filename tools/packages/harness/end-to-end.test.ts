@@ -613,9 +613,9 @@ describe.skipIf(
         const deadlineAtMs = Temporal.Now.instant().epochMilliseconds + 9_000;
         const order = attempt.order({}, { deadlineAtMs });
         const session = await begin(attempt, order);
-        expect(await session.retriedRefusal(7_000)).toBe(
-          "dependency-unavailable",
-        );
+        expect(await session.retriedRefusal()).toBe("dependency-unavailable");
+        const refusedAtMs = Temporal.Now.instant().epochMilliseconds;
+        expect(refusedAtMs).toBeGreaterThanOrEqual(deadlineAtMs);
         expectSpawnExit(await session.ended(), 1, "an unconfirmed order");
       },
       SLOW,

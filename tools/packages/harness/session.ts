@@ -497,25 +497,20 @@ export class Dispatcher {
     return this.raw(`${JSON.stringify(frame)}\n`);
   }
 
-  /** The code of the next frame, a refusal that takes at least `leastMs`. */
-  async refusal(leastMs = 0) {
-    const sinceMs = performance.now();
-    const frame = await this.next();
-    if (performance.now() - sinceMs < leastMs)
-      throw new Defect("the harness refused too soon");
-    return frame?.payload.code;
+  /** The code of the next frame, a refusal. */
+  async refusal() {
+    return (await this.next())?.payload.code;
   }
 
-  /** Reads a first refresh, a fresh retry refresh, and a refusal after at least `leastMs`. */
-  async retriedRefusal(leastMs: number) {
+  /** Reads a first refresh, a fresh retry refresh, and the refusal after them. */
+  async retriedRefusal() {
     const first = await this.next();
     if (first?.kind !== "worker.evidence.refresh")
       throw new Defect(`expected first refresh, got ${first?.kind}`);
-    const sinceMs = performance.now();
     const second = await this.next();
     if (second?.kind !== "worker.evidence.refresh" || second.id === first.id)
       throw new Defect("expected a second refresh with a fresh id");
-    return this.refusal(Math.max(0, leastMs - (performance.now() - sinceMs)));
+    return this.refusal();
   }
 
   /** The next frame, or undefined when the program closed its output. */

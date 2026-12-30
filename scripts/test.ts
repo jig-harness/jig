@@ -34,9 +34,11 @@ import {
   existsSync,
   mkdtempSync,
   opendirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -69,6 +71,7 @@ import {
   keepMeasuredTimings,
   readTimings,
   shouldCheckDurations,
+  type Timings,
   withoutDurationEnv,
 } from "./test-durations.ts";
 
@@ -148,6 +151,8 @@ const VALUE_OPTIONS = new Set([
 interface TestOption {
   name: string;
   value: string | undefined;
+  /** As the caller wrote it: one argument, or the option and its value. */
+  given: string[];
 }
 
 /**
@@ -165,20 +170,24 @@ function parseTestArgs(extra: readonly string[]): {
   const paths: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i] ?? "";
-    if (token === "--parallel" && /^\d+$/.test(tokens[i + 1] ?? "")) {
-      options.push({ name: token, value: tokens[++i] });
-      continue;
-    }
-    if (VALUE_OPTIONS.has(token)) {
-      options.push({ name: token, value: tokens[++i] });
+    if (
+      VALUE_OPTIONS.has(token) ||
+      (token === "--parallel" && /^\d+$/.test(tokens[i + 1] ?? ""))
+    ) {
+      const given = tokens.slice(i, i + 2);
+      options.push({ name: token, value: tokens[++i], given });
       continue;
     }
     if (token.startsWith("-")) {
       const eq = token.indexOf("=");
       options.push(
         eq < 0
-          ? { name: token, value: undefined }
-          : { name: token.slice(0, eq), value: token.slice(eq + 1) },
+          ? { name: token, value: undefined, given: [token] }
+          : {
+              name: token.slice(0, eq),
+              value: token.slice(eq + 1),
+              given: [token],
+            },
       );
       continue;
     }
@@ -212,27 +221,226 @@ const timingsPaths = (env: Record<string, string | undefined>): string[] =>
     .map((path) => path.trim())
     .filter(Boolean);
 
+/** One part of a run cut in `count`; `index` counts from 1. */
+export interface Shard {
+  index: number;
+  count: number;
+}
+
+/** The part `--shard=k/n` asks for, or null without one in a form Bun takes. */
+function shardOf(options: readonly TestOption[]): Shard | null {
+  const value = options.findLast(({ name }) => name === "--shard")?.value;
+  const [, index, count] = /^(\d+)\/([1-9]\d*)$/.exec(value ?? "") ?? [];
+  return index === undefined || count === undefined
+    ? null
+    : { index: Number(index), count: Number(count) };
+}
+
+/** The time a file without one counts for: the middle of those `timings` holds. */
+function usualTime(timings: Timings): number {
+  const times = [...timings.values()].sort((a, b) => a - b);
+  return times[Math.floor(times.length / 2)] ?? 0;
+}
+
+const byPath = (a: string, b: string): number => (a < b ? -1 : 1);
+
 /**
- * Why a sharded run may not start: it was given a map it cannot read. The
- * other shards of its run are cut by that map, and Bun reads a missing one as
- * none, so this shard's files would no longer be the ones the others leave.
+ * The files of `files` that `shard` takes, the slowest first.
+ *
+ * Bun's own `--shard=k/n --timings=<map>` sorts the files by path and cuts that
+ * list into n neighbouring stretches of about equal time. Test files that start
+ * many processes are neighbours too, so one shard would get most of them, start
+ * them at the same moment and run into the time limit of a test. Here each
+ * file, the slowest first, goes to the shard with the least time so far: the n
+ * slowest files are in n different shards, and the shards still take about
+ * equally long.
  */
-export function unreadableTimings(
+export function shareOf(
+  files: readonly string[],
+  timings: Timings,
+  { index, count }: Shard,
+): string[] {
+  const usual = usualTime(timings);
+  const timed = files
+    .map((file) => ({ file, time: timings.get(file) ?? usual }))
+    .sort((a, b) => b.time - a.time || byPath(a.file, b.file));
+  const shards = Array.from({ length: count }, () => ({
+    time: 0,
+    files: [] as string[],
+  }));
+  const [first] = shards;
+  if (!first) return [];
+  for (const { file, time } of timed) {
+    // Files that take no time to speak of are spread by their number.
+    const next = shards.reduce(
+      (least, shard) =>
+        shard.time < least.time ||
+        (shard.time === least.time && shard.files.length < least.files.length)
+          ? shard
+          : least,
+      first,
+    );
+    next.time += time;
+    next.files.push(file);
+  }
+  return shards[index - 1]?.files ?? [];
+}
+
+/**
+ * Whether `testFiles` reads a filter as Bun does: a directory as `./dir/` or a
+ * test file as `./dir/name.test.ts`, the forms CI's legs use. Bun matches most
+ * others anywhere in a path, and looks into a hidden directory or
+ * `node_modules` only when a filter names it.
+ */
+export const plainPath = (filter: string): boolean =>
+  /^\.\/[^/]/.test(filter) &&
+  !/\/(?:[./]|node_modules\/)/.test(filter) &&
+  (filter.endsWith("/") || TEST_FILE.test(filter));
+
+/** Whether Bun would read `path` from a list of files as it is: it trims each line. */
+const listable = (path: string): boolean => !/^[ \t\r]|[ \t\r]$|\n/.test(path);
+
+/** Whether a path is ignored, by Bun's rule: a directory's whole tree with it. */
+function ignoredBy(patterns: readonly string[]): (path: string) => boolean {
+  const globs = patterns.map((pattern) => ({
+    glob: new Bun.Glob(pattern),
+    // Only for such a pattern does Bun try a folder with a slash at its end.
+    deep: pattern.includes("**"),
+  }));
+  return (path) =>
+    globs.some(
+      ({ glob, deep }) => glob.match(path) || (deep && glob.match(`${path}/`)),
+    );
+}
+
+/** What Bun looks at in `folder`: files named as tests, and links and folders unless hidden. */
+const entriesOf = (folder: string) =>
+  readdirSync(folder, { withFileTypes: true }).filter((entry) =>
+    entry.isFile()
+      ? TEST_FILE.test(entry.name)
+      : !entry.name.startsWith(".") && entry.name !== "node_modules",
+  );
+
+/** Whether Bun looks at a path, from the filters and the ignored paths. */
+function searchedBy(
+  filters: readonly string[],
+  ignored: (path: string) => boolean,
+): (path: string, file: boolean) => boolean {
+  // Each ends in a slash, so that only whole names are compared.
+  const wanted = filters.length
+    ? filters.map((filter) => `${filter.replace(/^\.\/|\/$/g, "")}/`)
+    : [""];
+  return (path, file) => {
+    const at = `${path}/`;
+    // Bun searches a folder that a filter names even when it is ignored.
+    if (!file && wanted.some((filter) => filter.startsWith(at))) return true;
+    return wanted.some((filter) => at.startsWith(filter)) && !ignored(path);
+  };
+}
+
+/** What `bunfig.toml` below `cwd` says about where the tests are, with `ignore` before its patterns. */
+function testConfig(
+  cwd: string,
+  ignore: readonly string[],
+): { root: string | undefined; patterns: readonly string[] } {
+  const bunfig = join(cwd, "bunfig.toml");
+  if (!existsSync(bunfig)) return { root: undefined, patterns: ignore };
+  const { test = {} } = Bun.TOML.parse(readFileSync(bunfig, "utf8")) as {
+    test?: { root?: string; pathIgnorePatterns?: string[] };
+  };
+  const { root, pathIgnorePatterns = [] } = test;
+  return { root, patterns: ignore.length ? ignore : pathIgnorePatterns };
+}
+
+/**
+ * The test files `bun test` finds below `cwd`, sorted: those under a filter
+ * (`plainPath`), or all without one, outside the ignored paths. `ignore` stands
+ * in for the patterns of `bunfig.toml`, as Bun's option does. Null when Bun
+ * finds them by rules this does not follow: through a link, below a configured
+ * test root, or under a name that a list of files cannot hold.
+ *
+ * A file missing here would run in no shard, so scripts/test-split.test.ts
+ * holds the list against what Bun finds in this repository.
+ */
+export function testFiles(
+  cwd: string,
+  filters: readonly string[],
+  ignore: readonly string[],
+): string[] | null {
+  const { root, patterns } = testConfig(cwd, ignore);
+  if (root !== undefined) return null;
+  const searched = searchedBy(filters, ignoredBy(patterns));
+  const files: string[] = [];
+  const folders = [""];
+  for (const folder of folders)
+    for (const entry of entriesOf(join(cwd, folder))) {
+      const path = folder + entry.name;
+      if (!searched(path, entry.isFile())) continue;
+      if (entry.isSymbolicLink()) return null;
+      if (entry.isFile()) files.push(path);
+      else folders.push(`${path}/`);
+    }
+  return files.every(listable) ? files.sort(byPath) : null;
+}
+
+/** The options CI's sharded legs give; any other may change which files Bun runs. */
+const CUT_OPTIONS = new Set(["--shard", "--timings", "--path-ignore-patterns"]);
+
+/**
+ * The files a sharded run takes by the recorded times it was given, or null
+ * when Bun cuts: without a shard or a time, with fewer files than shards, and
+ * with arguments other than those of CI's legs. Every shard works this out for
+ * itself from the same checkout, map and arguments, so all of them come to the
+ * same answer.
+ *
+ * A map that cannot be read is a problem: the other shards are cut by it, so
+ * the files this one would take without it are not the ones they leave.
+ */
+export function filesByTime(
   extra: readonly string[],
   env: Record<string, string | undefined>,
-): string | null {
-  const { options } = parseTestArgs(extra);
-  if (!optionGiven(options, "--shard")) return null;
-  const given = options.filter(({ name }) => name === "--timings");
-  const paths = given.length
-    ? given.flatMap(({ value }) => value ?? [])
+  cwd = process.cwd(),
+): { files: string[] | null } | { problem: string } {
+  const { options, paths } = parseTestArgs(extra);
+  if (!optionGiven(options, "--shard")) return { files: null };
+  const named = options.filter(({ name }) => name === "--timings");
+  const maps = named.length
+    ? named.flatMap(({ value }) => value ?? [])
     : timingsPaths(env);
-  for (const path of paths) {
+  const timings = new Map<string, number>();
+  for (const path of maps) {
     const read = readTimings(path);
     if ("problem" in read)
-      return `the test timings at ${path} cannot be read (${read.problem}). The other shards of this run are cut by them, so running this one without could leave test files that no shard runs. Re-run all jobs of the workflow run, not only the failed ones.`;
+      return {
+        problem: `the test timings at ${path} cannot be read (${read.problem}). The other shards of this run are cut by them, so running this one without could leave test files that no shard runs. Re-run all jobs of the workflow run, not only the failed ones.`,
+      };
+    for (const [file, time] of read.timings) timings.set(file, time);
   }
-  return null;
+  return { files: shareByTime(options, paths, timings, cwd) };
+}
+
+function shareByTime(
+  options: readonly TestOption[],
+  paths: readonly string[],
+  timings: Timings,
+  cwd: string,
+): string[] | null {
+  const shard = shardOf(options);
+  if (
+    !shard ||
+    shard.index < 1 ||
+    shard.index > shard.count ||
+    !timings.size ||
+    !paths.every(plainPath) ||
+    !options.every(({ name }) => CUT_OPTIONS.has(name))
+  )
+    return null;
+  const ignore = options
+    .filter(({ name }) => name === "--path-ignore-patterns")
+    .flatMap(({ value }) => value ?? []);
+  const files = testFiles(cwd, paths, ignore);
+  if (!files || files.length < shard.count) return null;
+  return shareOf(files, timings, shard);
 }
 
 /** `--timings` / `--update-timings` flags derived from `env` when not already set in `extra`. */
@@ -266,34 +474,35 @@ export function timingsArgs(
   return args;
 }
 
-/** The command `bun run test [extra…]` runs under the lock. */
+/**
+ * The command `bun run test [extra…]` runs under the lock. The files named in
+ * `list`, one per line, stand in for the shard and the paths of `extra`.
+ */
 export function testCommand(
   extra: readonly string[],
   bun = process.execPath,
   platform = process.platform,
   env: Record<string, string | undefined> = {},
+  list?: string,
 ): string[] {
-  const split = extra.indexOf("--");
-  const options = split < 0 ? extra : extra.slice(0, split);
-  const passthrough = split < 0 ? [] : extra.slice(split);
+  const { options, passthrough } = splitArgs(extra);
+  const chosen =
+    list === undefined
+      ? options
+      : [
+          ...parseTestArgs(options)
+            .options.filter(({ name }) => name !== "--shard")
+            .flatMap(({ given }) => given),
+          `--files-from=${list}`,
+        ];
   return [
     bun,
     ...TEST_ARGS,
     `--parallel=${workers(platform)}`,
     ...timingsArgs(extra, env),
-    ...options,
+    ...chosen,
     ...passthrough,
   ];
-}
-
-/** Total shard count from `--shard=k/n` in `extra`, or 1 when unsharded. */
-function shardTotal(options: readonly TestOption[]): number {
-  for (const option of options) {
-    if (option.name !== "--shard" || option.value === undefined) continue;
-    const match = /^\d+\/([1-9]\d*)$/.exec(option.value);
-    if (match) return Number(match[1]);
-  }
-  return 1;
 }
 
 function collectDirEntry(
@@ -375,7 +584,7 @@ export function runCost(
 ): number {
   const { options, paths } = parseTestArgs(extra);
   const count = effectiveWorkers(extra, platform);
-  const shards = shardTotal(options);
+  const shards = shardOf(options)?.count ?? 1;
   // A sharded run that balances shards by recorded timings assigns files
   // unevenly, so its shard can hold more files than the average: keep the
   // full share rather than divide the count by the shard count.
@@ -533,11 +742,23 @@ function readTail(path: string): string {
   }
 }
 
+/** The file below `work` that names `files` to Bun, which a command line may be too short for. */
+function listFiles(
+  files: readonly string[] | null,
+  work: string,
+): string | undefined {
+  if (!files) return undefined;
+  const list = join(work, "files.txt");
+  writeFileSync(list, `${files.join("\n")}\n`);
+  console.log(`${files.length} test file(s) by recorded time`);
+  return list;
+}
+
 if (import.meta.main)
   cli(async () => {
     const extra = process.argv.slice(2);
-    const unreadable = unreadableTimings(extra, process.env);
-    if (unreadable !== null) return couldNotCheck("test-timings", unreadable);
+    const cut = filesByTime(extra, process.env);
+    if ("problem" in cut) return couldNotCheck("test-timings", cut.problem);
     // A fresh report per invocation cannot borrow another shard's results.
     // Keep it outside discovery and remove it even when the suite fails.
     const work = mkdtempSync(join(tmpdir(), "jig-test-report-"));
@@ -556,6 +777,7 @@ if (import.meta.main)
         process.execPath,
         process.platform,
         process.env,
+        listFiles(cut.files, work),
       );
       // The audit reads bun's closing summary too: a file that fails to load
       // is counted there and never appears in the JUnit report.

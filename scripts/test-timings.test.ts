@@ -103,6 +103,10 @@ const BY_COUNT = [0, 1, 2].map(everyThird);
 const FULL = Object.fromEntries(
   FILES.map((file, i) => [file, [9000, 4000][i] ?? 700]),
 );
+// Neighbours by path that would share a shard if it took a stretch of them.
+const NEIGHBOURS = Object.fromEntries(
+  FILES.map((file, i) => [file, i >= 3 && i < 6 ? 1000 : 500]),
+);
 const PARTIAL = { "a.test.ts": 9000, "e.test.ts": 700, "gone.test.ts": 700 };
 
 describe("the shards of one run", () => {
@@ -121,6 +125,12 @@ describe("the shards of one run", () => {
     expect(byTime[0]).toEqual(["a.test.ts"]);
     const byPart = await shards(fileWith(mapOf(PARTIAL)));
     expect(byPart[0]).toEqual(["a.test.ts"]);
+    const apart = await shards(fileWith(mapOf(NEIGHBOURS)));
+    expect(apart.flat().sort()).toEqual(FILES);
+    const slow = ["d.test.ts", "e.test.ts", "f.test.ts"];
+    expect(
+      apart.map((files) => files.filter((file) => slow.includes(file))),
+    ).toEqual(slow.map((file) => [file]));
     expect(await shards(fileWith(mapOf({})))).toEqual(BY_COUNT);
     expect(await shards()).toEqual(BY_COUNT);
     // Why all of them must read one map: a shard that read none while the
