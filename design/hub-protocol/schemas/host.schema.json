@@ -3371,6 +3371,24 @@
           },
           "maxItems": 64
         },
+        "reviewAnswers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["threadId", "answer"],
+            "properties": {
+              "threadId": {
+                "$ref": "common.schema.json#/$defs/subjectId"
+              },
+              "answer": {
+                "enum": ["fixed", "answered", "deferred", "person", "rejected"],
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 200
+        },
         "artifactDigests": {
           "type": "array",
           "items": {

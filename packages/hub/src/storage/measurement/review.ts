@@ -7,7 +7,7 @@ import type {
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { digestBytes } from "../../recovery-log/integrity.ts";
-import type { Queries } from "../connection.ts";
+import type { Queries, ReviewDigest } from "../connection.ts";
 import { canonicalJson, repoPartition } from "../records.ts";
 import { pullItem } from "../source-facts.ts";
 import type { ReadThread, TrustedReadCommit } from "../source-model.ts";
@@ -15,6 +15,12 @@ import { boundaryReader } from "./boundary.ts";
 import { type Fact, keepFact, newestOf } from "./facts.ts";
 import { contentDigest, type Fields, readEvidence } from "./model.ts";
 import { type Change, evidenceChanged } from "./publish.ts";
+import { keepSeenComments } from "./review-answers.ts";
+
+/** What the Hub's configuration says for the comments that stay. */
+export interface ReviewConfig {
+  readonly reviewDigest?: ReviewDigest;
+}
 
 type PageFacts = Pick<
   WorldReadReply["payload"],
@@ -173,10 +179,17 @@ function readThreadFact(
 
 /** Store the review that a trusted read of a pull showed, in the decision that
  * keeps the read itself. An unchanged review adds nothing. One that was not
- * read whole leaves a page that says so, and none of its threads. */
+ * read whole leaves a page that says so, and none of its threads. Only who
+ * raised the comments that it does show is kept. */
 export function foldReviewRead(
   tx: Queries,
-  { captured, reads, reviewThreads }: TrustedReadCommit,
+  {
+    captured,
+    reads,
+    reviewThreads,
+    reviewThreadsShown = [],
+  }: TrustedReadCommit,
+  { reviewDigest }: ReviewConfig,
 ) {
   const read = reads[0];
   if (reviewThreads === undefined || read?.kind !== "forge") return;
@@ -191,6 +204,12 @@ export function foldReviewRead(
     keepReadThread(tx, thread, (some) => changes.push(...some)),
   );
   evidenceChanged(tx, partition, ["thread"], changes, observedAtMs);
+  keepSeenComments(
+    tx,
+    shared,
+    reviewThreads ?? reviewThreadsShown,
+    reviewDigest,
+  );
   // A thread from before a purge stays out, and its later comments with it.
   const isWhole =
     reviewThreads !== null &&

@@ -131,6 +131,14 @@ export interface LiveViewerGrant extends ForgeLogins {
   fleetScope: FleetScope;
 }
 
+/** What a token has that its person made for an agent they talk to. A token
+ * without these terms is a program's, and no topic is open to it. */
+export interface AgentTerms {
+  readonly createTopics: boolean;
+  /** The topics that the person named for it. */
+  readonly topics: readonly string[];
+}
+
 export interface ViewerTokenRecord {
   tokenId: string;
   secretHash: string;
@@ -147,6 +155,8 @@ export interface ViewerTokenRecord {
    * The token has that session's group part for as long as it is open. */
   sessionHash?: string;
   revokedAtMs: number | null;
+  /** Set only by the person's own session, and kept by a refresh. */
+  forAgent?: AgentTerms;
   clientCorrelationId?: string;
   predecessorId?: string;
   rotation?: {
@@ -177,6 +187,9 @@ export interface ViewerTokenTransaction {
   /** The grant a token stands on, with the group part of its own session. */
   grantOf(token: ViewerTokenRecord): LiveViewerGrant | undefined;
   token(tokenId: string): ViewerTokenRecord | undefined;
+  /** Whether this person may use the topic now. One that does not exist and one
+   * that is closed to them are the same answer of the same single read. */
+  reachesTopic(topicId: string): boolean;
   activeCount(nowMs: number): number;
   listAfter(after: string, limit: number): readonly ViewerTokenRecord[];
   spent(operation: "issue" | "refresh", key: string): boolean;

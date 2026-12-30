@@ -41,7 +41,7 @@ const barredFrom = (account: string) =>
 test("only the accounts of an allowed payer launch, on every host", async () => {
   using f = recoveryFixture();
   const paying = payingFor("Cedar", "Birch");
-  const m = await cappedHub(f, undefined, undefined, paying);
+  using m = await cappedHub(f, undefined, undefined, paying);
   // Two launches at the same moment are judged each for its own account.
   const [allowed, barred] = await Promise.all([
     m.ask(runner, on("Birch")),
@@ -63,7 +63,7 @@ test("only the accounts of an allowed payer launch, on every host", async () => 
 
 test("a refusal stays with its attempt and tells the host's hour from a limit", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, undefined, undefined, payingFor("Cedar"));
+  using m = await cappedHub(f, undefined, undefined, payingFor("Cedar"));
   const { base } = await m.ask(other, { runner: "beta", account: "Maple" });
   const { hub, clock } = m;
   const { workId, hostId } = base;
@@ -150,7 +150,7 @@ test("a refusal stays with its attempt and tells the host's hour from a limit", 
 
 test("two accounts refused at one moment each keep their own reason", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, undefined, undefined, payingFor("Cedar"));
+  using m = await cappedHub(f, undefined, undefined, payingFor("Cedar"));
   const { hub, clock } = m;
   await m.ask(other, { runner: "beta", account: "Maple" });
   await m.ask(other, { runner: "gamma", account: "Birch" });
@@ -210,14 +210,14 @@ test("every kind of launch asks who pays", () => {
 
 test("without the setting every account launches, also one that nobody names", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f);
+  using m = await cappedHub(f);
   for (const route of [on("Birch"), on("Maple"), { runner: "sample" }, null])
     expect((await m.ask(runner, route)).reply).toMatchObject(admitted);
 });
 
 test("an allowed payer's metered account still keeps to its cap", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(2.5), undefined, payingFor("Cedar"));
+  using m = await cappedHub(f, capsOf(2.5), undefined, payingFor("Cedar"));
   await m.start();
   expect((await m.ask(other)).reply).toEqual(reached(600_000));
 });
@@ -225,7 +225,7 @@ test("an allowed payer's metered account still keeps to its cap", async () => {
 test("a payer taken out ends its next launch and not the run under way", async () => {
   using f = recoveryFixture();
   const both = payingFor("Cedar", "Birch");
-  const m = await cappedHub(f, undefined, undefined, both);
+  using m = await cappedHub(f, undefined, undefined, both);
   const running = await m.start(runner, on("Birch"));
   const reserved = await m.ask(other, on("Birch"));
   expect(reserved.reply).toMatchObject(admitted);
@@ -276,7 +276,8 @@ async function standInHub(f: Fixture, enrolled = hosts) {
       },
       REPO,
     );
-  const m = await cappedHub(f, undefined, undefined, PAYING);
+  using resources = new DisposableStack();
+  const m = resources.use(await cappedHub(f, undefined, undefined, PAYING));
   let seq = 0;
   const { clock } = m;
   /** Time in which these hosts ask for work as they do, and no other. */
@@ -334,6 +335,7 @@ async function standInHub(f: Fixture, enrolled = hosts) {
       ({ body }) => (JSON.parse(body) as { reason: string }).reason,
     );
   };
+  const owned = resources.move();
   return {
     ...m,
     get hub() {
@@ -344,6 +346,7 @@ async function standInHub(f: Fixture, enrolled = hosts) {
     ask,
     askInRepo,
     whyOf,
+    [Symbol.dispose]: () => owned.dispose(),
   };
 }
 
@@ -363,7 +366,7 @@ const standsIn = (causes: string) => [
 
 test("a stand-in never runs beside an own account that is free on another host", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(runner, [account("Birch")]);
   await m.says(other, [account("Cedar")]);
   // Two hosts at once get the same answer.
@@ -376,7 +379,7 @@ test("a stand-in never runs beside an own account that is free on another host",
 
 test("a stand-in runs when each own account is at its limit, paused or on no machine that is up", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   const spent = account("Cedar", { limitUntilMs: m.clock.ms + HOUR });
   await m.says(other, [account("Oak")]);
   await m.says(runner, [account("Birch"), spent]);
@@ -403,7 +406,7 @@ test("a stand-in runs when each own account is at its limit, paused or on no mac
 
 test("no word on a missing reading proves that an own account can't start", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   const spent = account("Oak", { limitUntilMs: m.clock.ms + HOUR });
   await m.says(other, []);
   // The skipped runner may be another account's: the report names no account.
@@ -427,7 +430,7 @@ test("no word on a missing reading proves that an own account can't start", asyn
 
 test("an own account that no machine names may still start", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   const spent = account("Cedar", { limitUntilMs: m.clock.ms + HOUR });
   // One sign-in under two names is reported under the first one.
   await m.says(runner, [spent, account("Maple")]);
@@ -440,7 +443,7 @@ test("an own account that no machine names may still start", async () => {
 
 test("an own account that is free again before the launch stops the stand-in", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(runner, [
     account("Cedar", { limitUntilMs: m.clock.ms + MINUTE / 2 }),
   ]);
@@ -457,7 +460,7 @@ const SPENT = OWN.map((own) => ({ ...own, limitUntilMs: FOREVER }));
 
 test("a machine is gone only after a time in which it could have asked", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   const answer = async (host = runner) => {
     await m.says(host, []);
     return (await m.ask(host)).reply;
@@ -498,7 +501,7 @@ test("a machine is gone only after a time in which it could have asked", async (
 
 test("a report without accounts, or from before the clock went back, leaves all open", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(runner, SPENT);
   await m.says(other, OWN, paused);
   expect((await m.ask()).reply).toMatchObject(admitted);
@@ -513,7 +516,7 @@ test("a report without accounts, or from before the clock went back, leaves all 
 
 test("an old report proves nothing while its machine may be up", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(other, SPENT);
   m.passes(1.5, runner);
   await m.says(runner, SPENT);
@@ -525,7 +528,7 @@ test("an old report proves nothing while its machine may be up", async () => {
 
 test("a machine that left the Hub names no account any more", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(other, OWN);
   m.passes(3, runner);
   await m.says(runner, []);
@@ -539,7 +542,7 @@ test("a machine that left the Hub names no account any more", async () => {
 
 test("a machine that just joined may be up before it asks", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(runner, SPENT);
   expect((await m.ask()).reply).toMatchObject(admitted);
   f.db.run(
@@ -554,7 +557,7 @@ test("a machine that just joined may be up before it asks", async () => {
 
 test("a machine that asks for a launch is up, whatever it reported", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(runner, OWN);
   m.passes(4, other);
   await m.says(other, []);
@@ -564,7 +567,7 @@ test("a machine that asks for a launch is up, whatever it reported", async () =>
 
 test("a machine that is not enrolled gets no stand-in", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f, [other]);
+  using m = await standInHub(f, [other]);
   await m.says(other, OWN, paused);
   await m.says(runner, []);
   expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
@@ -572,7 +575,7 @@ test("a machine that is not enrolled gets no stand-in", async () => {
 
 test("a machine whose grant has ended still names its accounts, and holds nothing up", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(other, OWN);
   ownerEnrollment(
     f.db,
@@ -595,7 +598,7 @@ test("a machine whose grant has ended still names its accounts, and holds nothin
 
 test("a busy machine and an earlier handover leave a stand-in waiting", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   const spent = account("Oak", { limitUntilMs: m.clock.ms + HOUR });
   await m.says(runner, [spent]);
   await m.says(other, [account("Cedar")]);
@@ -625,7 +628,7 @@ test("a busy machine and an earlier handover leave a stand-in waiting", async ()
 
 test("only a pause stops a whole machine: no other cause of zero slots counts", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   await m.says(runner, SPENT.slice(1));
   const causes = ["load", "accounts", "coding-tools", "a-later-word"];
   for (const limitedBy of causes) {
@@ -638,7 +641,7 @@ test("only a pause stops a whole machine: no other cause of zero slots counts", 
 
 test("a paused machine says nothing of the same account on another one", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   for (const stopped of hosts) {
     const free = stopped === runner ? other : runner;
     await m.says(stopped, OWN, paused);
@@ -651,7 +654,7 @@ test("a paused machine says nothing of the same account on another one", async (
 
 test("a stand-in waits for an own account with a running, ended or failed launch", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   const spent = account("Oak", { limitUntilMs: m.clock.ms + HOUR });
   await m.says(runner, [spent]);
   await m.says(other, [account("Cedar")]);
@@ -689,7 +692,7 @@ test("a stand-in waits for an own account with a running, ended or failed launch
 
 test("an own account whose provider may not do the work leaves it to the stand-in", async () => {
   using f = recoveryFixture();
-  const m = await standInHub(f);
+  using m = await standInHub(f);
   const spent = account("Oak", { limitUntilMs: m.clock.ms + HOUR });
   await m.says(other, [spent]);
   const says = (provider: Budget["provider"], pickup?: string[]) =>

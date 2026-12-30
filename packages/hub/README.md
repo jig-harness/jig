@@ -793,6 +793,45 @@ install it, do step 1 and then step 6, which needs none:
 A backup that an earlier release made after the damage can carry it. Check one
 with `PRAGMA integrity_check` before you rely on it.
 
+### Go back to a release with schema 13
+
+A release that adds the tables for topics, decisions and the shelf moves the
+database to schema 14, which no earlier release opens. On SQLite, stop the Hub
+and run this with the newer release:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 13
+```
+
+This removes the empty tables for topics, decisions and the shelf and nothing
+else, and refuses while a Hub serves the database. The older release then opens
+the same database and recovery log with no decision lost and no restore needed,
+and `provision` of the newer release brings the database forward again. Because
+this release writes no topic or shelf item, the way back stays open after
+serving it. Once a later release records a first topic or shelf write,
+`topics_used` keeps that fact even if every topic is deleted again, and
+`provision --schema 13` (as well as `--schema 12` and `--schema 7`) refuses;
+go on with this release or a newer one.
+
+A schema-13 release refuses a SQLite backup made by a schema-14 release
+(`restore` answers `recovery-unsafe`, `rehearse-restore` answers
+`invalid-database`), and `provision --schema 13` refuses an unrestored backup
+with `storage-unavailable`. To go back from a backup made by schema 14 while
+no topic or shelf write has been recorded: run `restore` with the schema-14
+release first, then run `provision hub.json --schema 13` with the schema-14
+release, and then start the schema-13 release.
+
+On PostgreSQL, `provision --schema` is not supported and refuses; to keep a way
+back to schema 13, take a `pg_dump` before running `provision` for schema 14.
+While no topic or shelf write has been recorded, stop the Hub, make an empty
+database [as described above](#the-database-in-postgresql) (with the C locale;
+`restore` refuses any other), load the pre-step `pg_dump` into it, name it in
+`databaseUrlFile`, and run `restore` and `start` with the schema-13 release
+(which replays decisions recorded under schema 14 from the recovery log,
+including newly enrolled hosts). Once a later release writes
+a topic or shelf row to the recovery log, the schema-13 release cannot replay
+that entry; go on with this release or a newer one.
+
 ### Go back to a release with schema 12
 
 A release that keeps the changes of each pull request's head moves the database
@@ -803,8 +842,9 @@ this with the newer release:
 bun --no-env-file --no-install main.js provision hub.json --schema 12
 ```
 
-It removes only rows that the Hub can make again from its stored reads, and
-refuses while a Hub serves the database. Then start the older release on the
+It removes the empty topic and shelf tables (refusing once `topics_used` has a
+row) and the head-change rows that the Hub can make again from its stored reads,
+and refuses while a Hub serves the database. Then start the older release on the
 same database and recovery log. No decision is lost and no restore is needed.
 `provision` of the newer release brings the database forward again.
 
@@ -818,9 +858,10 @@ you provision. To go back, stop the Hub and give the older release its schema:
 bun --no-env-file --no-install main.js provision hub.json --schema 7
 ```
 
-This removes the empty tables of rolling upgrades and nothing else, and refuses
-while a Hub serves the database. The older release then starts as before, and
-its `restore` opens the older backup too. Both ways end when you first use
+This removes the empty tables of topics, decisions, the shelf and rolling
+upgrades, and the head-change table, and refuses while a Hub serves the
+database. The older release then starts as before, and its `restore` opens the
+older backup too. Both ways end once `topics_used` has a row or you first use
 `rollout add`: from then on the recovery log holds decisions that the older
 release cannot repeat. Go on with this release or a newer one.
 
@@ -3464,9 +3505,10 @@ bun --no-env-file --no-install main.js token hub.json \
 ```
 
 Repeat `--capability` and `--repository` for more. Without `--capability` the
-token gets everything the viewer has, except what no token takes and
-`teams.configure`, which [sets up teams](../../docs/runbooks/teams-with-an-agent.md)
-and is only in a token that names it.
+token gets everything the viewer has, except what no token takes, `hub.export`
+([an export](#an-export)) and `teams.configure`
+([setting up teams](../../docs/runbooks/teams-with-an-agent.md)), which are only
+in a token that names them.
 
 The command prints a narrow token only after the running Hub has shown that the
 token holds no more than you asked for. A Hub of an earlier version makes a wide
@@ -3481,6 +3523,21 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 
 `POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
 and answers any valid token. `jig hub api` prints it.
+
+This command always makes a token for a program, and cannot make one for an
+agent that a person talks to. Only the person can, in the dashboard, and the
+dashboard does not offer it until there is an operation on topics. Then *Used by*
+in *Jig tokens* gets the choice *An agent I talk to*, and *Let it create topics*
+opens the topics that the token creates and no other topic of yours. Both are off
+until you choose them.
+
+A refresh keeps these terms and adds nothing to them. A token that an
+administrator made, a service's token and one from before this choice existed
+are a program's. So is a token that an earlier version of the Hub refreshed. To
+get the right, make a new token. The list says which token is for an agent, and
+once the choice is there, also which is for a program. A front of an earlier
+version leaves that out, so the dashboard revokes a new agent's token
+at once and says that Jig needs an update. Update the front with the Hub.
 
 #### An export
 
@@ -3510,10 +3567,16 @@ attempt. Damage of an item itself or of its newest attempt still ends the export
 with an error, as it does the Work page.
 
 **Before you go back to an earlier release,** take `hub.export` and
-`teams.configure` out of every grant with `allow`, and revoke the tokens that have
-them, while this release still runs. That release does not know the two rights: a
-person who still has one gets an error at every sign-in, and everybody else can
-work. It leaves the history of exports where it is.
+`teams.configure` out of every grant with `allow` while this release still runs,
+and revoke any live tokens that have them. That release does not know the two
+rights: a person whose grant still holds one gets an error at every sign-in, and
+taking both out with `allow` restores their sign-in. If any viewer token for a
+person ever held either right, even if their grant no longer holds it and after
+the token is revoked or expires, their list of tokens in the dashboard still
+fails on the earlier release, so they cannot see or revoke tokens there; the
+rest of their dashboard and their other tokens go on working, and the list works
+again after the next update. Everybody else can work as before. The earlier
+release leaves the history of exports where it is.
 
 | On the server | What it does |
 | --- | --- |
@@ -3522,7 +3585,7 @@ work. It leaves the history of exports where it is.
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
 | `exports hub.json` | Lists the newest 200 exports: who began each, when, with which token and of which collections. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
-| `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
+| `revoke hub.json token <token ID>` | Ends one token, every token it replaced and every token that a refresh made from it. |
 | `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
 | `reason hub.json remove <request ID>` | Permanently removes the free-text reason from the independent store (even after a restore), records who removed it and when without the text, and leaves the control in force. |
 
@@ -3764,10 +3827,15 @@ A team shows its members nothing by itself. The entry of the group in
 The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
-after the next update. If somebody holds `teams.configure`, also `allow` them
-again without it first, while this release still runs: the earlier one does not
-know it, and that person's dashboard gets an error at every sign-in. Their other
-tokens go on working, and their token for teams is of no use there.
+after the next update. Also take `teams.configure` out of every grant with
+`allow` and revoke any live token that has it while this release still runs: the
+earlier one does not know that right, so a grant that still holds it causes an
+error at every sign-in, and taking it out with `allow` restores their sign-in.
+For anyone whose viewer token ever held `teams.configure`, even if their grant
+no longer holds it and after the token is revoked or expires, their list of
+tokens in the dashboard still fails on the earlier release, so they cannot see
+or revoke tokens there; the rest of their dashboard and their other tokens go on
+working, and the list works again after the next update.
 
 ### Follow the work
 
@@ -6056,6 +6124,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
+| What was in force at a claim, and what its runs used | Nothing removes it by age yet |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6186,6 +6255,69 @@ platform as `other`. The host is served as before. This holds for what claims
 name; during a rolling upgrade the Hub also stores each host's newest report as
 it was sent.
 
+Each attempt also keeps one row of what its reports said of their runs, because
+the reports go after 28 days. It is written in the decision that stores the
+report: the end, outcome, stage and billing, how long the run took, its model
+calls and its tokens by model. Input, output, cache reads, cache writes and
+reasoning stay apart. Reasoning is a part of the output. The part of the cache
+writes that is kept for longer is one sum for the report, as the host states it.
+The model that was chosen, the purpose of the run and its start are not copied:
+its launch and its offer hold them under the same attempt.
+
+- What nobody stated is left out or null, never zero. A sum too large to be
+  stored is not known, and the row says why.
+- The first statement of a run stands. Another one only marks it, also when
+  upkeep takes the reports up later. After a start, upkeep takes up stored
+  reports that no row holds, such as those of a time under an older release.
+- A host chooses the names of its models and stages. A model keeps its name if
+  Jig's own catalog of models has it, and a stage if it is an order of the
+  harness. All others stand together as `other`. The name that a host gives a
+  run is not kept, only a number inside the attempt: 1 for the attempt's own run,
+  and 52 bits of a digest of any other name.
+- No state of the row refuses a report. One that can't be read is begun again
+  and says so. A database that can't write still refuses the report whole.
+
+An attempt that answered review comments keeps one row of its answers, written
+in the decision that stores its proposal: for each comment whether it was fixed,
+answered, deferred, left to a person or rejected, and once whether a commit came
+with them. Each comment that the Hub reads on a pull request also keeps a small
+row, whether a run answers it or not. It has the day on which the comment was
+raised, what stands for the version it was written on, and whether a person or a
+program raised it.
+
+- A program is an app of GitHub, or an account that `review.bots` in
+  `.config/jig.yaml` names. An account that posts for a program and isn't named
+  there counts as a person. The Hub reads that file only for a pull request
+  that it drives. Without it the row says who raised a comment only for an app.
+  The same holds when an entry of that list can't be read, because it could be
+  anyone. What the Hub knew first stands.
+- A comment gets its row when a read shows its whole thread, also beside others
+  that it doesn't show whole. One that has more than 50 comments when the Hub
+  first reads it gets none.
+- The first comment of a thread can be deleted. The next one is then the first,
+  and adds nothing to the row if it is of another day, on another version or
+  from the other kind of account. If the row lacks one of these facts, a reply of
+  the same day can still fill it in.
+- A comment is found by a digest of its thread's ID and its repository. The Hub
+  makes it with a key derived from its signing key, because the ID itself leads
+  to the account that raised the comment. The version is a digest of the same
+  kind, because a commit and a day usually lead to one comment on GitHub's
+  pages. Two comments on one version have the same one. No row has a login, a
+  commit, a text or a path.
+  Whoever can also read the Hub's offers can still tell which comment is meant
+  if a round had a single one. The rows of one read stand in the order of the
+  digests. Comments that were read at different times still stand in the order
+  in which they came.
+- The digest is the same in every round, after a restore, and after a move that
+  takes `instanceId` and the signing key along. With another of either, a comment
+  that is still open looks new and is counted twice. It never looks like another
+  one.
+- The Hub keeps only answers to comments that the attempt's own offer named, each
+  once. It drops anything else, marks the row and takes the result. An older
+  host sends no answers, and then there is no row: not known, never "answered".
+- The first statement of an attempt stands. Another one only marks it.
+- Nothing removes these rows by age yet.
+
 No fault in these facts refuses a claim. Facts that can't be written are left
 out. If the newest word of a host's process on its packages can't be kept, its
 later claims name no packages, not the older ones. If the database refuses even
@@ -6202,6 +6334,23 @@ that can't be read or that nothing gives a repository. An earlier claim whose
 item moves into the purged repository after the purge goes at the next start of
 the Hub at the latest. So does a field that a newer release added, once that
 release starts.
+
+It removes the reports of runs that ended, or that the Hub heard of, until the
+purge, by the same repositories. A row about two repositories goes with a purge
+of either one. A repository that nobody could name when the run was reported is
+found only if the Hub knows it by the time of the purge. An issue that moved
+twice within one attempt can leave a run behind after a purge of the repository
+in between, while the report of its end is still stored. A row that can't be read
+goes with any purge, and so do the reports of one that nothing gives a
+repository. A report from before the purge that arrives later leaves nothing.
+
+It removes the answers of runs that ended until the purge, and the comments
+raised up to the end of that day, because their rows have no time. A run that
+answers an old comment after the purge keeps its answer, without who raised the
+comment or on which version. The next read of an old thread writes nothing again,
+unless its first comment is deleted after the purge and the oldest one left is
+from after it: the thread then looks like a new comment of that reply's day.
+Nothing from before the purge comes back.
 
 A purge does not reach these copies:
 

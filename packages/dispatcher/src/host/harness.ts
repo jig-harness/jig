@@ -318,6 +318,7 @@ export async function startHarness(
       ...extraEnv,
       ...signIn,
       JIG_CHECKOUT_GIT: checkoutGit,
+      JIG_REVIEW_REJECTED: "1",
       ...(apart?.group.agentPath && {
         JIG_ATTEMPT_AGENT_GROUP: apart.group.agentPath,
       }),

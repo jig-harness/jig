@@ -3,7 +3,7 @@
 // (OP-ID-09, OP-ID-13). Only hashes of the secrets are stored. A grant reaches
 // the work partition like a host's, so a request prepared under an earlier
 // revision is refused there.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { configuresTeams } from "../core/viewer/access.ts";
 import {
   forgeLoginFor,
@@ -20,6 +20,7 @@ import {
   type GroupMapping,
   narrows,
 } from "../core/viewer/group-access.ts";
+import { storedAgentTerms } from "../core/viewer/topic-reach.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import {
   changed,
@@ -109,6 +110,7 @@ type TokenBody = Pick<
   | "grantRevision"
   | "sessionHash"
   | "rotation"
+  | "forAgent"
 > & { readonly requestKey: string };
 
 /** A host's grants are stored under its ID, so viewers get a name of their own. */
@@ -227,11 +229,15 @@ interface TokenRow {
 const TOKEN_COLUMNS = sql`credential_id,subject,secret_hash,predecessor,correlation,scope_body,expires_ms,revoked_ms`;
 
 function readToken(row: TokenRow): ViewerTokenRecord {
-  const { requestKey: _key, ...body } = parseStoredJson(
-    row.scope_body,
-  ) as TokenBody;
+  const {
+    requestKey: _key,
+    forAgent: stored,
+    ...body
+  } = parseStoredJson(row.scope_body) as TokenBody;
+  const forAgent = storedAgentTerms(stored);
   return {
     ...body,
+    ...(forAgent ? { forAgent } : {}),
     tokenId: row.credential_id,
     principalId: row.subject,
     secretHash: row.secret_hash,
@@ -262,6 +268,7 @@ function insertToken(
     renewedUntilMs: record.renewedUntilMs,
     grantRevision: record.grantRevision,
     ...(record.sessionHash ? { sessionHash: record.sessionHash } : {}),
+    ...(record.forAgent ? { forAgent: record.forAgent } : {}),
     requestKey,
   };
   tx.run(sql`INSERT INTO credential(p,credential_id,subject,secret_hash,kind,predecessor,correlation,scope_body,expires_ms)
@@ -289,6 +296,74 @@ function recordRotation(
         AND ${isLive(nowMs)} RETURNING credential_id`).length === 1
   );
 }
+
+/** What a refresh noted on a token, or nothing where the row holds no such note.
+ * A damaged row makes no statement fail. PostgreSQL refuses some escaped
+ * characters that SQLite reads, so a row with any counts as without a note. */
+const noted = (field: string, type: string, value: SQL) =>
+  sql`CASE WHEN json_valid(scope_body) AND instr(scope_body,'\\u')=0 THEN
+    CASE WHEN json_type(scope_body,${field})=${type} THEN ${value} END END`;
+const notedSuccessor = noted(
+  "$.rotation.successorId",
+  "text",
+  sql`CAST(json_extract(scope_body,'$.rotation.successorId') AS TEXT)`,
+);
+const notedGrace = noted(
+  "$.rotation.graceEndsAtMs",
+  "integer",
+  sql`json_extract(scope_body,'$.rotation.graceEndsAtMs')`,
+);
+
+/** This token and those that refreshes made from it. Each notes its successor,
+ * and each successor names the token that it replaced. The notes lead through a
+ * long chain by key. A damaged row may have lost its note, so the other side is
+ * asked too, once. */
+function withSuccessors(
+  tx: Queries,
+  principalId: string,
+  tokenId: string,
+): Set<string> {
+  const ofPerson = sql`p='directory' AND subject=${principalId} AND kind='viewer-token'`;
+  // A lookup in a subquery, because PostgreSQL may read the whole table for
+  // each step of a join.
+  const chain = tx.all<{ id: string }>(
+    sql`WITH RECURSIVE newer(id) AS (
+        SELECT credential_id FROM credential WHERE credential_id=${tokenId} AND ${ofPerson}
+        UNION SELECT (SELECT credential_id FROM credential WHERE ${ofPerson} AND predecessor=newer.id
+            AND credential_id=(SELECT ${notedSuccessor} FROM credential WHERE p='directory' AND credential_id=newer.id))
+          FROM newer WHERE newer.id IS NOT NULL)
+      SELECT id FROM newer WHERE id IS NOT NULL`,
+  );
+  const found = new Set(chain.map(({ id }) => id));
+  const named = tx.all<{ id: string }>(
+    sql`SELECT credential_id AS id FROM credential WHERE ${ofPerson}
+      AND predecessor IN (SELECT value FROM json_each(${JSON.stringify([...found])}))`,
+  );
+  if (named.some(({ id }) => !found.has(id))) {
+    const successors = Map.groupBy(
+      tx.all<{ id: string; prior: string }>(
+        sql`SELECT credential_id AS id,predecessor AS prior FROM credential WHERE ${ofPerson} AND predecessor IS NOT NULL`,
+      ),
+      ({ prior }) => prior,
+    );
+    // A set also visits what is added on the way.
+    for (const prior of found)
+      for (const { id } of successors.get(prior) ?? []) found.add(id);
+  }
+  return found;
+}
+
+/** The tokens that this one replaced, directly or through others. */
+const predecessorsOf = (tx: Queries, tokenId: string): readonly string[] =>
+  tx
+    .all<{ id: string }>(
+      sql`WITH RECURSIVE older(id) AS (
+          VALUES(${tokenId})
+          UNION SELECT (SELECT predecessor FROM credential WHERE p='directory' AND credential_id=older.id)
+            FROM older WHERE older.id IS NOT NULL)
+        SELECT id FROM older WHERE id IS NOT NULL`,
+    )
+    .map(({ id }) => id);
 
 /** End every token and session the viewer holds. */
 function endCredentials(tx: Queries, principalId: string, nowMs: number) {
@@ -703,7 +778,8 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
       });
     },
 
-    /** End a token, and those it replaced that still have their grace. */
+    /** End a token, those it replaced that still have their grace, and those
+     * that a refresh made from it: whoever ends a token wants its holder out. */
     revokeToken(
       principalId: string,
       tokenId: string,
@@ -713,13 +789,13 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
       return mutate("directory", [], (tx) => {
         const ended = endedProof(tx, principalId, proof, clock());
         if (ended) return ended;
-        tx.run(sql`WITH RECURSIVE ended(id) AS (
-            VALUES(${tokenId})
-            UNION SELECT predecessor FROM credential JOIN ended ON credential_id=id
-              WHERE p='directory' AND predecessor IS NOT NULL)
-          UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory' AND credential_id IN (SELECT id FROM ended)
+        const nowMs = clock();
+        const chain = withSuccessors(tx, principalId, tokenId);
+        for (const id of predecessorsOf(tx, tokenId)) chain.add(id);
+        tx.run(sql`UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory'
+            AND credential_id IN (SELECT value FROM json_each(${JSON.stringify([...chain])}))
             AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL
-            AND (credential_id=${tokenId} OR ${isLive(clock())})`);
+            AND (credential_id=${tokenId} OR (expires_ms>${nowMs} AND ifnull(${notedGrace},expires_ms)>${nowMs}))`);
         return changed;
       });
     },
@@ -812,6 +888,21 @@ function viewerReads(read: Queries, clock: () => number) {
 
     findTokenByHash: (hash: string) => tokens(sql`secret_hash=${hash}`)[0],
     findToken: (tokenId: string) => tokens(sql`credential_id=${tokenId}`)[0],
+    /** The tokens that this one replaced, directly or through others. */
+    replacedBy: (principalId: string, tokenId: string): readonly string[] =>
+      readQuery(() =>
+        read
+          .all<{ id: string }>(
+            sql`WITH RECURSIVE replaced(id) AS (
+                SELECT predecessor FROM credential WHERE p='directory' AND kind='viewer-token'
+                  AND subject=${principalId} AND credential_id=${tokenId} AND predecessor IS NOT NULL
+                UNION SELECT predecessor FROM credential JOIN replaced ON credential_id=id
+                  WHERE p='directory' AND kind='viewer-token' AND subject=${principalId}
+                    AND predecessor IS NOT NULL)
+              SELECT id FROM replaced`,
+          )
+          .map(({ id }) => id),
+      ),
     tokensOf: (principalId: string, nowMs: number) =>
       tokens(
         sql`subject=${principalId} AND ${isLive(nowMs)} ORDER BY credential_id`,

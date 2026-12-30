@@ -14,6 +14,7 @@ import {
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow, repoPartition } from "./records.ts";
+import { fenceOnly } from "./repo-hold-labels.ts";
 import { readQuery } from "./connection.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import type { TrustedRead } from "./source-model.ts";
@@ -241,7 +242,7 @@ function keepHealth(
   if (same && event) {
     db.run(sql`UPDATE event_record SET body=${canonicalJson({ ...event.body, policyObservedAtMs })}
       WHERE p=${partition} AND family=${FAMILY} AND entity=${ENTITY} AND revision=${event.revision}`);
-    return changed;
+    return fenceOnly;
   }
   appendEvent(db, {
     partition,
@@ -251,7 +252,7 @@ function keepHealth(
     occurredAtMs: now,
     body: { health, policyObservedAtMs },
   });
-  return changed;
+  return same ? fenceOnly : changed;
 }
 
 function policyFence(db: Queries, partition: string): number {

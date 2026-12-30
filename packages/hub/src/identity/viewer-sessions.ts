@@ -97,7 +97,12 @@ export async function viewerSessions(context: IdentityContext) {
   const { instanceId } = instance;
   const groups =
     oidc && groupAccess(oidc.groupGrants, oidc.served, () => hub.teams());
-  const directory = createRecoveredViewerDirectory(hub, { groups, now });
+  const { personReachesTopic } = context;
+  const directory = createRecoveredViewerDirectory(hub, {
+    groups,
+    now,
+    personReachesTopic,
+  });
   const authority = createViewerAuthority(instanceId, directory, now);
   const csrfKey = derivedKey(context, "viewer-csrf");
   const cursorKey = await crypto.subtle.importKey(
