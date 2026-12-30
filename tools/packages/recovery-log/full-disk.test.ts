@@ -121,7 +121,7 @@ const READ_SWEEPS: readonly (readonly [
 test("split sweeps cover every place once without gaps or empty parts", () => {
   const verifyPartition = (
     entries: readonly (readonly [part: number, parts: number])[],
-    totals: readonly number[],
+    maxTotal: number,
   ) => {
     const counts = new Set(entries.map(([, parts]) => parts));
     expect(counts.size).toBe(1);
@@ -131,7 +131,7 @@ test("split sweeps cover every place once without gaps or empty parts", () => {
     expect(entries.map(([part]) => part).sort((a, b) => a - b)).toEqual(
       Array.from({ length: parts }, (_, i) => i + 1),
     );
-    for (const total of totals) {
+    for (let total = parts; total <= maxTotal; total += 1) {
       const covered: number[] = [];
       for (const [part] of entries) {
         const { from, to } = sweepRange(total, part, parts);
@@ -147,7 +147,7 @@ test("split sweeps cover every place once without gaps or empty parts", () => {
       const entries = SWEEPS.filter(
         ([, , , m, mo]) => m === making && mo === mode,
       ).map(([, , , , , part, parts]) => [part, parts] as const);
-      verifyPartition(entries, [2, 3, 51, 127, 142, 225, 300, 501]);
+      verifyPartition(entries, 501);
     }
   }
 
@@ -168,7 +168,7 @@ test("split sweeps cover every place once without gaps or empty parts", () => {
       const entries = ofBeside
         .filter(([, , f]) => f === file)
         .map(([, , , part, parts]) => [part, parts] as const);
-      verifyPartition(entries, [2, 3, 70, 82, 84, 85, 115, 200, 501]);
+      verifyPartition(entries, 501);
     }
   }
 

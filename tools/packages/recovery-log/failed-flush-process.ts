@@ -196,16 +196,29 @@ async function sweep(
     );
   }
 
+  // Bring the Hub to the state the skipped log sweep leaves before copy.
+  async function advanceBeforeCopy() {
+    await prepare();
+    const { calls: logCalls } = await startWith("log", 0);
+    const rounds = logCalls < 20 ? logCalls : (logCalls % 20) + 1;
+    if (logCalls >= 20) await renew();
+    for (let round = 0; round < rounds; round += 1) {
+      await prepare();
+      await change();
+    }
+  }
+
+  await renew();
+  if (target === "copy" && !damaged) await advanceBeforeCopy();
   const swept: SweptRange[] = [];
   const starts: FailedCall[] = [];
   for (const file of files) {
-    await renew();
     await prepare();
     const { calls } = await startWith(file, 0);
     const { from, to } = sweepRange(calls, part, parts);
     swept.push({ file, calls, from, to });
     for (let at = from; at <= to; at += 1) {
-      if (at > from && at % 20 === 0) await renew();
+      if (at % 20 === 0) await renew();
       await prepare();
       const { refused } = await startWith(file, at);
       // A few places are enough to see that such a start is refused too.
