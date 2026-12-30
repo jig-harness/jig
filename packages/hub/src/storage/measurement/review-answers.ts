@@ -79,6 +79,9 @@ const pullOf = (
   thread: string,
 ) => digest("pull", partition, canonicalJson([item, thread]));
 
+const isDigest = (value: unknown) =>
+  typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+
 /** Whether the purge of a pull request ended the row of a comment. The row says
  * which one it is of only to the Hub, and one that nobody can compare may be of
  * the purged one. */
@@ -96,8 +99,8 @@ export function commentEndedWithPull(
       ({ ref, throughMs }) =>
         dayMs <= throughMs &&
         (!digest ||
-          typeof row?.pull !== "string" ||
-          row.pull === pullOf(digest, ref, thread)),
+          !isDigest(row?.pull) ||
+          row?.pull === pullOf(digest, ref, thread)),
     );
 }
 

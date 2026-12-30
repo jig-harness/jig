@@ -178,6 +178,7 @@ test("a purge of a pull request takes its comments, by a digest that names it", 
   // The issue behind the round led to the pull request.
   opened(on.f, WORK, 1, 7);
   const beside = "5f".repeat(32);
+  const raisedAtMs = seen(on.f)[0]?.occurred_ms ?? 0;
   put(on.f, [
     row("review-answers", beside, {
       p: OWN,
@@ -189,10 +190,15 @@ test("a purge of a pull request takes its comments, by a digest that names it", 
           JSON.stringify(['["pull",8]', beside]),
         ),
       },
-      atMs: seen(on.f)[0]?.occurred_ms ?? 0,
+      atMs: raisedAtMs,
     }),
     // Nobody can say of which pull request this one was.
-    row("review-answers", "6f".repeat(32), { p: OWN, atMs: 1 + DAY }),
+    row("review-answers", "6f".repeat(32), { p: OWN, atMs: raisedAtMs }),
+    row("review-answers", "7f".repeat(32), {
+      p: OWN,
+      body: { version: 1, pull: "broken" },
+      atMs: raisedAtMs,
+    }),
   ]);
   const before = join(on.f.dir, "before-purge.sqlite");
   on.f.db.query("VACUUM INTO ?").run(before);
@@ -337,9 +343,15 @@ test("a wait for a place goes with its pull request, and one that goes on begins
   expect(since()).toEqual(stays);
 });
 
-test.each(["pull request", "repository"])(
-  "a wait that a pause's mark hid begins after a purge of its %s, also before upkeep",
-  async (kind) => {
+test.each([
+  ["pull request", 5],
+  ["repository", 5],
+  // The mark was noted less than five minutes ago.
+  ["pull request", 1],
+  ["repository", 1],
+])(
+  "a wait that a pause's mark hid begins after a purge of its %s, %i minutes later and before upkeep",
+  async (kind, minutes) => {
     using f = recoveryFixture();
     const m = await startedHub(f);
     using _hub = m.hub;
@@ -366,7 +378,7 @@ test.each(["pull request", "repository"])(
       });
     else await purgeSeven(m);
     // The pause ends, and a look finds that every host is full.
-    m.clock.ms += 300_000;
+    m.clock.ms += minutes * 60_000;
     const fromMs = m.clock.ms;
     const look = () =>
       m.hub.keepPlaceWaits("rounds", { waiting: work, paused: [] });
@@ -386,6 +398,34 @@ test.each(["pull request", "repository"])(
   },
 );
 
+test.each([
+  ["another pull request, still paused", 8, true],
+  ["another pull request, no longer paused", 8, false],
+  ["its own pull request, still paused", 7, true],
+] as const)(
+  "looks after a purge write the mark of a pause no more often: %s",
+  async (_name, prNumber, isPaused) => {
+    using f = recoveryFixture();
+    const m = await startedHub(f);
+    using _hub = m.hub;
+    const work = ["pull:forge:repository:7"];
+    m.clock.ms += 1000;
+    await m.hub.keepPlaceWaits("rounds", { waiting: [], paused: work });
+    const purged = await m.hub.purgePullMeasurements({ ...SEVEN, prNumber });
+    expect(purged).toMatchObject({ ok: true });
+    for (let look = 0; look < 3; look++) {
+      m.clock.ms += 1000;
+      const lists = isPaused
+        ? { waiting: [], paused: work }
+        : { waiting: work, paused: [] };
+      expect(await m.hub.keepPlaceWaits("rounds", lists)).toEqual({
+        ok: true,
+        changed: false,
+      });
+    }
+  },
+);
+
 test("only a pull request that can be named is purged", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);
@@ -394,7 +434,7 @@ test("only a pull request that can be named is purged", async () => {
     { ...SEVEN, prNumber: 0 },
     { ...SEVEN, repositoryId: "a:b" },
   ])
-    expect(hub.purgePullMeasurements(wrong)).rejects.toThrow();
+    await expect(hub.purgePullMeasurements(wrong)).rejects.toThrow();
   await purgeSeven(m);
   // The marker is none of a repository, which is how an older Hub reads those.
   expect(f.db.query("SELECT object_id FROM applied_purge").all()).toEqual([

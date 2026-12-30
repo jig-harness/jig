@@ -6038,7 +6038,8 @@ and a wait each go by their own time. What a host said it runs goes with the las
 claim that names it, but the newest word of a running process stays. Nothing late
 comes back: a report on a run that ended longer ago, a comment that is read again
 and a wait that began longer ago leave no row. A decision removes at most 100
-rows.
+rows. One of a purge goes through at most 500 rows, or the totals of 20 days or
+months.
 
 The Hub goes by the clock of its machine here, as it does for its facts and
 totals. After a jump of that clock upkeep waits a minute and then trusts the new

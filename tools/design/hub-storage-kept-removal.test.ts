@@ -377,11 +377,48 @@ test("a host's packages go when the last claim goes in a later pass", async () =
   await hub.stop();
 });
 
-test("a claim that can't be read may name any packages of its host", async () => {
+test.each([
+  "{",
+  "{}",
+  '{"version":2,"hostPackages":3}',
+  '{"version":"1","hostPackages":3}',
+  '{"version":9999999999999999999,"hostPackages":3}',
+  '{"version":1,"hostPackages":"3"}',
+  '{"version":1,"hostPackages":null}',
+])(
+  "a claim that can't be read may name any packages of its host: %s",
+  async (body) => {
+    using f = recoveryFixture();
+    const m = await twoClaims(f);
+    using _hub = m.hub;
+    claimNames(f, "beta", body);
+    await m.settle();
+    expect(said(f)).toEqual([1, 2, 3, 4, 5].map((n) => `host ${n}`));
+  },
+);
+
+test("the packages of one host go in small steps", async () => {
   using f = recoveryFixture();
-  const m = await twoClaims(f);
-  using _hub = m.hub;
-  claimNames(f, "beta", "{");
+  const m = await startedHub(f);
+  using hub = m.hub;
   await m.settle();
-  expect(said(f)).toEqual([1, 2, 3, 4, 5].map((n) => `host ${n}`));
+  const own = said(f);
+  // One write: many from beside the Hub would move its journal, and it pauses.
+  f.db.transaction(() =>
+    put(
+      f,
+      Array.from({ length: 250 }, (_, n) => packages(n + 10, "before")),
+    ),
+  )();
+  m.clock.ms += DAY;
+  const gone: number[] = [];
+  for (;;) {
+    const before = said(f).length;
+    const step = await hub.maintainMeasurements("directory");
+    assert(step.ok, "expected upkeep to go on");
+    if (before > said(f).length) gone.push(before - said(f).length);
+    if (!step.changed && !("more" in step)) break;
+  }
+  expect(gone).toEqual([100, 100, 50]);
+  expect(said(f)).toEqual(own);
 });

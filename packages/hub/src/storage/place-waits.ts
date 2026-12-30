@@ -19,6 +19,7 @@ import {
 import {
   coveredBy,
   endedWithPull,
+  lastPurgeOfAny,
   placeNames,
   repositoriesNow,
 } from "./measurement/kept-names.ts";
@@ -155,7 +156,8 @@ interface PlaceSteps {
 }
 
 /** What a look changes: the waits that a pause ended or that no loop has seen
- * for long, and those that begin or whose last note is old. */
+ * for long, and those that begin or whose last note is old. A purge may have ended
+ * what was noted before it, so the next look notes that again at once. */
 function stepsOf(
   db: Queries,
   { waiting, paused }: PlaceLook,
@@ -166,13 +168,14 @@ function stepsOf(
     ...paused.map((workId) => [workId, { isPaused: true }] as const),
     ...waiting.map((workId) => [workId, { isPaused: false }] as const),
   ]);
+  const purgedMs = lastPurgeOfAny(db);
   for (const row of openRows(db)) {
     const wait = waitOf(row);
     const found = noted.get(row.entity);
     if (!goesOn(wait, nowMs)) over.push(row);
     else if (!found) continue;
     else if (!wait.paused && found.isPaused) over.push(row);
-    else if (nowMs >= noteAgainAt(wait))
+    else if (nowMs >= noteAgainAt(wait) || wait.seenMs <= purgedMs)
       noted.set(row.entity, { ...found, wait });
     else noted.delete(row.entity);
   }
@@ -208,6 +211,10 @@ function noteAll(
       (covered([...wait.names, ...names], wait.sinceMs) ||
         ended(workId, wait.sinceMs));
     if (!wait && isUnderWay(tx, workId, nowMs)) continue;
+    // The mark of a pause already says this. Its rounded look can stay before the
+    // purge, and each note would make the loops look again.
+    if (wait?.paused && (isPaused || !isPurged) && nowMs < noteAgainAt(wait))
+      continue;
     note(
       tx,
       pass,

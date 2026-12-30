@@ -8,6 +8,9 @@ import { canonicalJson } from "../records.ts";
 import { measurementPurges, pullPurges } from "./erased.ts";
 import { dayOf } from "./periods.ts";
 
+/** How many words one decision removes. */
+const BATCH = 100;
+
 interface Walk {
   /** The day and the purges it is for. */
   readonly reason: string;
@@ -35,24 +38,28 @@ function walkFor(tx: Queries, nowMs: number): Walk {
   return walk;
 }
 
-/** The words of a host that no claim names. The newest word of the process that
+/** The next words of a host that no claim names. The newest word of the process that
  * runs now stays, because its next claim names it. A claim that can't be read may
  * name any of them. */
 const unnamed = (tx: Queries, hostId: string) =>
   tx.all<{ revision: bigint }>(
     sql`WITH claims AS MATERIALIZED (
-        SELECT CASE WHEN json_valid(c.body) THEN json_extract(c.body,'$.version') END AS version,
+        SELECT CASE WHEN json_valid(c.body) AND json_type(c.body,'$.version')='integer'
+            AND COALESCE(json_type(c.body,'$.hostPackages'),'integer')='integer'
+            AND json_extract(c.body,'$.version')=1
+          THEN 1 ELSE 0 END AS version,
           CASE WHEN json_valid(c.body) THEN json_extract(c.body,'$.hostPackages') END AS named
         FROM attempt AS a CROSS JOIN event_record AS c
           ON c.p='work' AND c.family=${CLAIM_FACTS} AND c.entity=a.work_id AND c.revision=a.attempt_no
         WHERE a.p='work' AND a.host_id=${hostId})
       SELECT w.revision FROM event_record AS w
       WHERE w.p='directory' AND w.family=${HOST_PACKAGES} AND w.entity=${hostId}
-        AND NOT EXISTS (SELECT 1 FROM claims WHERE version IS NULL OR named=w.revision)
+        AND NOT EXISTS (SELECT 1 FROM claims WHERE version<>1 OR named=w.revision)
         AND NOT EXISTS (SELECT 1 FROM incarnation_history AS i
           WHERE i.p='directory' AND i.host_id=w.entity AND i.boot=w.binding AND i.retired_ms IS NULL
             AND NOT EXISTS (SELECT 1 FROM event_record AS n WHERE n.p=w.p AND n.family=w.family
-              AND n.entity=w.entity AND n.binding=w.binding AND n.revision>w.revision))`,
+              AND n.entity=w.entity AND n.binding=w.binding AND n.revision>w.revision))
+      LIMIT ${BATCH}`,
   );
 
 /** Remove what the next host said and no claim names. True while there are more

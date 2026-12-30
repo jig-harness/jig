@@ -162,6 +162,10 @@ export function endedWithPull(tx: Queries, workIds: readonly string[]) {
 export const lastPurge = (tx: Queries) =>
   Math.max(0, ...measurementPurges(tx).map(({ throughMs }) => throughMs));
 
+/** The last time that a purge of a repository or a pull request reaches to. */
+export const lastPurgeOfAny = (tx: Queries) =>
+  Math.max(lastPurge(tx), ...pullPurges(tx).map(({ throughMs }) => throughMs));
+
 /** Whether a purge ended what these repositories had at a time. With no name at
  * all, it may be the purged repository's as well. */
 export function coveredBy(tx: Queries) {
