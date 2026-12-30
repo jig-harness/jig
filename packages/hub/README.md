@@ -4317,7 +4317,9 @@ go on as before.
   and nobody is offered it until a person has looked and released it. If the
   status or the assignee stays, Jig's comment stays with it. Put them back first,
   then delete the comment; while it stands, the next dispatcher holds the issue
-  again.
+  again. If another Hub serves the project too, the comment stops the project
+  there until somebody has
+  [confirmed it](#a-stopped-jira-project). Delete the comment first.
 - **When a dispatcher is away for longer than its lease,** a few minutes, it may
   write nothing more to Jira, so its claim stays on the issue, also while its agent
   still works. No other dispatcher goes on with it. What you see depends on how far
