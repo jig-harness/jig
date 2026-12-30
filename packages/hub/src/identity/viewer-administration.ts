@@ -142,8 +142,8 @@ export function viewerAdministration(
       );
     },
 
-    /** End one token, whatever the viewer's grant says now, and those it
-     * replaced. */
+    /** End one token, whatever the viewer's grant says now, those it replaced
+     * and those that a refresh made from it. */
     async revokeToken({ tokenId }: { readonly tokenId: string }) {
       const token = hub.findToken(tokenId);
       if (!token) throw new RequestRefusal("not-found");

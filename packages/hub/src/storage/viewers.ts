@@ -3,7 +3,7 @@
 // (OP-ID-09, OP-ID-13). Only hashes of the secrets are stored. A grant reaches
 // the work partition like a host's, so a request prepared under an earlier
 // revision is refused there.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { configuresTeams } from "../core/viewer/access.ts";
 import {
   forgeLoginFor,
@@ -296,6 +296,81 @@ function recordRotation(
         AND ${isLive(nowMs)} RETURNING credential_id`).length === 1
   );
 }
+
+/** What a refresh noted on a token, or nothing where the row holds no such note.
+ * A damaged row makes no statement fail. PostgreSQL refuses the escaped zero
+ * character, which SQLite reads. */
+const noted = (field: string, type: string, value: SQL) =>
+  sql`CASE WHEN json_valid(scope_body) AND instr(scope_body,'\\u0000')=0 THEN
+    CASE WHEN json_type(scope_body,${field})=${type} THEN ${value} END END`;
+const notedSuccessor = noted(
+  "$.rotation.successorId",
+  "text",
+  sql`CAST(json_extract(scope_body,'$.rotation.successorId') AS TEXT)`,
+);
+const notedGrace = noted(
+  "$.rotation.graceEndsAtMs",
+  "integer",
+  sql`json_extract(scope_body,'$.rotation.graceEndsAtMs')`,
+);
+
+/** Whether the row of a token is whole and notes no refresh. */
+function neverRefreshed(tx: Queries, tokenId: string): boolean {
+  const row = first<{ body: string }>(
+    tx,
+    sql`SELECT scope_body AS body FROM credential WHERE p='directory' AND credential_id=${tokenId}`,
+  );
+  const stored = parseStoredJson(row?.body) as Partial<TokenBody> | null;
+  return typeof stored?.requestKey === "string" && !stored.rotation;
+}
+
+/** This token and those that refreshes made from it. Each notes its successor.
+ * Only where a damaged row breaks the chain are all tokens of the person looked
+ * through. */
+function withSuccessors(
+  tx: Queries,
+  principalId: string,
+  tokenId: string,
+): Set<string> {
+  const ofPerson = sql`p='directory' AND subject=${principalId} AND kind='viewer-token'`;
+  // A lookup in a subquery, because PostgreSQL may read the whole table for
+  // each step of a join.
+  const chain = tx.all<{ id: string | null; prior: string | null }>(
+    sql`WITH RECURSIVE newer(id,prior) AS (
+        SELECT credential_id,predecessor FROM credential WHERE credential_id=${tokenId} AND ${ofPerson}
+        UNION SELECT (SELECT credential_id FROM credential WHERE ${ofPerson} AND predecessor=newer.id
+            AND credential_id=(SELECT ${notedSuccessor} FROM credential WHERE p='directory' AND credential_id=newer.id)),
+          newer.id FROM newer WHERE newer.id IS NOT NULL)
+      SELECT id,prior FROM newer`,
+  );
+  const found = new Set(chain.flatMap(({ id }) => id ?? []));
+  // The walk ended at the token that no successor was found for.
+  const last = chain.find(({ id }) => id === null)?.prior;
+  if (last && !neverRefreshed(tx, last)) {
+    const successors = Map.groupBy(
+      tx.all<{ id: string; prior: string }>(
+        sql`SELECT credential_id AS id,predecessor AS prior FROM credential WHERE ${ofPerson} AND predecessor IS NOT NULL`,
+      ),
+      ({ prior }) => prior,
+    );
+    // A set also visits what is added on the way.
+    for (const prior of found)
+      for (const { id } of successors.get(prior) ?? []) found.add(id);
+  }
+  return found;
+}
+
+/** The tokens that this one replaced, directly or through others. */
+const predecessorsOf = (tx: Queries, tokenId: string): readonly string[] =>
+  tx
+    .all<{ id: string }>(
+      sql`WITH RECURSIVE older(id) AS (
+          VALUES(${tokenId})
+          UNION SELECT (SELECT predecessor FROM credential WHERE p='directory' AND credential_id=older.id)
+            FROM older WHERE older.id IS NOT NULL)
+        SELECT id FROM older WHERE id IS NOT NULL`,
+    )
+    .map(({ id }) => id);
 
 /** End every token and session the viewer holds. */
 function endCredentials(tx: Queries, principalId: string, nowMs: number) {
@@ -721,18 +796,13 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
       return mutate("directory", [], (tx) => {
         const ended = endedProof(tx, principalId, proof, clock());
         if (ended) return ended;
-        tx.run(sql`WITH RECURSIVE older(id) AS (
-            VALUES(${tokenId})
-            UNION SELECT predecessor FROM credential JOIN older ON credential_id=id
-              WHERE p='directory' AND predecessor IS NOT NULL),
-          newer(id) AS (
-            VALUES(${tokenId})
-            UNION SELECT credential_id FROM credential JOIN newer ON predecessor=id
-              WHERE p='directory' AND subject=${principalId} AND kind='viewer-token')
-          UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory'
-            AND credential_id IN (SELECT id FROM older UNION SELECT id FROM newer)
+        const nowMs = clock();
+        const chain = withSuccessors(tx, principalId, tokenId);
+        for (const id of predecessorsOf(tx, tokenId)) chain.add(id);
+        tx.run(sql`UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory'
+            AND credential_id IN (SELECT value FROM json_each(${JSON.stringify([...chain])}))
             AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL
-            AND (credential_id=${tokenId} OR ${isLive(clock())})`);
+            AND (credential_id=${tokenId} OR (expires_ms>${nowMs} AND ifnull(${notedGrace},expires_ms)>${nowMs}))`);
         return changed;
       });
     },

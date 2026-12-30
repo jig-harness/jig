@@ -8,11 +8,20 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL as Statement, sql } from "drizzle-orm/sql";
 import { TOPICS_USED } from "../../packages/app/src/topics-used.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import { topicReach } from "../../packages/hub/src/core/viewer/topic-reach.ts";
+import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import {
+  openPostgresStorage,
+  provisionPostgres,
+} from "../../packages/hub/src/storage/postgres/connection.ts";
+import { viewerOperations } from "../../packages/hub/src/storage/viewers.ts";
 import { apiDescription } from "../../packages/protocol/generated/contract/api-description.ts";
 import { TOKEN_AGENT_HEADER } from "../../packages/protocol/src/contract/entry.ts";
+import { fixture, instance } from "../design/hub-storage-fixture.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -121,6 +130,108 @@ async function openTopics(engine: string, scratch: Scratch) {
       await hub[Symbol.asyncDispose]();
       await database?.[Symbol.asyncDispose]();
     },
+  };
+}
+
+const NOW = 1_000_000;
+
+/** The stored tokens alone, and what a revocation reads of them: on PostgreSQL
+ * the rows, as the server counts them, and on SQLite each step of the plans. */
+async function openTokenRows(engine: string) {
+  const steps: string[] = [];
+  let rows = 0;
+  await using opened = new AsyncDisposableStack();
+  let decide: <T>(work: (tx: Queries) => T) => T;
+  if (engine === "PostgreSQL") {
+    const database = opened.use(
+      await disposableDatabase(server ?? "", "storage", [], "C"),
+    );
+    const config = { url: database.url.href, instance, timeoutMs: 20_000 };
+    await provisionPostgres(config);
+    const store = opened.use(await openPostgresStorage(config));
+    const read = (tx: Queries) =>
+      Number(
+        tx.all<{ n: unknown }>(
+          sql`SELECT seq_tup_read+idx_tup_fetch AS n FROM pg_stat_xact_user_tables WHERE relname='credential'`,
+        )[0]?.n,
+      );
+    decide = (work) => {
+      let result: ReturnType<typeof work> | undefined;
+      const decided = store.mutate("directory", [], (tx) => {
+        const before = read(tx);
+        result = work(tx);
+        rows = read(tx) - before;
+        return { ok: true, changed: true };
+      });
+      expect(decided.ok).toBe(true);
+      return result as ReturnType<typeof work>;
+    };
+  } else {
+    const db = drizzle(opened.use(fixture()).db);
+    const plan = (query: Statement) =>
+      steps.push(
+        ...db
+          .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`)
+          .map(({ detail }) => detail),
+      );
+    const traced = {
+      run(query: Statement) {
+        plan(query);
+        return db.run(query);
+      },
+      all<T>(query: Statement) {
+        plan(query);
+        return db.all<T>(query);
+      },
+    } as Queries;
+    decide = (work) => work(traced);
+  }
+  const operations = viewerOperations(
+    async (_partition, _also, work) => decide((tx) => work(tx, "revoke")),
+    { run: assert.fail, all: assert.fail } as unknown as Queries,
+    () => NOW,
+  );
+  const disposal = opened.move();
+  return {
+    /** A chain of refreshed tokens. The row at `at` holds `body` instead. */
+    add: (
+      subject: string,
+      name: string,
+      length: number,
+      damaged: ReadonlyMap<number, string> = new Map(),
+    ) =>
+      decide((tx) => {
+        for (let n = 0; n < length; n++) {
+          const rotation = {
+            successorId: `${name}-${n + 1}`,
+            grantRevision: 1,
+            graceEndsAtMs: NOW + 1,
+          };
+          const body = JSON.stringify({
+            requestKey: `${name}-${n}`,
+            ...(n + 1 < length ? { rotation } : {}),
+          });
+          tx.run(sql`INSERT INTO credential(p,credential_id,subject,secret_hash,kind,predecessor,scope_body,expires_ms)
+            VALUES ('directory',${`${name}-${n}`},${subject},${`hash-${name}-${n}`},'viewer-token',
+              ${n ? `${name}-${n - 1}` : null},${damaged.get(n) ?? body},${NOW + 2})`);
+        }
+      }),
+    async revoke(subject: string, tokenId: string) {
+      steps.length = 0;
+      expect(await operations.revokeToken(subject, tokenId, NOW)).toMatchObject(
+        { ok: true },
+      );
+      return { rows, steps: [...steps] };
+    },
+    /** How many tokens of a chain still work. */
+    live: (name: string) =>
+      decide(
+        (tx) =>
+          tx.all(
+            sql`SELECT credential_id FROM credential WHERE credential_id LIKE ${`${name}-%`} AND revoked_ms IS NULL`,
+          ).length,
+      ),
+    [Symbol.asyncDispose]: () => disposal.disposeAsync(),
   };
 }
 
@@ -431,6 +542,75 @@ describe.each(ENGINES)("on %s", (engine) => {
         refused(401, "token-revoked"),
       );
     }
+  });
+
+  test("ending a long chain finds each token by its key", async () => {
+    await using on = await openTokenRows(engine);
+    on.add("alice", "other", 700);
+    on.add("alice", "chain", 300);
+    const { rows, steps } = await on.revoke("alice", "chain-0");
+    expect(on.live("chain")).toBe(0);
+    expect(on.live("other")).toBe(700);
+    if (engine === "PostgreSQL") {
+      // A few rows for each token of the chain, and not the whole table.
+      expect(rows).toBeGreaterThanOrEqual(300);
+      expect(rows).toBeLessThan(10 * 1_000);
+    } else {
+      const reads = steps.filter((step) => /\bcredential\b/.test(step));
+      expect(reads).not.toEqual([]);
+      expect(reads.filter((step) => !step.includes("credential_id=?"))).toEqual(
+        [],
+      );
+    }
+  });
+
+  test("a damaged row neither stops a revocation nor hides the tokens after it", async () => {
+    await using on = await openTokenRows(engine);
+    const after = (successorId: unknown, graceEndsAtMs: unknown = NOW + 1) =>
+      JSON.stringify({
+        requestKey: "key",
+        rotation: { successorId, grantRevision: 1, graceEndsAtMs },
+      });
+    const damages = [
+      '{"requestKey":"ke',
+      "",
+      "null",
+      "[]",
+      "{}",
+      '{"requestKey":"key","rotation":7}',
+      '{"requestKey":"key","rotation":{}}',
+      after(7),
+      after(null),
+      after({ id: "next" }),
+      after("\u0000"),
+      after("nobody"),
+      after("bob-0"),
+      after("apart-0"),
+      after("next", "soon"),
+      after("next", 1e300),
+    ];
+    on.add("bob", "bob", 2);
+    on.add("alice", "apart", 2);
+    for (const [n, damage] of damages.entries())
+      for (const [place, end] of [0, 2, 4].entries()) {
+        const name = `d${n}x${place}`;
+        // Two of them, so that finding one of them is not enough.
+        on.add(
+          "alice",
+          name,
+          5,
+          new Map([
+            [1, damage],
+            [3, damage],
+          ]),
+        );
+        await on.revoke("alice", `${name}-${end}`);
+        expect([damage, end, on.live(name)]).toEqual([damage, end, 0]);
+      }
+    expect([on.live("bob"), on.live("apart")]).toEqual([2, 2]);
+    // Somebody else's token stays, whoever asks.
+    await on.revoke("alice", "bob-0");
+    expect(on.live("bob")).toBe(2);
   });
 
   test("the recovery log gives back the same answers", async () => {
