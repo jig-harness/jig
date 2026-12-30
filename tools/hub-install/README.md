@@ -19,14 +19,57 @@ runs. Keep it private and retain it with the machine's installation state.
 The final copy uses `sudo` and places the programs in the root-owned
 `/opt/jig/<commit>` directory by renaming a complete staging directory. This
 directory holds the hub, front, dispatcher, dashboard app, plugin package,
-and signed standalone `jig` release. Use `harness/release.pub` from that
-directory as the `--trust-key` for `jig install` and `harness/` as
-`--release`. The plugin root is `plugin-package/plugin`.
+and signed standalone harness release. The commands printed during agent
+setup use the full path of the compiled harness in that directory.
 
 Run the same command after an interruption. It clears unfinished staging
 directories, keeps a completed installation of the same commit, and
-refuses to replace an installation from a different commit. This step
-leaves service setup and hub provisioning to the caller.
+refuses to replace an installation from a different commit. The installer
+then prepares the selected agent for the repository you name.
+
+## Repositories that install packages
+
+If workspace setup creates directories such as `node_modules`, the machine
+owner needs to allow them before the Hub offers work. Each named directory
+applies to **every repository** using this machine's agents. Each run of
+agent setup empties the list and reports any names it removed.
+
+From the machine owner's shell, open a shell as the agents' account.
+
+```sh
+sudo -u jig-agents -H /bin/sh
+```
+
+Run the dependency command printed during agent setup. It changes to the
+agents' private dispatcher directory and runs the compiled harness by its
+full path with the release, trust key, Git, GitHub CLI, Bun and selected agent.
+Replace `<name>` with the folder name, such as `node_modules`, and add a
+`--dependencies=<name>` option for each additional name. Repeat this step
+after each run of agent setup. See
+[The workspace of an attempt](../../packages/hub/README.md#the-workspace-of-an-attempt).
+
+## Harness clean-up
+
+The installer reports the scheduler it finds for the agents' account and
+whether the harness refreshed, skipped or could not refresh the `jig-gc` and
+`jig-clients` jobs. It refreshes existing jobs. `jig-clients` schedules agent
+client update checks.
+
+Without a working `jig-gc` job, scheduled harness collection does not run.
+The dispatcher still cleans up eligible attempt folders after the Hub marks
+them safe to prune. A repository with no `gc.kinds` declares no repository
+collection kinds, even when registered with the job.
+
+If `jig-gc` is missing or could not refresh, make sure the agents' account
+has a working user systemd manager or a running cron service with `crontab`.
+The repository must have `.config/jig.yaml` committed on its default branch
+first. A working job can still need a registration for this clone. If Jig
+reports that the job belongs to another Jig home, ask the machine owner to
+resolve which home should own the job first.
+In the agents' shell above, run the printed `gc install --yes --repo` command.
+It names the installed harness and the agents' clone by full path. The
+command registers the clone and writes the job. See
+[the standalone harness guide](../../packages/README.md#the-standalone-harness).
 
 ## Sign in with your company
 
