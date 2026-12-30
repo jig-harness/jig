@@ -63,6 +63,8 @@ const BESIDE = new Map<string, string>([
   // The front brings the browser here after a consent at Atlassian.
   ["feed GET /sources/jira/callback", "jira.consent.callback"],
   ["host POST /v1/effect/sent-text", "effect.sent-text"],
+  ["host POST /v1/jira-claim/facts", "jira-claim.facts"],
+  ["host POST /v1/jira-claim/stop", "jira-claim.stop"],
   ...Object.entries({
     "/feed/health/deliveries": "health.deliveries",
     "/feed/health/stall": "health.stall",

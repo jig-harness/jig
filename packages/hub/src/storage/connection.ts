@@ -34,6 +34,9 @@ export interface ListenerStorageConfig {
   /** The IDs of the repositories and teams that a named registry binds. What
    * the store holds of them decides nothing. */
   readonly registrySources?: readonly string[];
+  /** The IDs of the configured Jira projects. A report about any other is
+   * refused. */
+  readonly jiraProjects?: readonly string[];
   /** The labels that make the Hub offer an issue. Taking one off withdraws the
    * start. */
   readonly pickupLabels?: readonly string[];

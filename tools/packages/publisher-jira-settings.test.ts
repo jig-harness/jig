@@ -329,19 +329,27 @@ test("settings without a Jira site are the object they were", () => {
   });
 });
 
-test("a Jira issue is refused as before, and nothing uses the client", () => {
+test("a Jira issue is refused as before, and nothing but tests reaches the claim", () => {
   const work = `issue:${SITE}:10001:20001`;
   const words = "Unsupported source: this host has no tracker of kind jira";
   expect(unsupportedSource(work)).toBe(words);
   expect(() => trackerKind(work)).toThrow(words);
-  // Only the settings know of Jira, so no request can be made for it.
   const root = join(import.meta.dir, "../../packages/dispatcher/src");
-  const users = readdirSync(root, { recursive: true, encoding: "utf8" })
+  const sources = readdirSync(root, { recursive: true, encoding: "utf8" })
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
-    .filter((name) =>
-      /from "[^"]*\/jira(?:-rest)?\.ts"/.test(
-        readFileSync(join(root, name), "utf8"),
-      ),
-    );
-  expect(users).toEqual(["publisher/jira.ts"]);
+    .map((name) => [name, readFileSync(join(root, name), "utf8")] as const);
+  const usersOf = (file: string) =>
+    sources
+      .filter(([, text]) => text.includes(`/${file}.ts"`))
+      .map(([name]) => name)
+      .toSorted();
+  // Whatever can ask or write to Jira is used by the claim alone, and nothing
+  // uses the claim. The settings are the one part that a host reads.
+  const [claim, look] = ["host/jira-claim.ts", "publisher/jira-claim-look.ts"];
+  expect(usersOf("jira-claim")).toEqual([]);
+  expect(usersOf("jira-claim-look")).toEqual([claim]);
+  expect(usersOf("jira-claim-history")).toEqual([claim, look]);
+  expect(usersOf("jira-claim-hub")).toEqual([claim, look]);
+  expect(usersOf("jira")).toEqual([claim, look]);
+  expect(usersOf("jira-rest")).toEqual([claim, "publisher/jira.ts"]);
 });

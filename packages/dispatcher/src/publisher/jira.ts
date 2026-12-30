@@ -42,6 +42,8 @@ export interface JiraTransition {
   readonly name: string;
   readonly toStatusId: string;
   readonly toStatusName: string;
+  /** As in `JiraIssue`: a target that is `done` closes the issue. */
+  readonly toStatusCategory: string;
   readonly fields: readonly {
     readonly fieldId: string;
     readonly name: string;
@@ -112,11 +114,11 @@ function authorOf(value: unknown): JiraAuthor | null {
       };
 }
 
-/** Jira writes "none" as null, and its description has it as an empty text. */
+/** Jira writes "none" as null, and its description has it as an empty text. A
+ * value that is left out may have been anybody, so like all that cannot be read
+ * it becomes an empty text, which is no value here. */
 const changedValue = (value: unknown): string | null =>
-  value === null || value === undefined || value === ""
-    ? null
-    : (textOf(value) ?? "");
+  value === null || value === "" ? null : (textOf(value) ?? "");
 
 /** Jira's description lets an item leave out the field's ID, as for a link. Its
  * name then stands for it: a field of Jira's own has the same for both. */
@@ -214,17 +216,19 @@ function issueOf(issue: Json, issueId: string, projectId: string): JiraIssue {
 
 function transitionOf(value: unknown): JiraTransition {
   const { id, name, to, fields } = json(value);
-  const [given, called, toStatusId, toStatusName] = [
+  const [given, called, toStatusId, toStatusName, toStatusCategory] = [
     id,
     name,
     json(to).id,
     json(to).name,
+    json(json(to).statusCategory).key,
   ].map(textOf);
   if (
     !given ||
     !called ||
     !toStatusId ||
     !toStatusName ||
+    !toStatusCategory ||
     typeof fields !== "object" ||
     fields === null
   )
@@ -234,6 +238,7 @@ function transitionOf(value: unknown): JiraTransition {
     name: called,
     toStatusId,
     toStatusName,
+    toStatusCategory,
     fields: Object.entries(fields).map(([fieldId, meta]) => {
       const field = json(meta);
       return {

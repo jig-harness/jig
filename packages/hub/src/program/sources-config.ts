@@ -699,6 +699,22 @@ export const registrySources = (
     config && inNamedRegistry(config, subject) ? [subjectId(subject)] : [],
   );
 
+/** The IDs of the configured Jira projects, as the store is told them. */
+export const jiraSubjects = (sources: Pick<SourcesConfig, "jira"> = {}) => {
+  const { jira } = sources;
+  return jira
+    ? {
+        jiraProjects: jira.projects.map(({ projectId }) =>
+          subjectId({
+            kind: "tracker",
+            trackerInstanceId: jiraInstanceId(jira),
+            trackerNamespace: projectId,
+          }),
+        ),
+      }
+    : {};
+};
+
 /** The repositories whose pull requests the dashboard can merge. */
 export const mergeRepositories = (config: SourcesConfig | undefined) =>
   (config?.github?.repositories ?? []).map(
