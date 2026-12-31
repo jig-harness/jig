@@ -15,7 +15,7 @@ export type Option = QuestionWords["wording"]["call"]["options"][number];
 const said = (label: string, text: string) =>
   h("small", "", label, revealProse(text));
 
-export const questionOf = ({ words }: DecisionCard): string =>
+export const questionOf = ({ words }: Pick<DecisionCard, "words">): string =>
   words ? revealProse(words.wording.call.question) : "Words not shown any more";
 
 const topicOf = ({ topicTitle }: DecisionCard): string =>
@@ -206,7 +206,10 @@ export function versions(read: DecisionCard, now: DecisionCard): HTMLElement {
 }
 
 /** What the question rests on. */
-export function basis(card: DecisionCard, words: QuestionWords): HTMLElement {
+export function basis(
+  card: Pick<DecisionCard, "revision" | "askedAtMs">,
+  words: QuestionWords,
+): HTMLElement {
   const { facts = [], interplay = [], sheet, alreadyDone } = words.wording;
   const lines = [
     ...facts.map(({ text, source }) => `${text} (${source})`),

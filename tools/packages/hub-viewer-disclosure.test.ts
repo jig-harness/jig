@@ -134,6 +134,10 @@ const TOLD: Readonly<Record<string, string>> = {
   "teams.history 0": "403 outside-scope",
   // This person has no topic. hub-topic-own.test.ts has who has.
   "topic.own 0": "200",
+  "topic.list 0": "200",
+  "topic.page 0": UNSERVED,
+  "topic.question 0": UNSERVED,
+  "topic.archive 0": UNSERVED,
   // Neither is a token for an agent. hub-topic-access.test.ts has those.
   "topic.read 0": "403 outside-scope",
   "topic.read 1": "403 outside-scope",

@@ -55,6 +55,13 @@ const BESIDE = new Map<string, string>([
     at,
     "topic.own",
   ]),
+  // The pages of topics are a person's.
+  ...["list", "page", "question", "archive"].flatMap((name) =>
+    viewer(`POST /feed/topics/${name}`).map((at): [string, string] => [
+      at,
+      `topic.${name}`,
+    ]),
+  ),
   // Only a token asks for these.
   ["feed POST /feed/api", "api.describe"],
   ["feed POST /feed/teams/list", "teams.list"],

@@ -16,6 +16,8 @@ import { effectEvidenceOperations } from "./sent-text.ts";
 import { topicAnswerReads } from "./topic-answer-reads.ts";
 import { topicAnswerOperations } from "./topic-answers.ts";
 import { topicPersonOperations } from "./topic-people.ts";
+import { topicArchiveOperations } from "./topic-archive.ts";
+import { topicPageReads } from "./topic-page-reads.ts";
 import { topicSessionReads } from "./topic-session-reads.ts";
 import { textReader } from "./topic-texts.ts";
 import { topicWaitReads } from "./topic-wait-reads.ts";
@@ -84,6 +86,10 @@ export function recoveredEvidenceOperations(
         Object.assign(
           topicAnswerReads(read, now, readText),
           topicWaitReads(read, now),
+        ),
+        Object.assign(
+          topicPageReads(read, readText),
+          topicArchiveOperations(writer.mutate, now),
         ),
       ),
     ),

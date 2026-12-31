@@ -465,6 +465,13 @@ export class DemoHub {
     "viewer.token.refresh": missing,
     // Nobody in the sample has had an agent open a topic.
     "topic.own": () => ({ topics: [], more: false }),
+    "topic.list": () => ({
+      serverTimeMs: this.#now(),
+      topics: [],
+      archivedInAll: 0,
+    }),
+    "topic.page": missing,
+    "topic.question": missing,
     "decision.list": () => ({
       serverTimeMs: this.#now(),
       waiting: [],

@@ -329,7 +329,7 @@ wrong index and needed 10 ms. A test has to hold the index each query uses.
 | Question | Served by |
 | --- | --- |
 | What waits for me? | `ask_waiting`, the member key, `ask_link_peer` |
-| One topic page | `ask_topic`, and the key of `event_record` for the timeline (served only to *Owner* and *May lead* until `topic-event` marks journal entries) |
+| One topic page | `ask_topic`, the key of `event_record` for all events of the timeline (only for *Owner* and *May lead*), and for the page the journal entries alone, told apart by the kind that the Hub wrote with each event. A *Member* gets the brief and the questions, and nothing of the journal: no entry, no number of them and no sign that there are any. Whoever was only *Asked* gets no page |
 | The shelf of a topic, one row per item | `topic_shelf_recent`, then the version key |
 | Which open questions does this merged pull request touch? | `subject_entries` |
 | What does an answer free or close? | The key of `ask_link` |

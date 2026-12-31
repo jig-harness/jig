@@ -168,6 +168,13 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "teams.history": () => [{}],
   // It takes nothing to ask with: hub-topic-own.test.ts.
   "topic.own": () => [{}],
+  // hub-topic-page.test.ts has whoever has a part in a topic.
+  "topic.list": () => [{}],
+  "topic.page": () => [topic],
+  "topic.question": () => [{ ...topic, number: 1 }],
+  "topic.archive": () => [
+    { ...topic, archived: true, idempotencyKey: "other" },
+  ],
   // Only a token for an agent gets further: hub-topic-access.test.ts.
   "topic.read": () => [{ view: "find" }, { view: "brief", ...topic }],
   "topic.wait": () => [

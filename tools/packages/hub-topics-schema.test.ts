@@ -786,7 +786,8 @@ test("only an agent's calls and a person's own page offer topics, and none offer
     ]),
   ];
   // hub-topic-access.test.ts and hub-decision-answers.test.ts hold who may
-  // make them, and hub-topic-own.test.ts who may list.
+  // make them, and hub-topic-own.test.ts who may list, and hub-topic-page.test.ts
+  // who may open a topic.
   const offered = new Set(
     entries.flatMap(([, value]) => (forbidden.test(value) ? [value] : [])),
   );
@@ -796,7 +797,11 @@ test("only an agent's calls and a person's own page offer topics, and none offer
     "/feed/decisions/later",
     "/feed/decisions/list",
     "/feed/decisions/tell",
+    "/feed/topics/archive",
+    "/feed/topics/list",
     "/feed/topics/own",
+    "/feed/topics/page",
+    "/feed/topics/question",
     "/feed/topics/read",
     "/feed/topics/wait",
     "/feed/topics/write",
@@ -805,7 +810,11 @@ test("only an agent's calls and a person's own page offer topics, and none offer
     "decision.later",
     "decision.list",
     "decision.tell",
+    "topic.archive",
+    "topic.list",
     "topic.own",
+    "topic.page",
+    "topic.question",
     "topic.read",
     "topic.wait",
     "topic.write",

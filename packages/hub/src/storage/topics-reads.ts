@@ -424,8 +424,11 @@ export function topicReadOperations(db: Queries) {
     },
 
     /** Timeline events of one topic from `event_record` (`topic-event`).
-     * Only for `owner` and `may-lead`: an event may be a journal entry, and none
-     * of those may reach `member` or `asked` (ADR-0039). */
+     * Only for `owner` and `may-lead`, who get every event: one may be a journal
+     * entry, and none of those may reach `member` or `asked` (ADR-0039). A
+     * person's page asks `topic-page-reads.ts` instead, which gives the journal
+     * entries to these two roles, the brief and the questions to `member` as
+     * well, and nothing to `asked`. */
     topicPageTimeline(
       principal: string,
       topicId: string,

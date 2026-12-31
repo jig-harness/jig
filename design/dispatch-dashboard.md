@@ -270,6 +270,27 @@ the question and the line at the button, which is in sight when it is pressed.
 What this person puts aside with *Later* moves to a group of its own, which the counts
 leave out.
 
+<a id="topics-on-the-hub"></a>**Topics on the Hub.** *Topics* stands in the menu
+and in the phone's bar after Inbox, and `g` then `t` opens it. It lists the topics
+that this person may open, the last changed first, with how many questions wait in
+each. Beside the list, or on a phone in its place, one topic shows its title, which
+agent leads and when the last report came, the brief, the questions that wait, those
+that are settled and the journal. Long lists come page by page. Brief, journal and
+questions are shown as the characters they are, and the only link made from them is
+the address of a GitHub issue or pull request, with its title if this person can read
+it in Work. Each question has an address of its own that ends in its number, as in
+`/D42`. A question that waits for this person has the card of the Inbox there. A
+settled one shows the wording that was answered, the answer, who gave it, on which
+day and how, and what took its place. **What somebody may not read is not there:** a
+member who may not lead sees no journal and no sign of one, and a topic that is not
+shared reads like one that does not exist, and so does an address that was cut
+short. While the page is open it asks again every
+half minute. Who leads and the state of a question change in place. What would move
+the page waits behind *This topic changed. Show it*. Only the owner can archive a
+topic or take it back, at the end of its page. An archived one stays readable, takes
+no question and no answer, and its open questions leave the Inbox until it is taken
+back. One that stands open in its topic then says that the topic is archived.
+
 **Inbox view.** Inbox carries every need the board's Needs you holds, including
 needs with no choice to pick (stopped drives, double claims, forge-blocked pull
 requests): these show as **Needs your action** cards with their evidence and

@@ -6,6 +6,7 @@ export const destinations = {
   w: "work",
   m: "merge",
   i: "inbox",
+  t: "topics",
   q: "queue",
   h: "health",
   a: "account",

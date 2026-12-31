@@ -2,7 +2,6 @@
 // their own signed-in page (`decision.list`, `.answer`, `.tell`, `.later`). The
 // route has no binding for a token, so the caller is a browser here, and it is
 // checked again. What a person may not see is answered like what does not exist.
-import { createHmac } from "node:crypto";
 import {
   type CLOSED_BY,
   type DecisionAnswer,
@@ -16,38 +15,28 @@ import {
   MAX_DECISION_LIST_BYTES,
   MAX_PERSON_WRITES_PER_HOUR,
 } from "@jig/protocol/decision-calls";
-import { TOPIC_NOT_HERE } from "@jig/protocol/topic-calls";
 import { hidesText } from "../../../../plugin/shared/decisions/question.ts";
 import { operatesOn } from "../core/viewer/access.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { GITHUB_FORGE } from "../program/sources-config.ts";
-import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
+import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { ConfiguredRepository, Decision } from "../storage/connection.ts";
-import { canonicalJson, repoPartition } from "../storage/records.ts";
+import { repoPartition } from "../storage/records.ts";
 import type { StoredCard } from "../storage/topic-answer-reads.ts";
 import type { AnsweringPerson } from "../storage/topic-answers.ts";
 import { markAfterAsk } from "../storage/topic-asks.ts";
-import { checkAuthority } from "../viewer/recovery-authority.ts";
-import { derivedKey, type IdentityContext } from "./context.ts";
+import type { IdentityContext } from "./context.ts";
 import { reply } from "./joins.ts";
 import { laterQuestions } from "./later-questions.ts";
+import { notHere, pagePeople, shownTime, told } from "./page-people.ts";
 import { viewerValue } from "./refusals.ts";
 import { readValue } from "./topic-handlers.ts";
-import { sessionOf } from "./viewer-handlers.ts";
 import type { ViewerSessions } from "./viewer-sessions.ts";
 
-const DAY_MS = 24 * 3_600_000;
 /** How often one list looks, when all that it read closed meanwhile. */
 const MAX_LIST_ROUNDS = 3;
 
-/** When somebody works is theirs. The day is enough for another reader. */
-const shownTime = (atMs: number, own: boolean): number =>
-  own ? atMs : atMs - (atMs % DAY_MS);
-
-const told = (code: RefusalCode, reason: string, retryMs?: number) =>
-  new RequestRefusal(code, retryMs, undefined, reason);
-const notHere = () => told("not-found", TOPIC_NOT_HERE);
 const notRecorded = (why: string) => `${why} Nothing was recorded.`;
 
 /** What a refused write says. None of them repeats what the person sent. */
@@ -114,29 +103,13 @@ function refusalOf({ code }: Extract<Decision, { ok: false }>) {
   }
 }
 
-/** A person in a browser, by the proof that belongs to the listener. */
-function personOf(request: HubRequest): ViewerAccess {
-  const { access } = sessionOf(request);
-  const proof = request.listener === "feed" ? "front" : "session";
-  if (
-    request.principal.kind !== proof ||
-    access.audience !== "browser" ||
-    access.principalKind !== "human" ||
-    (proof === "session" && !access.sessionHash)
-  )
-    throw new RequestRefusal("outside-scope");
-  return access;
-}
-
 export function decisionHandlers(
   context: IdentityContext,
   viewers: Pick<ViewerSessions, "verifyAccess">,
   repositories: readonly ConfiguredRepository[],
 ): Readonly<Record<DecisionCall, HubHandler>> {
   const { hub, now } = context;
-  const secret = derivedKey(context, "topics");
-  const mark = (...parts: readonly unknown[]) =>
-    createHmac("sha256", secret).update(canonicalJson(parts)).digest("hex");
+  const { admitted, senderOf, nameOf } = pagePeople(context, viewers);
   const aside = laterQuestions(context.databasePath);
   const repoIds = new Map(
     repositories.map(({ repositoryId, repoId }) => [
@@ -151,27 +124,15 @@ export function decisionHandlers(
       return repoId !== undefined && operatesOn(access, repoId);
     });
 
-  async function admitted(request: HubRequest) {
-    const access = personOf(request);
-    await checkAuthority(hub, request.signal);
-    viewerValue(viewers.verifyAccess(access));
-    const person = readValue(await hub.findTopicPerson(access.principalId));
-    return { access, person };
-  }
-
   function author(
     request: HubRequest,
     access: ViewerAccess,
     person: string,
     operation: AnsweringPerson["operation"],
-    { idempotencyKey, ...asked }: DecisionAnswer | DecisionTell,
+    asked: DecisionAnswer | DecisionTell,
   ): AnsweringPerson {
     return {
-      person,
-      operation,
-      keyMark: mark("key", access.principalId, operation, idempotencyKey),
-      requestMark: `sha256:${mark("request", asked)}`,
-      stands: () => !request.signal.aborted && viewers.verifyAccess(access).ok,
+      ...senderOf(request, access, person, operation, asked),
       decidesIn: decidesIn(access),
     };
   }
@@ -250,13 +211,6 @@ export function decisionHandlers(
       const until: ReadonlyMap<string, number> = new Map();
       return { until, unknown: { asideUnknown: true } as const };
     }
-  }
-
-  /** The name that a person's number leads to now. An erased one leads to
-   * nobody. */
-  async function nameOf(actor: string): Promise<string | null> {
-    const principal = readValue(await hub.findTopicPrincipal(actor));
-    return (principal && hub.viewerProfile(principal)?.displayName) || null;
   }
 
   function closedBy(

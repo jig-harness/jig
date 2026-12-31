@@ -4,6 +4,7 @@ const SECTIONS = [
   "epic",
   "health",
   "inbox",
+  "topics",
   "queue",
   "account",
 ] as const;
@@ -13,8 +14,14 @@ export type InboxTab = "all" | "decisions" | "tasks";
 export type Route = {
   section: Section;
   epicId?: string;
-  /** The selected record: a `workId`, or an `inboxId` in the Inbox. */
+  /** The selected record: a `workId`, an `inboxId` in the Inbox, or a
+   * `topicId`. */
   workId?: string;
+  /** The number of the question that stands open in its topic. 0 is an address
+   * that names none, for example one that was cut short. */
+  question?: number;
+  /** The list of topics holds the archived ones. */
+  archived?: true;
   hostId?: string;
   /** The chosen tab of the Inbox, unless it is the one that holds all. */
   tab?: InboxTab;
@@ -28,6 +35,24 @@ function subject(value: string | undefined): string | undefined {
   return /^[A-Za-z0-9._:/-]{1,128}$/.test(decoded) ? decoded : undefined;
 }
 
+function topicsRoute(
+  topic: string | undefined,
+  number: string | undefined,
+  query: string,
+): Route {
+  const workId = subject(topic);
+  const question =
+    workId && number ? (/^D([1-9]\d{0,8})$/.exec(number)?.[1] ?? 0) : undefined;
+  return {
+    section: "topics",
+    ...(workId ? { workId } : {}),
+    ...(question === undefined ? {} : { question: Number(question) }),
+    ...(new URLSearchParams(query).get("show") === "archived"
+      ? { archived: true }
+      : {}),
+  };
+}
+
 export function relayRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
   const [view, second, third] = path.split("/");
@@ -36,6 +61,7 @@ export function relayRoute(hash: string): Route {
     return { section: view, ...(hostId ? { hostId } : {}) };
   }
   const section = SECTIONS.find((name) => name === view) ?? "work";
+  if (section === "topics") return topicsRoute(second, third, query);
   const epicId = view === "epic" ? subject(second) : undefined;
   const workId = view === "epic" ? subject(third) : subject(second);
   const named = new URLSearchParams(query).get("tab");
@@ -71,4 +97,16 @@ export function relayHref(
 export function inboxHref(tab: InboxTab = "all", inboxId?: string): string {
   const href = relayHref("inbox", inboxId);
   return tab === "all" ? href : `${href}?tab=${tab}`;
+}
+
+/** The topics, one of them, or one of its questions, as people say its number
+ * aloud: D for a decision. */
+export function topicsHref(
+  topicId?: string,
+  { question, archived }: Pick<Route, "question" | "archived"> = {},
+): string {
+  const at = `${relayHref("topics", topicId)}${
+    topicId && question ? `/D${question}` : ""
+  }`;
+  return archived ? `${at}?show=archived` : at;
 }

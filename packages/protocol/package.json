@@ -63,6 +63,7 @@
     "./decision-calls": "./src/decision-calls.ts",
     "./topic-calls": "./src/topic-calls.ts",
     "./topic-own": "./src/topic-own.ts",
+    "./topic-page": "./src/topic-page.ts",
     "./topics": "./src/topics.ts",
     "./owner-chores": "./src/owner-chores.ts"
   },

@@ -115,6 +115,11 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "teams.remove": "nothing",
   "teams.history": "id to who sets up teams",
   "topic.own": "nothing",
+  // Nobody here has a topic. hub-topic-page.test.ts has who opens one.
+  "topic.list": "nothing",
+  "topic.page": "nothing",
+  "topic.question": "nothing",
+  "topic.archive": "nothing",
   // Nobody here has a token for an agent. hub-topic-access.test.ts has those.
   "topic.read": "nothing",
   "topic.wait": "nothing",
@@ -145,6 +150,9 @@ const UNANSWERED = [
   "teams.remove",
   "teams.replace",
   "thread.get",
+  "topic.archive",
+  "topic.page",
+  "topic.question",
   "topic.read",
   "topic.wait",
   "topic.write",

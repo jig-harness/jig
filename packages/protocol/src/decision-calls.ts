@@ -5,7 +5,7 @@
 // binding of a token, a host or a tool, so nobody but a person can answer.
 // Outside the frozen Hub 1.0 contract, so an older Hub answers 404. The first
 // answer needs a Hub that served the storage release before, as a topic does.
-import type { RouteBinding } from "./contract/binding-runtime.ts";
+import { pageCall } from "./page-call.ts";
 import {
   bool,
   closed,
@@ -18,7 +18,6 @@ import {
   oneOf,
   type ReadShape,
   safeInt,
-  type ShapeReader,
   text,
 } from "./rolling-upgrade/shape.ts";
 import { questionWords, words } from "./topic-calls.ts";
@@ -163,46 +162,6 @@ const LATER = closed({ askId, later: bool });
 export type DecisionLater = ReadShape<typeof LATER>;
 const PUT = closed({ askId, untilMs: nullable(epochMs) });
 export type LaterReceipt = ReadShape<typeof PUT>;
-
-/** One call that only a person's own page makes, on both of its listeners. */
-function pageCall<const Name extends string, Asked, Answer>(
-  name: Name,
-  path: string,
-  idempotencyClass: RouteBinding["idempotencyClass"],
-  asked: ShapeReader<Asked>,
-  answered: ShapeReader<Answer>,
-) {
-  const envelope = { kind: literal(name), v: literal(1), id };
-  const request = closed({ ...envelope, payload: asked });
-  const reply = closed({ ...envelope, replyTo: id, payload: answered });
-  return {
-    name,
-    opIds: [],
-    endpoints: (["feed", "auth"] as const).map((listener) => ({
-      method: "POST",
-      path,
-      listener,
-      direction: "client-to-hub",
-    })),
-    version: 1,
-    idempotencyClass,
-    request: {
-      kind: name,
-      check: (value: unknown): value is ReadShape<typeof request> =>
-        request(value, name).ok,
-      schema: request.schema,
-    },
-    replies: [
-      {
-        kind: name,
-        check: (value: unknown): value is ReadShape<typeof reply> =>
-          reply(value, name).ok,
-        schema: reply.schema,
-      },
-    ],
-    deliveries: [],
-  } as const satisfies RouteBinding;
-}
 
 export const DECISION_ROUTES = {
   "decision.list": pageCall(

@@ -71,6 +71,13 @@ import {
   DECISION_TELL_PATH,
   MAX_TELL_BYTES,
 } from "@jig/protocol/decision-calls";
+import {
+  TOPIC_ARCHIVE_PATH,
+  TOPIC_LIST_PATH,
+  TOPIC_PAGE_PATH,
+  TOPIC_PAGE_ROUTES,
+  TOPIC_QUESTION_PATH,
+} from "@jig/protocol/topic-page";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import {
   MAX_WORKING_SET_BYTES,
@@ -275,6 +282,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     routes: DECISION_ROUTES,
   });
   mountBinding(tables, "browser", {
+    name: "topic-pages",
+    routes: TOPIC_PAGE_ROUTES,
+  });
+  mountBinding(tables, "browser", {
     name: "own-topics",
     routes: { [TOPIC_OWN_ROUTE.name]: TOPIC_OWN_ROUTE },
   });
@@ -390,6 +401,10 @@ const SMALL_PATHS: ReadonlySet<string> = new Set([
   TOPIC_READ_PATH,
   TOPIC_WAIT_PATH,
   TOPIC_OWN_PATH,
+  TOPIC_LIST_PATH,
+  TOPIC_PAGE_PATH,
+  TOPIC_QUESTION_PATH,
+  TOPIC_ARCHIVE_PATH,
   "/feed/merge/withdraw",
   "/feed/work/dispatch",
   "/v1/epoch",

@@ -42,7 +42,11 @@ const noAccount = (): never => {
 };
 
 /** Reads that the page signs like a change. They change nothing. */
-export type SignedRead = "decision.list";
+export type SignedRead =
+  | "decision.list"
+  | "topic.list"
+  | "topic.page"
+  | "topic.question";
 export type Change = Exclude<Mutation, SignedRead>;
 
 /** No agent of the invented team has opened a topic. */
@@ -261,6 +265,7 @@ export const acts: { readonly [K in Change]: Act<K> } = {
   "decision.answer": noTopic,
   "decision.tell": noTopic,
   "decision.later": noTopic,
+  "topic.archive": noTopic,
   "write.check": noUnknownWrite,
   "write.settle": noUnknownWrite,
   "viewer.token.issue": noAccount,
