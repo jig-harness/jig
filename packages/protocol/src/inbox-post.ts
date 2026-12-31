@@ -1,9 +1,11 @@
 // Scope: additive viewer routes for context messages in the Inbox
 // (`inbox.post`, OP-EXT-12, and `inbox.list`, OP-EXT-13). A signed-in person
-// or a CLI token holding `work.operate` on a repository posts a message or a
-// question there; the Inbox shows them as one ordered list. A message never
-// answers a parked decision, authorizes a write, retries work or changes what
-// is eligible: the answer to a question is given where the message says.
+// or a CLI token holding `work.operate` on a repository posts a message there,
+// and the Inbox shows them as one ordered list. A message never answers a
+// parked decision, authorizes a write, retries work or changes what is
+// eligible. A question belongs to a topic (`decision.ask`), where a person can
+// answer it, so a Hub refuses a new one here. The kind stays in the shapes for
+// the questions that an earlier Hub took, until the last of them expires.
 // Outside the frozen Hub 1.0 contract, so older clients keep working and older
 // Hubs answer 404.
 import type { RouteBinding } from "./contract/binding-runtime.ts";
@@ -35,6 +37,10 @@ export const MAX_INBOX_LIST = 100;
 export const INBOX_MESSAGE_LIFETIME_MS = 14 * 24 * 3_600_000;
 /** The most messages one sender posts in an hour. */
 export const MAX_INBOX_POSTS_PER_HOUR = 60;
+
+/** What the sender of a new question reads. */
+export const QUESTION_BELONGS_TO_A_TOPIC =
+  "The Inbox takes no questions this way any more, and nothing was stored. Ask it in a topic with jig decision ask, so that a person can answer it in Jig.";
 
 export const INBOX_KINDS = ["message", "question"] as const;
 export type InboxMessageKind = (typeof INBOX_KINDS)[number];

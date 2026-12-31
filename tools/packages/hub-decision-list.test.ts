@@ -1,11 +1,15 @@
 // Scope: what a person's page is told of the questions that wait: every one of
 // them, however many there are and whatever happens between two parts of the
-// list; what they put aside when that file is damaged; and that nobody writes
-// to an agent about an answer they have not seen. What the agent's session
-// reads as unread is here too. On SQLite, and on PostgreSQL where a test
-// server is given.
+// list; whose answer it calls one that was not pressed in Jig; what they put
+// aside when that file is damaged; and that nobody writes to an agent about an
+// answer they have not seen. What the agent's session reads as unread is here
+// too. On SQLite, and on PostgreSQL where a test server is given.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import {
+  NOT_RECEIVED,
+  statusWords,
+} from "../../packages/app/src/decision-words.ts";
 import { projectLogRecord } from "../../packages/hub/src/core/log-record.ts";
 import { DEFECT_LOG_EVENTS } from "../../packages/hub/src/program/defect-log.ts";
 import type {
@@ -217,6 +221,61 @@ describe.each(ENGINES)("on %s", (engine) => {
       expect(await part(hub, his, `0.${atMs}.${id}`)).toEqual(whole);
       expect(await part(hub, his, `1.-.${id}`)).toEqual(whole);
     }
+  }, 60_000);
+
+  test("an answer that the person did not press in Jig never reads as theirs", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopicHub(engine, scratch);
+    const { hub } = opened;
+    const { page, cards } = await askedAlice(opened);
+    const [pressed, reported] = cards as [DecisionCard, DecisionCard];
+    for (const card of [pressed, reported])
+      await pressAnswer(hub, page, answerTo(card));
+    const own = await cardOf(hub, page, reported.askId);
+    // A later release writes such a row. This one can meet it on the way back.
+    await opened.changeNow(
+      `UPDATE ask_answer SET how='reported',reporter='session:${"2".repeat(32)}' WHERE ask_id='${reported.askId}'`,
+    );
+    const now = scratch.clock.now();
+    const today = now - (now % DAY);
+    const somebodys = await cardOf(hub, page, reported.askId);
+    expect(somebodys).toEqual({
+      ...own,
+      answer: { ...own.answer, you: false, name: null, atMs: today },
+    } as DecisionCard);
+    // On a card opened now, on one that stood open, and after a press that lost.
+    const says = (seen: number, late: boolean) =>
+      statusWords(
+        {
+          read: seen ? somebodys : reported,
+          latest: somebodys,
+          absent: false,
+          seen,
+          pick: "o1",
+          words: "",
+          sending: false,
+          late,
+          said: undefined,
+          lost: [],
+          found: 0,
+        },
+        now,
+      );
+    const answered = "Somebody answered this today.";
+    expect([says(1, false), says(0, false), says(0, true)]).toEqual([
+      `${answered} ${NOT_RECEIVED}`,
+      `${answered} ${NOT_RECEIVED}`,
+      `${answered} Your answer was not recorded.`,
+    ]);
+    const { settled } = await cardsOf(hub, page);
+    expect(
+      settled.map(({ askId, answer }) => [askId, answer?.you, answer?.atMs]),
+    ).toEqual(
+      expect.arrayContaining([
+        [pressed.askId, true, now],
+        [reported.askId, false, today],
+      ]),
+    );
   }, 60_000);
 
   test("a damaged file of what was put aside hides no question, and the page and the operator hear of it", async () => {

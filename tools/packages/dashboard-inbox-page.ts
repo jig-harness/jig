@@ -57,7 +57,9 @@ const viewer = {
     if (kind !== "inbox.list") return new Promise(() => {});
     return { serverTimeMs: ${NOW}, messages, more };
   },
-  change: async () => {
+  change: async (kind) => {
+    // A Hub without topics.
+    if (kind === "decision.list") throw new ViewerRefusal("not-found");
     const fate = await answer;
     if (fate === "refused") throw new ViewerRefusal("hub-busy");
     if (fate === "lost") throw new Error("reply lost");

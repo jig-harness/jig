@@ -41,6 +41,15 @@ const noAccount = (): never => {
   );
 };
 
+/** Reads that the page signs like a change. They change nothing. */
+export type SignedRead = "decision.list";
+export type Change = Exclude<Mutation, SignedRead>;
+
+/** No agent of the invented team has opened a topic. */
+const noTopic = (): never => {
+  throw new Refusal("not-found", "The demo has no topics.");
+};
+
 /** Every write of the invented team got its answer, so none waits here. */
 const noUnknownWrite = (): never => {
   throw new Refusal("not-found", "No write waits for an answer.");
@@ -76,7 +85,7 @@ function current(item: Item, revision: number) {
 }
 
 /** Records what was asked and returns the request's ID. */
-type Act<K extends Mutation> = (
+type Act<K extends Change> = (
   team: Team,
   payload: Payload<K>,
   now: number,
@@ -172,7 +181,7 @@ function wish(team: Team, payload: Payload<"merge.wish">, now: number): string {
 
 /** Every change the app can ask for has its act here, or this does not
  * compile. */
-export const acts: { readonly [K in Mutation]: Act<K> } = {
+export const acts: { readonly [K in Change]: Act<K> } = {
   "work.answer"(team, payload, now) {
     const issue = issueOf(team, payload.workId);
     const { question } = issue;
@@ -249,6 +258,9 @@ export const acts: { readonly [K in Mutation]: Act<K> } = {
     pull.changedAtMs = now;
     return payload.requestId;
   },
+  "decision.answer": noTopic,
+  "decision.tell": noTopic,
+  "decision.later": noTopic,
   "write.check": noUnknownWrite,
   "write.settle": noUnknownWrite,
   "viewer.token.issue": noAccount,

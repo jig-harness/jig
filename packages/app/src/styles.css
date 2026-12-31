@@ -12,6 +12,7 @@
 @import "./work-groups.css";
 @import "./work-search.css";
 @import "./inbox.css";
+@import "./decision-card.css";
 @import "./priorities.css";
 @import "./repo.css";
 @import "./epic-picker.css";
@@ -533,7 +534,6 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
 .inbox-list { gap: 24px; }
 .inbox-group { display: flex; align-items: center; gap: 10px; padding: 10px 0 14px; }
 .inbox-group + p, .inbox-group + p + .inbox-unasked { padding-block: 14px; border-block-start: 1px solid var(--line); font-size: 13px; }
-.inbox-rows + .inbox-unasked { padding-block-start: 14px; font-size: 13px; }
 .inbox-rows { margin: 0; padding: 0; list-style: none; }
 .inbox-row { position: relative; display: grid; gap: 8px; padding: 17px; border-block-start: 1px solid var(--line); font-size: 13px; }
 .inbox-row:last-child { border-block-end: 1px solid var(--line); }

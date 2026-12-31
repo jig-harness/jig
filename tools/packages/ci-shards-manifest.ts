@@ -493,6 +493,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
 
 /** Named placements for files that only need the runner's all-cases check. */
 export const unnamedShardOverrides: Readonly<Record<string, string>> = {
+  "tools/packages/dashboard-decision-browser.test.ts": "hub-postgres",
   "tools/packages/hub-decision-answers.test.ts": "hub-topics",
   "tools/packages/hub-decision-between.test.ts": "hub-topics",
   "tools/packages/hub-decision-list.test.ts": "hub-topics",

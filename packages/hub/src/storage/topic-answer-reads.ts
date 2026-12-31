@@ -42,7 +42,11 @@ export const HEARD = sql`json_extract(body,'$.what') IN ('answered','own-words',
 export interface StoredCard
   extends Omit<DecisionCard, "answer" | "closedBy" | "laterUntilMs"> {
   readonly answer:
-    | (Omit<ShownAnswer, "you" | "name"> & { readonly actor: string })
+    | (Omit<ShownAnswer, "you" | "name"> & {
+        readonly actor: string;
+        /** Whether the person pressed it in Jig. */
+        readonly pressed: boolean;
+      })
     | null;
   /** Whether it waits for another question. */
   readonly waits: boolean;
@@ -63,6 +67,7 @@ interface AnswerRow {
   readonly revision: bigint;
   readonly option_id: string;
   readonly actor: string;
+  readonly how: string;
   readonly recorded_ms: bigint;
 }
 
@@ -105,7 +110,7 @@ export function topicAnswerReads(
   function answerOf(ask: PersonAsk): StoredCard["answer"] {
     const row = first<AnswerRow>(
       read,
-      sql`SELECT answer_no,revision,option_id,actor,recorded_ms FROM ask_answer
+      sql`SELECT answer_no,revision,option_id,actor,how,recorded_ms FROM ask_answer
         WHERE p='work' AND ask_id=${ask.askId} AND answer_no=${ask.answerNo}`,
     );
     if (!row) return null;
@@ -115,6 +120,7 @@ export function topicAnswerReads(
       option: row.option_id,
       revision: storedInteger(row.revision, "ask_answer.revision", 1),
       actor: row.actor,
+      pressed: row.how === "browser",
       atMs,
       received: wasHeard(ask, atMs),
     };

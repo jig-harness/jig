@@ -4128,22 +4128,27 @@ If the Hub cannot read it, they are back too, and the list says so
 else. Putting a question aside decides nothing. So it needs no right in the question's
 repository, and whoever lost that right can still clear their Inbox.
 
-### Post a message or a question to the Inbox
+### Post a message to the Inbox
 
-A person, or a command line holding a viewer token, posts a message or a
-question to the Inbox of a repository with `inbox.post` (`POST /feed/inbox`,
+A person, or a command line holding a viewer token, posts a message to the
+Inbox of a repository with `inbox.post` (`POST /feed/inbox`,
 on `feed` and `auth`). The grant has to cover the repository with
 `work.operate`; a browser also sends its exact `Origin` and `X-Jig-Csrf`. The
 Hub keeps the message and nothing else: it never answers a parked decision,
-retries work, authorizes a write or changes what a host may take. The answer
-to a question is given where the message says, never on the Hub.
+retries work, authorizes a write or changes what a host may take.
+
+A question belongs to a topic, where a person can answer it. Ask it with
+[`jig decision ask`](../harness/README.md#topics-and-questions). A new message
+of kind `question` is refused with `invalid-request`, and nothing of it is
+stored. A question that an earlier release took stays readable until its 14
+days end, and sending it again with its key gets its receipt.
 
 ```json
 {"kind":"inbox.post","v":1,"id":"post-1","payload":{
   "repoId":"example/app","workId":"issue:github.com:12345:7",
-  "kind":"question","text":"Ship the cache change before the freeze?",
-  "dueAtMs":1766512800000,"frees":"the cache rollout","device":"phone",
-  "answerWhere":"in the chat on the build machine","idempotencyKey":"q-1"}}
+  "kind":"message","text":"The nightly build moved to the new runner.",
+  "dueAtMs":null,"frees":null,"device":null,"answerWhere":null,
+  "idempotencyKey":"m-1"}}
 ```
 
 `dueAtMs`, `frees`, `device` (`phone` or `computer`) and `answerWhere` are

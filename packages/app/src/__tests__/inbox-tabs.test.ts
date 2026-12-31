@@ -3,6 +3,8 @@
 import { expect, test } from "bun:test";
 import type { InboxMessage } from "@jig/protocol/inbox-post";
 import type { ViewerInboxItem } from "@jig/protocol/contract";
+import { h } from "../dom.ts";
+import { groupSections } from "../inbox-groups.ts";
 import { countWaiting, isIn, placeOf, PLACES } from "../inbox-kinds.ts";
 import { InboxMessages, type MessageReader } from "../inbox-messages.ts";
 import { InboxView } from "../inbox-view.ts";
@@ -601,4 +603,47 @@ test("what a tab holds and what it counts are the same", () => {
     expect(counts[tab]).toBe(
       everything.filter((item) => isIn(tab, item)).length,
     );
+});
+
+test("questions that could not be read are never called absent", () => {
+  const drawn = (
+    tab: "all" | "tasks",
+    unread: boolean,
+    rows = 0,
+    served = false,
+  ) => {
+    const sections = groupSections(
+      {
+        tab,
+        waiting: [],
+        outcomes: [],
+        degraded: false,
+        truncated: false,
+        asks: rows > 0,
+        topics: {
+          waiting: Array.from({ length: rows }, () => h("li", "", "One")),
+          aside: [],
+          settled: [],
+          more: false,
+          asideUnknown: false,
+          served,
+          unread,
+        },
+        kept: false,
+        unasked: [],
+      },
+      () => h("li", ""),
+    );
+    return sections.map(({ textContent }) => textContent).join(" | ");
+  };
+  expect(drawn("all", false)).toContain("Not covered yet.");
+  expect(drawn("all", true)).toMatch(/^Waits for youJig could not read the/);
+  expect(drawn("all", true, 2)).toMatch(
+    /^Waits for you · 2\+OneOne \| Recent.+here\.Jig could not read the/,
+  );
+  // A list that is read and empty covers the topics, and nothing else.
+  const empty = drawn("all", false, 0, true);
+  expect(empty).toStartWith("Waits for youNo agent’s question from a topic");
+  expect(empty).toContain("Not covered yet: questions about dispatched work.");
+  expect(drawn("tasks", false)).toStartWith("Waits for you · 0");
 });

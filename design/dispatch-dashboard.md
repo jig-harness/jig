@@ -256,6 +256,20 @@ the groups **Needs your answer** and **Needs your action** below, it has *Waits
 for you* and *Pull requests*, and under *Recent outcomes* only what was settled
 from that page.
 
+<a id="topic-questions-on-the-hub"></a>**Questions from topics on the Hub.** A
+question that an agent asked in a [topic](topics-and-decisions.md) has a card of
+its own among *Decisions* and in *All*. What stops work stands first, then what
+is due, then the oldest. **An ordinary answer takes one press,** and the button
+names it: *Send "One page"*. There is no page to confirm, because everything that
+follows already stands on the card and the answer can be changed. **A guarded act
+keeps its second step:** a merge, a release and every answer below that is sent
+as a comment is still confirmed first, and a topic question that cannot be undone
+or needs rights has no button that answers. After the press the card, its button
+and the focus stay where they are, and only words change: the status line under
+the question and the line at the button, which is in sight when it is pressed.
+What this person puts aside with *Later* moves to a group of its own, which the counts
+leave out.
+
 **Inbox view.** Inbox carries every need the board's Needs you holds, including
 needs with no choice to pick (stopped drives, double claims, forge-blocked pull
 requests): these show as **Needs your action** cards with their evidence and
@@ -716,7 +730,9 @@ browser for the target repository's owner
   or the person's own words beside it. With nothing picked, Copy still
   takes the approval of a lone Decide decision's recommendation to paste,
   but Send never posts an approval nobody picked.
-- **Every send is confirmed.** Send first shows the target, the login it
+- **Every send is confirmed.** (An ordinary answer to a [topic's
+  question](#topic-questions-on-the-hub) goes to the Hub instead, with one
+  press.) Send first shows the target, the login it
   sends as and the exact answer, and Confirm send posts. The confirmation
   holds for what it showed alone: a change to the target, the decision's
   framing, the answer's text or the token the card sends with (replaced,

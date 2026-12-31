@@ -96,7 +96,8 @@ const CARD = closed({
   closedBy: nullable(oneOf(CLOSED_BY)),
   answerNo: count,
   answer: nullable(answer),
-  /** How many questions, issues and pull requests refer to it. */
+  /** How many questions, issues and pull requests it blocks, affects or holds
+   * up. */
   cited: count,
   laterUntilMs: nullable(epochMs),
   words: questionWords,

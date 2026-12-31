@@ -41,18 +41,19 @@ export class InboxTabs {
   update(
     current: InboxTab,
     counts: TabCounts,
-    partial: boolean,
+    partial: (tab: InboxTab) => boolean,
     openUnder: (tab: InboxTab) => string | undefined,
   ): void {
     for (const { tab, noun, node, count } of this.#tabs) {
       const number = counts[tab];
+      const isPartial = partial(tab);
       showCount(
         count,
         number,
         ` ${noun}${number === 1 ? "" : "s"} waiting`,
-        partial,
+        isPartial,
         // Beside others that came, none here may be only what was cut off.
-        partial && counts.all > 0,
+        isPartial && counts.all > 0,
       );
       node.href = inboxHref(tab, openUnder(tab));
       if (tab === current) node.setAttribute("aria-current", "page");
