@@ -1,6 +1,6 @@
 /** Read held-head sentinels without treating a held failure as passing CI. */
 import { ExitError } from "../../../../../../plugin/shared/drive/cli.ts";
-import { consumerRoot } from "../../../../../../plugin/shared/consumer.ts";
+import { judgedRoot } from "../../../../../../plugin/shared/consumer.ts";
 import { readPolicySnapshot } from "../../../../../../plugin/shared/autonomy.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
@@ -43,7 +43,7 @@ export async function liveHeldChecks(pr: string): Promise<string[]> {
   // has not reviewed. Read that boundary's workflows when it exists.
   const ref =
     policy.from === "base" ? (policy.bound?.commit ?? policy.commit) : "HEAD";
-  const root = consumerRoot();
+  const root = judgedRoot();
   const listing = await git(
     ["ls-tree", "-r", "--name-only", ref, "--", ".github/workflows"],
     { cwd: root, stderr: "pipe", timeoutSec: gitCallTimeoutSeconds() },

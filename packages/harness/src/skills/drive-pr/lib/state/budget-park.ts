@@ -14,7 +14,10 @@ import {
   readPolicySnapshot,
 } from "../../../../../../../plugin/shared/autonomy.ts";
 import { isDigits } from "../../../../../../../plugin/shared/cli.ts";
-import { layeredConfig } from "../../../../../../../plugin/shared/consumer.ts";
+import {
+  judgedRoot,
+  layeredConfig,
+} from "../../../../../../../plugin/shared/consumer.ts";
 import {
   fail,
   isGitSha,
@@ -177,7 +180,7 @@ export async function parkBudget(
   const { baseHead } = await verifyOpenOnHead(pr, head);
   await verifyLocalDiffIfPresent(baseHead, head, changedLines, budget);
   const policy = readPolicySnapshot();
-  const classes = parkClasses(layeredConfig(), process.env, policy);
+  const classes = parkClasses(layeredConfig(judgedRoot()), process.env, policy);
   const parkClass = resolveSizeBudgetClass(classes);
   const decision = sizeBudgetDecision(
     pr,

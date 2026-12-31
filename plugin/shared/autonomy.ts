@@ -54,7 +54,7 @@ import {
   sourceOf,
   valueAt,
 } from "./config-layers.ts";
-import { consumerRoot, layeredConfig } from "./consumer.ts";
+import { judgedRoot, layeredConfig } from "./consumer.ts";
 import { spawnSync, withoutLeakyGitEnv } from "./guarded-git-spawn.ts";
 import {
   DEFAULT_OFF_HOURS_SCHEDULE,
@@ -633,7 +633,7 @@ export function gitIn(
  */
 export function readPolicySnapshot(
   env: Env = process.env,
-  root: string = consumerRoot(process.cwd(), env),
+  root: string = judgedRoot(env),
 ): PolicySnapshot {
   if (isInteractive(env)) return { from: "working-tree" };
   const snapshot = readSnapshotAt(
@@ -740,12 +740,12 @@ function failureReason(err: unknown, expected: readonly string[]): string {
     : `${err.name}: ${err.message}`;
 }
 
-/** The effective level for the repository the working directory is in. */
+/** The effective level for the driven checkout, else the working directory's repository. */
 export function currentAutonomy(
   env: Env = process.env,
   now: Temporal.Instant = Temporal.Now.instant(),
 ): Autonomy {
-  return resolveAutonomy(layeredConfig(undefined, env), env, now);
+  return resolveAutonomy(layeredConfig(judgedRoot(env), env), env, now);
 }
 
 /** `--at <instant>` taken out of `args`; `undefined` when absent. */
@@ -790,7 +790,7 @@ async function main(): Promise<number> {
   }
   try {
     if (parsed.command === "classes")
-      for (const c of parkClasses(layeredConfig(), process.env))
+      for (const c of parkClasses(layeredConfig(judgedRoot()), process.env))
         process.stdout.write(`${c}\n`);
     else printLevel(parsed.json, parsed.at);
     return 0;

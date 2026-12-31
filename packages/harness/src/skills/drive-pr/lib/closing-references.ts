@@ -9,7 +9,10 @@
  * proceeding.
  */
 import { issueOfBranch } from "@jig/protocol/attempt-branch";
-import { readConfig } from "../../../../../../plugin/shared/consumer.ts";
+import {
+  judgedRoot,
+  readConfig,
+} from "../../../../../../plugin/shared/consumer.ts";
 import { KEY_LIST_SEPARATOR } from "../../../../../../plugin/shared/description-text.ts";
 import { ghCall } from "../../../../../../plugin/shared/drive/proc.ts";
 import { parsePrPolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
@@ -83,7 +86,7 @@ function closingRulesFor(
   repository: string,
 ): Outcome<ClosingRules, "rules-unreadable"> {
   try {
-    const values = readConfig();
+    const values = readConfig(judgedRoot());
     const tracker = trackerConfigFrom(values);
     const branchPattern = parsePrPolicy(values).branchName;
     const issueRepository =

@@ -19,7 +19,8 @@ import {
   botEntries,
   configSource,
   consumerRoot,
-  readConfig,
+  judgedRoot,
+  layeredConfig,
   readRemoteName,
   remoteName,
   type ReviewBot,
@@ -49,10 +50,10 @@ let cache: { key: string; value: Record<string, unknown> } | undefined;
  * evidence predicates ask once per comment.
  */
 export function readOptionalOverlay(): Record<string, unknown> {
-  const root = consumerRoot();
+  const root = judgedRoot();
   const key = `${root}\0${layersFingerprint(root)}`;
   if (cache?.key === key) return cache.value;
-  const value = readConfig();
+  const value = layeredConfig(root).values;
   cache = { key, value };
   return value;
 }
@@ -349,7 +350,7 @@ export function loadGuardCommand(): string | undefined {
  * `undefined` when not configured.
  */
 export function changeAreasCatalogPath(
-  root = consumerRoot(),
+  root = judgedRoot(),
 ): string | undefined {
   const path = optionalString("drive", "change_areas_catalog", root);
   if (path === undefined) return undefined;

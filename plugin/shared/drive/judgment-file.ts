@@ -9,7 +9,7 @@
 import { existsSync } from "node:fs";
 import { join, posix, relative, resolve, sep, win32 } from "node:path";
 import { gitIn } from "../autonomy.ts";
-import { nonEmpty, OVERLAY_RELPATH } from "../config-layers.ts";
+import { nonEmpty, repositoryConfigPath } from "../config-layers.ts";
 import { JigError } from "../errors.ts";
 import {
   insideTop,
@@ -66,10 +66,8 @@ function inJudgedRepository(folder: string, commit: string): boolean {
 
 /** The top folder of the checkout that holds `folder`, as git sees it. */
 function checkoutOf(folder: string): string {
-  return gitOutput(folder, "rev-parse", "--show-toplevel").replace(
-    /\r?\n$/,
-    "",
-  );
+  // Git ends the line with a line feed alone, on Windows too.
+  return gitOutput(folder, "rev-parse", "--show-toplevel").replace(/\n$/, "");
 }
 
 /** The checkouts of the repository the drive works in, as git's own store lists them. */
@@ -160,8 +158,7 @@ export function repositoryFile(
   commit: string,
 ): RepositoryFile | null {
   const top = topOf(root, commit);
-  const overlay = nonEmpty(process.env.JIG_OVERLAY);
-  const path = insideTop(top, resolve(overlay ?? join(root, OVERLAY_RELPATH)));
+  const path = insideTop(top, resolve(repositoryConfigPath(root)));
   return path === null ? null : { top, path };
 }
 

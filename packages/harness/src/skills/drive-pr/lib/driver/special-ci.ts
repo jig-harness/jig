@@ -1,6 +1,9 @@
 /** Route held and advisory failures before the drive spends an automatic CI repair. */
 import { parkClasses } from "../../../../../../../plugin/shared/autonomy.ts";
-import { layeredConfig } from "../../../../../../../plugin/shared/consumer.ts";
+import {
+  judgedRoot,
+  layeredConfig,
+} from "../../../../../../../plugin/shared/consumer.ts";
 import { failedRunsField } from "./failed-runs.ts";
 import { advisoryAction } from "./advisory-ci.ts";
 import {
@@ -66,7 +69,9 @@ async function advisoryDisposition(
   names: string[],
   repair: Repair,
 ): Promise<Disposition> {
-  const enabled = parkClasses(layeredConfig()).includes("reviewer-posture");
+  const enabled = parkClasses(layeredConfig(judgedRoot())).includes(
+    "reviewer-posture",
+  );
   const advisory = enabled ? reviewedSpecialCiSettings().advisoryChecks : [];
   if (
     context.dryRun &&

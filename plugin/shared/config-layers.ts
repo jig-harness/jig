@@ -31,9 +31,9 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { errnoCode, JigError, swallow } from "./errors.ts";
-import { jigHome, nonEmpty } from "./jig-home.ts";
+import { drivenCheckout, jigHome, nonEmpty } from "./jig-home.ts";
 import { load } from "./yaml.ts";
 
 export { jigHome, nonEmpty } from "./jig-home.ts";
@@ -61,7 +61,7 @@ export const LAYER_SELECTORS: readonly string[] = [
   USER_LAYER_SWITCH,
 ];
 
-/** The layer selectors whose value is a path, read relative to the working directory. */
+/** The layer selectors whose value is a path, relative to the working directory or, in a drive, to the driven checkout. */
 export const PATH_LAYER_SELECTORS: readonly string[] = [
   "JIG_HOME",
   "JIG_OVERLAY",
@@ -335,13 +335,17 @@ export function userLayerEnabled(env: Env = process.env): boolean {
 
 /**
  * The repository layer's file: `JIG_OVERLAY` when set, else
- * `.config/jig.yaml` under `root`.
+ * `.config/jig.yaml` under `root`. In a drive a relative `JIG_OVERLAY` starts
+ * at the driven checkout, wherever the shell of a pass stands.
  */
 export function repositoryConfigPath(
   root: string,
   env: Env = process.env,
 ): string {
-  return nonEmpty(env.JIG_OVERLAY) ?? join(root, OVERLAY_RELPATH);
+  const overlay = nonEmpty(env.JIG_OVERLAY);
+  if (overlay === undefined) return join(root, OVERLAY_RELPATH);
+  const driven = drivenCheckout(env);
+  return driven === undefined ? overlay : resolve(driven, overlay);
 }
 
 const INVISIBLE_DISPLAY =

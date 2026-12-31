@@ -18,6 +18,7 @@ import {
   repositoryConfigPath,
   sourceOf,
 } from "./config-layers.ts";
+import { drivenCheckout } from "./jig-home.ts";
 import { JigError } from "./errors.ts";
 import { checkRules, RULE_FIELDS } from "./rule-matcher.ts";
 
@@ -87,6 +88,15 @@ export function consumerRoot(
     current = parent;
   }
 }
+
+/**
+ * The repository root whose configuration judges a pull request:
+ * `JIG_CONSUMER_ROOT`, else the driven checkout in a drive and the working
+ * directory's outside one. A pass's shell may stand anywhere.
+ */
+export const judgedRoot = (
+  env: Record<string, string | undefined> = process.env,
+) => consumerRoot(drivenCheckout(env), env);
 
 function code(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException)?.code;
@@ -251,8 +261,8 @@ export function withSource(
  * The merged configuration, which may be empty: for skills that run on
  * their defaults in a repository without its own file.
  */
-export function readConfig(): Record<string, unknown> {
-  return layeredConfig().values;
+export function readConfig(root = consumerRoot()): Record<string, unknown> {
+  return layeredConfig(root).values;
 }
 
 /** Whether the repository has its own configuration file. */
@@ -266,8 +276,8 @@ export function hasRepositoryConfig(): boolean {
  * when the user layer exists: an installed skill invoked in a repository that
  * has not adopted it must say so rather than run with guessed policy.
  */
-export function readOverlay(): Record<string, unknown> {
-  const config = layeredConfig();
+export function readOverlay(root = consumerRoot()): Record<string, unknown> {
+  const config = layeredConfig(root);
   if (!config.hasRepository)
     throw new Error(
       `Jig configuration not found: ${config.repositoryPath}. This repository has not configured the review skill; add ${OVERLAY_RELPATH} (see ${ADOPTION_DOC}) or point JIG_OVERLAY at a configuration file.`,
@@ -280,7 +290,7 @@ export function readOverlay(): Record<string, unknown> {
  * for an error message: the file or environment variable that set it.
  */
 export function configSource(field: string): string {
-  return sourceOf(layeredConfig(), field);
+  return sourceOf(layeredConfig(judgedRoot()), field);
 }
 
 /** The git remote a clone is assumed to have when `repository.remote` is unset. */

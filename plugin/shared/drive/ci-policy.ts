@@ -19,7 +19,7 @@
  * never touches labels.
  */
 import { nonEmpty } from "../config-layers.ts";
-import { consumerRoot } from "../consumer.ts";
+import { judgedRoot } from "../consumer.ts";
 import { POLICY_INTEGRATION_BRANCH } from "./judgment-policy.ts";
 import {
   baseBranch,
@@ -297,7 +297,7 @@ const cache = new Map<string, CiPolicy>();
  */
 export async function ciPolicy(
   pr?: string,
-  root = consumerRoot(),
+  root = judgedRoot(),
 ): Promise<CiPolicy> {
   const holdLabel = holdLabelPolicy();
   const configured = requiredChecksSetting();

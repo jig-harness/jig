@@ -66,10 +66,7 @@ import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import {
-  consumerRoot,
-  readRemoteName,
-} from "../../../../../plugin/shared/consumer.ts";
+import { readRemoteName } from "../../../../../plugin/shared/consumer.ts";
 import { loadCatalogFile } from "../../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import {
   fail,
@@ -278,7 +275,7 @@ function checkArea(area: string): void {
   // `--area` is validated against the SAME catalog the plan command reads (the
   // consumer's `drive.change_areas_catalog`), never a hand-maintained duplicate
   // list. A repository without a catalog records the key unchecked, and says so.
-  const catalogPath = changeAreasCatalogPath(consumerRoot());
+  const catalogPath = changeAreasCatalogPath();
   if (catalogPath === undefined) {
     console.error(
       "verification-fit: --area not checked: drive.change_areas_catalog is not configured",

@@ -8,7 +8,7 @@ import {
   type RepositoryConfigSnapshot,
   valueAt,
 } from "../config-layers.ts";
-import { consumerRoot, layeredConfig, OVERLAY_RELPATH } from "../consumer.ts";
+import { judgedRoot, layeredConfig, OVERLAY_RELPATH } from "../consumer.ts";
 import { JigError } from "../errors.ts";
 import {
   type RepositoryFile,
@@ -117,9 +117,7 @@ function repositoryPolicy(
  * The configuration that judges a drive's pull request, with the usual user,
  * repository and environment precedence; `null` for a session outside a drive.
  */
-export function driveJudgmentConfig(
-  root = consumerRoot(),
-): LayeredConfig | null {
+export function driveJudgmentConfig(root = judgedRoot()): LayeredConfig | null {
   if (named("DRIVE_PR_TARGET") === "") return null;
   const file = repositoryFile(root, judgingCommit().commit);
   if (file !== null)
@@ -137,7 +135,7 @@ export function driveJudgmentConfig(
  * The repository's edited fields, reported without config values or host
  * overrides. The growth settings only ever come from `.config/jig.yaml`.
  */
-export function changedDriveJudgmentFields(root = consumerRoot()): string[] {
+export function changedDriveJudgmentFields(root = judgedRoot()): string[] {
   if (named("DRIVE_PR_TARGET") === "") return [];
   const file = repositoryFile(root, judgingCommit().commit);
   if (file === null) return [];

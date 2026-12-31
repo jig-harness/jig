@@ -15,7 +15,7 @@ import { procedureReviewConfig } from "./lib/review-config.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import {
   botEntries,
-  consumerRoot,
+  judgedRoot,
   overlayPath,
   readOverlay,
   type ReviewConfig,
@@ -44,7 +44,7 @@ export async function main(): Promise<number> {
   let review: ReviewConfig;
   let gates: string | undefined;
   try {
-    overlay = readOverlay();
+    overlay = readOverlay(judgedRoot());
     review = procedureReviewConfig();
     gates = gatesCommand();
   } catch (err) {
@@ -56,7 +56,7 @@ export async function main(): Promise<number> {
   if (gates === undefined)
     fail(
       2,
-      `consumer-config: ${overlayPath()} lacks required values: gates.command`,
+      `consumer-config: ${overlayPath(judgedRoot())} lacks required values: gates.command`,
     );
   validate(overlay, review);
   return printValues(overlay, review, gates);
@@ -97,8 +97,8 @@ function printValues(
     (bot) => bot.login,
   );
   const lines: [string, string][] = [
-    ["repository", consumerRoot()],
-    ["configuration", overlayPath()],
+    ["repository", judgedRoot()],
+    ["configuration", overlayPath(judgedRoot())],
     ["gates.command", gates],
     [
       "review.bots",
