@@ -145,7 +145,7 @@ const readings: [
   ],
   [
     "drive.change_areas_catalog",
-    "o.changeAreasCatalogPath()?.match(/[\\w.-]+$/)?.[0]",
+    "o.changeAreasCatalogPath('.')",
     "base-areas.yaml",
     "head-areas.yaml",
   ],
@@ -294,82 +294,6 @@ const refusal = (
     `(() => { try { j.driveJudgmentConfig(); return "accepted"; } catch (e) { return e.message; } })()`,
     env,
   );
-
-describe("a pass whose shell has left the driven checkout", () => {
-  let repo: ReturnType<typeof fixture>;
-  let fromBase: ReturnType<typeof readAll>;
-  const places: Record<string, string> = {};
-  beforeAll(() => {
-    // A name that ends in a carriage return, which Windows refuses.
-    const name = process.platform === "win32" ? "shell" : "shell\r";
-    repo = fixture(name, everyField("base"), everyField("head"));
-    fromBase = readAll(repo, passEnv(repo));
-    const [below, nested] = [join(repo.dir, "docs"), join(repo.dir, "own")];
-    for (const dir of [below, nested]) mkdirSync(dir);
-    repo.git("-C", nested, "init", "-q");
-    const clone = `${repo.dir}-clone`;
-    repo.git("clone", "-q", "--no-hardlinks", repo.dir, clone);
-    const own = join(clone, ".config", "jig.yaml");
-    writeFileSync(own, '{"review":{"reviewer_app":"clone"}}');
-    const identity = ["-c", "user.name=p", "-c", "user.email=p@e.invalid"];
-    repo.git(
-      "-C",
-      clone,
-      ...identity,
-      "commit",
-      "-qam",
-      "its own",
-      "--no-gpg-sign",
-    );
-    writeFileSync(own, '{"review":{"reviewer_app":"edited"}}');
-    Object.assign(places, {
-      "the checkout": repo.dir,
-      "a folder below it": below,
-      "a repository of its own below it": nested,
-      "another repository": fixture("shell-other").dir,
-      "another clone with the judging commit": clone,
-      "no repository": tmpRoot,
-    });
-  });
-  const pass = () => ({ ...passEnv(repo), DRIVE_PR_WORKTREE: repo.dir });
-
-  test("is judged by the base as in the checkout, wherever it stands", () => {
-    const where =
-      "[o.changeAreasCatalogPath(), j.changedDriveJudgmentFields()]";
-    const changed = read(repo, where, pass());
-    expect(changed).toEqual([
-      join(repo.dir, "base-areas.yaml"),
-      expect.arrayContaining(["review.reviewer_app", "gates.command"]),
-    ]);
-    for (const [place, dir] of Object.entries(places)) {
-      const at = { ...repo, dir };
-      expect([place, readAll(at, pass()), read(at, where, pass())]).toEqual([
-        place,
-        fromBase,
-        changed,
-      ]);
-    }
-  });
-
-  test("changes nothing for a session outside a drive", () => {
-    const other = { ...repo, dir: places["another repository"] ?? "" };
-    const env = { DRIVE_PR_WORKTREE: repo.dir };
-    expect(
-      read(other, "[o.reviewerApp(), o.changeAreasCatalogPath()]", env),
-    ).toEqual(["", join(other.dir, "head-areas.yaml")]);
-  });
-
-  test("is refused when the named checkout is gone, and follows a relative name from where it stands", () => {
-    const at = (dir: string, worktree: string) =>
-      refusal({ ...repo, dir }, { ...pass(), DRIVE_PR_WORKTREE: worktree });
-    const refused = "cannot read the repository";
-    for (const dir of Object.values(places))
-      expect(at(dir, join(repo.dir, "gone"))).toContain(refused);
-    const name = relative(dirname(repo.dir), repo.dir);
-    expect(at(dirname(repo.dir), name)).toBe("accepted");
-    expect(at(repo.dir, name)).toContain(refused);
-  });
-});
 
 describe("JIG_OVERLAY in a drive pass", () => {
   const pass = (repo: ReturnType<typeof fixture>, overlay: string) =>

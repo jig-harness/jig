@@ -20,7 +20,7 @@ import {
   readSnapshotAt,
 } from "./autonomy.ts";
 import { mergeLayers } from "./config-layers.ts";
-import { judgedRoot, layeredConfig } from "./consumer.ts";
+import { consumerRoot, layeredConfig } from "./consumer.ts";
 
 /**
  * The marker the driver sets when its base-branch lookup failed, so the
@@ -47,7 +47,7 @@ export type CiRepairPolicySource =
  */
 export function ciRepairPolicySource(
   env: Record<string, string | undefined> = process.env,
-  root: string = judgedRoot(env),
+  root: string = consumerRoot(process.cwd(), env),
 ): CiRepairPolicySource {
   const baseCommit = (env[POLICY_BASE_VARIABLE] ?? "").trim();
   if (baseCommit === "") {

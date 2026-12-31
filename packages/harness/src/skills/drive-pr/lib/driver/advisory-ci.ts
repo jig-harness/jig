@@ -1,9 +1,6 @@
 /** Park advisory-only CI failures once per head and exact set of check names. */
 import { createHash } from "node:crypto";
-import {
-  judgedRoot,
-  layeredConfig,
-} from "../../../../../../../plugin/shared/consumer.ts";
+import { layeredConfig } from "../../../../../../../plugin/shared/consumer.ts";
 import { parkClasses } from "../../../../../../../plugin/shared/autonomy.ts";
 import {
   advisoryDecision,
@@ -44,7 +41,7 @@ export async function advisoryAction(
   if (
     names.length === 0 ||
     !names.every((n) => settings.advisoryChecks.includes(n)) ||
-    !parkClasses(layeredConfig(judgedRoot())).includes("reviewer-posture")
+    !parkClasses(layeredConfig()).includes("reviewer-posture")
   )
     return "ordinary";
   const key = advisoryKey(head, names);

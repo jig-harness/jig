@@ -4,7 +4,7 @@
  * never its pull request's checkout).
  */
 import { DecodeError, isDistinctNameList } from "../guards.ts";
-import { configSource, judgedRoot, layeredConfig } from "../consumer.ts";
+import { configSource, consumerRoot, layeredConfig } from "../consumer.ts";
 import { isMapping, mergeLayers } from "../config-layers.ts";
 import {
   POLICY_BASE_VARIABLE,
@@ -81,7 +81,7 @@ export function draftSkippingReviewersFor(
 
 /** The list the trusted configuration layers name, and whether they name it at all. */
 function trustedLayersList(): { apps: string[]; named: boolean } {
-  const trusted = layeredConfig(judgedRoot()).layers.filter(
+  const trusted = layeredConfig().layers.filter(
     (layer) => layer.name !== "repository",
   );
   if (trusted.length === 0) return { apps: [], named: false };
@@ -129,7 +129,7 @@ function listAt(
     variable,
     branch,
     process.env,
-    judgedRoot(),
+    consumerRoot(process.cwd(), process.env),
   );
   if (snapshot.from === "base")
     return {
@@ -164,7 +164,7 @@ function policyCommits(): { base: string; bound: string } {
 function driveKey(pr: string | number | undefined): string | null {
   const target = pr === undefined ? "" : String(pr).trim();
   if (target === "") return null;
-  return JSON.stringify([judgedRoot(), target]);
+  return JSON.stringify([consumerRoot(process.cwd(), process.env), target]);
 }
 
 /** A process drives one pull request; the bound admits a few beside it. */

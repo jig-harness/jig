@@ -1,7 +1,7 @@
 /** A park routes a question; its named person does not restrict who may answer. */
-import { posix } from "node:path";
+import { posix, resolve } from "node:path";
 import {
-  judgedRoot,
+  consumerRoot,
   layeredConfig,
 } from "../../../../../../../plugin/shared/consumer.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
@@ -19,7 +19,7 @@ import {
   ExitError,
   printCliErr,
 } from "../../../../../../../plugin/shared/drive/cli.ts";
-import { changeAreasCatalogPath } from "../../../../../../../plugin/shared/drive/overlay.ts";
+import { optionalOverlayString } from "../../../../../../../plugin/shared/drive/overlay.ts";
 
 function login(value: unknown, field: string): string {
   if (!isPerson(value))
@@ -102,12 +102,13 @@ export async function resolveParkPerson(
   kind: string,
   path: string,
 ): Promise<string> {
-  const values = layeredConfig(judgedRoot()).values;
+  const values = layeredConfig().values;
   const dispatch = isRecord(values.dispatch) ? values.dispatch : {};
   let catalog: ChangeAreaCatalog | null = null;
   try {
-    const catalogPath = changeAreasCatalogPath();
-    if (catalogPath !== undefined) catalog = loadCatalogFile(catalogPath);
+    const catalogPath = optionalOverlayString("drive", "change_areas_catalog");
+    if (catalogPath !== undefined)
+      catalog = loadCatalogFile(resolve(consumerRoot(), catalogPath));
   } catch (error) {
     printCliErr(
       `park: cannot read change-area catalog; using recipient fallback: ${String(error)}`,
@@ -119,7 +120,7 @@ export async function resolveParkPerson(
   const recipient = recipientForPark(anchor, catalog, dispatch.person);
   if (recipient !== null) return recipient;
   const result = await ghCall(["pr", "view", String(pr), "--json", "author"], {
-    cwd: judgedRoot(),
+    cwd: consumerRoot(),
     env: ghRepoEnv(),
   });
   if (result.code !== 0)

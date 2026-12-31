@@ -1,6 +1,5 @@
 import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
 import {
-  judgedRoot,
   parseReviewConfig,
   readOverlay,
   type ReviewConfig,
@@ -22,9 +21,7 @@ const JUDGED_LISTS = ["bots", "scanner_apps"] as const;
  * the rest from the checkout, so a malformed list that the pull request
  * proposes does not stop the pass that has to repair it.
  */
-export function procedureReviewConfig(
-  overlay = readOverlay(judgedRoot()),
-): ReviewConfig {
+export function procedureReviewConfig(overlay = readOverlay()): ReviewConfig {
   const driven = driveJudgmentConfig() !== null;
   let review: ReviewConfig;
   try {

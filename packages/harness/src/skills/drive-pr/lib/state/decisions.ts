@@ -33,10 +33,7 @@ import {
   readPolicySnapshot,
   resolveAutonomy,
 } from "../../../../../../../plugin/shared/autonomy.ts";
-import {
-  judgedRoot,
-  layeredConfig,
-} from "../../../../../../../plugin/shared/consumer.ts";
+import { layeredConfig } from "../../../../../../../plugin/shared/consumer.ts";
 import {
   fail,
   printCliErr,
@@ -379,12 +376,7 @@ export async function recordDecision(
   const level = recovering
     ? "wide"
     : (input.level ??
-      resolveAutonomy(
-        layeredConfig(judgedRoot()),
-        process.env,
-        undefined,
-        policy,
-      ).level);
+      resolveAutonomy(layeredConfig(), process.env, undefined, policy).level);
   if (PROVISIONAL_CLASSES.has(input.class as DecisionClass) && level !== "wide")
     fail(
       3,

@@ -23,10 +23,7 @@
  */
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { parkClasses } from "../../../../../../../plugin/shared/autonomy.ts";
-import {
-  judgedRoot,
-  layeredConfig,
-} from "../../../../../../../plugin/shared/consumer.ts";
+import { layeredConfig } from "../../../../../../../plugin/shared/consumer.ts";
 import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
 import type { DriveState } from "./schema.ts";
 import type { StateStore } from "./store.ts";
@@ -168,7 +165,7 @@ export async function recordRuling(
     );
   }
   if (!isRecord(input)) fail(2, "rule: stdin is not a JSON object");
-  const ruling = rulingFrom(input, parkClasses(layeredConfig(judgedRoot())));
+  const ruling = rulingFrom(input, parkClasses(layeredConfig()));
   if (typeof ruling === "string") fail(2, `rule: ${ruling}`);
   await store.update((s) => ({
     ...s,

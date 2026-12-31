@@ -54,19 +54,10 @@ export function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.trim() === "" ? undefined : value;
 }
 
-/** The checkout a drive names to its passes; `undefined` outside a drive. */
-export function drivenCheckout(env: Env = process.env): string | undefined {
-  return nonEmpty(env.DRIVE_PR_TARGET) && nonEmpty(env.DRIVE_PR_WORKTREE);
-}
-
-/**
- * The Jig home directory: `JIG_HOME`, else `~/.jig`. In a drive a relative one
- * starts at the driven checkout, wherever the shell of a pass stands.
- */
+/** The Jig home directory: `JIG_HOME`, else `~/.jig`. */
 export function jigHome(env: Env = process.env): string {
   const explicit = nonEmpty(env.JIG_HOME);
-  if (explicit === undefined) return join(homedir(), ".jig");
-  return resolve(drivenCheckout(env) ?? "", explicit);
+  return explicit === undefined ? join(homedir(), ".jig") : resolve(explicit);
 }
 
 /** The state directory variable a test preload or a person may set. */

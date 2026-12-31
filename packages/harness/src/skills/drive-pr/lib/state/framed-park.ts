@@ -19,10 +19,7 @@ import {
   fail,
   readStdinAll,
 } from "../../../../../../../plugin/shared/drive/cli.ts";
-import {
-  judgedRoot,
-  layeredConfig,
-} from "../../../../../../../plugin/shared/consumer.ts";
+import { layeredConfig } from "../../../../../../../plugin/shared/consumer.ts";
 import type { DriveState, ParkedItem } from "./schema.ts";
 import { parkRefusal } from "./rulings.ts";
 import type { StateStore } from "./store.ts";
@@ -192,7 +189,7 @@ function preparePark(a: ParkArgs): {
 } {
   validateParkShape(a);
   const policy = readPolicySnapshot();
-  const classes = parkClasses(layeredConfig(judgedRoot()), process.env, policy);
+  const classes = parkClasses(layeredConfig(), process.env, policy);
   validateParkClass(a.parkClass, classes);
   return { classes, unreadablePolicy: policy.from === "unreadable" };
 }
