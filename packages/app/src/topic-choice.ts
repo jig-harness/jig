@@ -12,6 +12,8 @@ import { OneTask } from "./one-task.ts";
 type Own = OwnTopics["topics"][number];
 
 const TITLE_ERASED = "A topic whose title was erased";
+const ALL_CHANGED =
+  "Your topics changed while Jig read them. Choose “A program” and then “An agent I talk to” again to list them.";
 
 export class TopicChoice {
   readonly root = h("fieldset", "topic-choice");
@@ -99,7 +101,8 @@ export class TopicChoice {
     if (!this.#own)
       return busy ? [h("p", "muted", "Reading your topics…")] : [];
     const { topics, more } = this.#own;
-    if (!topics.length) return [h("p", "muted", "You have no topic yet.")];
+    if (!topics.length)
+      return [h("p", "muted", more ? ALL_CHANGED : "You have no topic yet.")];
     const said: HTMLElement[] = topics.map((one) => this.#row(one));
     if (this.#chosen.size >= MAX_NAMED_TOPICS)
       said.push(

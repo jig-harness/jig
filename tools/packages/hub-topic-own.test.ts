@@ -10,6 +10,7 @@ import {
 import {
   type FoundTopics,
   MAX_FOUND_TOPICS,
+  MAX_TOPIC_MS,
   MAX_TOPICS_PER_HOUR,
 } from "../../packages/protocol/src/topic-calls.ts";
 import {
@@ -327,23 +328,36 @@ describe.each(ENGINES)("on %s", (engine) => {
     ).toBe(200);
   }, 60_000);
 
-  test("a long list is cut short and says so", async () => {
+  test("a long list is cut short and says so, also while its topics close", async () => {
     using scratch = enrollmentScratch();
-    await using opened = await openTopicHub(engine, scratch);
+    // What happens once a title is read, after the Hub looked for the topics.
+    let meanwhile: (() => Promise<void>) | undefined;
+    await using opened = await openTopicHub(engine, scratch, {
+      wrapLog: (log) => ({
+        ...log,
+        async readEvidence(fence, key) {
+          if (key.objectId.startsWith("topic-brief")) await meanwhile?.();
+          return await log.readEvidence(fence, key);
+        },
+      }),
+    });
     const { hub } = opened;
     const made: string[] = [];
-    while (made.length <= MAX_OWN_TOPICS) {
-      if (made.length === MAX_OWN_TOPICS)
-        expect((await ownTopics(hub, await browser(hub))).more).toBe(false);
-      scratch.advance(HOUR + 1);
-      const { headers } = await tokenOf(hub, AGENT);
-      const room = MAX_OWN_TOPICS - made.length || 1;
-      for (let n = 0; n < Math.min(room, MAX_TOPICS_PER_HOUR); n++) {
-        scratch.advance(1);
-        const title = `Topic ${made.length + 1}`;
-        made.push((await newTopic(hub, headers, { title })).topicId);
+    const makeUpTo = async (count: number) => {
+      while (made.length < count) {
+        scratch.advance(HOUR + 1);
+        const { headers } = await tokenOf(hub, AGENT);
+        const room = Math.min(count - made.length, MAX_TOPICS_PER_HOUR);
+        for (let n = 0; n < room; n++) {
+          scratch.advance(1);
+          const title = `Topic ${made.length + 1}`;
+          made.push((await newTopic(hub, headers, { title })).topicId);
+        }
       }
-    }
+    };
+    await makeUpTo(MAX_OWN_TOPICS);
+    expect((await ownTopics(hub, await browser(hub))).more).toBe(false);
+    await makeUpTo(MAX_OWN_TOPICS + 1);
     const { topics, more } = await ownTopics(hub, await browser(hub));
     expect(more).toBe(true);
     expect(topics.map(({ topicId }) => topicId)).toEqual(
@@ -428,6 +442,170 @@ describe.each(ENGINES)("on %s", (engine) => {
         })
       ).payload,
     ).toMatchObject({ title: "Topic 1" });
+
+    // From here on, topics close between the look and the reply.
+    const turn = (state: "active" | "frozen", ids: readonly string[]) =>
+      opened.changeNow(
+        `UPDATE topic SET state='${state}' WHERE topic_id IN ('${ids.join("','")}')`,
+      );
+    /** What a list says while these close, one group at each look of the Hub. */
+    async function whileClosing<Told>(
+      read: () => Promise<Told>,
+      size: number,
+      ...groups: readonly (readonly string[])[]
+    ): Promise<Told> {
+      let titles = 0;
+      meanwhile = async () => {
+        const group = titles % size ? undefined : groups[titles / size];
+        titles += 1;
+        if (group?.length) await turn("frozen", group);
+      };
+      const told = await read();
+      meanwhile = undefined;
+      for (const id of groups.flat())
+        expect(JSON.stringify(told)).not.toContain(id);
+      return told;
+    }
+    const idsOf = (page: { topics: readonly { topicId: string }[] }) =>
+      page.topics.map(({ topicId }) => topicId);
+    const find = async (after?: string) =>
+      (
+        await send<FoundTopics>(hub, finder.headers, "topic.read", {
+          view: "find",
+          ...(after ? { after } : {}),
+        })
+      ).payload;
+    const page = await browser(hub);
+
+    // A whole first page closes. The reply is the page behind it.
+    const listed = await whileClosing(
+      () => ownTopics(hub, page),
+      MAX_OWN_TOPICS,
+      newest.slice(0, MAX_OWN_TOPICS),
+    );
+    expect({ ids: idsOf(listed), more: listed.more }).toEqual({
+      ids: newest.slice(MAX_OWN_TOPICS),
+      more: false,
+    });
+    await turn("active", made);
+    const usable = old.toReversed();
+    const second = await whileClosing(
+      find,
+      MAX_FOUND_TOPICS,
+      usable.slice(0, MAX_FOUND_TOPICS),
+    );
+    expect(idsOf(second)).toEqual(usable.slice(20, 40));
+    expect(idsOf(await find(second.next))).toEqual(usable.slice(40));
+    await turn("active", made);
+
+    // Everything closes. The reply is that of a person without a topic.
+    expect(
+      await whileClosing(() => ownTopics(hub, page), MAX_OWN_TOPICS, made),
+    ).toEqual(NOTHING);
+    await turn("active", made);
+    expect(await whileClosing(find, MAX_FOUND_TOPICS, made)).toEqual({
+      view: "find",
+      ...NOTHING,
+    });
+    await turn("active", made);
+
+    // Topics close in each call of one search: the last one, the whole page, the
+    // first half, every other one. The rest is shown once and in order.
+    const list = async (after?: string) => {
+      const told = await hub.hub.findTopics(reader, after ? { after } : {});
+      if (!told.ok) throw new Error(told.code);
+      return told.value;
+    };
+    const shown: string[] = [];
+    const gone = new Set<string>();
+    let from: string | undefined;
+    for (const closes of [
+      (at: number) => at === 19,
+      () => true,
+      (at: number) => at < 10,
+      (at: number) => at % 2 === 0,
+      () => false,
+    ]) {
+      const last = shown.at(-1);
+      const ahead = newest
+        .slice(last ? newest.indexOf(last) + 1 : 0)
+        .filter((id) => !gone.has(id));
+      const group = ahead
+        .slice(0, MAX_FOUND_TOPICS)
+        .filter((_id, at) => closes(at));
+      for (const id of group) gone.add(id);
+      const told = await whileClosing(
+        () => list(from),
+        MAX_FOUND_TOPICS,
+        group,
+      );
+      shown.push(...idsOf(told));
+      from = told.next;
+      if (!told.more) break;
+    }
+    expect(from).toBeUndefined();
+    expect(gone.size).toBeGreaterThan(MAX_FOUND_TOPICS);
+    expect(shown).toEqual(newest.filter((id) => !gone.has(id)));
+    await turn("active", made);
+
+    // Page after page closes. The Hub stops looking, and its mark goes on from the
+    // beginning, or from where the call began.
+    const three = [0, 20, 40].map((at) => newest.slice(at, at + 20));
+    const none = await whileClosing(list, MAX_FOUND_TOPICS, ...three);
+    expect(none).toEqual({
+      view: "find",
+      topics: [],
+      more: true,
+      next: expect.any(String),
+    });
+    expect(made.some((id) => none.next?.includes(id))).toBe(false);
+    // It also stands before a topic of the last moment that the contract has.
+    const [latest] = await opened.rows("topic", `topic_id='${newest[60]}'`);
+    const changedAt = (ms: unknown) =>
+      opened.changeNow(
+        `UPDATE topic SET changed_ms=${ms} WHERE topic_id='${newest[60]}'`,
+      );
+    await changedAt(MAX_TOPIC_MS);
+    expect(idsOf(await list(none.next))).toEqual(newest.slice(60, 80));
+    // The route takes that mark too.
+    expect(await find(none.next)).toEqual(await find());
+    await changedAt(latest?.changed_ms);
+    await turn("active", made);
+    const start = (await list()).next;
+    const later = [20, 40, 60].map((at) => newest.slice(at, at + 20));
+    expect(
+      await whileClosing(() => list(start), MAX_FOUND_TOPICS, ...later),
+    ).toEqual({
+      view: "find",
+      topics: [],
+      more: true,
+      next: start ?? "",
+    });
+    expect(idsOf(await list(start))).toEqual(newest.slice(80, 100));
+    await turn("active", made);
+
+    // The person's own list looks at a hundred at once. It has no mark, so after
+    // three such pages it says only that there is more. On SQLite only: the pages
+    // above close on both, and 200 more topics take PostgreSQL seconds.
+    if (engine !== "SQLite") return;
+    await makeUpTo(MAX_OWN_TOPICS * 3 + 1);
+    const all = made.toReversed();
+    const hundreds = [0, 1, 2].map((at) =>
+      all.slice(at * MAX_OWN_TOPICS, (at + 1) * MAX_OWN_TOPICS),
+    );
+    const again = await browser(hub);
+    expect(
+      await whileClosing(
+        () => ownTopics(hub, again),
+        MAX_OWN_TOPICS,
+        ...hundreds,
+      ),
+    ).toEqual({ topics: [], more: true });
+    const left = await ownTopics(hub, again);
+    expect({ ids: idsOf(left), more: left.more }).toEqual({
+      ids: made.slice(0, 1),
+      more: false,
+    });
   }, 120_000);
 });
 

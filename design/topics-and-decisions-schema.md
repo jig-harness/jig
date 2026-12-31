@@ -37,9 +37,9 @@ for a shelf item with version, attach, citation and comment.
   [`purged.ts`](../packages/hub/src/storage/purged.ts)). Inbox messages work
   this way already. One write to the log carries up to five such objects in one
   transaction (`sqlite-redo-v2` in `decided_transition`,
-  [`port.ts`](../packages/hub/src/recovery-log/port.ts)); existing single-text
-  writes keep `sqlite-redo-v1` byte for byte, and no live operation writes the
-  new form yet.
+  [`port.ts`](../packages/hub/src/recovery-log/port.ts)); the writes to a
+  topic use this form for their texts, also for a single one, and every other
+  write keeps `sqlite-redo-v1` byte for byte.
 - `partition_head` allows five kinds of partition. A new kind means rebuilding
   that table, so topics use the existing `work` partition.
 
@@ -68,11 +68,11 @@ kinds, or `other`.
 evidence object, so one can be erased and the others keep their history. Step 2
 widens a recovery-log write to carry up to five independently erasable texts in
 one transaction (`sqlite-redo-v2` manifest hashed in `entry_digest`, with no
-PostgreSQL routine or grant change), so all five exist or none and this release
-can replay them before the first asking operation ships. The operation that
-asks must put 16 random bytes into each text, because the digest of an erased
-text stays in the log and a short text could be guessed from it, and must read
-each text through `readVerifiedEvidence`
+PostgreSQL routine or grant change), so all five exist or none. The release
+that brought step 14 can replay them, and `decision.ask` came after it. Each
+text holds 16 random bytes, because the digest of an erased text stays in the
+log and a short text could be guessed from it. It is read through
+`readVerifiedEvidence`
 ([`evidence.ts`](../packages/hub/src/storage/evidence.ts)).
 
 **People** in the topic, decision, task and shelf tables appear as a Hub-local
@@ -416,12 +416,15 @@ words: whether the person still has a number, owns the topic, and reaches it
 with this token, and then whether the token or session is live. One topic is then
 answered like one that does not exist, and a list leaves it out.
 
-A list reads only as many rows as it needs. *Find* reads at most 100 titles in
-one call and shows at most 20 topics. When there is more, it gives a mark, the
+A list reads only as many rows as it needs. *Find* reads at most 100 titles at
+one look and shows at most 20 topics. When there is more, it gives a mark, the
 time of the last change and the ID of the last topic that it looked at, and the
 next call goes on after that. The mark names no topic that the caller cannot
-open. A topic that changes between two calls moves to the front, before the
-mark.
+open. When every topic of a look closes meanwhile and there is more, the Hub
+looks again, up to three looks in one call. After the third it shows no topic
+and says that there is more. *Find* then gives back the mark of the call, or, if
+it had none, one that names no topic and stands before the first. A topic that
+changes between two calls moves to the front, before the mark.
 
 **A new signing key ends every mark.** No token then opens a topic, neither one
 it created nor one that was named for it, until the person makes a new token and
