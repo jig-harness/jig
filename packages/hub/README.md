@@ -2362,6 +2362,8 @@ apply.
 To enable Merge when ready, set `pull_requests.merge.when_ready: true` in
 `.config/jig.yaml` on the pull request's base branch. The switch expires after
 seven days and follows repair pushes the Hub can prove for that pull request.
+It stands in the dashboard on the Merge page and in Work's details of an open
+pull request that is not ready.
 
 Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding

@@ -380,6 +380,7 @@ export class WorkDetail {
       this.#rounds.root,
       this.#later,
       actions.root,
+      this.#merge.root,
       this.#merge.dialog,
     );
     this.#state = viewer.state;
@@ -783,6 +784,9 @@ export class WorkDetail {
     if (this.#message) later.push(notice(this.#message));
     replaceWithFocus(this.#body, ...content);
     replaceWithFocus(this.#later, ...later);
+    // Below Hold, Stop and Dispatch, so none of them moves when it appears.
+    if (this.#merge.root.parentElement !== this.root)
+      this.#actions.root.after(this.#merge.root);
   }
 
   /** What merging this would touch, which changes as others' evidence ages. */
@@ -794,19 +798,29 @@ export class WorkDetail {
       .map(({ workId }) => workId);
   }
 
+  /** Work asks only about an open pull request, and a ready one is merged on
+   * the Merge page. A Hub without feeds has no such page to ask for. */
+  #mergeTarget(row: ViewerRowUpdate | undefined) {
+    if (row?.prNumber === undefined) return undefined;
+    const { workId, repoId, prNumber, url = null } = row;
+    const target = {
+      workId,
+      repoId,
+      prNumber,
+      url,
+      unanswered: unansweredMerge(row),
+    };
+    if (this.#route.section === "merge") return target;
+    const isOpen = mergeStatus(row, this.#state.now) !== undefined;
+    return this.#route.section === "work" &&
+      isOpen &&
+      this.#state.view?.listed === undefined
+      ? { ...target, mergedAt: relayHref("merge", workId) }
+      : undefined;
+  }
+
   #syncPanels(state: LiveState, row: ViewerRowUpdate | undefined): void {
-    this.#merge.update(
-      state,
-      this.#route.section === "merge" && row?.prNumber !== undefined
-        ? {
-            workId: row.workId,
-            repoId: row.repoId,
-            prNumber: row.prNumber,
-            url: row.url ?? null,
-            unanswered: unansweredMerge(row),
-          }
-        : undefined,
-    );
+    this.#merge.update(state, this.#mergeTarget(row));
     this.#diff.update(state, this.#route.section === "work" ? row : undefined);
     this.#rounds.update(
       state,
