@@ -12,7 +12,8 @@ release: patch
   has ended. When the database cannot take that record, because it is
   read-only, full or stays busy, the drive now ends without starting the pass
   and says why. A started pass whose process group cannot be saved is stopped
-  by its driver. A refusal names the clone and token of
+  by its driver, and so is one whose lock another driver took while it started,
+  also when the database takes no write any more. A refusal names the clone and token of
   the one lock row it is about. On Windows such a lock now stays until the host
   restarts. On macOS, when the driver was killed before it saved the process
   group, it stays until a person removes that row. Two helpers of a pass are

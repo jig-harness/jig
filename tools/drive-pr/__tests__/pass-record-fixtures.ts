@@ -43,9 +43,14 @@ export const livingAgents = (dir: string): number[] =>
  * A pass command that writes itself down beside the earlier ones that still
  * live, then works until `dir/release` exists (2 s beside a living one, which
  * no driver may allow). With `helper`, it leaves a
- * marked child in a session of its own and ends at once.
+ * marked child in a session of its own and ends at once. A `stubborn` one
+ * ignores the first signal, and leaves `dir/worked-on` when nothing ended it.
  */
-export function agentCommand(dir: string, helper = false): string[] {
+export function agentCommand(
+  dir: string,
+  helper = false,
+  stubborn = false,
+): string[] {
   const script = join(dir, "agent-999.ts");
   const text = [
     'import { spawn } from "node:child_process";',
@@ -55,14 +60,16 @@ export function agentCommand(dir: string, helper = false): string[] {
     'const log = dir + "/agents.jsonl";',
     'const seen = existsSync(log) ? readFileSync(log, "utf8").split("\\n").filter(Boolean).map((l) => JSON.parse(l).pid) : [];',
     "const beside = seen.filter(alive);",
+    `if (${stubborn}) process.on("SIGTERM", () => {});`,
     'appendFileSync(log, JSON.stringify({ pid: process.pid, beside }) + "\\n");',
     `if (${helper} && process.argv[2] !== "helper") {`,
     '  spawn(process.execPath, [import.meta.path, "helper"], { detached: true, stdio: "ignore" }).unref();',
     '  while (readFileSync(log, "utf8").trim().split("\\n").length < seen.length + 2) await Bun.sleep(10);',
     "  process.exit(0);",
     "}",
-    "const until = Date.now() + (beside.length > 0 ? 2_000 : 60_000);",
+    `const until = Date.now() + (beside.length > 0 ? 2_000 : ${stubborn ? 25_000 : 60_000});`,
     'while (!existsSync(dir + "/release") && Date.now() < until) await Bun.sleep(20);',
+    `if (${stubborn} && !existsSync(dir + "/release")) appendFileSync(dir + "/worked-on", "");`,
   ];
   writeFileSync(script, text.join("\n"));
   return [process.execPath, script];
@@ -71,16 +78,22 @@ export function agentCommand(dir: string, helper = false): string[] {
 /** What the driver finds broken: its storage before or after the start, or a lock replaced by another driver's. */
 export type PassBreak = "record" | "group" | "lock";
 
+/** What the storage does from the moment a lock is lost right after the start. */
+export const STORAGE_THEN = ["writable", "read-only", "full"] as const;
+
 /**
  * A preload for `drive.ts`. `JIG_HOLD_AT` holds it for good at that step, once
- * it wrote `JIG_HOLD_READY`; `JIG_BREAK` names a `PassBreak`; `JIG_AS_MAC`
+ * it wrote `JIG_HOLD_READY`; `JIG_BREAK` names a `PassBreak`; `JIG_LOSE` names
+ * the lock another driver takes once the agent runs and before its group is
+ * recorded, and `JIG_THEN` the `STORAGE_THEN` from then on: the release of a
+ * lock beside a living agent then leaves `released-early`. `JIG_AS_MAC`
  * makes it take the host for a Mac, whose `/proc` it cannot read.
  */
 export function writeDriverHook(dir: string): string {
   const hook = join(dir, "hold-hook.ts");
   const text = [
     'import { ChildProcess } from "node:child_process";',
-    'import { existsSync, mkdirSync, writeFileSync } from "node:fs";',
+    'import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";',
     'import { Database } from "bun:sqlite";',
     'if (process.argv.some((a) => a.endsWith("/drive.ts"))) {',
     "  const at = process.env.JIG_HOLD_AT;",
@@ -97,14 +110,25 @@ export function writeDriverHook(dir: string): string {
     '    if (at === "while it ends") this.once("exit", hold);',
     "    const result = spawn.call(this, options);",
     "    started = true;",
+    "    if (process.env.JIG_LOSE) {",
+    `      while (!existsSync(${JSON.stringify(join(dir, "agents.jsonl"))})) nap();`,
+    `      run.call(locks, "UPDATE locks SET token = 'another' WHERE name GLOB ?", [process.env.JIG_LOSE]);`,
+    '      if (process.env.JIG_THEN === "read-only") run.call(locks, "PRAGMA query_only = 1");',
+    '      full = process.env.JIG_THEN === "full";',
+    "    }",
     `    if (at === "between start and the group's number") {`,
     '      while (!existsSync(process.env.JIG_HOLD_AGENTS ?? "")) nap();',
     "      hold();",
     "    }",
     "    return result;",
     "  };",
+    "  let locks, full = false;",
+    `  const living = () => readFileSync(${JSON.stringify(join(dir, "agents.jsonl"))}, "utf8").trim().split("\\n").some((l) => { try { process.kill(JSON.parse(l).pid, 0); return true; } catch { return false; } });`,
     "  const run = Database.prototype.run;",
     "  Database.prototype.run = function (sql, ...rest) {",
+    '    if (String(sql).includes("SET detail = ?")) locks = this;',
+    `    if (process.env.JIG_LOSE && String(sql).startsWith("DELETE FROM locks") && String(rest[0]?.[1]).startsWith("pr-drive-") && living()) writeFileSync(${JSON.stringify(join(dir, "released-early"))}, "");`,
+    '    if (full && /^\\s*(UPDATE|INSERT|DELETE)/.test(String(sql))) throw Object.assign(new Error("database or disk is full"), { code: "SQLITE_FULL" });',
     '    if (at === "before the record" && String(sql).includes("SET detail = ?") && JSON.stringify(rest).includes("pendingPass")) hold();',
     '    if (String(sql).includes("SET detail = ?") && JSON.stringify(rest).includes("pendingPass") && (broken === "record" || (broken === "group" && started))) {',
     // After the start the fallback file of this lock cannot be written either.

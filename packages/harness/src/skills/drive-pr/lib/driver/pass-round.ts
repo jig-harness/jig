@@ -42,14 +42,16 @@ import type {
 } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
-import { touchLock } from "./lifecycle.ts";
+import { noteTakeover } from "./lifecycle.ts";
 import type { DriveLock } from "./locks.ts";
 import { type PendingPass, passStartLowerBound } from "./pass-processes.ts";
 import {
   forgetPendingPass,
+  lostLock,
   rememberPendingPass,
   RUNNING,
 } from "./pending-pass-record.ts";
+import { SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";
 import { observeProviderTransport } from "./pass-provider-transport.ts";
 import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
@@ -285,7 +287,8 @@ function recordPass(held: readonly DriveLock[], pending?: PendingPass) {
   if (pending === undefined || held.length === 0) return "recorded";
   const start = pending.start ?? passStartLowerBound();
   const wrote = rememberPendingPass(held, { ...pending, start }, RUNNING);
-  if (wrote === "lost") for (const lock of held) touchLock(lock);
+  // Noted here, not by a renewal: the database may take no write any more.
+  if (wrote === "lost") noteTakeover(lostLock(held) ?? { what: "drive" });
   return wrote;
 }
 
@@ -307,7 +310,7 @@ export async function runRoundPass(
   const wrote = recordPass(held, pending);
   if (wrote !== "recorded")
     fail(
-      wrote === "lost" ? 11 : 1,
+      wrote === "lost" ? SINGLE_INSTANCE_LOCK_EXIT : 1,
       `drive.ts: not starting the pass: ${wrote === "lost" ? "another driver recovered a drive lock" : "it could not be recorded against this drive's locks. Make the drive database writable, then re-arm"}.`,
     );
   let result: RunResult;
@@ -327,9 +330,11 @@ export async function runRoundPass(
         driverRuntime.passStartedAt = startedAt;
         driverRuntime.quotaScanTruncated = [];
         options.onSpawn?.(handle);
-        if (recordPass(held, pending) !== "failed") return;
+        if (recordPass(held, pending) === "recorded") return;
         console.error("drive.ts: cannot record the started pass; stopping it.");
-        void handle.stop();
+        // After a takeover the dispatch waits for this witness before it
+        // gives up the lock that is left.
+        driverRuntime.passStopWitness = handle.stop();
       },
     });
   } finally {

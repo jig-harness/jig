@@ -971,9 +971,11 @@ database transaction that also checks that both are still this driver's. A pass
 that cannot be recorded there does not start. A driver killed at any point of a pass
 therefore leaves locks that the next start checks first: it refuses while
 anything it can find of the pass still runs, and goes on by itself once that
-has ended. Some starts can never see it end: in another PID namespace, on
-macOS when the driver was killed before it saved the process group, and on
-Windows until the host restarts. The refusal then names the clone and token of
+has ended. A process of the same user that the scan can neither read nor rule
+out keeps the refusal standing until that process has ended too. Some starts
+can never see the pass end: in another PID namespace, on macOS when the driver
+was killed before it saved the process group, and on Windows until the host
+restarts. The refusal then names the clone and token of
 the lock row, and what to make sure of before removing that one row.
 Use a Jig version that understands the retained-pass check in each clone
 that can drive the pull request. On other POSIX hosts (macOS) the driver sees
