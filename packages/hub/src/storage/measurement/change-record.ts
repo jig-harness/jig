@@ -89,6 +89,8 @@ export interface ChangeRecord extends ChangeSizes {
   readonly runs: readonly ChangeRun[];
   /** There were more runs than a row takes. */
   readonly moreRuns?: true;
+  /** An attempt that opened it counts for another change. */
+  readonly sharedRuns?: true;
   /** Something of it had its time or was purged, so its figures are "at least". */
   readonly isPartial?: true;
   /** An earlier row could not be read. */
@@ -147,6 +149,12 @@ export function withoutRuns(
  * facts of its claim. A report can end much later. */
 export const parentDayOf = ({ startDayMs, dayMs }: ChangeRun): number =>
   startDayMs ?? dayMs;
+
+/** The run of an attempt that is not the first of its issue any more. */
+export function withoutStart(run: ChangeRun): ChangeRun {
+  const { start: _start, startDayMs: _day, ...rest } = run;
+  return rest;
+}
 
 /** The run without the parent of its item. */
 export function withoutParent({ start, ...run }: ChangeRun): ChangeRun {

@@ -25,7 +25,7 @@ import { dayOf, keptAfter } from "./periods.ts";
 import { RUN_RECORD } from "./run-record.ts";
 import type { Openings } from "./samples.ts";
 
-/** How many changes one decision looks at while it writes nothing. */
+/** How many changes one decision looks at. */
 const LOOKS = 8;
 /** How many merged pull requests one decision finds. */
 const PAGE = 200;
@@ -253,12 +253,27 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
       sweep.reading = { item, sizes };
       return "reads";
     }
-    // It stays the first one until this is known to be written.
     if (writeChange(tx, merged, built, sizes)) return "wrote";
     return "same";
   }
 
-  /** Keep the next change that has something new, and answer true while there may
+  /** Look at the first of the queue. One stays in it until its row is known to be
+   * written, or until all of its reads were gone through. */
+  function lookAtPage(
+    tx: Queries,
+    partition: string,
+    sweep: Sweep,
+    nowMs: number,
+  ) {
+    for (const item of [...sweep.queue].slice(0, LOOKS)) {
+      const outcome = look(tx, partition, sweep, item, nowMs);
+      if (outcome === "reads") return;
+      if (sweep.reading?.item === item) delete sweep.reading;
+      if (outcome === "same") sweep.queue.delete(item);
+    }
+  }
+
+  /** Keep the next changes that have something new, and answer true while there may
    * be more to look at. */
   function advance(tx: Queries, partition: string, nowMs: number): boolean {
     if (!partition.startsWith("repo:")) return false;
@@ -273,21 +288,14 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
     queueRead(tx, partition, sweep);
     const aged = forgetOldRuns(tx, partition, sweep, nowMs);
     if (aged !== "done") return true;
-    for (let looked = 0; looked < LOOKS; looked += 1) {
-      const item = sweep.queue.values().next().value;
-      if (item === undefined) break;
-      const outcome = look(tx, partition, sweep, item, nowMs);
-      if (outcome !== "same") return true;
-      sweep.queue.delete(item);
-      delete sweep.reading;
-    }
+    lookAtPage(tx, partition, sweep, nowMs);
     if (sweep.queue.size > 0) return true;
     if (!sweep.after) return false;
-    const page = findMerged(tx, partition, sweep.after);
-    for (const { item } of page) sweep.queue.add(item);
-    const last = page.length === PAGE ? page.at(-1) : undefined;
+    const found = findMerged(tx, partition, sweep.after);
+    for (const { item } of found) sweep.queue.add(item);
+    const last = found.length === PAGE ? found.at(-1) : undefined;
     sweep.after = last && [Number(last.closed_ms), last.item];
-    return page.length > 0;
+    return found.length > 0;
   }
 
   return { advance, committed, reset };

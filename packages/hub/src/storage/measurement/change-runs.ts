@@ -35,20 +35,24 @@ interface Granted extends Attempt {
 const listed = (values: readonly string[]) =>
   sql`(SELECT value FROM json_each(${JSON.stringify(values)}))`;
 
-/** How each of these pull requests stands, as far as its item says. */
-function statesOf(tx: Queries, pullIds: readonly string[]) {
-  const states = new Map<string, string | null>();
+/** How each of these pull requests stands and when it ended, as far as its item
+ * says. */
+function endsOf(tx: Queries, pullIds: readonly string[]) {
+  const ends = new Map<string, { state: string | null; atMs: number }>();
   for (const pullId of new Set(pullIds)) {
     const ref = sourceItemOf(pullId);
     const row =
       ref &&
-      first<{ source_state: string | null }>(
+      first<{ source_state: string | null; closed_ms: bigint | null }>(
         tx,
-        sql`SELECT source_state FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
+        sql`SELECT source_state,closed_ms FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
       );
-    states.set(pullId, row?.source_state ?? null);
+    ends.set(pullId, {
+      state: row?.source_state ?? null,
+      atMs: Number(row?.closed_ms ?? Number.POSITIVE_INFINITY),
+    });
   }
-  return states;
+  return ends;
 }
 
 /** When a pull request was handed over for the work that it stands for now. */
@@ -63,13 +67,13 @@ function takenAt(tx: Queries, pullId: string): number {
 function pullsOfIssue(tx: Queries, issue: string) {
   const attempts = attemptsOf(tx, [issue]);
   const opened = openedByIndex(tx, [issue]).toSorted(
-    (a, b) => a.attempt - b.attempt,
+    (a, b) => a.attempt - b.attempt || byCodeUnit(a.pullId, b.pullId),
   );
   const taken = takenFor(tx, issue)
     .filter(({ actor }) => actor !== CONFIGURED_MERGE_ACTOR)
     .map(({ pullId }) => ({ pullId, atMs: takenAt(tx, pullId) }))
     .sort((a, b) => a.atMs - b.atMs || byCodeUnit(a.pullId, b.pullId));
-  const states = statesOf(
+  const ends = endsOf(
     tx,
     [...opened, ...taken].map(({ pullId }) => pullId),
   );
@@ -78,20 +82,24 @@ function pullsOfIssue(tx: Queries, issue: string) {
     opened,
     /** In the order in which they were handed over. */
     taken,
-    isClosed: (pullId: string) => states.get(pullId) === "closed",
+    isClosed: (pullId: string) => ends.get(pullId)?.state === "closed",
+    isOverAt: (pullId: string, atMs: number) =>
+      (ends.get(pullId)?.atMs ?? atMs) < atMs,
   };
 }
 type IssuePulls = ReturnType<typeof pullsOfIssue>;
 
 /** The pull request that an attempt counts for: the next one that wasn't closed
  * without a merge. After the last opening it is the next one that was handed over
- * for the issue, or else the last. */
+ * for the issue, or else the last, unless that was merged before. */
 function ownerOf(
   { attempt, grantedAtMs }: Omit<Granted, "workId">,
-  { opened, isClosed, taken }: IssuePulls,
+  { opened, isClosed, isOverAt, taken }: IssuePulls,
 ): string | undefined {
   const isLeft = ({ pullId }: { readonly pullId: string }) => !isClosed(pullId);
-  const handed = taken.filter(isLeft);
+  const handed = taken.filter(
+    (one) => isLeft(one) && !isOverAt(one.pullId, grantedAtMs),
+  );
   const next =
     opened.find((pull) => pull.attempt >= attempt && isLeft(pull)) ??
     handed.find(({ atMs }) => atMs >= grantedAtMs) ??
@@ -145,13 +153,14 @@ export const issuesOfPull = (
 };
 
 /** The attempts of a merged pull request, also those of one that it replaced. One
- * that was closed for several issues counts for the successor in the first. */
+ * that was closed for several issues counts for the successor in the first.
+ * `isShared` says that an attempt that opened it counts for another one. */
 export function attemptsOfChange(
   tx: Queries,
   pullId: string,
   issues: readonly string[],
   openings: Openings,
-): readonly Attempt[] {
+): { readonly attempts: readonly Attempt[]; readonly isShared: boolean } {
   const known = new Map<string, IssuePulls>();
   const pullsOf = (issue: string) => {
     const all = known.get(issue) ?? pullsOfIssue(tx, issue);
@@ -164,13 +173,20 @@ export function attemptsOfChange(
       .find((successor) => successor !== undefined) === pullId;
   const pulls = new Set([pullId]);
   const own: Attempt[] = [];
+  let isShared = false;
   for (const issue of issues) {
     const all = pullsOf(issue);
-    own.push(...all.attempts.filter((one) => ownerOf(one, all) === pullId));
+    const mine = all.attempts.filter((one) => ownerOf(one, all) === pullId);
+    own.push(...mine);
+    isShared ||= all.opened.some(
+      (one) =>
+        one.pullId === pullId &&
+        !mine.some(({ attempt }) => attempt === one.attempt),
+    );
     for (const { pullId: other } of [...all.opened, ...all.taken])
       if (all.isClosed(other) && isReplaced(other)) pulls.add(other);
   }
-  return [...own, ...attemptsOf(tx, [...pulls])];
+  return { attempts: [...own, ...attemptsOf(tx, [...pulls])], isShared };
 }
 
 const keyOf = ({ workId, attempt }: Attempt) => `${attempt} ${workId}`;
@@ -335,12 +351,13 @@ const stated = (parts: Readonly<Record<string, unknown>>) =>
   );
 
 /** The first attempt of each issue, or of the pull request when it has none. */
-function firstStarts(all: readonly Attempt[]): ReadonlySet<string> {
+export function firstStarts(all: readonly Attempt[]) {
   const issues = all.filter(({ workId }) => workId.startsWith("issue:"));
   const firsts = new Map<string, Attempt>();
   for (const one of issues.length > 0 ? issues : all)
     if (!firsts.has(one.workId)) firsts.set(one.workId, one);
-  return new Set([...firsts.values()].map(keyOf));
+  const keys = new Set([...firsts.values()].map(keyOf));
+  return (one: Attempt): boolean => keys.has(keyOf(one));
 }
 
 export interface KnownRun {
@@ -388,7 +405,7 @@ export function runsOf(
   const launches = launchesOf(tx, workIds);
   const rounds = roundsOf(tx, workIds);
   const reports = reportsOf(tx, workIds);
-  const firsts = firstStarts(attempts);
+  const isFirst = firstStarts(attempts);
   return attempts.flatMap((one) => {
     const key = keyOf(one);
     const launch = launches.get(key);
@@ -406,7 +423,7 @@ export function runsOf(
         purpose: purposeOf(launch?.target?.workflow, rounds.get(key)),
         ...routeOf(launch?.target),
         ...saidOf(report),
-        ...(firsts.has(key) ? startOf(tx, one) : {}),
+        ...(isFirst(one) ? startOf(tx, one) : {}),
       }),
     } as ChangeRun;
     return [{ run, names: report?.kept?.names ?? [] }];

@@ -30,6 +30,7 @@ import {
   terminal,
 } from "./hub-kept-runs-fixture.ts";
 import { DAY, DAY_ONE, HOUR, NOON } from "./hub-measurement-fixture.ts";
+import { onPostgres } from "./hub-storage-fixture.ts";
 import { approvedBy, sha } from "./hub-storage-read-fixture.ts";
 import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
@@ -218,6 +219,104 @@ test("the runs of one that was handed over and closed go to the next one", async
   expect(attemptsOf(f, 6)).toEqual([`${ONE.workId} 1`]);
   expect(attemptsOf(f, 7)).toEqual([`${pullWork(8).workId} 1`]);
   expect(attemptsOf(f, 9)).toEqual([]);
+  await m.hub.stop();
+});
+
+test("an attempt after the merge of one that was handed over does not count for it", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  await ends(m);
+  const mergedAtMs = m.clock.ms;
+  m.clock.ms += DAY;
+  await launching(m)(ONE);
+  takenOver(f, 7, ONE.workId, mergedAtMs);
+  await m.settle();
+  expect(changeOf(f)).toMatchObject({ takenOver: true, runs: [] });
+  await m.hub.stop();
+});
+
+test("a run that is no longer the first of its issue has no start any more", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  const launch = launching(m);
+  await launch(ONE);
+  opened(f, ONE.workId, 1, 7);
+  await launch(ONE, 2);
+  opened(f, ONE.workId, 2, 8);
+  await ends(m, 8);
+  await m.settle();
+  expect(runsOf(f, 8)).toMatchObject([{ attempt: 2, startDayMs: DAY_ONE }]);
+  await ends(m, 7, "closed");
+  await m.settle();
+  expect(runsOf(f, 8)).toMatchObject([{ attempt: 1, startDayMs: DAY_ONE }, {}]);
+  expect(runsOf(f, 8)[1]).not.toHaveProperty("start");
+  expect(runsOf(f, 8)[1]).not.toHaveProperty("startDayMs");
+  await m.hub.stop();
+});
+
+test("a change says that the attempt that opened it counts for another one", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  await launching(m)(ONE);
+  opened(f, ONE.workId, 1, 7);
+  opened(f, ONE.workId, 1, 8);
+  for (const number of [7, 8]) await ends(m, number);
+  await m.settle();
+  expect(attemptsOf(f, 7)).toEqual([`${ONE.workId} 1`]);
+  expect(changeOf(f, 7)).not.toHaveProperty("sharedRuns");
+  expect(changeOf(f, 8)).toMatchObject({ runs: [], sharedRuns: true });
+  await m.hub.stop();
+});
+
+test("one decision writes the rows of several changes", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  await launching(m)(ONE);
+  const numbers = Array.from({ length: 8 }, (_, n) => n + 7);
+  for (const number of numbers) {
+    opened(f, ONE.workId, 1, number);
+    await ends(m, number);
+  }
+  const seen = new Set<number>();
+  for (;;) {
+    const step = await m.hub.maintainMeasurements(OWN);
+    expect(step).toMatchObject({ ok: true });
+    seen.add(changes(f).length);
+    if (step.ok && !step.changed && !("more" in step)) break;
+  }
+  expect([...seen]).toEqual([0, 8]);
+  await m.hub.stop();
+});
+
+test("rows of a decision that was undone are written by a later one", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  const launch = launching(m);
+  for (const [work, number] of [
+    [ONE, 7],
+    [TWO, 8],
+  ] as const) {
+    await launch(work);
+    opened(f, work.workId, 1, number);
+    await ends(m, number);
+  }
+  f.db.run(
+    onPostgres
+      ? `ALTER TABLE event_record ADD CONSTRAINT refused
+          CHECK (family<>'change-record' OR entity<>'["pull",8]')`
+      : `CREATE TRIGGER refused BEFORE INSERT ON event_record
+          WHEN NEW.family='change-record' AND NEW.entity='["pull",8]'
+          BEGIN SELECT RAISE(ABORT,'refused'); END`,
+  );
+  await expect(m.settle()).rejects.toThrow();
+  expect(changes(f)).toEqual([]);
+  f.db.run(
+    onPostgres
+      ? "ALTER TABLE event_record DROP CONSTRAINT refused"
+      : "DROP TRIGGER refused",
+  );
+  await m.settle();
+  expect(changes(f)).toHaveLength(2);
   await m.hub.stop();
 });
 

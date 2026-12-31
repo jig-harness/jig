@@ -17,9 +17,11 @@ import {
   type ChangeSizes,
   parentDayOf,
   withoutParent,
+  withoutStart,
 } from "./change-record.ts";
 import {
   attemptsOfChange,
+  firstStarts,
   isSameAttempt,
   runsOf,
   withKnown,
@@ -149,12 +151,12 @@ function partOf(
   const issues = [
     ...new Set([...openers, ...(taken ? [taken.issue] : [])]),
   ].filter((workId) => workId !== pullId);
-  const attempts = attemptsOfChange(tx, pullId, issues, openings);
+  const { attempts, isShared } = attemptsOfChange(tx, pullId, issues, openings);
   if (attempts.length === 0 && openers.length === 0 && !taken) return undefined;
   const works = [
     ...new Set([pullId, ...issues, ...attempts.map(({ workId }) => workId)]),
   ];
-  return { attempts, works, takenOver: taken !== undefined };
+  return { attempts, isShared, works, takenOver: taken !== undefined };
 }
 
 /** Every repository that the work of a change rests on. */
@@ -217,10 +219,12 @@ export function buildChange(
   ]);
   if (coveredBy(tx)(names, dayMs) || endedWithPull(tx, [pullId])(pullId, dayMs))
     return undefined;
+  const isFirst = firstStarts(part.attempts);
   const all = part.attempts.flatMap((one) => {
     const run = known.find((other) => isSameAttempt(other.run, one))?.run;
     const before = held?.runs.find((other) => isSameAttempt(other, one));
-    return run ? withKnown(run, before) : (before ?? []);
+    const kept = run ? withKnown(run, before) : before;
+    return kept ? (isFirst(one) ? kept : withoutStart(kept)) : [];
   });
   const lasting = lastingRuns(tx, all, names, nowMs);
   const purgedMs = purgedThrough(tx, names, pullId);
@@ -237,6 +241,7 @@ export function buildChange(
       ...marked({
         learnedDayMs,
         takenOver: part.takenOver,
+        sharedRuns: part.isShared,
         moreRuns: lasting.length > MAX_RUNS,
         isPartial:
           lasting.length < all.length || purgedMs > 0 || held?.isPartial,
