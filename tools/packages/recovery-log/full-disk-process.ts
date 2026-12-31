@@ -12,6 +12,7 @@ import {
   openSqliteRecoveryLog,
   rebuildSqliteRecoveryLog,
 } from "../../../packages/hub/src/recovery-log/sqlite.ts";
+import { parseSweepPart, sweepRange } from "./failed-flush-process.ts";
 import { FixtureRequestError, initialFence } from "./fixture.ts";
 import { entry, readHead } from "./sqlite-process.ts";
 
@@ -22,7 +23,10 @@ export type Making = "new" | "copy" | "rebuild";
 export type Mode = "once" | "stays";
 export interface Outcome {
   readonly points: number;
-  /** How many first runs were refused. */
+  /** The inclusive 1-based range of places swept by this run. */
+  readonly from: number;
+  readonly to: number;
+  /** How many first runs in this part were refused. */
   readonly refused: number;
   readonly unrepaired: readonly string[];
 }
@@ -92,7 +96,14 @@ const codeOf = (error: unknown) =>
 const refusalOf = (step: () => Promise<unknown>) =>
   step().then(() => undefined, codeOf);
 
-async function sweep(making: Making, mode: Mode, root: string, disk: string) {
+async function sweep(
+  making: Making,
+  mode: Mode,
+  part: number,
+  parts: number,
+  root: string,
+  disk: string,
+) {
   if (mode !== "once" && mode !== "stays")
     throw new FixtureRequestError(`unknown mode: ${String(mode)}`);
   const stays = mode === "stays";
@@ -109,7 +120,10 @@ async function sweep(making: Making, mode: Mode, root: string, disk: string) {
   let refused = 0;
 
   async function fullFrom(point: number, staysFull: boolean) {
-    const directory = join(root, `${making}-${mode}-${point}-${staysFull}`);
+    const directory = join(
+      root,
+      `${making}-${mode}-${part}of${parts}-${point}-${staysFull}`,
+    );
     const entries = await prepare(making, directory);
     const { logPath, copyPath } = filesIn(directory);
     fill(directory, point, staysFull);
@@ -139,12 +153,15 @@ async function sweep(making: Making, mode: Mode, root: string, disk: string) {
 
   await fullFrom(0, false);
   const all = points;
-  for (let point = 1; point <= all; point += 1) await fullFrom(point, stays);
-  const outcome: Outcome = { points: all, refused, unrepaired };
+  const { from, to } = sweepRange(all, part, parts);
+  for (let point = from; point <= to; point += 1) await fullFrom(point, stays);
+  const outcome: Outcome = { points: all, from, to, refused, unrepaired };
   console.log(JSON.stringify(outcome));
 }
 
 if (import.meta.main) {
-  const [making, mode, root = "", disk = ""] = process.argv.slice(2);
-  await sweep(making as Making, mode as Mode, root, disk);
+  const [making, mode, partArg, partsArg, root = "", disk = ""] =
+    process.argv.slice(2);
+  const { part, parts } = parseSweepPart(partArg, partsArg);
+  await sweep(making as Making, mode as Mode, part, parts, root, disk);
 }

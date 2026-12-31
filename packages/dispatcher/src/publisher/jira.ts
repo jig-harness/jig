@@ -13,6 +13,7 @@ import {
   type Json,
   textOf,
 } from "./jira-rest.ts";
+import { agentText } from "./jira-agent-text.ts";
 import type { JiraSiteSettings } from "./jira-settings.ts";
 import { RateLimited, Unanswered } from "./problem.ts";
 
@@ -37,11 +38,24 @@ export interface JiraIssue {
   readonly updatedAtMs: number;
 }
 
+/** An issue and what people wrote into it, without the formatting. */
+export interface JiraText extends JiraIssue {
+  readonly description: string;
+  readonly comments: readonly {
+    readonly id: string;
+    readonly author: string;
+    readonly text: string;
+    readonly createdAtMs: number;
+  }[];
+}
+
 export interface JiraTransition {
   readonly id: string;
   readonly name: string;
   readonly toStatusId: string;
   readonly toStatusName: string;
+  /** As in `JiraIssue`: a target that is `done` closes the issue. */
+  readonly toStatusCategory: string;
   readonly fields: readonly {
     readonly fieldId: string;
     readonly name: string;
@@ -66,6 +80,8 @@ interface JiraHistoryEntry {
     readonly fieldId: string;
     readonly from: string | null;
     readonly to: string | null;
+    /** The name of `from`, where Jira gives one. */
+    readonly fromText?: string;
   }[];
 }
 
@@ -112,11 +128,11 @@ function authorOf(value: unknown): JiraAuthor | null {
       };
 }
 
-/** Jira writes "none" as null, and its description has it as an empty text. */
+/** Jira writes "none" as null, and its description has it as an empty text. A
+ * value that is left out may have been anybody, so like all that cannot be read
+ * it becomes an empty text, which is no value here. */
 const changedValue = (value: unknown): string | null =>
-  value === null || value === undefined || value === ""
-    ? null
-    : (textOf(value) ?? "");
+  value === null || value === "" ? null : (textOf(value) ?? "");
 
 /** Jira's description lets an item leave out the field's ID, as for a link. Its
  * name then stands for it: a field of Jira's own has the same for both. */
@@ -126,16 +142,22 @@ const entryOf = (entry: Json): JiraHistoryEntry => ({
   author: authorOf(entry.author),
   items: (Array.isArray(entry.items) ? entry.items : [undefined])
     .map(json)
-    .map(({ fieldId, field, from, to }) => ({
-      fieldId: textOf(fieldId) ?? textOf(field) ?? "",
-      from: changedValue(from),
-      to: changedValue(to),
-    })),
+    .map(({ fieldId, field, from, fromString, to }) => {
+      const fromText = textOf(fromString);
+      return {
+        fieldId: textOf(fieldId) ?? textOf(field) ?? "",
+        from: changedValue(from),
+        to: changedValue(to),
+        ...(fromText === undefined ? {} : { fromText }),
+      };
+    }),
 });
 
 const LINES = new Set(["paragraph", "heading", "codeBlock"]);
 
-/** The text of a document in Atlassian's format, a line for each paragraph. */
+/** The bare text of a document in Atlassian's format, a line for each paragraph.
+ * The proof of a claim and its undo read the marker by it, so what an agent has
+ * to see beside the text goes into `agentText` and never in here. */
 function plainText(document: unknown): string | null {
   if (json(document).type !== "doc") return null;
   const parts: string[] = [];
@@ -214,17 +236,19 @@ function issueOf(issue: Json, issueId: string, projectId: string): JiraIssue {
 
 function transitionOf(value: unknown): JiraTransition {
   const { id, name, to, fields } = json(value);
-  const [given, called, toStatusId, toStatusName] = [
+  const [given, called, toStatusId, toStatusName, toStatusCategory] = [
     id,
     name,
     json(to).id,
     json(to).name,
+    json(json(to).statusCategory).key,
   ].map(textOf);
   if (
     !given ||
     !called ||
     !toStatusId ||
     !toStatusName ||
+    !toStatusCategory ||
     typeof fields !== "object" ||
     fields === null
   )
@@ -234,6 +258,7 @@ function transitionOf(value: unknown): JiraTransition {
     name: called,
     toStatusId,
     toStatusName,
+    toStatusCategory,
     fields: Object.entries(fields).map(([fieldId, meta]) => {
       const field = json(meta);
       return {
@@ -327,6 +352,59 @@ async function wholeList<Entry>(
   };
 }
 
+/** One page of the comments, the newest first. For the order see `orderBy` of
+ * "Get comments":
+ * https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-comments/ */
+async function newestPage(
+  ask: Ask,
+  path: string,
+  at: number,
+  signal: AbortSignal,
+) {
+  const query = {
+    ...{ orderBy: "-created", startAt: String(at), maxResults: String(PAGE) },
+  };
+  const answer = await read(ask, { path, query, signal });
+  const page = pageAfter(answer, "comments", at, undefined);
+  // Without its number nobody could tell whether a comment comes twice.
+  const isWhole = page?.rows.every(({ id }) => textOf(id) !== undefined);
+  if (!page || !isWhole || (page.rows.length === 0 && !page.isLast))
+    throw unreadable("the comments");
+  return page;
+}
+
+/** The newest comments that `of` gives something for: `most` of them, or all
+ * that there are. Any page that does not answer is an error, since the reader
+ * could not tell a part from the whole. A list that moves meanwhile is no error.
+ * Each later page begins with the last comment read, so that one deleted in
+ * between hides none, and what comes twice is taken once. */
+async function newestComments<Entry>(
+  ask: Ask,
+  path: string,
+  most: number,
+  of: (row: Json) => Entry | undefined,
+  stop: AbortSignal | undefined,
+): Promise<Entry[]> {
+  const late = AbortSignal.timeout(PAGED_MS);
+  const signal = stop ? AbortSignal.any([stop, late]) : late;
+  const seen = new Map<string, Entry | undefined>();
+  const found = () =>
+    [...seen.values()].filter((entry) => entry !== undefined).slice(0, most);
+  let at = 0;
+  let reachedEnd = false;
+  for (let count = 0; found().length < most && !reachedEnd; count += 1) {
+    if (count === MOST_PAGES) throw unreadable("the comments");
+    const { rows, isLast } = await newestPage(ask, path, at, signal);
+    for (const row of rows) {
+      const id = String(row.id);
+      if (!seen.has(id)) seen.set(id, of(row));
+    }
+    reachedEnd = isLast;
+    at += Math.max(1, rows.length - 1);
+  }
+  return found();
+}
+
 /** Reads throw `JiraRefused` for Jira's no. Writes return it, since an error in
  * the hand-over of an effect means that nobody knows. Both throw
  * `JiraRateLimited`, which applied nothing and asks for a wait, and
@@ -380,6 +458,55 @@ export function jiraClient(
         issueId,
         projectId,
       );
+    },
+
+    /** The issue with its words, for an agent to read: of the comments that it
+     * `wants`, the newest `most`, the oldest of them first. */
+    async readText(
+      projectId: string,
+      issueId: string,
+      {
+        most,
+        wants = () => true,
+      }: {
+        readonly most: number;
+        readonly wants?: (comment: {
+          readonly accountId: string | undefined;
+          readonly text: string;
+        }) => boolean;
+      },
+      signal?: AbortSignal,
+    ): Promise<JiraText> {
+      const query = { fields: `${ISSUE_FIELDS},description` };
+      const path = issuePath(issueId);
+      const answer = await read(ask, { path, query, signal });
+      const comments = await newestComments(
+        ask,
+        issuePath(issueId, "/comment"),
+        most,
+        (row) => {
+          const { id, text, createdAtMs } = commentOf(row);
+          const by = json(row.author);
+          const accountId = textOf(by.accountId);
+          if (text === null || Number.isNaN(createdAtMs)) return undefined;
+          const shown = agentText(row.body);
+          if (!shown.trim()) return undefined;
+          if (!wants({ accountId, text: shown })) return undefined;
+          const author = textOf(by.displayName) ?? "unknown";
+          return { id, author, text: shown, createdAtMs };
+        },
+        signal,
+      );
+      return {
+        ...issueOf(answer, issueId, projectId),
+        description: agentText(json(answer.fields).description),
+        // Jira does not say in which order it gives those of the same moment.
+        comments: comments.toSorted(
+          (one, other) =>
+            one.createdAtMs - other.createdAtMs ||
+            Number(one.id) - Number(other.id),
+        ),
+      };
     },
 
     /** Those that the workflow offers this account now. */

@@ -1,11 +1,11 @@
 ---
 title: "ADR-0036: An agent asks through a question result, and the hub takes the answer"
 type: adr
-status: approved
+status: amended
 description: "An agent of the hosted hub asks a person by ending its attempt with a third kind of result, question; the hub holds the work, takes the person's answer itself instead of reading a forge comment, and hands it to the next attempt"
 lifecycle: permanent
-version: "1.1"
-last_updated: 2026-12-25
+version: "1.2"
+last_updated: 2026-12-29
 owner: maintainers
 decision_date: 2026-12-22
 supersedes: ~
@@ -16,12 +16,13 @@ related:
   - docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md
   - docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md
   - docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md
+  - docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md
 tags: [adr, hub, answers, dashboard, protocol]
 ---
 
 # ADR-0036: An agent asks through a question result, and the hub takes the answer
 
-**Status:** Approved · **Date:** 2026-12-22 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-12-22 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -150,3 +151,21 @@ an answer to an earlier question, a repeated answer, a host that is not
 verified, is no longer verified or is verified only for another host, a person without the right,
 a hold that a person placed, the limit of two, an attempt that asked and costs
 no try, and a host or hub that does not know the message.
+
+## Amendments
+
+### 2026-12-29 · A question in a topic is another kind (v1.2)
+
+Nothing changes for runs that the hub started: they ask, wait and are answered as
+the Decision says, and they cannot write to a [topic](../../GLOSSARY.md). A
+question that an agent asks in a topic will be another kind, with rules of its
+own ([ADR-0039](ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)).
+It is decided and not built yet.
+
+| | A question of this record | A question in a topic |
+| --- | --- | --- |
+| Asked by | A run that the hub started, as its result | The session that leads the topic |
+| Answered by | A person who may decide on that repository's work | The person asked or the topic's owner. One about a repository's work also needs the right to decide there. |
+| A second answer | Refused | Refused, unless it names the answer it changes. The old one stays in the history. |
+| An answer from the agent's chat | None | An ordinary one can be reported by the leading session |
+| Proof that agents cannot reach the dashboard | Required | Not required for an ordinary question. A protected one is not answered in the first release. |

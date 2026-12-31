@@ -4,7 +4,6 @@
 // shared machines, and never a person, a repository or a capability: the
 // messages have no field for one. Outside the frozen Hub 1.0 contract, so an
 // older Hub answers 404.
-import type { RouteBinding } from "./contract/binding-runtime.ts";
 import {
   boundedString,
   bool,
@@ -21,6 +20,7 @@ import {
   type ShapeReader,
   text,
 } from "./rolling-upgrade/shape.ts";
+import { type TokenCall, tokenCall } from "./token-call.ts";
 
 export const TEAMS_PATH = "/feed/teams";
 export const TEAMS_LIST_PATH = "/feed/teams/list";
@@ -134,65 +134,28 @@ const CHANGE = closed({
 });
 export type TeamChange = ReadShape<typeof CHANGE>;
 
-interface Call<Name extends string, Method extends string> {
-  readonly name: Name;
-  readonly method: Method;
-  readonly path: string;
-  readonly idempotencyClass: "read-idempotent" | "keyed-replay";
+type Call<Name extends string, Method extends string> = TokenCall<
+  Name,
+  Method
+> & {
   readonly capabilities: readonly (
     | "teams.configure"
     | "fleet.read"
     | "health.read"
   )[];
-}
+};
 
-/** One call, served to tokens on `feed` and to nothing else. */
 function call<
   const Name extends string,
   const Method extends string,
   Asked,
   Answer,
 >(
-  { name, method, path, idempotencyClass, capabilities }: Call<Name, Method>,
+  { capabilities, ...served }: Call<Name, Method>,
   asked: ShapeReader<Asked>,
   answer: ShapeReader<Answer>,
 ) {
-  const request = closed({
-    kind: literal(name),
-    v: literal(1),
-    id,
-    payload: asked,
-  });
-  const reply = closed({
-    kind: literal(name),
-    v: literal(1),
-    id,
-    replyTo: id,
-    payload: answer,
-  });
-  return {
-    name,
-    opIds: [],
-    endpoints: [{ method, path, listener: "feed", direction: "client-to-hub" }],
-    version: 1,
-    idempotencyClass,
-    capabilities,
-    request: {
-      kind: name,
-      check: (value: unknown): value is ReadShape<typeof request> =>
-        request(value, name).ok,
-      schema: request.schema,
-    },
-    replies: [
-      {
-        kind: name,
-        check: (value: unknown): value is ReadShape<typeof reply> =>
-          reply(value, name).ok,
-        schema: reply.schema,
-      },
-    ],
-    deliveries: [],
-  } as const satisfies RouteBinding;
+  return { ...tokenCall(served, asked, answer), capabilities } as const;
 }
 
 const writes = {

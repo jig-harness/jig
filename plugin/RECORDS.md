@@ -375,7 +375,7 @@ forget the trusted key: a person who knows what happened to it removes
 | `protocolVersion` | The version of the messages the harness and its callers exchange |
 | `harness.operations` | The [protocol operations](https://github.com/jig-harness/jig/blob/main/design/hub-protocol/catalog-host-and-worker.md) this harness offers |
 | `harness.builds` | The digest of the program for each platform (`linux-x64`: Bun's names for the operating system and the processor) |
-| `tools` | For each agent tool (`claude-code` or `codex`), the one plugin it was tested with, by version and digest, and the operations that plugin needs |
+| `tools` | For each agent tool (`claude-code`, `codex` and any other the harness starts), the one plugin it was tested with, by version and digest, and the operations that plugin needs |
 | `signature` | A signature made with Ed25519, a standard public-key signature scheme, in base64 (`value`), and the digest of the public key that checks it (`keyId`) |
 
 The signature covers the line `jig-release-manifest/v1`, a newline, and
@@ -407,13 +407,19 @@ and `.orphaned_at`, are left out.
 | --- | --- |
 | `harness`, `manifest` | The program and the manifest in use, each by absolute path and digest (the manifest's is of its exact bytes) |
 | `trustedKey` | The public key releases are checked with, the base64 of its SPKI (SubjectPublicKeyInfo) DER form. The first install sets it; a later one must be signed with the same key |
-| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path, and the digest the program had at the install. Managed work is refused once the plugin copy is not the one the manifest pins or the program's bytes changed, as they do when the tool updates itself; installing again pins the program as it is then |
+| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path, and the digest the program had at the install. Managed work is refused once the plugin copy is not the one the manifest pins or the program's bytes changed, as they do when the tool updates itself; installing again pins the program as it is then. `clientVersion` is optional: the version of a program that `jig clients update` or `rollback` put in use (`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`). An install or upgrade leaves it out again |
 | `programs` | Git and, when the install named it, GitHub's `gh`, by absolute path |
 | `forges` | Each code host the harness may read, with the address of its API: `https`, or `http` on the machine's own loopback address |
 | `dependencyDirs` | Optional. Plain directory names (`^[A-Za-z0-9._-]{1,64}$`, each once, never `.`, `..` or `.git` in any letter case) whose installed contents a prepared worktree may hold when git ignores them ([rule](https://github.com/jig-harness/jig/blob/main/packages/README.md#installed-dependencies)). Left out, no directory is accepted. Each `jig install` states it anew with `--dependencies <directory name>` |
 
 Every object in both is closed: a field this page does not name, or a value of
-another type, is refused.
+another type, is refused. The launcher knows the tools `claude-code` and
+`codex`. In both files it passes over an entry under another name, so a release
+that lists more tools still runs. The name must be lower-case letters and
+digits in words joined by single hyphens, begin with a letter and have at most
+64 characters, and the rest of the entry must have the form above; the launcher
+then uses nothing of it. When the record names tools and none the launcher
+knows, it refuses and says so.
 
 **What a reader checks.** Each of these files must be a regular file at an
 absolute path, not a symbolic link, owned by this user or the administrator

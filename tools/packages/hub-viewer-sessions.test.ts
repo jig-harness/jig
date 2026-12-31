@@ -612,7 +612,7 @@ test("a token that ran out before its refresh was recorded has no successor", as
   ).toMatchObject({ ok: false, code: "grant-unavailable" });
 });
 
-test("a token that was just revoked cannot revoke its successor", async () => {
+test("a token that was just revoked decides nothing, and its successor ends with it", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
   await hub.admin.allowViewer(terms);
@@ -632,13 +632,10 @@ test("a token that was just revoked cannot revoke its successor", async () => {
   ]);
   expect(revoked).toMatchObject({ value: { alreadyRevoked: false } });
   expect(late).toMatchObject({ reason: new RequestRefusal("unauthorized") });
-  expect(hub.admin.viewers()).toMatchObject([
-    { tokens: [{ tokenId: second.tokenId }] },
-  ]);
-  const current = await admitted(hub, "bearer", second.token);
-  expect(await current.decide(revokeOf(second.tokenId))).toMatchObject({
-    status: 200,
-  });
+  expect(hub.admin.viewers()).toMatchObject([{ tokens: [] }]);
+  expect(await hello(hub, bearer(second.token), "cli")).toEqual(
+    refused(401, "token-revoked"),
+  );
 });
 
 test("a session that was just signed out cannot sign out the others", async () => {

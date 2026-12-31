@@ -329,6 +329,7 @@ test("the last known base is the one its owner's reader keeps", () => {
   const reader = (baseSha: string) =>
     ({
       knownBase: () => ({ baseBranch: "main", baseSha }),
+      knownSettings: () => ({ baseBranch: "main", baseSha }),
     }) as unknown as GithubReader;
   const readers = byOwner(
     new Map([
@@ -338,6 +339,7 @@ test("the last known base is the one its owner's reader keeps", () => {
     [{ ...first, repositoryId: "11" }, OTHER],
   );
   expect(readers.knownBase?.(OTHER)).toMatchObject({ baseSha: "other" });
+  expect(readers.knownSettings?.(OTHER)).toMatchObject({ baseSha: "other" });
 });
 
 test("one owner's spent quota ends no pass over the other's issues", async () => {

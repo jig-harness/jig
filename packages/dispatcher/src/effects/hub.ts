@@ -20,7 +20,10 @@ import {
   isEffectReservedReply,
   isEffectStatusReply,
 } from "@jig/protocol/contract";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import {
   isSentTextReply,
   SENT_TEXT_PATH,
@@ -31,6 +34,13 @@ import {
   type HubClient,
   randomId,
 } from "@jig/protocol/hub-client";
+
+/** The hub's signed word, or no word at all. Anything else is a defect. */
+export function hubCode(error: unknown): string {
+  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
+    return error.code;
+  throw error;
+}
 
 /** Each call throws a HubRefusal for an answer the hub signed, and anything
  * else when it does not know whether the hub decided. */
@@ -114,3 +124,24 @@ export function hubEffects(
     },
   };
 }
+
+export const refusedWith = (error: unknown, code: string) =>
+  error instanceof HubRefusal && error.code === code;
+
+/** The hub says it also when it stored what was asked and only its answer came
+ * too late. */
+export const LATE = "deadline-passed";
+
+/** Refusals and lost answers that say nothing of the effect. */
+export const PASSING = new Set([
+  "hub-unreachable",
+  "unverified-reply",
+  "hub-busy",
+  "rate-limited",
+  "recovery-paused",
+  "quarantine-active",
+  LATE,
+  "withdrawn-before-handoff",
+  "never-reserved",
+  "stale-revision",
+]);

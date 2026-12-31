@@ -11,6 +11,41 @@ navigation context. The [orchestration notebook](../GLOSSARY.md) remains
 host-local. No transcripts are imported. The operation names below describe
 proposed capabilities alongside the [extension catalog](hub-protocol/catalog-effects-and-extensions.md).
 
+## Decided on 2026-12-29
+
+The maintainer decided changes to this proposal, with
+[ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)
+and [the design of topics](topics-and-decisions.md). Of these only the last is
+built: an agent asks its question in a topic, and a person answers it in the
+Inbox. Where the text below says otherwise, all of them hold:
+
+- **The orchestration notebook no longer stays on its machine.** Its content
+  will live in a [topic](../GLOSSARY.md) on the Hub, private until its owner
+  shares it. Until topics are built the notebook stays host-local. Transcripts
+  and old notebooks are still not imported.
+- **Reports may run scripts,** in a [sealed frame](../GLOSSARY.md), also on a Hub
+  with one host name. A second host name is safer and optional. The rules that
+  refuse scripts and ask for a separate origin under
+  [Read a living report](#read-a-living-report) go. Forms, outside material and
+  session tokens stay out.
+- **A shared entry needs access to the topic,** and each source still guards its
+  own facts. An entry may link to an issue that a member cannot read, and that
+  member then learns nothing about it.
+- **A question with options is asked in a topic,** and `inbox.post` keeps only
+  messages, as [Leave a note or request a
+  decision](#leave-a-note-or-request-a-decision) says. This comes from the
+  [design of topics](topics-and-decisions.md#four-things).
+
+Not settled yet:
+
+- **Who sees an epic's topic.** Below, an epic's shared notebook opens by default
+  for authorized participants, while a topic is private until its owner shares
+  it. Recommended: the rule for topics holds for an epic's topic too. This is due
+  before an epic gets a topic.
+- **How a person picks a row in a report.** Below, each row has a frame of its
+  own. The design of topics shows the whole page in one sealed frame and accepts
+  nothing from inside. This is due with the shelf.
+
 ## How it works
 
 ### Where a conversation lives
@@ -45,14 +80,19 @@ Authenticated responses forbid shared caching.
 
 ### Leave a note or request a decision
 
-A scoped agent can post progress or ask a question against its own issue,
-pull request or attempt through a host broker. The broker binds identity
-and target from the active grant. A question may offer labeled options,
-a recommendation with reasons and free text. The person can reply or send
-unsolicited steering. Use the catalog's `inbox.post` and `inbox.list` for
-bounded advisory text. Carry question metadata and reply links separately
-in the notebook. Store a durable delivery reference with the entry and
-retry by key. Keep private conversations out of the shared inbox.
+A scoped agent can post progress as a message against its own issue, pull
+request or attempt through a host broker. The broker binds identity and
+target from the active grant. The person can reply or send unsolicited
+steering. Use the catalog's `inbox.post` and `inbox.list` for this bounded
+advisory text, which asks nothing. Store a durable delivery reference with
+the entry and retry by key. Keep private conversations out of the shared
+inbox.
+
+A question goes to a [topic](topics-and-decisions.md) with `jig decision
+ask`: its labeled options, the recommendation with its reasons, its evidence
+and what each answer leads to. `inbox.post` refuses it. A person answers on
+the question's card in the Inbox, or writes to the agent there in their own
+words.
 
 Show **queued** while no eligible session has acknowledged the message.
 Posting never wakes a worker. At the next eligible resume, check recipients

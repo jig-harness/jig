@@ -6,14 +6,19 @@ shared with, or for a page a decision rests on. This chapter gives the tables
 for [the design](topics-and-decisions.md), the queries they serve, how they
 ship and how words can be erased again.
 
-The SQL below ran on SQLite after steps 1 to 13, and on PostgreSQL 18 by
-itself. Both refused a second owner, a second lead, a second D41, a link into
-another topic, an answered question that is withdrawn, an answer to a wording
-that was never asked, an answer with another digest than its wording's, and a
-*blocks* link that names an option. To repeat it, run the block under
-[step 14](#step-14) and try each of these inserts. Three things are not measured
-yet: the start time on a large database, the size of a recovery log entry (2 kB
-is an estimate), and the step on PostgreSQL after steps 1 to 13.
+The SQL below ran after steps 1 to 13 on both SQLite and PostgreSQL 18. Both
+refused a second owner, a second lead, a second D41, a link into another topic,
+an answered question that is withdrawn, an answer to a wording that was never
+asked, an answer with another digest than its wording's, and a *blocks* link
+that names an option. To repeat it, turn foreign keys on first
+(`PRAGMA foreign_keys=ON;` in SQLite, which checks foreign keys only when a
+connection enables them), run the block under [step 14](#step-14) and try each
+of these inserts. Measured on a 400,000-row database: step 14 held its locks
+for 2 to 9 ms on SQLite and 189 to 214 ms on PostgreSQL 18, and start
+verification took about 39 ms on SQLite and 227 ms on PostgreSQL 18. Canonical
+recovery-log entries measured 734 B for first topic creation, 933 B for one
+ask, 3,045 B for five asks in one entry, 1,357 B for one answer, and 1,198 B
+for a shelf item with version, attach, citation and comment.
 
 ## What the Hub does today
 
@@ -30,8 +35,11 @@ is an estimate), and the step on PostgreSQL after steps 1 to 13.
   by a digest. A mark of each erasure survives a restore
   ([`evidence.ts`](../packages/hub/src/storage/evidence.ts),
   [`purged.ts`](../packages/hub/src/storage/purged.ts)). Inbox messages work
-  this way already. One write to the log carries one such object at most
-  ([`port.ts`](../packages/hub/src/recovery-log/port.ts)).
+  this way already. One write to the log carries up to five such objects in one
+  transaction (`sqlite-redo-v2` in `decided_transition`,
+  [`port.ts`](../packages/hub/src/recovery-log/port.ts)); the writes to a
+  topic use this form for their texts, also for a single one, and every other
+  write keeps `sqlite-redo-v1` byte for byte.
 - `partition_head` allows five kinds of partition. A new kind means rebuilding
   that table, so topics use the existing `work` partition.
 
@@ -42,6 +50,7 @@ is an estimate), and the step on PostgreSQL after steps 1 to 13.
 | Topics, members, lead, questions, answers, links, shelf, comments | New tables | Lists join, filter and sort them, and the database itself can refuse a second owner or lead. |
 | Every word somebody wrote | Evidence, by digest | It can be erased. It is read only with its entry. |
 | Timeline and change feed | `event_record`, new family `topic-event` | One entity per topic, one revision per event. The existing key and index serve both reads. |
+| Topic person numbers | Erasable `recovery_evidence` (`topic-person:<num>`, revision 1) bound directly to a fresh random 128-bit `person:<32-hex>`, with zero `event_record` or `recovery_entry` rows | Keeps person identifiers out of the permanent log through topic columns, writes zero binding data to the permanent log, survives backup/restore and synchronous standby, does not free a number when its joining entry is missing (this rests on its 128 random bits, not on a list), and lets `#5705` erase the joining entry cleanly. |
 | Text for lists and search, read positions, pauses | A companion file outside log and backup, as [Web Push](../packages/hub/src/push/store.ts) has | Personal or short-lived. It can be rebuilt, except for pauses, their totals and a person's own figures. |
 | Weekly totals of pauses | The same companion file | They must go when the switch is turned off. `period_summary`, the Hub's place for totals, is copied into the permanent log. |
 | Bytes of shelf pages | Files beside the database, named by SHA-256 | See [growth](#growth). |
@@ -56,14 +65,61 @@ revisions. A `class` in the companion file is a code from the Hub's list of
 kinds, or `other`.
 
 **Five questions in one call are one write,** and each wording is its own
-evidence object, so one can be erased and the others keep their history. Today a
-write to the log carries one such object. Step 2 widens it to one for each
-question of a call, stored in one transaction. So all five exist or none.
+evidence object, so one can be erased and the others keep their history. Step 2
+widens a recovery-log write to carry up to five independently erasable texts in
+one transaction (`sqlite-redo-v2` manifest hashed in `entry_digest`, with no
+PostgreSQL routine or grant change), so all five exist or none. The release
+that brought step 14 can replay them, and `decision.ask` came after it. Each
+text holds 16 random bytes, because the digest of an erased text stays in the
+log and a short text could be guessed from it. It is read through
+`readVerifiedEvidence`
+([`evidence.ts`](../packages/hub/src/storage/evidence.ts)).
 
-**People** appear as an identifier. For the permanent log it has to be a random
-number that belongs to the person, with the name kept outside the log. Whether
-today's identifiers can be exchanged that way is to be settled in step 2, and no
-writer ships before it is.
+**People** in the topic, decision, task and shelf tables appear as a Hub-local
+random 128-bit number `person:<32 lowercase hex>`, drawn from the operating
+system (and sessions in `session_id` or `reporter` as
+`session:<32 lowercase hex>`), never derived from a name, address or account.
+Each person is bound directly to a fresh random number by writing
+`{ v: 1, personNumber, principalId, salt }` (16 random salt bytes) only to
+erasable `recovery_evidence` under `topic-person:<num>` revision 1
+(`storeEvidence`, zero `recovery_entry` and zero `event_record` rows appended at
+binding time). Because there is no reusable pool of pre-allocated numbers, a
+missing joining entry does not free its number for another person. No list of
+given numbers is kept, so for a missing entry this rests on the 128 random bits
+of each number. A person bound afresh after their own entry is genuinely gone
+gets a new number and has lost access to the old number's topics, whereas an
+unreadable or late joining-entry store refuses and binds nothing. Sign-in writes zero
+evidence; the first lookup after a start reads all live joining entries in one
+prefix read and all `topic-person:` purge markers in one range read. On SQLite,
+the first prefix read after a start checks `recovery_evidence` and its index
+(`PRAGMA integrity_check('recovery_evidence')`, once after it passes) and
+refuses if not whole; while the table or its index is damaged, nobody's number
+is found (including intact people) until it is repaired and restarted. Any
+`topic-person:` entry with corrupted bytes, invalid JSON, a malformed key, a
+non-1 revision, or a doubled binding counts as damaged: intact people keep
+serving, while unbound lookups and new bindings fail (`damaged-joining-entry`)
+until an operator repairs the entry from an intact copy and restarts or removes
+a well-formed number with `removeTopicPerson` (which takes effect without a
+restart and permanently loses that person's topics; a malformed key or non-1
+revision can only be repaired, not removed, and changing the `topic-person:`
+prefix in both row and index alike, changing `instance_id` by hand, or
+rewriting an entry's payload and digest together to a valid one for another
+person stays open, see
+[hub storage](hub-storage/README.md#topic-person-numbers)).
+Reads resolve `principalId` to `person:<32-hex>` outside SQL from the hydrated
+map (re-checking `applied_purge`), keeping all reader query plans on their
+indexes and returning identical empty/absent replies (including
+`{ items: [], more: false }` for bounded readers) when a person has no number or
+was erased. **Note for the first route:** the storage readers hand up raw
+`person:<32-hex>` numbers in their returned rows (`assignee`, `owner`,
+`keptBy`); the first route that exposes those rows must take them out before
+replying. The redo codec parses migrations from step 14 onward directly and
+refuses any non-conforming value in a `/*P*/` column or any unparseable DDL
+statement, while the schema check requires every recorded column from step 14
+onward to carry `/*P*/` or stand on `NON_PERSON_TOPIC_COLUMNS`. This change
+covers what topics write; records from before topics are unchanged and are a
+matter of their own (see
+[hub storage](hub-storage/README.md#topic-person-numbers)).
 
 ## Step 14
 
@@ -273,7 +329,7 @@ wrong index and needed 10 ms. A test has to hold the index each query uses.
 | Question | Served by |
 | --- | --- |
 | What waits for me? | `ask_waiting`, the member key, `ask_link_peer` |
-| One topic page | `ask_topic`, and the key of `event_record` for the timeline |
+| One topic page | `ask_topic`, the key of `event_record` for all events of the timeline (only for *Owner* and *May lead*), and for the page the journal entries alone, told apart by the kind that the Hub wrote with each event. A *Member* gets the brief and the questions, and nothing of the journal: no entry, no number of them and no sign that there are any. Whoever was only *Asked* gets no page |
 | The shelf of a topic, one row per item | `topic_shelf_recent`, then the version key |
 | Which open questions does this merged pull request touch? | `subject_entries` |
 | What does an answer free or close? | The key of `ask_link` |
@@ -281,7 +337,7 @@ wrong index and needed 10 ms. A test has to hold the index each query uses.
 | What did they see when they chose? | The keys of `ask_answer`, `citation` and `shelf_version` |
 | May I open this page version? | `shelf_topics`, the member key, `cited_by` |
 
-The reader stands inside the query, before anything is counted or paged. This
+The reader stands inside the query, before anything is counted or paged. Bounded list readers without a separate count or cursor (`topicShelfItems`, `openAsksForSubject`, `answerEffects`, `answerEvidence`) read one row past their limit and report whether more rows exist rather than cutting in silence; release 2's writer enforces a refusing limit on links and citations. This
 one lists what waits:
 
 ```sql
@@ -331,14 +387,69 @@ in its current wording or the one they answered. Previews, manifests, file reads
 and links to a version all make this one test.
 
 **What a token may use** needs no new table. The token's row in `credential`
-holds its terms: the right to create topics, and the identifiers of the topics
-the person named for it. A refresh copies the terms to the new row, whose
-`predecessor` names the token it replaced. The first `topic-event` of a topic
-names the token that created it. A topic is open to a token when it is among
-the named ones, or when it was created by this token or by one it replaced,
-directly or through others. Each request also tests that the token is live and
-that its person still has access to the topic. All of these rows are in the
-recovery log, so a restore gives the same answer, also for a revoked token.
+holds its terms in one field, `forAgent`: the right to create topics and a mark
+for each topic that the person named for it. A token that has the field is one
+for an agent. Without it the token is a program's and reaches no topic, and
+neither does one whose field holds a term that this version does not know: it
+may be a limit. A refresh copies the field to the new row, whose `predecessor`
+names the token it replaced. The first `topic-event` of a topic holds a mark of
+the token that created it. A mark is a digest of the topic and the token under a
+key that the Hub derives from its signing key. The token's plain identifier in
+the topic's event, or the topic's in the token's row, would lead from the topic
+to a person in the permanent log. The Hub makes the marks again for a token and
+for those it replaced, and compares. A topic is open to a token when the person
+named it for this token or for one it replaced, directly or through others, or
+when one of these created it. A row that holds a plain identifier in place of a
+mark opens nothing. Each request also tests that the token is live and that its
+person still has access to the topic. All of these rows are in the recovery log,
+so a restore gives the same answer, also for a revoked token.
+
+When a token ends, its topics are closed to every agent until the person names
+them for another token. Their page offers them the topics they own, by title
+(`topic.own`). It is the only read that lists topics for a person rather than for
+a token, and no token gets it.
+
+**A read looks twice.** The words come from the recovery log, and waiting for
+them takes time. In that time a topic can get another owner, be frozen or lose
+its person, and the token can end. So each read asks again once it has the
+words: whether the person still has a number, owns the topic, and reaches it
+with this token, and then whether the token or session is live. One topic is then
+answered like one that does not exist, and a list leaves it out. A person's
+answers and own words are read by an agent in the same way, and so are the cards
+on the person's own page. A wait for answers is held without words, and it asks
+once more right before its reply, also whether the session still leads.
+
+A list reads only as many rows as it needs. *Find* reads at most 100 titles at
+one look and shows at most 20 topics. When there is more, it gives a mark, the
+time of the last change and the ID of the last topic that it looked at, and the
+next call goes on after that. The mark names no topic that the caller cannot
+open. When every topic of a look closes meanwhile and there is more, the Hub
+looks again, up to three looks in one call. After the third it shows no topic
+and says that there is more. *Find* then gives back the mark of the call, or, if
+it had none, one that names no topic and stands before the first. A topic that
+changes between two calls moves to the front, before the mark.
+
+**A new signing key ends every mark.** No token then opens a topic, neither one
+it created nor one that was named for it, until the person makes a new token and
+names the topic. A receipt is found by a mark too, so a request that is sent
+again after the change counts as a new one: a repeated *create* makes a second
+topic. Before you change the key, let every session finish the write it is in.
+
+**What a write leaves.** Each one adds a `topic-event`, whose revision is the
+topic's `seq` and the cursor of a session. Its receipt in `replay` stands under
+the person's random number, and the request's own key and content only as marks
+under a key of the Hub, because an agent may put words into both. A lead's key
+follows from the topic, the term and the request, so a repeated request gets the
+same key and `topic_lead` holds only its digest. A question or journal entry has
+a text of its own, `topic-text:<sequence>.<place>.<random>`, with the sequence of
+its log entry, which is never given twice. Each text holds random bytes, so its
+digest says nothing about short words.
+
+The right is a field of the token and no capability. A capability counts for
+repositories, a person's grant would have to hold it, and an earlier dashboard
+refuses a greeting with one it does not know. A token always holds at least one
+capability besides, so none is for topics alone: an earlier dashboard refuses a
+whole list in which one token has no capability.
 
 ## Existing data
 
@@ -356,9 +467,9 @@ No table is rebuilt and nothing is written twice. `event_record`, `replay` and
 
 | Release | Brings | Way back |
 | --- | --- | --- |
-| 1 | Step 14, recording, readers, the shelf folder and its backup. No writer. | On SQLite the empty tables are dropped, as [the way back](../packages/hub/src/program/schema-return.ts) does for earlier steps. |
+| 1 | Step 14, recording and readers; the shelf folder and its backup follow before release 3. No writer. | On SQLite the empty tables are dropped, as [the way back](../packages/hub/src/program/schema-return.ts) does for earlier steps. |
 | 2 | Writers for topics, questions, answers and the lead. `inbox.post` refuses questions. | To 1, which can replay these rows |
-| 3 | Writers for the shelf | To 1, which keeps and backs up the files |
+| 3 | Writers for the shelf | To the pre-release-3 build that carries the shelf folder and its backup, which keeps and backs up the files |
 | 4 | Automatic updates, then sharing and comments | To 3 |
 | 5 | Pauses, behind the switch | To 4; the pause rows and totals are deleted. |
 
@@ -369,8 +480,16 @@ No table is rebuilt and nothing is written twice. `event_record`, `replay` and
 - An older Hub refuses a newer database, and refuses log entries for tables it
   does not know. That is why release 1 comes first.
 - Step 14 creates new tables and indexes, and its statements touch no existing
-  row. How long the upgrade and the start take on a large database is not
-  measured. The start checks whole-number columns of the existing tables.
+  row. On a 400,000-row database, the step held its locks for 2 to 9 ms on
+  SQLite and 189 to 214 ms on PostgreSQL 18, and start verification (which
+  checks whole-number columns of the existing tables on PostgreSQL) took about
+  39 ms on SQLite and 227 ms on PostgreSQL 18.
+- **Open for release 2's writers and first routes:** nothing specifies yet when
+  a task is `protected` (the ordinary answer check excludes `policy='protected'`
+  for both decisions and tasks), the writer must refuse any link by which an
+  ordinary answer would close a protected question, and the storage readers
+  hand up raw `person:<32-hex>` numbers in their rows (`assignee`, `owner`,
+  `keptBy`), which the first route must take out before replying.
 
 ## Growth
 
@@ -421,8 +540,9 @@ order.
 
 **Erasing a person** removes, in one recorded act that a restore applies again:
 the evidence objects they wrote (wordings their sessions asked, words with their
-answers, comments, reported messages); the entry that joins their number to
-them; their shelf items, with every version and picture, so a file goes once no
+answers, comments, reported messages); the `recovery_evidence` joining entry (`topic-person:<num>`, revision 1,
+purged via `purge_marker` and `applied_purge` so `<num>` stays with past
+choices, leads to nobody, and is never given to another person); their shelf items, with every version and picture, so a file goes once no
 other version names it; and their rows in the companion file (`later`, `seen`,
 `entry_text`, `own_pause_week`, `chat_message`). A citation of an erased page
 says that the evidence was erased. Their name in other people's words is found

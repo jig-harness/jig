@@ -372,21 +372,21 @@ test("summaryOf rejects failures, errors, todo-only, mismatched Ran counts, dupl
 
 test("slowWarnings flags files over 3x their expected seconds and over 30 s, and ignores boundaries", () => {
   const unknown = "tools/design/hub-storage-added.test.ts";
-  const ownerDuty = "tools/design/hub-storage-owner-duty.test.ts";
+  const measured = "tools/design/hub-storage-inventory.test.ts";
   const firstStart = "tools/design/hub-storage-first-start.test.ts";
   const portions = "tools/design/hub-storage-measurement-portions.test.ts";
 
   expect(secondsOf(unknown)).toBe(DEFAULT_SECONDS);
   expect(secondsOf(unknown)).toBe(30);
-  expect(secondsOf(ownerDuty)).toBe(15);
+  expect(secondsOf(measured)).toBe(15);
   expect(secondsOf(firstStart)).toBe(1);
-  expect(secondsOf(portions)).toBe(52);
+  expect(secondsOf(portions)).toBe(57);
 
   // Exact boundaries and fast files below the 30 s floor stay quiet.
   expect(
     slowWarnings([
       { file: unknown, seconds: 90.0 },
-      { file: ownerDuty, seconds: 45.0 },
+      { file: measured, seconds: 45.0 },
       { file: firstStart, seconds: 29.9 },
       { file: portions, seconds: 92.2 },
     ]),
@@ -396,11 +396,11 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
   expect(
     slowWarnings([
       { file: unknown, seconds: 90.1 },
-      { file: ownerDuty, seconds: 45.1 },
+      { file: measured, seconds: 45.1 },
     ]),
   ).toEqual([
     `warning: ${unknown} took 90.1 s (expected 30 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
-    `warning: ${ownerDuty} took 45.1 s (expected 15 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
+    `warning: ${measured} took 45.1 s (expected 15 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
   ]);
 
   // A stale/wrong entry for an otherwise passing file surfaces immediately.
@@ -595,10 +595,10 @@ test("timingSummary reports expected and real seconds with any part multiplier",
     { file: "tools/design/hub-storage-clock.test.ts", seconds: 46.9 },
   ];
   expect(timingSummary(runs, 81.2, { part: 1 })).toBe(
-    "Part 1: expected 89.0 s, real 127.4 s (1.43x; wall 81.2 s)",
+    "Part 1: expected 94.0 s, real 127.4 s (1.36x; wall 81.2 s)",
   );
   expect(timingSummary(runs, 81.2, { part: 5, multiplier: 1.4 })).toBe(
-    "Part 5: expected 124.6 s (89.0 s x 1.4), real 127.4 s (1.43x; wall 81.2 s)",
+    "Part 5: expected 131.6 s (94.0 s x 1.4), real 127.4 s (1.36x; wall 81.2 s)",
   );
   expect(timingSummary([], 0)).toBe(
     "Total: expected 0.0 s, real 0.0 s (wall 0.0 s)",

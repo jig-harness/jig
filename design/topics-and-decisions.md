@@ -8,7 +8,14 @@ has a number, a link, an owner and its evidence. A person answers it on a
 phone, in the Hub or in chat. A colleague can read along, comment, answer what
 is asked of them and take the work over.
 
-This is a proposal. Nothing here is built, and it needs the
+This is an active design. The question-kind classifier and its four ordinary
+kinds (`scope`, `next-item`, `design`, `naming`) are on `main` (#5666), and
+schema 14's storage tables, readers and Hub-local random person numbers (#5702)
+are in place. An agent's session keeps a topic and asks up to five questions with
+`jig topic` and `jig decision ask` (#5712). A person answers on the
+question's card in the Inbox, with one press (#5713). A session waits for
+answers with `jig topic wait`, and the owner's next one takes the lead (#5714).
+The remaining work still needs the
 [changes to earlier decisions](#what-this-changes-in-earlier-decisions) first.
 It extends the [orchestration notebook](../GLOSSARY.md) and the
 [notebooks planned for the Hub](post-hub-experience.md)
@@ -71,7 +78,7 @@ is why the shelf belongs here: people decide on what they saw.
 | `inbox.post` with kind `question` | Goes. It has no options and no answer. Kind `message` stays. |
 | The notebook's lists of what waits and of links | Go. They are produced from the records. The rest of the state becomes the topic's brief. |
 | Living reports in [the notebook design](post-hub-experience.md#read-a-living-report) | Become shelf items. |
-| The notebook's journal | Becomes entries in the topic's timeline that only the owner sees, unless they share it. |
+| The notebook's journal | Becomes entries in the topic's timeline that only the owner sees, unless they share it. Giving somebody *May lead* is how they do, as [ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#before-sharing-is-built) reads it. |
 | An epic's shared notebook | Becomes a topic tied to that epic. |
 
 **The brief** has four parts: next act, owed, running and cautions. It holds at
@@ -128,7 +135,10 @@ before anything is counted, sorted or paged.
   A token that an administrator's command made never reaches a topic. When a
   refresh replaces a token, the new one keeps the right, the named topics and
   those its predecessor created. A token issued separately has only what the
-  person names for it.
+  person names for it. To name one, the person picks it by title among their own
+  open topics when they make the token. The person also says whether a token is for an agent or
+  for a program. Without an answer it counts as a program's
+  ([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#how-the-hub-tells-who-reports)).
 - **An owner cannot leave without a successor.** When an owner's access ends
   first, the topic is frozen. An administrator then names a new owner. They see
   that a topic has none, not what it is called or holds.
@@ -148,8 +158,9 @@ when the agent left them out.
 Each question also says whether named work stands still because of it, and
 whether each option can be undone. The card shows whose claim it is: "The agent
 on pine calls this a choice that can be undone." **The Hub, not the agent,
-decides whether a question is protected.** The Hub holds the list of kinds that
-may be ordinary, and the agent's kind only picks from it. A question is
+decides whether a question is protected.** The Hub holds the closed list of kinds that may be ordinary (`scope`,
+`next-item`, `design`, `naming`, on `main` since #5666), and the agent's kind
+only picks from it. A question is
 protected when its kind is not on that list, when its act is `Authorize`, or
 when an option does not say it can be undone.
 
@@ -235,15 +246,17 @@ An answer on a phone must not wait until somebody types in the agent's chat.
   command ends a few minutes after the last answer, or when every question it
   named has ended: answered, withdrawn, expired or closed. The agent program
   then continues that session. It also ends, and says why, when the session
-  loses the lead or the person loses access, when the person cancels it, and
+  loses the lead or the person loses access, when the person archives the topic
+  or cancels the command, and
   at the time limit below, whether or not the machine could reach the Hub. A
   comment does not end it.
 - **In the first release a wait ends with the token's life,** 24 hours at most,
-  because an agent cannot renew its token. An answer that comes later, or that
+  because an agent cannot renew its token. The command ends 30 seconds before it,
+  to fetch what came until then. An answer that comes later, or that
   the session has not read by then, is kept, and the topic's next session picks
   it up. Once agents can renew their tokens, a wait lasts seven days at most.
 - **Not every agent program continues** a session when a command ends. There
-  the card says "Recorded. The agent on pine has not read it yet", and the
+  the card says "Recorded. The agent on pine has not received it yet", and the
   person continues the chat.
 - **Later,** a button *Continue this topic* starts the leading session on its
   own machine.
@@ -324,8 +337,10 @@ and when the topic is frozen. Every write of the lead checks the term, the role
 and the access again, and writes still waiting are then refused.
 
 - **The owner's next session** takes the lead of the owner's own topic with one
-  command, when its token may use that topic. This happens whenever an agent's
-  context fills up, so it is in the first release.
+  command, when its token is
+  [marked for an agent](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#how-the-hub-tells-who-reports)
+  and may use that topic. This happens whenever an agent's context fills up, so
+  it is in the first release.
 - **Another person** with the role *May lead* can take over, also while the
   first machine is off. The new session runs on that person's machine, accounts
   and rights. It receives the brief, the open questions, answers since the last
@@ -342,7 +357,7 @@ People share the topic, not the agent's session.
 - **A comment is for people** unless its writer turns on *Tell the agent*. Then
   the leading session reads it the next time it runs, marked as information
   from somebody else. It is never an order, and it starts and pays for nothing.
-  The comment says whether the agent has read it.
+  The comment says whether the agent has received it.
 - Nobody types into another person's agent, and no credentials are shared. An
   agent acts with its owner's rights, so writing to it would mean using them.
 
@@ -473,12 +488,17 @@ like the one in the menu, so it does not read as part of the name.
 
 | State | Words |
 | --- | --- |
-| Evidence changed while reading | "This question now cites version 3. You read version 2. Nothing was sent." Both stand side by side. |
+| Evidence changed while reading | "This question now cites version 3. You read version 2." Both stand side by side. |
 | Somebody was first | "Sam answered this today. Your answer was not recorded." |
+| No connection | "No connection to Jig. Your answer was not sent." |
+| No connection, after a reply that was lost | "No connection to Jig. Your earlier answer may be recorded or not. Sending it again is safe." |
 | Its basis changed | "D41 was answered differently after this. Please check that your answer still holds." |
 | Task reopened | "Open again. The old key still works, so step 3 is not done." |
 | No access, or absent | "This is not here. Either it does not exist, or it is not shared with you." |
-| Machine off | "pine has not reported since 14:10. Your answer is recorded, and the agent there has not read it yet." |
+| Empty topic | "Nothing stands here yet. The brief and the questions follow once an agent writes them." |
+| Nobody leads | "No agent leads this topic." |
+| Archived topic | "This topic is archived. It stays readable, and takes no question and no answer until its owner takes it back." |
+| Machine off | "pine has not reported since 14:10. Your answer is recorded, and the agent there has not received it yet." |
 
 ### For agents and programs
 
@@ -666,7 +686,9 @@ agent used it. The trial of step 3 goes on only when, over two weeks:
 | Limit | Value to start with |
 | --- | --- |
 | Questions per topic | 60 an hour, 100 open |
-| Wording of one question | 8 KiB, as today, so 40 KiB for one call |
+| Writes per topic | 240 an hour, because each stays in the permanent log |
+| New topics per person | 20 an hour |
+| Wording of one question | 8 KiB, as today, so 40 KiB for one call. With its effects one question has 12 KiB, and one call 48 KiB |
 | One shelf version | 64 MB (the largest measured was 31 MB) |
 | Shelf versions per person | 200 a day |
 
@@ -702,14 +724,14 @@ Each line names the test that would catch its breach.
 14. **No reply joins a duration with a person.** A scan covers every operation,
     except a person's own figures. A week with a rare kind beside a common one
     gives away neither count nor time of the rare one.
-15. **An erased person is a number.** After the erasure, neither the database
-    nor the log holds the name.
+15. **An erased person is a number.** Once the joining entry is erased, nothing
+    that topics wrote says whose number it is.
 
 ## What this changes in earlier decisions
 
 | Document | Change |
 | --- | --- |
-| A new decision record | Topic membership is a second source of access beside repository rights, and enough to sign in. Who may answer what. Why an ordinary choice is safe where agents can reach the dashboard. |
+| [ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md), a new decision record | Topic membership is a second source of access beside repository rights, and enough to sign in. Who may answer what. Why an ordinary choice is safe where agents can reach the dashboard. |
 | [ADR-0036](../docs/adr/ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md) | Unchanged for runs the Hub started. A topic's question is another kind: its answer can be changed, and an ordinary one can be reported. |
 | [ADR-0014](../docs/adr/ADR-0014-addresses-are-derived-and-requests-are-records.md), [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md) and [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md) | A topic's ordinary question is a new path beside the ones they allow. Their paths stay. |
 | [ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md) and [chat](chat.md) | A question in a topic may be answered by a linked Jig sign-in without a login at the forge. |

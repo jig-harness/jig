@@ -607,3 +607,80 @@ test("the pane says whose work it is, and the wait only while it is ready", () =
   );
   expect(mergeStanding(pull(2), true, NOW)).toBeUndefined();
 });
+
+test("Merge shows an unanswered reason to read-only viewers and offline views, and once when live with merge access", async () => {
+  const held =
+    "The forge gave no answer. Jig has not read the pull request since 1970-01-01 00:01 UTC. The next try is due after 1970-01-01 01:00 UTC. Every machine needs an update before it can take this since 1970-01-01 00:00 UTC; whoever runs one has to install it.";
+  const row = pull(1, { ...waiting, reason: held });
+  const fixture = await writesFixture();
+  fixture.rows(row);
+  fixture.hub.row = row;
+  const view = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  try {
+    const render = (state: LiveState) =>
+      view.update(
+        state,
+        { section: "merge", workId: row.workId },
+        undefined,
+        "Pull request",
+      );
+
+    const visible = () =>
+      [...view.root.querySelectorAll("p, strong")]
+        .filter((el) => !el.closest("[hidden]"))
+        .map((el) => el.textContent ?? "")
+        .join(" ");
+
+    // Viewer with work.read only: MergeActions is hidden, so Merge must show row.reason.
+    const authority = fixture.state.authority;
+    if (!authority) throw new Error("expected authority");
+    render({
+      ...fixture.state,
+      authority: {
+        ...authority,
+        capabilities: ["work.read"],
+      },
+    });
+    expect(visible()).toContain("The forge gave no answer.");
+    expect(visible()).toContain("Every machine needs an update");
+
+    // Viewer with work.merge while not live: MergeActions shows offline state, so row.reason must stay visible.
+    render({ ...fixture.state, phase: "connecting" });
+    expect(visible()).toContain("Every machine needs an update");
+
+    // Viewer with work.merge while live: MergeActions shows it once under "No answer from the forge".
+    let failAskAgain = false;
+    fixture.viewer.merge = async (_workId, _signal, fresh) => {
+      if (fresh && failAskAgain) throw new TypeError("network down");
+      return {
+        items: [],
+        grantRevision: 1,
+        grantExpiresAtMs: NOW + 60_000,
+        serverTimeMs: NOW,
+      };
+    };
+    render({
+      ...fixture.state,
+      phase: "live",
+      authority: { ...authority, capabilities: ["work.read", "work.merge"] },
+    });
+    expect(visible()).toContain("No answer from the forge");
+    expect(visible().split("Every machine needs an update")).toHaveLength(2);
+
+    // Clicking "Ask again" when the request fails must still keep the unanswered reason visible once.
+    failAskAgain = true;
+    const askAgain = [...view.root.querySelectorAll("button")].find(
+      (button) => button.textContent === "Ask again",
+    );
+    expect(askAgain).toBeDefined();
+    askAgain?.click();
+    await Bun.sleep(20);
+    expect(visible()).toContain("Checking whether Jig got this.");
+    expect(visible().split("Every machine needs an update")).toHaveLength(2);
+  } finally {
+    view.dispose();
+  }
+});

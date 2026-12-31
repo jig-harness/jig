@@ -258,6 +258,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       expect(startedOn(second)).toHaveLength(2);
       expect(hostChoice(storage, first.clock.now()).pick("acme/app")).toEqual({
         why: "hosts-busy",
+        lacks: "waiting",
       });
       for (const pid of isolatedAgents(suite)) process.kill(pid, "SIGTERM");
       await ended(first, 3);

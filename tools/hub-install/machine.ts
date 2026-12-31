@@ -1,37 +1,40 @@
 // Scope: the read-only checks before the installer changes anything. A
 // machine that cannot keep the hub's account, service and private boundary
 // intact is refused here, before ports are checked or a build starts.
-import {
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
-import { dirname } from "node:path";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { isRecord } from "../../lib/record.ts";
-import { harnesses } from "../../plugin/shared/agent-harness/index.ts";
-import {
-  CLAUDE_CODE_RUNTIME,
-  CODEX_RUNTIME,
-} from "../../plugin/shared/agent-harness/port.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
-import { accountsProblem, readAccounts } from "./accounts.ts";
-import { type Runner, runCommand } from "./commands.ts";
+import {
+  accountAt,
+  type Accounts,
+  accountsProblem,
+  readAccounts,
+} from "./accounts.ts";
+import { ownedRegularFile, type Runner, runCommand } from "./commands.ts";
 import { dashboardOriginFor, existingPorts, readJson } from "./config.ts";
 import {
+  AGENTS_USER,
   DASHBOARD_PORT,
   DEFAULT_PORTS,
+  HUB_USER,
   INSTALL_MARKER_TEXT,
   type HubInstallLayout,
   type HubInstallPaths,
   pathsOf,
 } from "./layout.ts";
-import { serveState } from "./services.ts";
+import {
+  BUBBLEWRAP,
+  bubblewrapProblem,
+  checkPrograms,
+  SYSTEM_TOOLS,
+  systemdProblem,
+  systemToolProblem,
+  which,
+} from "./machine-tools.ts";
+import { readOwnedUnit, serveState } from "./services.ts";
 import { HubInstallError } from "./staging.ts";
 
-/** The exact bubblewrap executable the harness and dispatcher invoke. */
-export const BUBBLEWRAP = "/usr/bin/bwrap";
+export { BUBBLEWRAP, bubblewrapProblem } from "./machine-tools.ts";
 
 export interface TailscaleInfo {
   readonly dnsName: string;
@@ -49,89 +52,7 @@ export interface MachineReport {
   readonly checks: readonly MachineCheck[];
   readonly tailscale: TailscaleInfo;
   readonly existing: boolean;
-}
-
-function which(name: string): string | undefined {
-  return Bun.which(name) ?? undefined;
-}
-
-function ancestorsProblem(
-  start: string,
-  expectedOwner: number,
-): string | undefined {
-  for (let at = dirname(start); ; at = dirname(at)) {
-    const parent = statSync(at);
-    const sticky = (parent.mode & 0o1000) !== 0;
-    const ownerOk =
-      parent.uid === 0 || (expectedOwner !== 0 && parent.uid === expectedOwner);
-    if (!ownerOk || ((parent.mode & 0o022) !== 0 && !sticky))
-      return `${at} can be changed by another account`;
-    if (at === dirname(at)) return undefined;
-  }
-}
-
-function rootOwnedProblem(path: string, expectedOwner = 0): string | undefined {
-  let real: string;
-  try {
-    real = realpathSync(path);
-  } catch {
-    return `${path} does not exist`;
-  }
-  let stat: ReturnType<typeof statSync>;
-  try {
-    stat = statSync(real);
-  } catch {
-    return `${path} cannot be read`;
-  }
-  if (!stat.isFile() || (stat.mode & 0o111) === 0)
-    return `${real} is not an executable file`;
-  if (stat.uid !== expectedOwner || (stat.mode & 0o022) !== 0)
-    return `${real} is not owned by root and protected from other writers`;
-  return (
-    ancestorsProblem(path, expectedOwner) ??
-    (real === path ? undefined : ancestorsProblem(real, expectedOwner))
-  );
-}
-
-function requires(name: string): string | undefined {
-  return which(name) === undefined ? `${name} is not on PATH` : undefined;
-}
-
-function systemdProblem(runner: Runner): string | undefined {
-  const stat = lstatSync("/run/systemd/system", { throwIfNoEntry: false });
-  if (stat === undefined || !stat.isDirectory())
-    return "systemd is not running on this machine";
-  const version = runner(["systemctl", "--version"], { timeoutMs: 10_000 });
-  if (version.exitCode !== 0) return "systemctl cannot be read";
-  return undefined;
-}
-
-export function bubblewrapProblem(
-  runner: Runner,
-  bwrapPath: string = BUBBLEWRAP,
-  expectedOwner = 0,
-): string | undefined {
-  const trust = rootOwnedProblem(bwrapPath, expectedOwner);
-  if (trust !== undefined)
-    return `bubblewrap at ${bwrapPath} is not trusted: ${trust}`;
-  const ran = runner(
-    [
-      bwrapPath,
-      "--unshare-user",
-      "--unshare-net",
-      "--ro-bind",
-      "/",
-      "/",
-      "--proc",
-      "/proc",
-      "--",
-      "/bin/true",
-    ],
-    { timeoutMs: 15_000 },
-  );
-  if (ran.exitCode !== 0)
-    return `bubblewrap user namespaces are unavailable: ${ran.stderr.trim()}`;
-  return undefined;
+  readonly agents: readonly string[];
 }
 
 function loginProblem(runner: Runner): string | undefined {
@@ -155,23 +76,6 @@ function loginProblem(runner: Runner): string | undefined {
   if (current !== undefined && current !== 0 && distinct[0] !== current)
     return "the only login here belongs to another person";
   return undefined;
-}
-
-function agentCliProblem(): string | undefined {
-  const programs = harnesses()
-    .filter(
-      (harness) =>
-        harness.runtime === CLAUDE_CODE_RUNTIME ||
-        harness.runtime === CODEX_RUNTIME,
-    )
-    .map((harness) => which(harness.program));
-  const found = programs.find((one): one is string => one !== undefined);
-  if (found === undefined)
-    return "Claude Code or Codex is not on PATH at a root-owned path";
-  const problem = rootOwnedProblem(found);
-  return problem === undefined
-    ? undefined
-    : `Claude Code or Codex is not at a root-owned path: ${problem}`;
 }
 
 function readTailscaleLogin(users: unknown, userId: unknown): string {
@@ -216,7 +120,7 @@ function existingInstall(layout: HubInstallLayout): boolean {
     const paths = pathsOf(layout);
     return lstatSync(paths.hubConfig, { throwIfNoEntry: false }) !== undefined;
   }
-  if (!marker.isFile() || marker.isSymbolicLink() || marker.uid !== 0)
+  if (!ownedRegularFile(marker, 0, 0o644))
     throw new HubInstallError(
       `${layout.marker} is not a root-owned install marker`,
     );
@@ -267,31 +171,6 @@ function homeConflict(
   return empty ? undefined : `${home} exists without this installer's marker`;
 }
 
-function unitsConflict(paths: HubInstallPaths): string | undefined {
-  for (const unit of [paths.hubUnit, paths.frontUnit, paths.tmpfiles]) {
-    const stat = lstatSync(unit, { throwIfNoEntry: false });
-    if (stat === undefined) continue;
-    if (!stat.isFile() || stat.isSymbolicLink())
-      return `${unit} is not a file this installer owns`;
-    if (
-      !readFileSync(unit, "utf8").startsWith("# Installed by jig hub-install")
-    )
-      return `${unit} already exists and belongs to another installation`;
-  }
-  return undefined;
-}
-
-function portsConflict(existing: boolean): string | undefined {
-  if (existing) return undefined;
-  for (const [port, name] of [
-    [DEFAULT_PORTS.webhooks, "webhooks"],
-    [DEFAULT_PORTS.host, "host"],
-  ] as const)
-    if (!portAvailable(port))
-      return `The ${name} port ${port} is already in use`;
-  return undefined;
-}
-
 function serveConflict(
   runner: Runner,
   paths: HubInstallPaths,
@@ -305,6 +184,76 @@ function serveConflict(
   return state.state === "conflict" ? state.reason : undefined;
 }
 
+type Check = (
+  name: string,
+  probe: () => string | undefined,
+  remedy: string,
+) => void;
+
+function checkConflicts(
+  runner: Runner,
+  layout: HubInstallLayout,
+  paths: HubInstallPaths,
+  accounts: Partial<Accounts>,
+  existing: boolean,
+  checkServe: boolean,
+  markerOwner: number,
+  check: Check,
+): void {
+  for (const [kind, home] of [
+    ["hub", layout.hubHome],
+    ["agents", layout.agentsHome],
+  ] as const) {
+    check(
+      home,
+      () => homeConflict(home, accounts[kind] !== undefined, existing),
+      "Ask the owner to resolve the existing directory before using this layout.",
+    );
+    const account = accounts[kind];
+    if (account !== undefined)
+      check(
+        account.name,
+        () => accountsProblem(layout, { [kind]: account }, markerOwner),
+        "Ask the owner to resolve the account or ownership marker conflict before installing.",
+      );
+  }
+  for (const unit of [paths.hubUnit, paths.frontUnit, paths.tmpfiles]) {
+    check(
+      unit,
+      () => {
+        readOwnedUnit(unit, markerOwner);
+        return undefined;
+      },
+      "Ask the owner to resolve the conflicting systemd file before reinstalling.",
+    );
+  }
+  if (!existing) {
+    for (const [name, port] of Object.entries(DEFAULT_PORTS)) {
+      check(
+        `${name} port ${port}`,
+        () => (portAvailable(port) ? undefined : "already in use"),
+        "Ask the owner to free the loopback port.",
+      );
+    }
+  } else {
+    check(
+      "Hub configuration",
+      () => {
+        const config = readJson(paths.hubConfig);
+        if (config !== undefined) existingPorts(config);
+        return undefined;
+      },
+      "Repair the installed hub configuration before reinstalling.",
+    );
+  }
+  if (checkServe)
+    check(
+      "Tailscale Serve",
+      () => serveConflict(runner, paths),
+      `Ask the network owner to leave HTTPS port ${DASHBOARD_PORT} free or routed privately to ${paths.frontSocket}, with Funnel off.`,
+    );
+}
+
 export function conflictChecks(
   runner: Runner,
   layout: HubInstallLayout,
@@ -312,101 +261,229 @@ export function conflictChecks(
   existing: boolean,
   markerOwner = 0,
 ): string | undefined {
+  const problems: string[] = [];
   const accounts = readAccounts(runner, layout);
-  const accountIssue = accountsProblem(layout, accounts, markerOwner);
-  if (accountIssue !== undefined) return accountIssue;
-  const conflict =
-    homeConflict(layout.hubHome, accounts.hub !== undefined, existing) ??
-    homeConflict(layout.agentsHome, accounts.agents !== undefined, existing) ??
-    unitsConflict(paths) ??
-    portsConflict(existing) ??
-    serveConflict(runner, paths);
-  if (conflict !== undefined) return conflict;
-  if (existing) {
-    const config = readJson(paths.hubConfig);
-    if (config !== undefined) existingPorts(config);
-  }
+  checkConflicts(
+    runner,
+    layout,
+    paths,
+    accounts,
+    existing,
+    true,
+    markerOwner,
+    (_name, probe) => {
+      try {
+        const problem = probe();
+        if (problem !== undefined) problems.push(problem);
+      } catch (error) {
+        problems.push((error as Error).message);
+      }
+    },
+  );
+  return problems[0];
+}
+
+function lockProblem(
+  runner: Runner,
+  { lockFile }: HubInstallLayout,
+): string | undefined {
+  const stat = lstatSync(lockFile, { throwIfNoEntry: false });
+  if (stat === undefined) return undefined;
+  if (!stat.isFile() || stat.uid !== 0 || (stat.mode & 0o022) !== 0)
+    return `${lockFile} is not a protected lock file`;
+  // flock on a filename can create it. Open an existing file for reading.
+  const ran = runner(
+    ["/bin/sh", "-c", 'exec flock --nonblock 9 9<"$1"', "check", lockFile],
+    { timeoutMs: 5_000 },
+  );
+  if (ran.exitCode !== 0)
+    return ran.stderr.trim() || "another hub installer is running";
   return undefined;
 }
 
-function lockHeld(runner: Runner, layout: HubInstallLayout): boolean {
-  const ran = runner(["flock", "--nonblock", layout.lockFile, "true"], {
-    timeoutMs: 5_000,
-  });
-  if (ran.exitCode === 0) return false;
-  if (/No such file|Permission denied/i.test(ran.stderr)) return false;
-  return true;
+function localAccounts(
+  runner: Runner,
+  layout: HubInstallLayout,
+  check: Check,
+): Partial<Accounts> {
+  const local: Runner = (args, options) => {
+    const ran = runner(["getent", "-s", "files", ...args.slice(1)], options);
+    if (ran.exitCode !== 0 && ran.exitCode !== 2)
+      throw new HubInstallError(
+        "cannot query the local account database with getent",
+      );
+    return ran;
+  };
+  let hub: Accounts["hub"] | undefined;
+  let agents: Accounts["agents"] | undefined;
+  const remedy =
+    "Ask the owner to resolve the local service account before installing.";
+  // The installer creates local accounts. Do not query network name services here.
+  check(
+    HUB_USER,
+    () => {
+      hub = accountAt(local, HUB_USER, layout.hubHome);
+      return undefined;
+    },
+    remedy,
+  );
+  check(
+    AGENTS_USER,
+    () => {
+      agents = accountAt(local, AGENTS_USER, layout.agentsHome);
+      return undefined;
+    },
+    remedy,
+  );
+  return {
+    ...(hub === undefined ? {} : { hub }),
+    ...(agents === undefined ? {} : { agents }),
+  };
 }
 
-function firstToolProblem(
+function checkSystemTools(
   runner: Runner,
-  skipAgentCli: boolean,
-): string | undefined {
-  const toolProblems = [
-    systemdProblem(runner),
-    requires("sudo"),
-    requires("bun"),
-    requires("git"),
-    requires("gh"),
-    requires("openssl"),
-    bubblewrapProblem(runner),
-    skipAgentCli ? undefined : agentCliProblem(),
-  ];
-  return toolProblems.find((problem) => problem !== undefined);
+  add: (name: string, problem: string | undefined) => void,
+  check: Check,
+): void {
+  for (const [name, remedy] of Object.entries(SYSTEM_TOOLS)) {
+    const problem = systemToolProblem(name);
+    if (problem !== undefined) add(name, `${problem}. ${remedy}`);
+  }
+  check(
+    "systemd",
+    () => systemdProblem(runner),
+    "Boot Linux with systemd and its login manager, or repair the systemd installation.",
+  );
+  if (which("cp") !== undefined)
+    check(
+      "cp",
+      () =>
+        runner(["cp", "--reflink=auto", "--version"], { timeoutMs: 5_000 })
+          .exitCode === 0
+          ? undefined
+          : "does not support --reflink=auto",
+      SYSTEM_TOOLS.cp,
+    );
+  if (which("loginctl") !== undefined)
+    check(
+      "Installer login",
+      () => loginProblem(runner),
+      "Sign in as the checkout owner and close other people's sessions.",
+    );
 }
 
 export function checkMachine(options: {
   readonly layout: HubInstallLayout;
   readonly runner?: Runner;
-  readonly skipAgentCli?: boolean;
+  readonly agent?: string | undefined;
 }): MachineReport {
   const runner = options.runner ?? runCommand;
-  const layout = options.layout;
+  const { layout } = options;
   const paths = pathsOf(layout);
-  const checks: MachineCheck[] = [];
-  const add = (name: string, detail: string) =>
-    checks.push({ name, ok: true, detail });
-  const fail = (name: string, detail: string): never => {
-    checks.push({ name, ok: false, detail });
-    throw new HubInstallError(detail);
+  const problems: string[] = [];
+  const add = (name: string, problem: string | undefined) => {
+    if (problem !== undefined) problems.push(`  - ${name}: ${problem}`);
+  };
+  const check: Check = (name, probe, remedy) => {
+    try {
+      const problem = probe();
+      if (problem !== undefined) add(name, `${problem}. ${remedy}`);
+    } catch (error) {
+      add(name, `${(error as Error).message}. ${remedy}`);
+    }
   };
 
   if (process.platform !== "linux")
-    fail("system", "The hub installer requires Linux");
-  const badTool = firstToolProblem(runner, options.skipAgentCli === true);
-  if (badTool !== undefined) fail("tools", badTool);
-  add(
-    "tools",
-    "Linux with systemd, sudo, bun, git, gh, openssl, bubblewrap, the agent CLI",
+    throw new HubInstallError(
+      "The hub installer requires Linux. Use a Linux machine with systemd.",
+    );
+  checkSystemTools(runner, add, check);
+  if (which("flock") !== undefined)
+    check(
+      "Installer lock",
+      () => lockProblem(runner, layout),
+      "Wait for the other installer, or ask the owner to inspect the lock.",
+    );
+  let existing = true;
+  check(
+    "Install marker",
+    () => {
+      existing = existingInstall(layout);
+      return undefined;
+    },
+    "Ask the owner to resolve the conflicting install marker before reinstalling.",
   );
+  const accounts =
+    which("getent") === undefined ? {} : localAccounts(runner, layout, check);
 
-  if (lockHeld(runner, layout))
-    fail("concurrent", "Another hub installer is running on this machine");
-
-  const existing = existingInstall(layout);
-  const conflict = conflictChecks(runner, layout, paths, existing);
-  if (conflict !== undefined) fail("conflicts", conflict);
-  const login = loginProblem(runner);
-  if (login !== undefined) fail("login", login);
-  add(
-    "sign-in",
-    existing
-      ? "only the installing person has a login here; reusing this installation"
-      : `only the installing person has a login here; ports ${DEFAULT_PORTS.webhooks} and ${DEFAULT_PORTS.host} are available`,
+  const { agents, canUseAccounts } = checkPrograms(
+    runner,
+    accounts,
+    options.agent,
+    add,
   );
+  const canSwitch =
+    canUseAccounts && systemToolProblem("runuser") === undefined;
+  const account = canSwitch ? accounts.agents : undefined;
+  add("Agent isolation", bubblewrapProblem(runner, BUBBLEWRAP, 0, account));
 
-  const tailscale = readTailscale(runner);
-  add(
-    "tailscale",
-    `Tailscale is up: the dashboard will be ${tailscale.dashboardOrigin}`,
+  let tailscale: TailscaleInfo | undefined;
+  const hasTailscale = which("tailscale") !== undefined;
+  if (hasTailscale) {
+    check(
+      "Tailscale",
+      () => {
+        tailscale = readTailscale(runner);
+        return undefined;
+      },
+      "Start tailscaled, connect this machine with tailscale up, and check its private DNS name.",
+    );
+  } else {
+    add(
+      "Tailscale",
+      "missing from PATH. Install Tailscale, start tailscaled, and connect this machine with tailscale up.",
+    );
+  }
+  checkConflicts(
+    runner,
+    layout,
+    paths,
+    accounts,
+    existing,
+    hasTailscale,
+    0,
+    check,
   );
-  return { checks, tailscale, existing };
-}
-
-export function preflight(options: {
-  readonly layout: HubInstallLayout;
-  readonly runner?: Runner;
-  readonly skipAgentCli?: boolean;
-}): MachineReport {
-  return checkMachine(options);
+  if (problems.length > 0 || tailscale === undefined)
+    throw new HubInstallError(`The Hub installer needs these prerequisites:
+${problems.join("\n")}`);
+  return {
+    checks: [
+      {
+        name: "tools",
+        ok: true,
+        detail: `required programs and agent isolation are available${
+          account === undefined
+            ? ` (isolation checked as you, and again as ${AGENTS_USER} once the installer has made that account)`
+            : ""
+        }`,
+      },
+      {
+        name: "machine",
+        ok: true,
+        detail: existing
+          ? "reusing this installation"
+          : "service paths and ports are available",
+      },
+      {
+        name: "tailscale",
+        ok: true,
+        detail: `Tailscale is up: the dashboard will be ${tailscale.dashboardOrigin}`,
+      },
+    ],
+    tailscale,
+    existing,
+    agents,
+  };
 }

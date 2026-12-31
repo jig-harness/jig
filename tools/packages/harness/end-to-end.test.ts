@@ -610,12 +610,12 @@ describe.skipIf(
       async () => {
         planAgent(suite, conflictPlan());
         const attempt = newAttempt(suite, "unconfirmed");
-        const deadlineAtMs = Temporal.Now.instant().epochMilliseconds + 9_000;
+        const deadlineAtMs = Date.now() + 9_000;
         const order = attempt.order({}, { deadlineAtMs });
         const session = await begin(attempt, order);
-        expect(await session.retriedRefusal(7_000)).toBe(
-          "dependency-unavailable",
-        );
+        const refusal = await session.retriedRefusal(deadlineAtMs);
+        expect(Date.now()).toBeGreaterThanOrEqual(deadlineAtMs);
+        expect(refusal).toBe("dependency-unavailable");
         expectSpawnExit(await session.ended(), 1, "an unconfirmed order");
       },
       SLOW,

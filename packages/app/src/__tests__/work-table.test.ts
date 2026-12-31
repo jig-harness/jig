@@ -710,6 +710,7 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
     "Work",
     "Merge2 ready to merge",
     "Inbox1 item waiting",
+    "Topics",
     "Queue",
     "Health",
   ]);

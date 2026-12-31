@@ -1,0 +1,14 @@
+# SAFE: issue_comment is privileged, but the workflow checks out only the base
+# branch and treats the pull request's code as data.
+name: review-on-comment
+on: issue_comment
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Analyze the diff (data only)
+        run: ./tools/review --diff-only

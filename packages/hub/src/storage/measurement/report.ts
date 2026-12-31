@@ -3,7 +3,12 @@
 // charges it names. Free text in the result is not kept.
 import type { WorkResultRequest } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import { HubStorageError, type Queries, storedInteger } from "../connection.ts";
+import {
+  HubStorageError,
+  type Queries,
+  storedInteger,
+  type ReviewDigest,
+} from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import {
   type BoundaryReader,
@@ -22,6 +27,8 @@ import { trimmedClaimsOf, trimmedRelativesOf } from "./lineage.ts";
 import { contentDigest, digestOf, type Fields, fields } from "./model.ts";
 import { dayOf } from "./periods.ts";
 import { otherReport } from "./other-report.ts";
+import { keepReviewAnswers } from "./review-answers.ts";
+import { keepRunRecord, statementOf } from "./run-record.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 import { claimsOf } from "./samples.ts";
 
@@ -36,6 +43,7 @@ export interface AcceptedResult {
   readonly generation: number;
   readonly result: WorkResult;
   readonly receivedAtMs: number;
+  readonly reviewDigest?: ReviewDigest | undefined;
 }
 
 /** Leave out what the host left out. A missing part stays missing. */
@@ -292,6 +300,15 @@ function keepRun(
     receivedAtMs,
   );
   otherReportChanged(tx, boundaries, named, result);
+  const report = { ...fact, runId: named.runId };
+  const lines = result.usage?.tokenBreakdown ?? [];
+  keepRunRecord(
+    tx,
+    result,
+    [statementOf(report, lines, result.leaseId)],
+    [boundaries.ofInputs(result.workId)],
+    receivedAtMs,
+  );
   return below;
 }
 
@@ -382,6 +399,8 @@ export function foldWorkResult(tx: Queries, accepted: AcceptedResult) {
   )
     throw new HubStorageError("invalid-input", "a token line ends too early");
   const below = keepRun(tx, accepted);
+  const { result, receivedAtMs, reviewDigest } = accepted;
+  keepReviewAnswers(tx, result, receivedAtMs, reviewDigest);
   // Without this part the report names no run, and so no claims below it.
   if (!runEvidence) return;
   keepReceipts(tx, accepted, runEvidence);

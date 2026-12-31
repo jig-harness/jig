@@ -10,7 +10,7 @@ import { SettingsProblem } from "./owner-files.ts";
 import { JiraRateLimited, Unanswered } from "./problem.ts";
 
 /** One request with its answer. */
-const DEADLINE_MS = 20_000;
+export const JIRA_DEADLINE_MS = 20_000;
 /** A page of history can hold a hundred changes of a long description. */
 const ANSWER_BYTES = 16 << 20;
 /** A refusal's proof takes 256 characters in all. */
@@ -173,7 +173,7 @@ export function jiraRest(base: string, token: () => string) {
     const held = tokenNow(token);
     if (typeof held !== "string") return { refused: held };
     const search = new URLSearchParams(query).toString();
-    const deadline = AbortSignal.timeout(DEADLINE_MS);
+    const deadline = AbortSignal.timeout(JIRA_DEADLINE_MS);
     let response: Response;
     try {
       response = await fetch(

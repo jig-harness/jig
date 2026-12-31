@@ -21,7 +21,7 @@ import { harnessEnvironment } from "../standalone-harness-session.ts";
 import {
   type Installation,
   type InstallOptions,
-  install,
+  install as installWith,
   ON_WINDOWS,
   PLATFORM,
   READY,
@@ -38,6 +38,18 @@ const RUN: LaunchRequest = {
 };
 
 afterEach(removeInstallations);
+
+type Install = (options?: InstallOptions) => Installation;
+
+/** The same tests on a release this launcher knows whole and on one that also lists a tool it does not know. */
+function inEachRelease(name: string, tests: (install: Install) => void): void {
+  describe.skipIf(ON_WINDOWS).each([
+    [name, false],
+    [`${name}, of a release with a tool unknown here`, true],
+  ])("%s", (_name, isNewer) =>
+    tests((options) => installWith({ ...options, isNewer })),
+  );
+}
 
 /** Launches and expects the refusal, with its reason and exactly the starts it allows. */
 async function expectRefusal(
@@ -57,7 +69,7 @@ async function expectRefusal(
   expect(home.starts).toEqual(starts);
 }
 
-describe.skipIf(ON_WINDOWS)("an installed harness", () => {
+inEachRelease("an installed harness", (install) => {
   test("confirms itself, then runs with the arguments and gives its exit code", async () => {
     const home = install();
     expect(await launch(RUN, home.place)).toEqual({ ok: true, value: 7 });
@@ -142,7 +154,7 @@ describe.skipIf(ON_WINDOWS)("an installed harness", () => {
   });
 });
 
-describe.skipIf(ON_WINDOWS)("a harness the caller names", () => {
+inEachRelease("a harness the caller names", (install) => {
   const named = (home: Installation) => ({
     path: home.binary,
     digest: sha256(readFileSync(home.binary)),
@@ -184,7 +196,7 @@ describe.skipIf(ON_WINDOWS)("a harness the caller names", () => {
   });
 });
 
-describe.skipIf(ON_WINDOWS)("a file the harness is started from", () => {
+inEachRelease("a file the harness is started from", (install) => {
   const FILES = [
     ["the installation record", "recordPath"],
     ["the release manifest", "manifestPath"],
@@ -357,7 +369,7 @@ describe.skipIf(ON_WINDOWS)("a file the harness is started from", () => {
   });
 });
 
-describe.skipIf(ON_WINDOWS)("a release manifest", () => {
+inEachRelease("a release manifest", (install) => {
   const stranger = signer();
   const withHarness = (change: object) => (body: { harness: object }) => ({
     ...body,
@@ -470,7 +482,12 @@ describe.skipIf(ON_WINDOWS)("a release manifest", () => {
     [
       "that pins no plugin for the tool the record names",
       /pins no plugin for claude-code/,
-      { manifest: (body) => ({ ...body, tools: [] }) },
+      {
+        manifest: (body) => ({
+          ...body,
+          tools: body.tools.filter((tool) => tool.id !== "claude-code"),
+        }),
+      },
     ],
   ])("%s is refused", async (_what, reason, options) => {
     await expectRefusal(install(options), reason);
@@ -483,10 +500,11 @@ describe.skipIf(ON_WINDOWS)("a release manifest", () => {
 
   const codexToo = (body: { tools: { id: string; requires: string[] }[] }) => ({
     ...body,
-    tools: body.tools.flatMap((tool) => [
-      tool,
-      { ...tool, id: "codex", requires: ["owner.duty"] },
-    ]),
+    tools: body.tools.flatMap((tool) =>
+      tool.id === "claude-code"
+        ? [tool, { ...tool, id: "codex", requires: ["owner.duty"] }]
+        : [tool],
+    ),
   });
 
   test("asks of this copy only what its own tool needs", async () => {
@@ -519,11 +537,130 @@ describe.skipIf(ON_WINDOWS)("a release manifest", () => {
         ],
       }),
     });
-    await expectRefusal(home, /does not offer owner\.duty/);
+    await expectRefusal(home, /does not offer owner\.duty$/);
   });
 });
 
-describe.skipIf(ON_WINDOWS)("an installation record", () => {
+describe.skipIf(ON_WINDOWS)("a tool this launcher does not know", () => {
+  const entry = {
+    id: "claude-code",
+    pluginVersion: "0.1.0",
+    pluginDigest: sha256("a plugin"),
+    requires: ["harness.handshake"],
+  };
+  const listing = (...tools: object[]) =>
+    installWith({ manifest: (body) => ({ ...body, tools }) });
+  const recorded = (id: string, change: object = {}) =>
+    installWith({
+      isNewer: true,
+      record: (body) => ({
+        ...body,
+        tools: body.tools.map((tool) => ({ ...tool, id, ...change })),
+      }),
+    });
+
+  test.each(["x", "next-tool", "tool2-next", "a".repeat(64)])(
+    "is passed over by the name %s, before and after the known one",
+    async (id) => {
+      const unknown = { ...entry, id, requires: ["next.duty"] };
+      for (const tools of [
+        [unknown, entry],
+        [entry, unknown],
+      ])
+        expect(await launch(RUN, listing(...tools).place)).toEqual({
+          ok: true,
+          value: 7,
+        });
+    },
+  );
+
+  test.each([
+    "",
+    "Claude-Code",
+    "next tool",
+    "next_tool",
+    "next.tool",
+    "next/tool",
+    "../codex",
+    "2next",
+    "-next",
+    "next-",
+    "next--tool",
+    "next\n",
+    "n\u0435xt",
+    "a".repeat(65),
+    7,
+    null,
+  ])("with %j for a name is refused", async (id) => {
+    await expectRefusal(
+      listing(entry, { ...entry, id }),
+      /manifest .* is not in the form/,
+    );
+  });
+
+  const { requires: _, ...withoutNeeds } = entry;
+  const damage: [string, object][] = [
+    ["no list of what it needs", withoutNeeds],
+    ["a digest that is none", { ...entry, pluginDigest: "sha256:1" }],
+    ["no version", { ...entry, pluginVersion: "" }],
+    ["a need that is no operation", { ...entry, requires: ["RUN"] }],
+    ["a field of its own", { ...entry, program: "/bin/sh" }],
+  ];
+  test.each(
+    damage.flatMap(([what, damaged]): [string, string, object[]][] => [
+      ["the known tool", what, [damaged, { ...entry, id: "next-tool" }]],
+      ["it", what, [entry, { ...damaged, id: "next-tool" }]],
+    ]),
+  )("changes nothing for an entry of %s with %s", async (_of, _what, tools) => {
+    await expectRefusal(listing(...tools), /manifest .* is not in the form/);
+  });
+
+  test("does not stand in for the one the record names", async () => {
+    const home = listing({ ...entry, id: "claude-code-next" });
+    await expectRefusal(home, /pins no plugin for claude-code$/);
+  });
+
+  test("is refused in one sentence when the harness was installed for no other", async () => {
+    await expectRefusal(
+      recorded("next-tool"),
+      /^the harness was installed for next-tool, and this launcher knows only claude-code and codex$/,
+    );
+  });
+
+  test("beside a known one in the record is passed over", async () => {
+    const home = installWith({
+      isNewer: true,
+      record: (body) => ({
+        ...body,
+        tools: body.tools.flatMap((tool) => [
+          { ...tool, id: "next-tool" },
+          tool,
+        ]),
+      }),
+    });
+    expect(await launch(RUN, home.place)).toEqual({ ok: true, value: 7 });
+  });
+
+  test.each([
+    ["a name that is none", "Next Tool", {}],
+    ["a digest that is none", "next-tool", { programDigest: "sha256:1" }],
+    ["a field of its own", "next-tool", { note: "x" }],
+  ])("in the record with %s is refused", async (_what, id, change) => {
+    await expectRefusal(recorded(id, change), /record .* is not in the form/);
+  });
+});
+
+inEachRelease("an installation record", (install) => {
+  /** The record after an update of the client, on the entry of a tool known here and of one that is not. */
+  const updated =
+    (change: object): NonNullable<InstallOptions["record"]> =>
+    (body) => ({
+      ...body,
+      tools: body.tools.flatMap((tool) => [
+        { ...tool, ...change },
+        { ...tool, id: "next-tool", ...change },
+      ]),
+    });
   test.each<[string, InstallOptions["record"]]>([
     ["a field this launcher does not know", (body) => ({ ...body, note: "x" })],
     [
@@ -536,11 +673,28 @@ describe.skipIf(ON_WINDOWS)("an installation record", () => {
       (body) => ({ ...body, harness: { ...body.harness, digest: "sha256:1" } }),
     ],
     ["the number zero", (body) => ({ ...body, sequence: 0 })],
+    ["an empty client version", updated({ clientVersion: "" })],
+    ["a client version with a space", updated({ clientVersion: "2.1 beta" })],
+    ["a client version that is a number", updated({ clientVersion: 2 })],
+    ["no client version but the field", updated({ clientVersion: null })],
+    [
+      "a client version and a field this launcher does not know",
+      updated({ clientVersion: "2.1.300", clientDigest: sha256("x") }),
+    ],
+    [
+      "the client version outside a tool's entry",
+      (body) => ({ ...body, clientVersion: "2.1.300" }),
+    ],
   ])("with %s is refused", async (_what, record) => {
     await expectRefusal(
       install(record === undefined ? {} : { record }),
       /record .* is not in the form/,
     );
+  });
+
+  test("with the version of an updated client starts the harness", async () => {
+    const home = install({ record: updated({ clientVersion: "2.1.300" }) });
+    expect(await launch(RUN, home.place)).toEqual({ ok: true, value: 7 });
   });
 
   test("that is no JSON is refused without showing what it holds", async () => {
@@ -559,7 +713,7 @@ describe.skipIf(ON_WINDOWS)("an installation record", () => {
   });
 });
 
-describe.skipIf(ON_WINDOWS)("the handshake", () => {
+inEachRelease("the handshake", (install) => {
   const padded = (bytes: number) => `${READY.replace(/printf .*$/, "")}
 printf '%s' "$reply"
 printf "%$((${bytes} - \${#reply} - 1))s\\n" ''`;

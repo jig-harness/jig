@@ -127,6 +127,8 @@ export interface HubRequestDeadline {
   /** Absolute deadline in epoch milliseconds for the whole request. */
   readonly deadlineAtMs: number;
   readonly signal: AbortSignal;
+  /** Also tells what `signal` cannot yet, because the thread was held up. */
+  readonly passed: () => boolean;
 }
 
 export interface HubRateLimitRequest extends HubRequestDeadline {
@@ -244,6 +246,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workRanOn?: boolean;
   readonly hubQuestions?: boolean;
   readonly tokenRenewals?: boolean;
+  /** Asks which tokens are for an agent, and what they may do with topics. */
+  readonly tokenAgent?: boolean;
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;

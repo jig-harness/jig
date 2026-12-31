@@ -13,7 +13,9 @@ import { type CredentialChange, JIRA_SIGN_IN } from "./credential-refusals.ts";
 import { type BreakerKeyWarning, breakerRegistry } from "./source-breakers.ts";
 import { parseTarget } from "../intake/targets.ts";
 import { commitSha, stableId } from "../intake/values.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
 import { parseStoredJson } from "../storage/records.ts";
+import { warnOfUnknownPayers } from "./payer.ts";
 
 const FAMILY: Readonly<Record<string, string>> = {
   repo: "repository",
@@ -170,10 +172,16 @@ export function sourceBreakerKeyWarning({
   };
 }
 
-export function logDeliveryRepair(
+/** What a start has to say of the Hub's settings. */
+export function logStartSettings(
   logger: Pick<BoundedLogger, "log">,
-  { sources }: Pick<Config, "sources">,
+  { sources, storage }: Pick<Config, "sources" | "storage">,
+  authority: Pick<RecoveredHubStorage, "accountReports">,
+  nowMs: number,
 ) {
+  warnOfUnknownPayers(storage.payingAccounts, authority, nowMs, (input) =>
+    logger.log(input),
+  );
   if (sources?.github)
     logger.log({
       level: "info",

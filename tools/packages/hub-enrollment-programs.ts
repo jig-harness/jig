@@ -64,10 +64,11 @@ timers.setTimeout = async (ms, value, options) => {
  * program then ends, and only a new join gets the host its credential. */
 const JOIN_TRIES = 3;
 
-/** Whether a join ended because a request passed the Hub's deadline. */
+/** Whether a join ended because a request passed the Hub's deadline, or left
+ * open whether the Hub enrolled the host. */
 const passedDeadline = (error: unknown): error is HubFixtureError =>
   error instanceof HubFixtureError &&
-  error.message.includes("\nstderr: deadline-passed:");
+  /\nstderr: (?:deadline-passed|join-uncertain):/.test(error.message);
 
 /** Hosts a redeem may have enrolled after the Hub's request deadline had
  * passed, by the directory of the Hub's administration commands: every

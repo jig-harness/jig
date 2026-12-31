@@ -19,7 +19,7 @@ import type {
   TrustedReadCommit,
 } from "../storage/source-model.ts";
 import { approvalEvidence } from "./github-approval.ts";
-import { reviewThreadsOf } from "./github-review-threads.ts";
+import { reviewThreadsOf, shownThreadsOf } from "./github-review-threads.ts";
 import { members, named, wholeList } from "./graphql.ts";
 import type { TargetAnswer } from "./read.ts";
 import { issueTarget } from "./targets.ts";
@@ -94,6 +94,9 @@ export interface PullPages {
   readonly pull: Json;
   readonly threads: readonly unknown[];
   readonly timeline: readonly unknown[];
+  /** The accounts that the repository names as its reviewers, in lower case.
+   * Left out when its configuration was not read. */
+  readonly reviewers?: readonly string[] | undefined;
 }
 
 function unresolvedThreads(threads: readonly unknown[]): number | undefined {
@@ -251,6 +254,10 @@ export function pullFacts(
   if (sourceUpdatedAtMs === undefined || !isForge(observation))
     return undefined;
   const { repositoryId } = context;
+  const reviewThreads = reviewThreadsOf(
+    pages,
+    object(pull.reviewThreads)?.totalCount,
+  );
   const whole =
     !context.partial &&
     labels.complete &&
@@ -264,10 +271,10 @@ export function pullFacts(
     reads: [{ kind: "forge", repositoryId, observation }],
     links: closing.links,
     ...(closing.complete ? {} : { closingUnread: true as const }),
-    reviewThreads: reviewThreadsOf(
-      pages,
-      object(pull.reviewThreads)?.totalCount,
-    ),
+    reviewThreads,
+    ...(reviewThreads === null && {
+      reviewThreadsShown: shownThreadsOf(pages),
+    }),
   };
 }
 

@@ -1,7 +1,9 @@
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
-import { readFileSync, statSync } from "node:fs";
 import { createPrivateKey } from "node:crypto";
+import { once } from "node:events";
+import { readFileSync, statSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
@@ -94,7 +96,7 @@ test("attemptOnHub asks no second join once the Hub enrolled its host too late",
     },
     (error: unknown) => String(error),
   );
-  expect(outcome).toMatch(/enrolled \w+ but answered too late/);
+  expect(outcome).toMatch(/may have enrolled this computer as host \w+/);
 }, 60_000);
 
 test("a host joins, inspects its status and leaves", async () => {
@@ -175,7 +177,7 @@ test.each([359_999, 360_000])("allows leave after %i ms", async (elapsed) => {
   const other = openHost(scratch, hub, "other");
   const otherEnrollment = await other.join();
   await holdWithRestoredEffect(hub, scratch, held, "leave-hold");
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  await hub.restart(0, "restore");
   expect(await host.status()).toMatchObject({
     quarantineActive: true,
     recoveryEpoch: 1,
@@ -212,7 +214,7 @@ test("a restored Hub without outstanding effects reopens at the deadline", async
   await using hub = await openHub(scratch, "hub");
   const host = openHost(scratch, hub);
   await host.join();
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  await hub.restart(0, "restore");
   scratch.advance(359_999);
   expect(await host.status()).toMatchObject({ quarantineActive: true });
   scratch.advance(1);
@@ -226,7 +228,7 @@ test.each([0, 360_000])("allows refresh after %i ms", async (elapsed) => {
   const enrollment = await host.join();
   scratch.advance(77 * DAY);
   await holdWithRestoredEffect(hub, scratch, enrollment, "refresh-hold");
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  await hub.restart(0, "restore");
   const deadline = scratch.clock.now() + 360_000;
   scratch.advance(elapsed);
   const quarantine = {
@@ -406,8 +408,7 @@ test("a signed request counts once, also after the Hub restarts", async () => {
   const reused = { status: 401, payload: { code: "nonce-reused" } };
   expect(await first()).toMatchObject({ status: 200 });
   expect(await first()).toMatchObject(reused);
-  const { port } = new URL(hub.pin.hubUrl);
-  await hub.restart(Number(port));
+  await hub.restart();
   expect(await first()).toMatchObject(reused);
 });
 
@@ -916,4 +917,46 @@ test("the host keeps its key in a private file", async () => {
   const stored = readFileSync(hub.config.databasePath).toString("latin1");
   expect(stored).not.toContain(credentialSecret);
   expect(stored).not.toContain(privateKey.split("\n")[1]);
+});
+
+test("a restarted Hub binds a fresh host port while keeping enrolled hosts reachable, and still refuses an occupied port", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  await host.join();
+  const oldPort = Number(hub.listeners.host.port);
+  expect(oldPort).toBeGreaterThan(0);
+
+  // Occupy the released port during the restart if nothing else already took it.
+  const occupied = createServer();
+  let holdingOld = false;
+  const taken = createServer();
+  taken.listen({ host: "127.0.0.1", port: 0 });
+  await once(taken, "listening");
+  const takenPort = (taken.address() as AddressInfo).port;
+  try {
+    await hub.restart(0, undefined, async () => {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          occupied.once("error", reject);
+          occupied.listen({ host: "127.0.0.1", port: oldPort }, () => {
+            occupied.off("error", reject);
+            resolve();
+          });
+        });
+        holdingOld = true;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "EADDRINUSE") throw error;
+      }
+    });
+    expect(Number(hub.listeners.host.port)).not.toBe(oldPort);
+    expect(await host.status()).toMatchObject({ grantRevision: 1 });
+    await expect(hub.restart(takenPort)).rejects.toThrow(
+      "listener-bind-failed",
+    );
+  } finally {
+    if (holdingOld)
+      await new Promise<void>((resolve) => occupied.close(() => resolve()));
+    await new Promise<void>((resolve) => taken.close(() => resolve()));
+  }
 });

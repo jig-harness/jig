@@ -1,0 +1,16 @@
+# UNSAFE: workflow_run is privileged + checks out the triggering run's head
+# sha + runs code. The run's code can execute with this job's secrets.
+name: review-after-run
+on: workflow_run
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Install and review
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: npm ci && ./tools/review

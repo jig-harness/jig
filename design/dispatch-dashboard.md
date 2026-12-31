@@ -243,6 +243,54 @@ delegated auto-merge remain gated on that proof and item 9. Any future GitHub Ap
 approval flow requires separate authorization, revision binding, refresh,
 confirmation and auditing.
 
+<a id="merge-on-the-hub"></a>**Merge on the Hub.** Decided on 2026-12-29 and not
+built yet: on the Hub, Merge will be a tab of the Inbox instead of a view of its
+own
+([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md),
+[design](topics-and-decisions.md#in-the-dashboard)). The act, its words and its
+checks stay, and so does the suggested order. Until the tab is built, the Hub
+keeps [its Merge page](merge-from-dashboard.md).
+
+The Hub's Inbox already has the tabs *All*, *Decisions* and *Tasks*. In place of
+the groups **Needs your answer** and **Needs your action** below, it has *Waits
+for you* and *Pull requests*, and under *Recent outcomes* only what was settled
+from that page.
+
+<a id="topic-questions-on-the-hub"></a>**Questions from topics on the Hub.** A
+question that an agent asked in a [topic](topics-and-decisions.md) has a card of
+its own among *Decisions* and in *All*. What stops work stands first, then what
+is due, then the oldest. **An ordinary answer takes one press,** and the button
+names it: *Send "One page"*. There is no page to confirm, because everything that
+follows already stands on the card and the answer can be changed. **A guarded act
+keeps its second step:** a merge, a release and every answer below that is sent
+as a comment is still confirmed first, and a topic question that cannot be undone
+or needs rights has no button that answers. After the press the card, its button
+and the focus stay where they are, and only words change: the status line under
+the question and the line at the button, which is in sight when it is pressed.
+What this person puts aside with *Later* moves to a group of its own, which the counts
+leave out.
+
+<a id="topics-on-the-hub"></a>**Topics on the Hub.** *Topics* stands in the menu
+and in the phone's bar after Inbox, and `g` then `t` opens it. It lists the topics
+that this person may open, the last changed first, with how many questions wait in
+each. Beside the list, or on a phone in its place, one topic shows its title, which
+agent leads and when the last report came, the brief, the questions that wait, those
+that are settled and the journal. Long lists come page by page. Brief, journal and
+questions are shown as the characters they are, and the only link made from them is
+the address of a GitHub issue or pull request, with its title if this person can read
+it in Work. Each question has an address of its own that ends in its number, as in
+`/D42`. A question that waits for this person has the card of the Inbox there. A
+settled one shows the wording that was answered, the answer, who gave it, on which
+day and how, and what took its place. **What somebody may not read is not there:** a
+member who may not lead sees no journal and no sign of one, and a topic that is not
+shared reads like one that does not exist, and so does an address that was cut
+short. While the page is open it asks again every
+half minute. Who leads and the state of a question change in place. What would move
+the page waits behind *This topic changed. Show it*. Only the owner can archive a
+topic or take it back, at the end of its page. An archived one stays readable, takes
+no question and no answer, and its open questions leave the Inbox until it is taken
+back. One that stands open in its topic then says that the topic is archived.
+
 **Inbox view.** Inbox carries every need the board's Needs you holds, including
 needs with no choice to pick (stopped drives, double claims, forge-blocked pull
 requests): these show as **Needs your action** cards with their evidence and
@@ -703,7 +751,9 @@ browser for the target repository's owner
   or the person's own words beside it. With nothing picked, Copy still
   takes the approval of a lone Decide decision's recommendation to paste,
   but Send never posts an approval nobody picked.
-- **Every send is confirmed.** Send first shows the target, the login it
+- **Every send is confirmed.** (An ordinary answer to a [topic's
+  question](#topic-questions-on-the-hub) goes to the Hub instead, with one
+  press.) Send first shows the target, the login it
   sends as and the exact answer, and Confirm send posts. The confirmation
   holds for what it showed alone: a change to the target, the decision's
   framing, the answer's text or the token the card sends with (replaced,

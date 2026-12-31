@@ -19,10 +19,10 @@ import {
   type Rounds,
 } from "./repair-rounds-fixture.ts";
 
-const BASE_BRANCH = "hub-1.0";
+export const BASE_BRANCH = "hub-1.0";
 const POLICY = "pull_requests: { publish: { protected_paths: [] } }";
 
-const GUARD_README =
+export const GUARD_README =
   "pull_requests: { publish: { protected_paths: ['README.md'] } }";
 const DASHBOARD_PREVIEW = { dashboardApproval: true };
 
@@ -32,7 +32,7 @@ function recordBase({ forge, review }: Rounds, policy = POLICY) {
 }
 
 /** A repair whose agent is at work, in a round with a recorded base. */
-async function repairAtWork(
+export async function repairAtWork(
   suite: Suite,
   world: Rounds,
   text: string,
@@ -161,8 +161,7 @@ export function lostTokenCase(getSuite: () => Suite) {
   );
 }
 
-/** A repair that may not be pushed as it is: a rule now protects its file, or its
- * branch is no longer its own. */
+/** A repair that waits after a rule newly protects its file. */
 export function heldRepairCases(getSuite: () => Suite) {
   test.skipIf(isSkipped).each(["during the agent run", "after push admission"])(
     "a round waits when the live policy newly protects its file %s",
@@ -214,57 +213,6 @@ export function heldRepairCases(getSuite: () => Suite) {
           });
         },
         { approval: false },
-        BASE_BRANCH,
-      );
-    },
-    SLOW,
-  );
-
-  test
-    .skipIf(isSkipped)
-    .each(["before the Hub had the result", "while it waited for approval"])(
-    "a round whose branch moved during a restart pushes nothing and says why: %s",
-    async (when) => {
-      const suite = getSuite();
-      await withPull(
-        suite,
-        async (world, serve) => {
-          await serve(async () => {
-            const { forge } = world;
-            await repairAtWork(
-              suite,
-              world,
-              "The outrun repair.\n",
-              GUARD_README,
-            );
-            let theirs = "";
-            const move = () => {
-              theirs = forge.commit(BRANCH, "By a person.\n");
-            };
-            if (when === "while it waited for approval") {
-              signalIsolatedAgent(suite);
-              await world.waiting(PULL, "approval");
-              await world.whileStopped(move);
-            } else {
-              await world.duringCut(
-                { path: "/v1/work/result", has: '"resultKind":"proposal"' },
-                () => signalIsolatedAgent(suite),
-                move,
-              );
-            }
-            await world.event("released", PULL);
-            expect(forge.head(BRANCH)).toBe(theirs);
-            expect(forge.pushes).toBe(1);
-            expect(world.attempts(PULL)).toEqual(["failed"]);
-            expect(world.effects(PULL)).toEqual(["1 launch settled"]);
-            expect(world.proposals()).toEqual([]);
-            await world.tell();
-            await world.says(
-              "The pull request's branch moved while the round worked on it",
-            );
-          });
-        },
-        {},
         BASE_BRANCH,
       );
     },
@@ -337,13 +285,10 @@ export function refusedRoundCases(getSuite: () => Suite) {
   );
 }
 
-/** Every kill of a repair until its push has arrived. */
-export const UNTIL_PUSHED = [
-  "before reservation",
-  "before consume",
-  "after consume",
-  "after handover",
-] as const;
+/** Kill a repair before it consumes the reserved push. */
+export const BEFORE_CONSUME = ["before reservation", "before consume"] as const;
+/** Kill a repair after it consumes the reservation, before the push arrives. */
+export const AFTER_CONSUME = ["after consume", "after handover"] as const;
 /** Every kill of a repair after that. */
 export const ONCE_PUSHED = [
   "after push",
@@ -354,7 +299,8 @@ export const ONCE_PUSHED = [
 export function killedRepairCases(
   getSuite: () => Suite,
   cuts: readonly (
-    | (typeof UNTIL_PUSHED)[number]
+    | (typeof BEFORE_CONSUME)[number]
+    | (typeof AFTER_CONSUME)[number]
     | (typeof ONCE_PUSHED)[number]
   )[],
 ) {

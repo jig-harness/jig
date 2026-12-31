@@ -17,6 +17,7 @@ export const PRIVATE_IN_HOME = [
   ".gnupg",
   ".jig/dispatcher",
   ".jig/harness/installation.json",
+  ".jig/topic-leads",
   ".kube",
   ".local/share/opencode",
   ".netrc",

@@ -55,6 +55,37 @@ export interface Total {
  * definition, so totals made by different rules never add up. */
 export const definitionOf = (kind: MeasuredKind) => `${kind}/1`;
 
+const PURGED = "purged";
+const markOf = (measure: string) => canonicalJson({ measure });
+
+/** Says that a purge took work which these repositories shared with another one,
+ * so their figure of that measure is not whole in that period. It names neither
+ * the purged repository nor a model, and a mark that a later purge takes leaves
+ * its measure to the next one. */
+export const purgeMark = (
+  boundary: string,
+  taken: Pick<Total, "measure" | "dimensions">,
+): Total => ({
+  kind: PURGED as MeasuredKind,
+  boundary,
+  measure: PURGED,
+  dimensions: isPurgeMark(taken) ? taken.dimensions : markOf(taken.measure),
+  stats: EMPTY,
+  withdrawnAtMs: null,
+});
+export const isPurgeMark = ({ measure }: Pick<Total, "measure">) =>
+  measure === PURGED;
+
+/** Whether a total, or the mark in its place, is about this measure. A mark that
+ * names none is about each of them. */
+export const isAbout = (
+  measure: Measure,
+  total: Pick<Total, "measure" | "dimensions">,
+) =>
+  isPurgeMark(total)
+    ? total.dimensions === markOf(measure) || total.dimensions === "{}"
+    : total.measure === measure;
+
 export const totalKey = ({
   boundary,
   measure,

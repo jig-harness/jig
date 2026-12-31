@@ -1,10 +1,10 @@
 // Scope: where the Inbox names work that has no item of its own: beside the
-// card of a red base what only waits behind it, and under "Needs your answer"
-// what a person has to decide.
+// card of a red base, under Tasks, what only waits behind it, and under
+// Decisions what a person has to decide.
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { InboxView } from "../inbox-view.ts";
-import { relayHref } from "../routes.ts";
+import { type InboxTab, relayHref } from "../routes.ts";
 import { unaskedWork } from "../unasked-work.ts";
 import { useDocument } from "./dom.ts";
 import { publication, pull } from "./inbox-fixture.ts";
@@ -51,11 +51,9 @@ async function shown(
   };
   fixture.set({ view: live });
   const view = new InboxView(fixture.state, fixture.writes);
-  view.update(fixture.state, undefined, true);
-  const group = (title: string) => {
-    const section = [...view.root.querySelectorAll("section")].find((one) =>
-      one.querySelector("h2")?.textContent?.startsWith(title),
-    );
+  const group = (tab: InboxTab) => {
+    view.update(fixture.state, undefined, true, tab);
+    const section = view.root.querySelector("section");
     return {
       heading: section?.querySelector("h2")?.textContent,
       line: section?.querySelector("p.inbox-unasked, .inbox-unasked p")
@@ -65,8 +63,8 @@ async function shown(
       ),
     };
   };
-  const answer = group("Needs your answer");
-  const action = group("Needs your action");
+  const answer = group("decisions");
+  const action = group("tasks");
   view.dispose();
   return { answer, action, unasked: unaskedWork(live) };
 }
@@ -82,7 +80,7 @@ test("pull requests that only wait behind a red base are named beside its card",
   ]);
   expect(answer.line).toBeUndefined();
   expect(action).toEqual({
-    heading: "Needs your action · 1",
+    heading: "Waits for you · 1",
     line: "2 more pull requests wait for a check that is red on the base branch. There is nothing to press for them.",
     links: [
       ["Change 8", relayHref("work", waiting(8).workId)],
@@ -106,28 +104,22 @@ test.each([
   "requested changes",
   // Without them the Hub does not know of any other wait.
   "fresh facts from GitHub",
-])(
-  "a second wait, for %s, stays under what needs an answer",
-  async (second) => {
-    const reason = `${RED} Waiting for ${second}. Waiting for a failed check to be repaired.`;
-    const { answer, action, unasked } = await shown([
-      // The card of the red base does not speak for this second wait either.
-      waiting(7, { reason }),
-      waiting(8, { reason }),
-      waiting(9),
-    ]);
-    expect(answer.line).toBe(
-      "2 items in Work wait for a person, and Jig sends no question for them.",
-    );
-    expect(answer.links.map(([name]) => name)).toEqual([
-      "Change 7",
-      "Change 8",
-    ]);
-    expect(action.links.length).toBe(1);
-    expect(ids(unasked.decisions)).toEqual([7, 8]);
-    expect(ids(unasked.behindBase)).toEqual([9]);
-  },
-);
+])("a second wait, for %s, stays under Decisions", async (second) => {
+  const reason = `${RED} Waiting for ${second}. Waiting for a failed check to be repaired.`;
+  const { answer, action, unasked } = await shown([
+    // The card of the red base does not speak for this second wait either.
+    waiting(7, { reason }),
+    waiting(8, { reason }),
+    waiting(9),
+  ]);
+  expect(answer.line).toBe(
+    "2 items in Work wait for a person, and Jig sends no question for them.",
+  );
+  expect(answer.links.map(([name]) => name)).toEqual(["Change 7", "Change 8"]);
+  expect(action.links.length).toBe(1);
+  expect(ids(unasked.decisions)).toEqual([7, 8]);
+  expect(ids(unasked.behindBase)).toEqual([9]);
+});
 
 test("only a red-base card of the same repository shares its wait", async () => {
   const other = await shown([waiting(8, { repoId: "example/other" })]);

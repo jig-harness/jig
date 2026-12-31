@@ -200,7 +200,7 @@ test("a question asked again needs an answer after the first was sent", async ()
   await until(() => !!find(view.detail, "Send as Person"));
   press(view.detail, "Send as Person");
   await until(() => !!view.detail.textContent?.includes("Accepted by GitHub"));
-  expect(view.root.textContent).toContain("Needs your answer · 0");
+  expect(view.root.textContent).toContain("Waits for you · 0");
   const { view: seen } = fixture.state;
   const { decision } = question;
   if (!seen || !decision) throw new Error("Missing view");
@@ -211,7 +211,7 @@ test("a question asked again needs an answer after the first was sent", async ()
   };
   fixture.set({ view: { ...seen, inbox: new Map([["inb-8", again]]) } });
   refresh();
-  expect(view.root.textContent).toContain("Needs your answer · 1");
+  expect(view.root.textContent).toContain("Waits for you · 1");
   expect(view.root.textContent).toContain("Recent outcomes · 0");
   expect(view.detail.textContent).not.toContain("Accepted by GitHub");
   choose("no");

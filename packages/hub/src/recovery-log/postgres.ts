@@ -1,5 +1,10 @@
 import type { SQL } from "bun";
 import {
+  appendEvidenceItems,
+  cloneAppendEvidence,
+  totalEvidenceBytes,
+} from "./evidence-list.ts";
+import {
   addedPartitionKind,
   type CoordinatorRow,
   decodeFence,
@@ -15,6 +20,7 @@ import {
   validDigest,
   validEvidenceKey,
   validateAppend,
+  validateEvidence,
   validFence,
   validPurgeMarker,
   validTail,
@@ -26,6 +32,7 @@ import type {
   AppendRecoveryEntry,
   HostedRecoveryLog,
   RecoveryCoordinatorPort,
+  RecoveryEvidence,
   RecoveryPurgeMarker,
   RecoveryResult,
   RecoveryFence,
@@ -453,22 +460,13 @@ export function openPostgresRecoveryLog(
     // Each call takes a new connection when the last one broke.
     isStopped: () => false,
     async append(input) {
-      const request = { ...input };
-      if (request.payload instanceof Uint8Array) {
-        request.payload = new Uint8Array(request.payload);
-      }
-      if (request.evidence && request.evidence.bytes instanceof Uint8Array) {
-        request.evidence = {
-          ...request.evidence,
-          bytes: new Uint8Array(request.evidence.bytes),
-        };
-      }
+      const request = cloneAppendEvidence(input);
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
       // An entry that no recovery can read back must never be written.
       if (
         entryBytes(request) > maxTailBytes ||
-        (request.evidence?.bytes.byteLength ?? 0) > maxTailBytes
+        totalEvidenceBytes(request) > maxTailBytes
       )
         return failure("tail-limit-exceeded");
       return bounded(async (deadline, db) => {
@@ -485,8 +483,8 @@ export function openPostgresRecoveryLog(
           payloadDigest,
           payload,
           decidedTransition,
-          evidence,
         } = request;
+        const items = appendEvidenceItems(request);
 
         const stored = await write(db, deadline, async (query) => {
           const [row] = await query<{ result: string }[]>`
@@ -499,19 +497,25 @@ export function openPostgresRecoveryLog(
         });
         if (stored !== "ok" || deadline.aborted) return refusal(stored);
 
-        // Evidence commits with the entry that names it or not at all. Stored
-        // alone, no purge could reach it.
-        const digest = await write(db, deadline, async (query) => {
-          if (evidence) {
+        const storeEvidenceRows = async (query: Bun.TransactionSQL) => {
+          for (const item of items) {
             const [checked] = await query<{ result: string }[]>`
               SELECT public.recovery_store_evidence(
                 ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
-                ${evidence.objectId}, ${evidence.revision}::bigint, ${evidence.digest}, ${evidence.bytes}::bytea
+                ${item.objectId}, ${item.revision}::bigint, ${item.digest}, ${item.bytes}::bytea
               ) AS result
             `;
             if (checked?.result !== "ok") return checked?.result;
             if (deadline.aborted) return undefined;
           }
+          return "ok";
+        };
+
+        // All evidence rows commit with the entry that names them or not at all.
+        // Stored alone, no purge could reach them.
+        const digest = await write(db, deadline, async (query) => {
+          const evResult = await storeEvidenceRows(query);
+          if (evResult !== "ok") return evResult;
           const [row] = await query<{ result: string }[]>`
             SELECT public.recovery_append(
               ${instanceId}, ${partition}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
@@ -643,6 +647,61 @@ export function openPostgresRecoveryLog(
         return digestBytes(row.bytes) === row.digest
           ? success({ ...key, ...row })
           : failure("payload-digest-mismatch");
+      });
+    },
+    async readEvidencePrefix(input, prefix) {
+      const expected = { ...input };
+      if (!validText(prefix)) return failure("invalid-input");
+      return fencedRead(expected, async (query) => {
+        const rows = await query<
+          {
+            object_id: string;
+            revision: bigint | number;
+            digest: string;
+            bytes: Uint8Array;
+          }[]
+        >`
+          SELECT e.object_id,e.revision,e.digest,e.bytes FROM public.recovery_evidence AS e
+          WHERE e.instance_id=${expected.instanceId} AND starts_with(e.object_id, ${prefix})
+            AND NOT EXISTS (SELECT 1 FROM public.purge_marker AS m WHERE m.instance_id=e.instance_id
+              AND m.object_id=e.object_id AND m.through_rev>=e.revision)
+          ORDER BY e.object_id COLLATE "C", e.revision
+        `;
+        return success(
+          rows.map((row) => ({
+            objectId: row.object_id,
+            revision: Number(row.revision),
+            digest: row.digest,
+            bytes: row.bytes,
+          })),
+        );
+      });
+    },
+    async storeEvidence(input, evidence: RecoveryEvidence) {
+      const expected = { ...input };
+      const item: RecoveryEvidence = {
+        objectId: evidence.objectId,
+        revision: evidence.revision,
+        digest: evidence.digest,
+        bytes:
+          evidence.bytes instanceof Uint8Array
+            ? new Uint8Array(evidence.bytes)
+            : evidence.bytes,
+      };
+      if (!validFence(expected)) return failure("invalid-input");
+      const invalid = validateEvidence(item);
+      if (invalid) return failure(invalid);
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_store_evidence(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${item.objectId}, ${item.revision}::bigint, ${item.digest}, ${item.bytes}::bytea
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
       });
     },
     async readPurgeMarkers(input) {

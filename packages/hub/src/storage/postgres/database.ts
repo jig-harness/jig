@@ -10,6 +10,7 @@ import type { HubDatabase } from "../database.ts";
 import { isLastRun, type Progress } from "../origin.ts";
 import { rehearseStore } from "../rehearsal.ts";
 import {
+  needsPostgresUpgrade,
   provisionPostgres,
   requireConfig,
   requireInstance,
@@ -99,6 +100,7 @@ export function postgresDatabase(
 
   return {
     provision: () => provisionPostgres(store),
+    needsUpgrade: () => needsPostgresUpgrade(store),
     isProvisioned: async () =>
       readAny((db) => {
         const [found] = db.all<{ root: string | null }>(

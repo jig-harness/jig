@@ -11,7 +11,10 @@ import {
   ANTIGRAVITY_PROFILE_ENV,
   antigravityEnvOverrides,
 } from "./antigravity.ts";
+import { AGENT_HOME } from "./isolation-command.ts";
 import { isolatedTool, TOOLS, type ToolId } from "./tools.ts";
+
+export { AGENT_HOME };
 
 const KEPT = [
   "HOME",
@@ -92,7 +95,6 @@ export function agentEnv(
 }
 
 /** An isolated agent's home: new, empty and gone with the isolation. */
-export const AGENT_HOME = "/run/jig/home";
 /** The system's program directories, after the repository's pinned tools. */
 const ISOLATED_PATH = ["/usr/local/bin", "/usr/bin", "/bin"] as const;
 /** The search path of an isolated agent: pinned tools first, then the system's. */

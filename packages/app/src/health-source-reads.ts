@@ -28,11 +28,17 @@ const UNMAPPED = "no-repository";
  * key. */
 const isSignIn = ({ name }: Entry) => name === "sign-in";
 
+/** The Hub's name for a project that waits for the operator. Its reads are no
+ * fault, so nothing is said of them. */
+const isStopped = ({ name }: Entry) => name.startsWith("stopped-project ");
+
+const needsPerson = (entry: Entry) => isSignIn(entry) || isStopped(entry);
+
 const isBroken = ({ state }: Entry) =>
   state === "failing" || state === "refused";
 
-/** One line for each tracker that refuses the key, and one for its sign-ins:
- * what to do differs. GitHub's refused tokens are told with their owner. */
+/** One line for each tracker that refuses the key, one for its sign-ins and one
+ * for each stopped project: what to do differs. GitHub's refused tokens are told with their owner. */
 export function refusedSourceAlerts(
   health: ViewerHealthSummary,
   live: boolean,
@@ -42,7 +48,10 @@ export function refusedSourceAlerts(
   );
   return [
     ...new Map(
-      refused.map((entry) => [`${entry.source} ${isSignIn(entry)}`, entry]),
+      refused.map((entry) => [
+        `${entry.source} ${isStopped(entry) ? entry.name : isSignIn(entry)}`,
+        entry,
+      ]),
     ).values(),
   ].map(
     ({ source, reason }) =>
@@ -91,8 +100,8 @@ export function sourceReadFacts(
             entry.name === UNMAPPED
               ? "issues of no repository"
               : h("span", "mono", entry.name),
-            ` · ${isSignIn(entry) ? "Needs a person" : LABELS[entry.state]}`,
-            isSignIn(entry)
+            ` · ${needsPerson(entry) ? "Needs a person" : LABELS[entry.state]}`,
+            needsPerson(entry)
               ? false
               : h(
                   "p",

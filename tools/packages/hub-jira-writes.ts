@@ -1,6 +1,7 @@
 // Scope: stateful write, history, comment, property, link and permission
 // handlers for the Jira Cloud stand-in (`hub-jira-fixture.ts`).
 import { isRecord } from "../../lib/record.ts";
+import { parseMs } from "../../plugin/shared/time.ts";
 import type {
   jiraIssue,
   StandInJiraIssue as Issue,
@@ -576,7 +577,12 @@ export function createWriteHandlers(env: WriteEnv) {
     if (ob !== undefined && !["created", "+created", "-created"].includes(ob))
       return bad("Bad orderBy.");
     const seen = list.filter((cm) => R.canViewComment(st, c.actor, cm));
-    const ord = ob === "-created" ? [...seen].reverse() : seen;
+    // As Jira's description has it: by the date of the comment, no other field.
+    const sign = ob === "-created" ? -1 : 1;
+    const ord = seen.toSorted(
+      (one, other) =>
+        sign * (parseMs(String(one.created)) - parseMs(String(other.created))),
+    );
     const { slice, ...pg } = pageSlice(ord, c.q);
     return json("PageOfComments", { ...pg, comments: slice });
   }

@@ -39,6 +39,22 @@ const STOPPED: readonly (readonly [string, string])[] = [
     UNREAD_IN_TIME,
     "Jig could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed until it reads the pull request again.",
   ],
+  [
+    "Every machine needs an update",
+    "Jig starts no repair because every machine needs an update first; whoever runs one has to install it.",
+  ],
+  [
+    "No agent allowed by dispatch.allowed_providers",
+    "No agent allowed by dispatch.allowed_providers serves this work; a machine has to offer one, or a person can edit .config/jig.yaml.",
+  ],
+  [
+    "Jig could not use base-branch settings",
+    "Jig could not read or use the repository’s settings on the base branch; a person can check .config/jig.yaml.",
+  ],
+  [
+    "No machine took the repair round that is due",
+    "No machine has taken the repair round that is due; whoever runs the machines has to free or connect one for it.",
+  ],
 ];
 const NO_REASON = "The repair rounds stopped, and Jig recorded no reason.";
 
