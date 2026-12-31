@@ -59,6 +59,49 @@ describe("probe admission", () => {
     ).toHaveLength(0);
   });
 
+  test("concurrent admission reopens an expired lease once and waits out its backoff", async () => {
+    const harness = createHarness();
+    await dueProbe(harness);
+    const old = controlledSend<ProbeSend>();
+    const expired = runProbe(harness, probeRequest({ send: old.send }));
+    await harness.clock.advance(0);
+    const held = await recordOf(harness);
+    await harness.clock.advance(15_000);
+    await expired;
+    old.release({ kind: "success" });
+
+    const draws = harness.clock.samplesTaken();
+    harness.clock.queueSamples(0.999999);
+    const contend = () => runProbe(harness, probeRequest({ send: probeOk }));
+    expect((await Promise.all([contend(), contend()])).map(code)).toEqual([
+      "probe-not-due",
+      "probe-not-due",
+    ]);
+    const reopened = await recordOf(harness);
+    expect(reopened).toMatchObject({
+      state: "open",
+      probe: null,
+      heldSinceAtMs: held.heldSinceAtMs,
+      failures: held.failures,
+      nextProbeAtMs: harness.clock.wallMs() + 10_000,
+      revision: held.revision + 1,
+    });
+    expect(await expireProbeLease(harness, TRACKER)).toEqual({
+      ok: true,
+      value: { reopened: false },
+    });
+    expect(harness.clock.samplesTaken()).toBe(draws + 1);
+    await harness.clock.advance(9_999);
+    expect(code(await contend())).toBe("probe-not-due");
+    await harness.clock.advance(1);
+    const results = await Promise.all([contend(), contend()]);
+    expect(results.map(code).sort()).toEqual(["ok", "probe-not-open"]);
+    expect(await recordOf(harness)).toMatchObject({
+      state: "closed",
+      probeGeneration: held.probeGeneration + 1,
+    });
+  });
+
   test("is refused on a closed key", async () => {
     const harness = createHarness();
     expect(code(await runProbe(harness, probeRequest({ send: probeOk })))).toBe(
