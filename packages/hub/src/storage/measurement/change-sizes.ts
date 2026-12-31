@@ -12,6 +12,7 @@ import type {
   ChangeSizes,
   ChangeVersion,
 } from "./change-record.ts";
+import { dayOf } from "./periods.ts";
 import { fields, nonNegative } from "./model.ts";
 
 /** How many reads one decision goes through. Each holds the list of all files. */
@@ -103,14 +104,15 @@ const FILES = sql.raw("'$.facts.changedFiles.files'");
 const summed = (count: "additions" | "deletions") =>
   sql`(SELECT sum(json_extract(f.value,${sql.raw(`'$.${count}'`)})) FROM json_each(body,${FILES}) AS f)`;
 
-/** Take in the next reads of a pull before it ended, and none up to a purge.
+/** Take in the next reads of a pull before it ended, and none up to the day of a
+ * purge.
  * Undefined `next` when that were all of them. A read after the end compares with
  * a base that has the change already. */
 export function readSizes(
   tx: Queries,
   { partition, item }: SourceItemRef,
   so: SizesSoFar,
-  { afterMs, endMs }: { readonly afterMs: number; readonly endMs: number },
+  { purgedMs, endMs }: { readonly purgedMs: number; readonly endMs: number },
 ): { readonly sizes: SizesSoFar; readonly isDone: boolean } {
   const page = tx.all<{ revision: bigint; at: bigint; said: string | null }>(
     sql`SELECT revision,occurred_ms AS at,CASE WHEN json_valid(body) THEN json_object(
@@ -126,17 +128,22 @@ export function readSizes(
       FROM event_record WHERE p=${partition} AND family=${PULL_READINESS} AND entity=${item}
         AND revision>${so.after} ORDER BY revision LIMIT ${PAGE}`,
   );
+  const purgedDayMs = dayOf(purgedMs);
   let sizes: ChangeSizes = so;
   for (const { at, said } of page) {
     const reading =
-      Number(at) > afterMs && Number(at) < endMs ? readingIn(said) : undefined;
+      dayOf(Number(at)) > purgedDayMs && Number(at) < endMs
+        ? readingIn(said)
+        : undefined;
     if (reading) sizes = withReading(sizes, reading);
   }
   const after = Number(page.at(-1)?.revision ?? so.after);
   return { sizes: { ...sizes, after }, isDone: page.length < PAGE };
 }
 
-/** The versions with the one that was merged, which no read may have compared. */
+/** The versions with the one that was merged, which no read may have compared. A
+ * compared head stays the merged one when only its base moved on, since its size
+ * would be lost otherwise. */
 export function withFinalHead(
   { after: _after, ...sizes }: SizesSoFar,
   head: string | null,
@@ -159,8 +166,12 @@ export const hasNewReads = (
       AND entity=${item} AND revision>${after} LIMIT 1`,
   ) !== undefined;
 
+const knowsAreas = ({ areas }: ChangeSizes) =>
+  areas !== undefined && !("gap" in areas);
+
 /** Whether the reads that are left know less than an earlier row did. */
 const losesSizes = (held: ChangeSizes, read: ChangeSizes): boolean =>
+  (knowsAreas(held) && !knowsAreas(read)) ||
   held.versions.some((before) => {
     const now = read.versions.find((one) => isSame(one, before));
     return (
@@ -174,7 +185,9 @@ export function withHeld(
   held: ChangeSizes | undefined,
 ): ChangeSizes {
   if (!held || !losesSizes(held, read)) return read;
-  const { areas = held.areas } = read;
-  const sizes = read.versions.reduce<ChangeSizes>(withReading, held);
+  let sizes = held;
+  for (const version of read.versions) sizes = withReading(sizes, version);
+  const isKept = knowsAreas(held) && !knowsAreas(read);
+  const areas = isKept ? sizes.areas : (read.areas ?? sizes.areas);
   return { ...sizes, ...(areas && { areas }) };
 }

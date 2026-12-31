@@ -103,6 +103,8 @@ const isRun = (value: unknown) => {
     typeof run?.workId === "string" &&
     whole(run.attempt) !== null &&
     whole(run.dayMs) !== null &&
+    (run.startDayMs === undefined || whole(run.startDayMs) !== null) &&
+    (run.start === undefined || fields(run.start) !== undefined) &&
     (run.reports === undefined || Array.isArray(run.reports))
   );
 };

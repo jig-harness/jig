@@ -128,6 +128,9 @@ function forgetOldRuns(
   return "done";
 }
 
+/** What the row of an ended pull request takes from its item. */
+const ENDED_CELLS = ["source_state", "closed_ms", "head_sha", "base_sha"];
+
 export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
   const sweeps = new Map<string, Sweep>();
   /** Work whose runs a decision told something of. */
@@ -164,8 +167,7 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
       !after ||
       !String(after.p).startsWith("repo:") ||
       !(isEnded(after.source_state) || isEnded(before?.source_state)) ||
-      (before?.source_state === after.source_state &&
-        before?.closed_ms === after.closed_ms)
+      ENDED_CELLS.every((cell) => before?.[cell] === after[cell])
     )
       return;
     const id = pullIdOf(after);

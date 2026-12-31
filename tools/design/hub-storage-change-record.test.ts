@@ -213,8 +213,8 @@ test("what the row knows stays when the facts below it have gone", async () => {
   const again = await reopened(f, m);
   await again.settle();
   expect(changes(f)).toEqual(row);
-  // A later read adds to it.
-  reading(f, 2, NOON, compared("c", "b", [[2, 0]]));
+  // A later read adds to it, and one without areas takes none away.
+  reading(f, 2, NOON, compared("c", "b", [[2, 0]], { state: "none" }));
   const last = await reopened(f, again);
   await last.settle();
   expect(changeOf(f)).toMatchObject({
@@ -224,8 +224,26 @@ test("what the row knows stays when the facts below it have gone", async () => {
     ],
     last: 0,
     lastRead: 2,
+    areas: { names: ["hub"] },
   });
   await last.hub.stop();
+});
+
+test("known areas stay when the reads that are left don't know them", async () => {
+  using f = recoveryFixture();
+  let m = await merged(f);
+  reading(f, 1, NOON, compared("a", "b", [[3, 1]]));
+  m = { ...(await reopened(f, m)), launch: m.launch };
+  await m.settle();
+  const known = changeOf(f)?.areas;
+  expect(known).toMatchObject({ names: ["hub"] });
+  f.db.run("DELETE FROM event_record WHERE family='pull-readiness'");
+  const unknown = { state: "unknown", reason: "catalog-unread" };
+  reading(f, 2, NOON, compared("a", "b", [[3, 1]], unknown));
+  const again = await reopened(f, m);
+  await again.settle();
+  expect(changeOf(f)).toMatchObject({ lastRead: 2, areas: known });
+  await again.hub.stop();
 });
 
 test("a run stays when nothing else says any more that it started", async () => {
@@ -261,6 +279,23 @@ test("a read that is stored after the row fills the gap that the row had", async
   await m.settle();
   expect(changeOf(f)?.versions).toEqual([
     { head: sha("a"), base: sha("b"), additions: 5, deletions: 2 },
+  ]);
+  await m.hub.stop();
+});
+
+test("a merged pull request whose head was corrected has that one at the end", async () => {
+  using f = recoveryFixture();
+  const m = await merged(f);
+  m.clock.ms += 1;
+  await m.readPull(pullWork(7), {
+    prNumber: 7,
+    state: "merged",
+    headSha: sha("c"),
+  });
+  await m.settle();
+  expect(changeOf(f)?.versions).toEqual([
+    { head: sha("a"), base: sha("b") },
+    { head: sha("c"), base: sha("b") },
   ]);
   await m.hub.stop();
 });

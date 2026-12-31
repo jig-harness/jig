@@ -42,6 +42,18 @@ export function runsOf(f: Database, number = 7): readonly RunOf[] {
   assert(Array.isArray(runs), "expected the row of a change");
   return runs as RunOf[];
 }
+/** Change the first run of a stored row by hand. */
+export function editRun(f: Database, number: number, change: object) {
+  const body = changeOf(f, number);
+  const [run, ...others] = runsOf(f, number);
+  f.db.run(
+    "UPDATE event_record SET body=? WHERE family='change-record' AND entity=?",
+    [
+      JSON.stringify({ ...body, runs: [{ ...run, ...change }, ...others] }),
+      `["pull",${number}]`,
+    ],
+  );
+}
 /** The attempts of a change, as `issue attempt`. */
 export const attemptsOf = (f: Database, number = 7) =>
   runsOf(f, number).map(({ workId, attempt }) => `${workId} ${attempt}`);
@@ -161,15 +173,16 @@ export const reading = (
       body,
     },
   ]);
+const KNOWN_AREAS = {
+  state: "known",
+  revision: sha("9"),
+  areas: [{ area: "hub" }],
+};
 export const compared = (
   head: string,
   base: string,
   files: readonly (readonly [additions: number, deletions: number])[],
-  areas: object = {
-    state: "known",
-    revision: sha("9"),
-    areas: [{ area: "hub" }],
-  },
+  areas: object = KNOWN_AREAS,
 ) => ({
   headSha: sha(head),
   baseSha: sha(base),

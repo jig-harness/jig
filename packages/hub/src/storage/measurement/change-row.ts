@@ -256,9 +256,12 @@ export function sizesOf(
 ): { readonly sizes: SizesSoFar; readonly isDone: boolean } {
   const held = built.sizes;
   if (held && !hasNewReads(tx, ref, held.lastRead ?? 0))
-    return { sizes: { ...held, after: 0 }, isDone: true };
+    return {
+      sizes: { ...withFinalHead({ ...held, after: 0 }, head, base), after: 0 },
+      isDone: true,
+    };
   const { sizes, isDone } = readSizes(tx, ref, so, {
-    afterMs: built.purgedMs,
+    purgedMs: built.purgedMs,
     endMs,
   });
   if (!isDone) return { sizes, isDone };

@@ -8,11 +8,14 @@ import {
   changeHub,
   changeOf,
   changes,
+  compared,
+  editRun,
   ends,
   launching,
   merged,
   ONE,
   pullWork,
+  reading,
   runsOf,
   takenOver,
   TWO,
@@ -31,6 +34,7 @@ import {
   HOUR,
   type MeasuredHub,
 } from "./hub-measurement-fixture.ts";
+import { sha } from "./hub-storage-read-fixture.ts";
 import {
   type Fixture,
   recoveryFixture,
@@ -158,11 +162,8 @@ test("a parent goes with a purge from after the start, also when the report came
   });
   expect(runsOf(f)[0]?.start).not.toHaveProperty("parent");
   // An older Hub leaves the copy of the parent behind its own purge.
-  f.db.run(
-    `UPDATE event_record SET body=json_set(body,'$.runs[0].start.parent',
-      json('{"id":"issue:tracker:team:90","repository":"other"}'))
-      WHERE family='change-record'`,
-  );
+  const parent = { id: "issue:tracker:team:90", repository: "other" };
+  editRun(f, 7, { start: { parent } });
   f.db.run("DELETE FROM event_record WHERE family='claim-facts'");
   expect(runsOf(f)[0]?.start).toHaveProperty("parent");
   m = await reopened(f, m);
@@ -245,6 +246,38 @@ test("a row that an older Hub left behind its purge goes at the next start", asy
   await m.hub.stop();
 });
 
+test("a change has no size from the day of a purge", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  await purge(m, "repository", HOUR);
+  // Later on the day of the purge, and on the day after it.
+  reading(f, 1, m.clock.ms + HOUR, compared("c", "b", [[5, 5]]));
+  m.clock.ms += DAY;
+  await launching(m)(ONE);
+  opened(f, ONE.workId, 1, 7);
+  reading(f, 2, m.clock.ms - 1, compared("d", "b", [[1, 0]]));
+  await ends(m);
+  await m.settle();
+  expect(changeOf(f)).toMatchObject({
+    isPartial: true,
+    versions: [{ head: sha("d"), additions: 1 }, { head: sha("a") }],
+  });
+  await m.hub.stop();
+});
+
+test("a purge ends a row whose days nobody can read", async () => {
+  for (const damage of [{ startDayMs: "x" }, { start: 7 }]) {
+    using f = recoveryFixture();
+    const m = await merged(f);
+    editRun(f, 7, damage);
+    takenOver(f, 7, pullWork(7).workId);
+    f.db.run("UPDATE event_record SET body='{' WHERE family='pull-takeover'");
+    await purge(m, "other", HOUR);
+    expect(changes(f)).toEqual([]);
+    await m.hub.stop();
+  }
+});
+
 test("a purge takes the parent also from a change that can't be made again", async () => {
   using f = recoveryFixture();
   const m = await merged(f, undefined, {
@@ -255,10 +288,7 @@ test("a purge takes the parent also from a change that can't be made again", asy
   takenOver(f, 7, pullWork(7).workId);
   f.db.run("UPDATE event_record SET body='{' WHERE family='pull-takeover'");
   // Its report came days after the start that copied the parent.
-  f.db.run(
-    `UPDATE event_record SET body=json_set(body,'$.runs[0].dayMs',${DAY_ONE + 5 * DAY})
-      WHERE family='change-record'`,
-  );
+  editRun(f, 7, { dayMs: DAY_ONE + 5 * DAY });
   await purge(m, "other", HOUR);
   expect(runsOf(f)[0]?.start).toEqual({});
   await m.hub.stop();
