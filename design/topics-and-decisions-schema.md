@@ -416,7 +416,8 @@ words: whether the person still has a number, owns the topic, and reaches it
 with this token, and then whether the token or session is live. One topic is then
 answered like one that does not exist, and a list leaves it out. A person's
 answers and own words are read by an agent in the same way, and so are the cards
-on the person's own page.
+on the person's own page. A wait for answers is held without words, and it asks
+once more right before its reply, also whether the session still leads.
 
 A list reads only as many rows as it needs. *Find* reads at most 100 titles at
 one look and shows at most 20 topics. When there is more, it gives a mark, the

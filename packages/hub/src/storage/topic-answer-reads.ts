@@ -36,7 +36,7 @@ import {
 
 const DAY_MS = 24 * 3_600_000;
 /** The events that the leading session has to hear of. */
-const HEARD = sql`json_extract(body,'$.what') IN ('answered','own-words','explain')`;
+export const HEARD = sql`json_extract(body,'$.what') IN ('answered','own-words','explain')`;
 
 /** A card with the numbers of people in place of names. */
 export interface StoredCard

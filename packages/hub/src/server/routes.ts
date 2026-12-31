@@ -59,6 +59,7 @@ import {
   MAX_ASK_BYTES,
   MAX_TOPIC_WRITE_BYTES,
   TOPIC_READ_PATH,
+  TOPIC_WAIT_PATH,
   TOPIC_WRITE_PATH,
 } from "@jig/protocol/topic-calls";
 import { TOPIC_OWN_PATH, TOPIC_OWN_ROUTE } from "@jig/protocol/topic-own";
@@ -387,6 +388,7 @@ const SMALL_PATHS: ReadonlySet<string> = new Set([
   API_DESCRIBE_PATH,
   HEALTH_STALL_PATH,
   TOPIC_READ_PATH,
+  TOPIC_WAIT_PATH,
   TOPIC_OWN_PATH,
   "/feed/merge/withdraw",
   "/feed/work/dispatch",

@@ -130,6 +130,7 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   // Neither has a token for an agent here. hub-topic-access.test.ts has those.
   "topic.read 0": NEVER,
   "topic.read 1": NEVER,
+  "topic.wait 0": NEVER,
   "topic.write 0": NEVER,
   "topic.write 1": NEVER,
   "decision.ask 0": NEVER,

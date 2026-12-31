@@ -126,6 +126,45 @@ describe.each(ENGINES)("on %s", (engine) => {
       });
   }, 120_000);
 
+  test("a mark whose question closed meanwhile leads to every question that is left", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopicHub(engine, scratch);
+    const { hub } = opened;
+    const five = Array.from({ length: 5 }, (_, at) => question(`Q${at}`));
+    const { agent, page, lead } = await askedAlice(opened, five);
+    let leads = [lead];
+    for (let more = 0; more < 3; more += 1)
+      leads.push(await asked(hub, agent, await newTopic(hub, agent), five));
+    for (let batch = 0; batch < 8; batch += 1)
+      leads = await Promise.all(
+        leads.map((one) => asked(hub, agent, one, five)),
+      );
+    // Nothing is due and nothing stands still, so all 180 are one group.
+    const seen = new Set<string>();
+    const gone: string[] = [];
+    let after: string | undefined;
+    let parts = 0;
+    for (; parts < 20; parts += 1) {
+      const { waiting, next } = await part(hub, page, after);
+      for (const one of waiting) seen.add(one.askId);
+      if (next === undefined) break;
+      const last = waiting.at(-1) as DecisionCard;
+      if (gone.length < 3) {
+        await opened.changeNow(
+          `UPDATE topic SET state='frozen' WHERE topic_id='${last.topicId}'`,
+        );
+        gone.push(last.topicId);
+      }
+      after = next;
+    }
+    const left = await opened.rows(
+      "ask",
+      `topic_id NOT IN (${gone.map((id) => `'${id}'`).join()})`,
+    );
+    expect(left.filter((row) => !seen.has(String(row.ask_id)))).toEqual([]);
+    expect(parts).toBeLessThan(8);
+  }, 120_000);
+
   test("the time of a question is exact only for whoever led when it was asked", async () => {
     using scratch = enrollmentScratch();
     await using opened = await openTopicHub(engine, scratch);

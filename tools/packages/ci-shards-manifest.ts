@@ -503,6 +503,9 @@ export const unnamedShardOverrides: Readonly<Record<string, string>> = {
   "tools/packages/hub-start-wait.test.ts": "first-run",
   "tools/packages/hub-takeover-rivals-program.test.ts": "hub-recovery",
   "tools/packages/hub-topic-between.test.ts": "program",
+  "tools/packages/hub-topic-wait-between.test.ts": "hub-storage",
+  "tools/packages/hub-topic-wait-cli.test.ts": "hub-postgres",
+  "tools/packages/hub-topic-wait.test.ts": "hub-storage",
 };
 
 /** Find a home for PostgreSQL files without individually required cases. */

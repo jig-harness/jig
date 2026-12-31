@@ -14,6 +14,7 @@ const DEFECT_PHASES = [
   "unknown-writes",
   "push",
   "later-questions",
+  "inbox-upkeep",
 ] as const;
 export type DefectPhase = (typeof DEFECT_PHASES)[number];
 

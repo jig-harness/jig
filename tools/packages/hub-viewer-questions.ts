@@ -170,6 +170,9 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "topic.own": () => [{}],
   // Only a token for an agent gets further: hub-topic-access.test.ts.
   "topic.read": () => [{ view: "find" }, { view: "brief", ...topic }],
+  "topic.wait": () => [
+    { ...topic, term: 1, leadKey: "k".repeat(43), after: 0, waitMs: 0 },
+  ],
   "topic.write": () => [
     { act: "create", title: "Mine", idempotencyKey: "other" },
     { act: "lead", ...topic, revision: 1, idempotencyKey: "other" },

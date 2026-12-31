@@ -30,6 +30,7 @@ import { RequestRefusal } from "../server/refusal.ts";
 import type { HubAuth, ViewerPrincipal } from "../server/types.ts";
 import type { StoredSession } from "../storage/index.ts";
 import { type ViewerProfile, viewerSubject } from "../storage/viewers.ts";
+import { heldPolls } from "../viewer/limit.ts";
 import { derivedKey, type IdentityContext, secretHash } from "./context.ts";
 import { accepted, viewerRefusal, viewerValue } from "./refusals.ts";
 import { topicMark } from "./topic-mark.ts";
@@ -235,6 +236,8 @@ export async function viewerSessions(context: IdentityContext) {
     tokens: createViewerTokens(instanceId, directory, cursorKey, now),
     verifyAccess: accessCheck(context, directory),
     accessNow,
+    /** The requests that this Hub holds open, of pages and of agents. */
+    polls: heldPolls(now),
     /** The secret of this instance for the cursors of the feed and the list. */
     feedKey: derivedKey(context, "viewer-feed"),
 

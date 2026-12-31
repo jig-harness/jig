@@ -1,9 +1,9 @@
 // Scope: how `jig topic` and `jig decision` read their command line. The Hub's
 // own shapes check every value; here is only what a command line adds.
 import { parseArgs } from "node:util";
-import type { TopicCalls } from "@jig/protocol/topic-calls";
+import { MAX_OPEN_QUESTIONS, type TopicCalls } from "@jig/protocol/topic-calls";
 
-const TOPIC_USAGE = `Usage: jig topic <read|write> <what> [options]
+const TOPIC_USAGE = `Usage: jig topic <read|write|wait> <what> [options]
 
   read find [--title <text>] [--after <mark>]
   read resume <topicId> [--since <revision>]
@@ -16,6 +16,7 @@ const TOPIC_USAGE = `Usage: jig topic <read|write> <what> [options]
   write lead <topicId> --revision <revision> [--key <key>]
   write brief --lead <name> --revision <revision> --file <file> [--key <key>]
   write journal --lead <name> --revision <revision> --file <file> [--key <key>]
+  wait [<number>...] --lead <name> [--for <minutes>]
 
 A topic holds one piece of work: its brief, its history and its questions. It belongs to the
 person who made the token, and only that person sees it. Start with read resume, which is
@@ -24,8 +25,33 @@ A find that says "more" has not looked at every topic, even if it found none. Ru
 --after and the mark that it gives as "next".
 
 read answers prints what the person answered and said since you last read it, and then tells the
-Hub that you have it. An answer that "changes" an earlier one takes its place. If "more" is
-true, run it again. Use --after to see answers after a revision without marking them received.
+Hub that you have it. An answer that "changes" an earlier one takes its place. An
+"explain" says that the person did not understand the question: explain it where you talk with them.
+If "more" is true, run it again. Use --after to see answers after a revision without marking them received.
+
+wait stands until your person has answered, and nothing else runs meanwhile. Start it as the last
+thing you do, when you can go no further without an answer. Do not read in a loop:
+  jig topic wait --lead lead-0123456789abcdef
+It ends three minutes after the last answer, so that answers given in a row come back together. Name
+the questions that you need, such as wait 3 4, if you can go on without the others. Then it ends as
+soon as none of them is open, with 0 when there is an answer to act on and with 20 when there is
+no new answer to those questions. What was said to other questions then stays unread, and "say"
+tells you how to read it. It ends at the latest shortly before the token does, after a day,
+or after --for minutes. A Hub that is away for a while does not end it. Its one line of JSON
+has "end", "say" with what to do next, and in "entries" the answers that you have not read. The
+Hub then counts them as read, as after read answers. The exit code tells you how the wait ended:
+  0   answered          20  questions-ended    21  time-limit
+  22  lead-lost         23  access-lost        130 or 143  cancelled
+If another session takes the lead between reading the answers and confirming receipt, the printed
+line can say "answered" while the command exits with 22.
+2, 3, 4, 5 and 6 are refusals, on standard error. An answer that comes later is kept.
+
+A new session goes on with a topic like this: read resume, then write lead with the revision that
+it shows. Its reply has the name of the lead. If there are answers that no session has read yet, it
+has the first hundred, in "answers": act on them first. If there are more, "say" names the command
+that reads the rest. What earlier sessions did is in read history. The
+session before can write nothing any more. So write down what you decided and what comes next, in the
+journal and in the brief, before you wait or end: the next session knows only what stands there.
 
 Every write names the revision you read. Create and lead print the name of a lead, such as
 lead-0123456789abcdef. Name it with --lead. Its key stays in a file that only this account can
@@ -81,7 +107,8 @@ const DECISION_EXAMPLE = `[
 const DECISION_USAGE = `Usage: jig decision ask --lead <name> --revision <revision> --file <file> [--key <key>]
 
 Asks the topic's owner one to five questions. They get their numbers together, or none does.
-Only the owner answers, signed in to Jig. Read the answer with jig topic read answers. The Hub may protect a question, whatever you say.
+Only the owner answers, signed in to Jig. Wait for the answer with jig topic wait, or read it with
+jig topic read answers. The Hub may protect a question, whatever you say.
 
 --file takes a file, or - for standard input, with a JSON list of questions. This is a whole one:
 ${DECISION_EXAMPLE}
@@ -100,6 +127,12 @@ export type TopicInvocation =
   | { readonly kind: "help"; readonly text: string }
   | { readonly kind: "invalid"; readonly reason: string }
   | { readonly kind: "person" }
+  | {
+      readonly kind: "wait";
+      readonly lead: string;
+      readonly numbers?: readonly number[];
+      readonly forMs?: number;
+    }
   | {
       readonly kind: "call";
       readonly route: keyof TopicCalls;
@@ -122,6 +155,7 @@ const options = {
   lead: { type: "string" },
   file: { type: "string" },
   key: { type: "string" },
+  for: { type: "string" },
 } as const;
 type Flag = Exclude<keyof typeof options, "help">;
 
@@ -145,6 +179,14 @@ interface Command {
   /** The field that `--file` fills. */
   readonly file?: string;
 }
+const WAIT: Command = {
+  route: "topic.wait",
+  fixed: {},
+  needs: ["lead"],
+  may: ["for"],
+};
+const MINUTE_MS = 60_000;
+const MAX_WAIT_MINUTES = 24 * 60;
 const LED = ["lead", "revision", "file"] as const;
 
 const COMMANDS: Readonly<Record<string, Command>> = {
@@ -281,6 +323,34 @@ function payloadOf(
   return payload;
 }
 
+/** `jig topic wait`, which names any number of questions, or none. */
+function parseWait(rest: readonly string[], parsed: Parsed): TopicInvocation {
+  const see = "See jig topic --help.";
+  const wrong = misfit({ ...WAIT, words: rest }, rest, parsed);
+  if (wrong) return invalid(`${wrong} ${see}`);
+  const { lead = "", for: minutes } = parsed.values;
+  const numbers = [...new Set(rest.map(Number))];
+  if (
+    rest.some((one) => !/^[1-9]\d{0,8}$/.test(one)) ||
+    numbers.length > MAX_OPEN_QUESTIONS
+  )
+    return invalid(
+      `wait takes the numbers of up to ${MAX_OPEN_QUESTIONS} questions, as jig decision ask printed them. ${see}`,
+    );
+  const forMs = Number(minutes) * MINUTE_MS;
+  if (
+    minutes !== undefined &&
+    (!/^[1-9]\d{0,3}$/.test(minutes) || Number(minutes) > MAX_WAIT_MINUTES)
+  )
+    return invalid(`--for takes 1 to ${MAX_WAIT_MINUTES} minutes. ${see}`);
+  return {
+    kind: "wait",
+    lead,
+    ...(numbers.length ? { numbers } : {}),
+    ...(minutes === undefined ? {} : { forMs }),
+  };
+}
+
 export function parseTopicArgs(
   family: "topic" | "decision",
   argv: readonly string[],
@@ -299,6 +369,8 @@ export function parseTopicArgs(
   const words = [family, ...positionals];
   if ([2, 3].some((count) => PERSONS.test(words.slice(0, count).join(" "))))
     return { kind: "person" };
+  if (words[0] === "topic" && words[1] === "wait")
+    return parseWait(words.slice(2), parsed);
   const named = family === "topic" ? 3 : 2;
   const name = words.slice(0, named).join(" ");
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;

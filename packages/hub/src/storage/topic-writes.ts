@@ -106,6 +106,12 @@ export interface QuestionsAsked extends TopicWritten {
 
 const keyDigest = (key: string) => digestBytes(new TextEncoder().encode(key));
 
+/** Whether this is the key of the topic's present lead. */
+export const holdsLead = (
+  topic: Pick<TopicRow, "term" | "keyDigest">,
+  { term, leadKey }: Pick<LedWrite, "term" | "leadKey">,
+): boolean => term === topic.term && topic.keyDigest === keyDigest(leadKey);
+
 export const countOf = (db: Queries, query: ReturnType<typeof sql>) =>
   storedInteger(first<{ n: bigint }>(db, query)?.n ?? 0, "count");
 
@@ -243,12 +249,7 @@ export function topicWriteOperations(
       (tx, nowMs, keep) => {
         const topic = reached(tx);
         if (!topic) return refuse("not-found");
-        if (
-          lead &&
-          (lead.term !== topic.term ||
-            topic.keyDigest !== keyDigest(lead.leadKey))
-        )
-          return refuse("lease-lost");
+        if (lead && !holdsLead(topic, lead)) return refuse("lease-lost");
         if (topic.revision !== at.revision) return refuse("stale-revision");
         const recent = countOf(
           tx,
@@ -459,8 +460,7 @@ export function topicWriteOperations(
       const heard = await mutate("work", [], (tx) => {
         const topic = reachedTopic(tx, author.person, topicId, author.reaches);
         if (!topic) return refuse("not-found");
-        if (term !== topic.term || topic.keyDigest !== keyDigest(at.leadKey))
-          return refuse("lease-lost");
+        if (!holdsLead(topic, at)) return refuse("lease-lost");
         if (at.through > topic.revision) return refuse("stale-revision");
         ({ revision } = topic);
         if (at.through <= topic.seen) return unchanged;

@@ -18,6 +18,7 @@ import { topicAnswerOperations } from "./topic-answers.ts";
 import { topicPersonOperations } from "./topic-people.ts";
 import { topicSessionReads } from "./topic-session-reads.ts";
 import { textReader } from "./topic-texts.ts";
+import { topicWaitReads } from "./topic-wait-reads.ts";
 import { topicWriteOperations } from "./topic-writes.ts";
 
 export interface EvidenceWriterHandles {
@@ -80,7 +81,10 @@ export function recoveredEvidenceOperations(
       Object.assign(
         topicSessionReads(read, readText),
         topicAnswerOperations(writer.mutate, now, random, read, readText),
-        topicAnswerReads(read, now, readText),
+        Object.assign(
+          topicAnswerReads(read, now, readText),
+          topicWaitReads(read, now),
+        ),
       ),
     ),
   );

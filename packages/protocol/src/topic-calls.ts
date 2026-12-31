@@ -1,6 +1,6 @@
-// Scope: the three calls by which an agent works with a topic: write to it
-// (`topic.write`), ask one to five questions in it (`decision.ask`) and read it
-// (`topic.read`). Only a token that a person made for an agent makes them. An
+// Scope: the four calls by which an agent works with a topic: write to it
+// (`topic.write`), ask one to five questions in it (`decision.ask`), read it
+// (`topic.read`) and wait for answers in it (`topic.wait`). Only a token that a person made for an agent makes them. An
 // answer, sharing and "done" are a person's, so no message here has them.
 // Outside the frozen Hub 1.0 contract, so an older Hub answers 404. Before a Hub
 // serves these calls, it has to have served the storage release (schema 14, and
@@ -31,6 +31,7 @@ import {
 
 export const TOPIC_WRITE_PATH = "/feed/topics/write";
 export const TOPIC_READ_PATH = "/feed/topics/read";
+export const TOPIC_WAIT_PATH = "/feed/topics/wait";
 export const DECISION_ASK_PATH = "/feed/decisions/ask";
 /** The whole request, as the listener takes it. */
 export const MAX_TOPIC_WRITE_BYTES = 32 * 1024;
@@ -52,6 +53,8 @@ export const MAX_RESUME_BYTES = 1_000;
 export const MAX_FOUND_TOPICS = 20;
 export const MAX_HISTORY = 50;
 export const MAX_ANSWERS_READ = 20;
+/** The longest that one `topic.wait` is held, as a poll of the feed. */
+export const MAX_WAIT_HELD_MS = 30_000;
 /** The highest first number that a topic goes on from. */
 const MAX_FIRST_NUMBER = 1_000_000;
 
@@ -442,6 +445,40 @@ export type TopicAnswers = ReadShape<typeof ANSWERS>;
 const SHOWN = either(RESUMED, UNCHANGED, FOUND, BRIEF, HISTORY, ONE, ANSWERS);
 export type TopicShown = ReadShape<typeof SHOWN>;
 
+/** What the leading session asks while it waits. */
+const WAIT = closed(
+  {
+    topicId,
+    term: positive,
+    leadKey,
+    /** The newest answer that the session knows of, as `newest` named it. */
+    after: count,
+    /** Zero asks for the state as it is now. */
+    waitMs: safeInt(0, MAX_WAIT_HELD_MS),
+  },
+  /** The questions that it waits for. Left out, every one of the topic. */
+  { numbers: listOf(positive, 1, MAX_OPEN_QUESTIONS) },
+);
+export type TopicWait = ReadShape<typeof WAIT>;
+/** The state of a wait. It holds no words: the answers are read with
+ * `topic.read`, and `heard` says that they arrived. */
+const WAITED = closed({
+  topicId,
+  revision: positive,
+  /** The last answer to what the session waits for that no session received
+   * yet, by its revision. Zero, and null, when there is none. */
+  newest: count,
+  newestAtMs: nullable(epochMs),
+  /** Everything of the person that no session received yet. */
+  unread: count,
+  /** Which of the questions are still open. */
+  open: listOf(positive, 0, MAX_OPEN_QUESTIONS),
+  serverTimeMs: epochMs,
+  /** Above zero, the Hub held nothing, because too many wait. Ask again then. */
+  againMs: count,
+});
+export type TopicWaited = ReadShape<typeof WAITED>;
+
 export const TOPIC_ROUTES = {
   "topic.read": tokenCall(
     {
@@ -452,6 +489,16 @@ export const TOPIC_ROUTES = {
     },
     READ,
     SHOWN,
+  ),
+  "topic.wait": tokenCall(
+    {
+      name: "topic.wait",
+      method: "POST",
+      path: TOPIC_WAIT_PATH,
+      idempotencyClass: "read-idempotent",
+    },
+    WAIT,
+    WAITED,
   ),
   "topic.write": tokenCall(
     {
@@ -489,6 +536,10 @@ export type TopicCalls = {
     request: Message<"topic.read", TopicRead>;
     reply: Reply<"topic.read", TopicShown>;
   };
+  "topic.wait": {
+    request: Message<"topic.wait", TopicWait>;
+    reply: Reply<"topic.wait", TopicWaited>;
+  };
   "topic.write": {
     request: Message<"topic.write", TopicWrite>;
     reply: Reply<"topic.write", TopicReceipt>;
@@ -501,6 +552,7 @@ export type TopicCalls = {
 
 const PAYLOADS = {
   "topic.read": READ,
+  "topic.wait": WAIT,
   "topic.write": WRITE,
   "decision.ask": ASK,
 } as const;

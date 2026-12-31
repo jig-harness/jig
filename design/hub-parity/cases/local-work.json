@@ -1275,7 +1275,7 @@
       "workflow": "cli:topic",
       "duty": "result",
       "outcome": "ok",
-      "result": "reads the topic, or writes to it once for one request key"
+      "result": "reads the topic, waits for the answers in it, or writes to it once for one request key"
     },
     {
       "type": "exercise",

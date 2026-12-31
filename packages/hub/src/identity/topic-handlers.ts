@@ -1,5 +1,5 @@
-// Scope: `topic.write`, `decision.ask` and `topic.read` with a token that a
-// person made for an agent. The route already refused every other caller. What a
+// Scope: `topic.write`, `decision.ask`, `topic.read` and `topic.wait` with a
+// token that a person made for an agent. The route already refused every other caller. What a
 // caller does not reach is answered like what does not exist.
 import { createHmac } from "node:crypto";
 import type { ParkedDecision } from "@jig/protocol/contract";
@@ -16,6 +16,8 @@ import {
   type TopicCalls,
   type TopicRead,
   type TopicShown,
+  type TopicWait,
+  type TopicWaited,
   type TopicWrite,
 } from "@jig/protocol/topic-calls";
 import {
@@ -30,8 +32,10 @@ import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { Decision } from "../storage/connection.ts";
 import { canonicalJson } from "../storage/records.ts";
+import type { TopicReader } from "../storage/topic-look.ts";
 import type { TokenReaches } from "../storage/topic-rows.ts";
 import { randomHex } from "../storage/topic-texts.ts";
+import type { WaitRead } from "../storage/topic-wait-reads.ts";
 import type { LeadKeyOf, TopicAuthor } from "../storage/topic-writes.ts";
 import { checkAskCall, classifyQuestionPolicy } from "../topics/questions.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
@@ -39,6 +43,7 @@ import { derivedKey, type IdentityContext } from "./context.ts";
 import { reply } from "./joins.ts";
 import { viewerValue } from "./refusals.ts";
 import { topicMark } from "./topic-mark.ts";
+import { heldTopicWait } from "./topic-wait.ts";
 import { sessionOf } from "./viewer-handlers.ts";
 import type { ViewerSessions } from "./viewer-sessions.ts";
 
@@ -53,11 +58,6 @@ function topicRefusal({ code }: Extract<Decision, { ok: false }>) {
       return notHere();
     case "outside-scope":
       return told(code, "This token may not create topics.");
-    case "lease-lost":
-      return told(
-        code,
-        "This session does not have the lead of the topic any more. Nothing was written. Read the topic, and take the lead only if your person wants you to.",
-      );
     case "stale-revision":
       return told(
         code,
@@ -79,6 +79,24 @@ function topicRefusal({ code }: Extract<Decision, { ok: false }>) {
     default:
       return new RequestRefusal("recovery-paused", 2_000);
   }
+}
+
+/** What a session hears that lost the lead, with who has it now. Every session
+ * that can lead is one of the same person. */
+function leadLost(
+  topic: ReturnType<IdentityContext["hub"]["topicLeadNow"]>,
+  about: string,
+): RequestRefusal {
+  // It closed to this person since the lead was looked at.
+  if (!topic) return notHere();
+  const { lead } = topic;
+  const now = lead
+    ? `Another session of your person leads it since ${Temporal.Instant.fromEpochMilliseconds(lead.takenAtMs)}, as term ${lead.term}.`
+    : "No session leads it now.";
+  return told(
+    "lease-lost",
+    `This session does not have the lead of the topic any more. ${now} ${about} Read the topic, and take the lead only if your person wants you to.`,
+  );
 }
 
 /** A store that cannot be read is no "not here". */
@@ -154,7 +172,7 @@ function textsOf(asked: TopicWrite): string[] {
 
 export function topicHandlers(
   context: IdentityContext,
-  viewers: Pick<ViewerSessions, "verifyAccess" | "directory">,
+  viewers: Pick<ViewerSessions, "verifyAccess" | "directory" | "polls">,
 ): Readonly<Record<keyof TopicCalls, HubHandler>> {
   const { hub, now, random } = context;
   const secret = derivedKey(context, "topics");
@@ -203,6 +221,20 @@ export function topicHandlers(
     viewerValue(viewers.verifyAccess(access));
     throw refusal;
   }
+  /** The refusal of a write to a topic that exists. */
+  const refusedAt = (
+    access: ViewerAccess,
+    reader: TopicReader,
+    topicId: string,
+    refusal: Extract<Decision, { ok: false }>,
+  ): never =>
+    refused(
+      access,
+      refusal.code === "lease-lost"
+        ? leadLost(hub.topicLeadNow(reader, topicId), "Nothing was written.")
+        : topicRefusal(refusal),
+    );
+
   async function admitted(request: HubRequest) {
     const caller = callerOf(request);
     await checkAuthority(hub, request.signal);
@@ -286,7 +318,9 @@ export function topicHandlers(
     const by = { ...author, person: caller.person };
     if (asked.act === "heard") {
       const heard = await hub.hearTopicAnswers(by, asked);
-      return heard.ok ? heard.receipt : refused(access, topicRefusal(heard));
+      return heard.ok
+        ? heard.receipt
+        : refusedAt(access, by, asked.topicId, heard);
     }
     if (asked.act === "lead") {
       const taken = await hub.takeTopicLead(by, asked, leadKeyOf);
@@ -297,7 +331,9 @@ export function topicHandlers(
     const done = (
       written: Awaited<ReturnType<typeof hub.writeTopicJournal>>,
     ) =>
-      written.ok ? written.receipt : refused(access, topicRefusal(written));
+      written.ok
+        ? written.receipt
+        : refusedAt(access, by, asked.topicId, written);
     if (asked.act === "journal")
       return done(await hub.writeTopicJournal(by, asked, asked.text));
     // The title is kept with the brief. The revision holds both in step.
@@ -312,8 +348,9 @@ export function topicHandlers(
     const caller = await admitted(request);
     if (caller.person === undefined) throw notHere();
     const { author } = marksOf(caller, "decision.ask", asked);
+    const by = { ...author, person: caller.person };
     const written = await hub.askTopicQuestions(
-      { ...author, person: caller.person },
+      by,
       asked,
       asked.questions.map((question) => ({
         question,
@@ -326,7 +363,7 @@ export function topicHandlers(
     );
     return written.ok
       ? written.receipt
-      : refused(caller.access, topicRefusal(written));
+      : refusedAt(caller.access, by, asked.topicId, written);
   }
 
   async function read(
@@ -370,7 +407,55 @@ export function topicHandlers(
     return shown;
   }
 
+  async function wait(request: HubRequest, asked: TopicWait) {
+    const { access, person, reaches } = await admitted(request);
+    if (person === undefined) throw notHere();
+    const reader = { person, reaches };
+    const refuse = (
+      code: Extract<WaitRead, { readonly ok: false }>["code"],
+    ): never => {
+      if (code === "unknown-question")
+        throw told(
+          "invalid-request",
+          "The topic has no question with one of these numbers. Read the topic to see what is open.",
+        );
+      return refused(
+        access,
+        code === "lease-lost"
+          ? leadLost(
+              hub.topicLeadNow(reader, asked.topicId),
+              "It gets no answers any more.",
+            )
+          : notHere(),
+      );
+    };
+    const standing = await heldTopicWait(
+      { hub, now, viewers },
+      { access, asked, signal: request.signal },
+      {
+        async look() {
+          const read = await hub.readTopicWait(reader, asked);
+          return read.ok ? read.value : refuse(read.code);
+        },
+        stands() {
+          const code = hub.topicWaitRefusal(reader, asked);
+          if (code) refuse(code);
+        },
+      },
+    );
+    return { ...standing, serverTimeMs: now() } satisfies TopicWaited;
+  }
+
   return {
+    async "topic.wait"(request) {
+      const message = request.message as TopicCalls["topic.wait"]["request"];
+      return reply(
+        context,
+        message,
+        message.kind,
+        await wait(request, message.payload),
+      );
+    },
     async "topic.write"(request) {
       const message = request.message as TopicCalls["topic.write"]["request"];
       return reply(

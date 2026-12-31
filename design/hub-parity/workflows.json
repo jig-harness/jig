@@ -1191,14 +1191,14 @@
       "id": "cli:topic",
       "entryPoint": "jig topic",
       "inputs": "a topic of the token's person, and what to read of it or write to it",
-      "result": "reads the topic, or writes to it once for one request key",
+      "result": "reads the topic, waits for the answers in it, or writes to it once for one request key",
       "failures": [
         "the topic is not there for the token",
         "another session has the lead",
         "the topic changed since it was read"
       ],
       "duties": [],
-      "evidence": "local-work: the command keeps an agent's own notes in the hub and starts no work. tools/packages/hub-topic-cli.test.ts holds its behaviour.",
+      "evidence": "local-work: the command keeps an agent's own notes in the hub and starts no work. tools/packages/hub-topic-cli.test.ts and hub-topic-wait-cli.test.ts hold its behaviour.",
       "cases": ["local-work"]
     },
     {

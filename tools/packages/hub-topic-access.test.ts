@@ -8,6 +8,7 @@ import {
   DECISION_ASK_PATH,
   TOPIC_NOT_HERE,
   TOPIC_READ_PATH,
+  TOPIC_WAIT_PATH,
   TOPIC_WRITE_PATH,
   type TopicCalls,
 } from "../../packages/protocol/src/topic-calls.ts";
@@ -45,6 +46,7 @@ import {
 
 const PATHS = {
   "topic.read": TOPIC_READ_PATH,
+  "topic.wait": TOPIC_WAIT_PATH,
   "topic.write": TOPIC_WRITE_PATH,
   "decision.ask": DECISION_ASK_PATH,
 } as const satisfies Record<keyof TopicCalls, string>;
