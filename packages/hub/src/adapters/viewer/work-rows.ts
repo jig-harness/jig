@@ -16,6 +16,7 @@ import type {
   SourceItemView,
   WorkItem,
 } from "../../storage/index.ts";
+import { standInStep } from "../../storage/launch-payer.ts";
 import { trackerPartition } from "../../storage/records.ts";
 import {
   attemptDeclineOf,
@@ -27,6 +28,7 @@ import {
   failedReadText,
   isPublished,
   isSettled,
+  minute,
   pausedLaneOf,
   pausedLaneText,
   placeText,
@@ -35,6 +37,7 @@ import {
   settledText,
   stateOf,
   time,
+  uncapital,
 } from "./attempt-facts.ts";
 import {
   approvalFacts,
@@ -48,6 +51,13 @@ import {
   readinessOf,
   sourceEnd,
 } from "./merge-facts.ts";
+import {
+  askedRoundText,
+  dueCard,
+  heldBackText,
+  redBaseSince,
+  refusalText,
+} from "./held-back-text.ts";
 import type { TrackerKeys } from "../../storage/awaited-issue.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { changeAreasOf } from "./change-area-row.ts";
@@ -76,21 +86,63 @@ const ENDED = {
   closed: "Closed at its source.",
 } as const;
 
+const UNNAMED = "Its account may not pay for this work now";
+
+/** The work as somebody reads it who does not see every machine: that an account
+ * may not pay, and not which accounts there are. */
+function withoutPayers(work: WorkItem): WorkItem {
+  const { attempt, offeredTo, ...rest } = work;
+  const hidden = <T extends { readonly payerRefusal?: string }>(said: T): T =>
+    said.payerRefusal ? { ...said, payerRefusal: UNNAMED } : said;
+  const { standIn: _standIn, ...ran } = attempt ?? {};
+  const { unplaced, ...offered } = offeredTo ?? {};
+  return {
+    ...rest,
+    ...(attempt ? { attempt: hidden(ran as typeof attempt) } : {}),
+    ...(offeredTo
+      ? {
+          offeredTo: {
+            ...(offered as typeof offeredTo),
+            skipped: offeredTo.skipped.map(hidden),
+            // The Hub's own refusals begin so, also where a host cut them off.
+            ...(unplaced && !/\bAccount /.test(unplaced) ? { unplaced } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+const shownTo = (access: ViewerAccess, repoId: string, work: WorkItem) =>
+  fleetScopeOn(access, repoId) === "all" ? work : withoutPayers(work);
+
 /** Why the host of an open offer may not take it yet. A runner's name is the
  * host's, so only whoever may see the host reads it. */
 function skippedText(
-  { offeredTo }: WorkItem,
+  { attempt, offeredTo }: WorkItem,
   visibleHostIds: readonly string[],
+  hostVisible: boolean,
 ): string[] {
   if (!offeredTo || !visibleHostIds.includes(offeredTo.hostId)) return [];
   const { skipped, unplaced } = offeredTo;
+  // The row has room for each reason once.
+  const ended = hostVisible ? attempt?.payerRefusal : undefined;
+  const said = [unplaced, ended];
+  const saidSteps = standInStep(ended);
+  const steps = skipped
+    .flatMap(({ payerRefusal }) => standInStep(payerRefusal))
+    .filter((step) => !saidSteps.includes(step));
   return [
     ...(unplaced ? [unplaced] : []),
-    ...skipped.map(({ name, untilMs }) =>
-      untilMs === null
+    ...skipped.flatMap(({ name, untilMs, payerRefusal }) => {
+      if (payerRefusal)
+        return said.some((text) => text?.includes(payerRefusal))
+          ? []
+          : [`Its machine skips ${name}: ${uncapital(payerRefusal)}.`];
+      return untilMs === null
         ? `Its machine skips ${name}: the sign-in failed.`
-        : `Its machine skips ${name} until ${time(untilMs)}: the limit is reached.`,
-    ),
+        : `Its machine skips ${name} until ${time(untilMs)}: the limit is reached.`;
+    }),
+    ...new Set(steps),
   ];
 }
 
@@ -140,8 +192,6 @@ function idleText(
 ): string[] {
   const { attempt, offeredUntilMs, order, item } = work;
   const idle = attempt?.terminal !== null;
-  const baseRefusal =
-    idle && offeredUntilMs === undefined ? order?.baseRefusal : undefined;
   const exhausted =
     idle &&
     !isSettled(work) &&
@@ -155,7 +205,7 @@ function idleText(
     : "No offer is open";
   const stage = order?.waitingStage;
   return [
-    ...(baseRefusal ? [baseRefusal] : []),
+    ...refusalText(work),
     ...(exhausted ? ["No attempts remain."] : []),
     ...byHandText(work),
     ...(unoffered
@@ -190,7 +240,7 @@ function reasonOf(
     ...askedRetry,
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),
-    ...skippedText(work, visibleHostIds),
+    ...skippedText(work, visibleHostIds, hostVisible),
     ...repair,
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
@@ -198,15 +248,28 @@ function reasonOf(
   ];
 }
 
-/** As many whole sentences as fit, and `last` always. */
-function fitted(sentences: readonly string[], last: string): string {
-  let text = "";
-  for (const sentence of sentences) {
-    const longer = text ? `${text} ${sentence}` : sentence;
-    if (longer.length + (last ? last.length + 1 : 0) > MAX_REASON) break;
-    text = longer;
-  }
-  return [text, last].filter(Boolean).join(" ");
+const lengthOf = (sentences: readonly string[]) => sentences.join(" ").length;
+
+/** As many whole sentences as fit: those of `first`, then those of `last`, and
+ * the others between them in the room that is left. */
+function fitted(
+  first: readonly string[],
+  sentences: readonly string[],
+  last: readonly string[],
+): string {
+  const kept: string[] = [];
+  const keeps = (sentence: string) => {
+    const fits = sentence !== "" && lengthOf([...kept, sentence]) <= MAX_REASON;
+    if (fits) kept.push(sentence);
+    return fits;
+  };
+  const start = first.filter(keeps);
+  const end = last.filter(keeps);
+  const isFull = sentences.findIndex(
+    (sentence) => sentence !== "" && !keeps(sentence),
+  );
+  const middle = isFull < 0 ? sentences : sentences.slice(0, isFull);
+  return [...start, ...middle, ...end].filter(Boolean).join(" ");
 }
 
 /** The facts the source stated. A field it never reported is left out, so a
@@ -270,28 +333,66 @@ function parentFacts(
     : {};
 }
 
-const minute = (atMs: number) =>
-  `${time(atMs).slice(0, 16).replace("T", " ")} UTC`;
-
 /** Health finds an unread pull request by these sentences. */
 function notReadText({ pullJudgment }: WorkItem): string[] {
   const notRead = pullJudgment?.notRead;
   if (!notRead) return [];
   const { sinceMs, nextAtMs } = notRead;
   return [
-    `Jig has not read the pull request since ${minute(sinceMs)}.`,
-    `The next try is due ${nextAtMs === null ? "soon" : `after ${minute(nextAtMs)}`}.`,
+    `Jig has not read the pull request since ${minute(sinceMs)}. The next try is due ${nextAtMs === null ? "soon" : `after ${minute(nextAtMs)}`}.`,
   ];
 }
 
-function unansweredText(work: WorkItem): string {
-  if (work.pullJudgment?.unansweredSinceMs === undefined) return "";
+const NO_ANSWER = "The forge gave no answer.";
+
+function unansweredText(work: WorkItem): readonly string[] {
+  if (work.pullJudgment?.unansweredSinceMs === undefined) return [];
   const at = work.pullJudgment.unansweredAtMs;
   return [
-    "The forge gave no answer.",
+    NO_ANSWER,
     ...(at === undefined ? [] : [`Last asked ${minute(at)}.`]),
     ...notReadText(work),
-  ].join(" ");
+  ];
+}
+
+/** What a row says of a pull request that the forge did not answer for. When
+ * it was last asked gives way to what holds a repair round back. */
+function unansweredReason(
+  work: WorkItem,
+  unanswered: readonly string[],
+  held: readonly string[],
+): string {
+  const unread = notReadText(work);
+  const isSaid = unread.length > 0 && work.heldBack?.reason === "evidence";
+  const said = [...(isSaid ? [] : held), ...askedRoundText(work)];
+  const place = placeText(work);
+  const whole = [...unanswered, ...said, ...place];
+  const lead = [NO_ANSWER, ...unread];
+  const short = dueCard(work, MAX_REASON - lengthOf(lead) - 1, said[0]);
+  if (short) said[0] = short;
+  return lengthOf(whole) <= MAX_REASON
+    ? whole.join(" ")
+    : fitted([...lead, ...said], [], place);
+}
+
+/** The first sentence of a wait that reached a person, and what follows it. The
+ * Inbox tells by it whether the wait for the base is the only one, so what a
+ * person must do stands with it and is left out only together. */
+function expiredWait(
+  work: WorkItem,
+  repair: readonly string[],
+  is: {
+    readonly isRedBase: boolean;
+    readonly isSaid: boolean;
+    readonly nowMs: number;
+  },
+) {
+  const person =
+    is.isRedBase && isOpenPull(work.item)
+      ? personSentences(work, is.nowMs)
+      : [];
+  const [wait = "", ...notes] = is.isSaid ? ["", ...repair] : repair;
+  return { lead: [wait, ...person].join(" "), notes, person };
 }
 
 function rowReason(
@@ -312,8 +413,20 @@ function rowReason(
   const timedOut =
     decision?.kind === "person" && decision.reason === "wait-expired";
   const unanswered = unansweredText(work);
-  if (unanswered && !timedOut) return [unanswered, ...place].join(" ");
-  const repair = repairText(work);
+  const held = heldBackText(work, nowMs);
+  if (unanswered.length && !timedOut)
+    return unansweredReason(work, unanswered, held);
+  const unread = notReadText(work);
+  // The Inbox tells by its first sentence that a pull request waits for the
+  // base. While Jig cannot read it, the row does not claim that.
+  const isRedBase =
+    timedOut &&
+    decision.waitingFor === "base-red" &&
+    !(held.length && unread.length);
+  const asked = askedRoundText(work);
+  const isSaid =
+    !isRedBase && (held.length > 0 || work.repair?.asked?.state === "read");
+  const repair = repairText(work, isSaid);
   const context = [
     ...pausedLaneText(work),
     ...scoped.epicWork,
@@ -328,26 +441,27 @@ function rowReason(
     ),
   ];
   const failed = failedReadText(work, nowMs);
-  if (timedOut) {
-    const unread = notReadText(work);
-    const read = failed.length || unread.length ? failed : [unanswered];
-    // The Inbox tells by these whether the wait for the base is the only one,
-    // so they stand first and are left out only together.
-    const person =
-      decision.waitingFor === "base-red" && isOpenPull(work.item)
-        ? personSentences(work, nowMs)
-        : [];
-    const [wait, ...notes] = repair;
-    const lead = [wait, ...person].join(" ");
-    const rest = context.filter((sentence) => !person.includes(sentence));
-    return fitted(
-      [lead, ...notes, ...read, ...rest, lastSentence].filter(Boolean),
-      [...unread, ...place].join(" "),
-    );
-  }
+  if (!timedOut)
+    return fitted([...held, ...asked], context, [
+      ...failed,
+      ...place,
+      lastSentence,
+    ]);
+  const read = failed.length || unread.length ? failed : unanswered;
+  const { lead, notes, person } = expiredWait(work, repair, {
+    isRedBase,
+    isSaid,
+    nowMs,
+  });
   return fitted(
-    context,
-    [...failed, ...place, lastSentence].filter(Boolean).join(" "),
+    [lead, ...(isRedBase ? redBaseSince(work) : held), ...unread, ...asked],
+    [
+      ...notes,
+      ...read,
+      ...context.filter((sentence) => !person.includes(sentence)),
+      lastSentence,
+    ],
+    place,
   );
 }
 
@@ -522,6 +636,11 @@ type RowDetails = [
 ];
 
 /** The rows of the repositories bound to this Hub. */
+function withReadyNote(r: string, w: WorkItem, t: number) {
+  const m = MAX_REASON - r.length - Number(!!r);
+  const a = w.pullJudgment?.readyCheckNote?.find((s) => s.length <= m);
+  return a && readinessOf(w, t) === "ready" ? (r ? `${r} ${a}` : a) : r;
+}
 export function workRows({ storage, repositories }: WorkRowOptions) {
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
@@ -571,15 +690,16 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
 
   /** The row of work that the caller found within the viewer's repositories. */
   function rowOf(
-    work: WorkItem,
+    whole: WorkItem,
     access: ViewerAccess,
     nowMs: number,
     lastSentence = "",
     loadedLinks?: LinkedItems,
   ): Row | undefined {
-    const { item, order, attempt } = work;
-    const repoId = nameOf(item);
+    const repoId = nameOf(whole.item);
     if (!repoId) return undefined;
+    const work = shownTo(access, repoId, whole);
+    const { item, order, attempt } = work;
     const readable = repositoriesWith(access, "work.read");
     const askedRetry = askedRetryText(work, (pull) =>
       readable.includes(nameOf(pull) ?? ""),
@@ -595,7 +715,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...blockersOf(work, nowMs),
     ];
     const epicWork = epicWorkText(item, trackerNames, readable);
-    const reason = rowReason(
+    const base = rowReason(
       work,
       nowMs,
       visibleHostIds,
@@ -604,6 +724,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       lastSentence,
       { epicWork, askedRetry },
     );
+    const reason = withReadyNote(base, work, nowMs);
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
     const linked = loadedLinks ?? storage.linkedItems(item, scope(access));

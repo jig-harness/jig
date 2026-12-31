@@ -15,6 +15,7 @@ import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { UNKNOWN_PUBLICATION_REFUSAL } from "../../packages/protocol/src/publication-preview.ts";
 import {
   type ClaimWorld,
+  evaluator,
   now,
   openClaimWorld,
   released,
@@ -132,6 +133,11 @@ test("a budget refusal still gives the state and assignee back and returns the r
   expect(world.issue).toMatchObject({ state: TODO, assignee: null });
   expect(logged(world, "claim-undone")).toBe(true);
   expectNotHeld(world);
+  // Nobody does anything, and the issue is offered again.
+  expect(workOf(world)?.offeredUntilMs).toBeUndefined();
+  await world.pollLinear();
+  await evaluator(world).evaluate(AbortSignal.timeout(5_000));
+  expect(workOf(world)?.offeredUntilMs).toBeDefined();
 }, 40_000);
 
 /** Run the next process of the host until it has given the attempt back. */

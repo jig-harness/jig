@@ -1,5 +1,4 @@
-// Scope: `repair-base-cases.ts` where a repair at work may no longer be pushed as
-// it is.
+// A repair waits when rules newly protect a file it changed.
 import { afterAll, beforeAll } from "bun:test";
 import { startSuite, type Suite } from "./harness/suite.ts";
 import { heldRepairCases } from "./repair-base-cases.ts";

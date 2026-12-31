@@ -9,7 +9,6 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
 import {
   addedPartitionKind,
-  digestBytes,
   entryDigest,
   failure,
   success,
@@ -17,6 +16,7 @@ import {
 } from "../recovery-log/integrity.ts";
 import type {
   AppendRecoveryEntry,
+  RecoveryEvidence,
   RecoveryPurgeMarker,
 } from "../recovery-log/port.ts";
 import {
@@ -37,11 +37,10 @@ import {
 } from "./connection.ts";
 import { chatOperations } from "./chat.ts";
 import { claimOperations } from "./claim.ts";
-import { controlOperations, storedViewerRequest } from "./control.ts";
+import { controlOperations } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
 import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
-import { effectEvidenceOperations } from "./sent-text.ts";
 import { grantStale, type Signed, signingBusy } from "./replay.ts";
 import {
   type GatheredGroup,
@@ -51,7 +50,6 @@ import {
   nonceRecorder,
 } from "./gathered-decisions.ts";
 import { gcCandidateReads } from "./gc-candidates.ts";
-import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import {
   type FeedChange,
@@ -87,6 +85,7 @@ import {
 } from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
+import { payerCheck } from "./stand-in.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
 import { ownerLeaseOperations } from "./owner-leases.ts";
@@ -99,9 +98,9 @@ import {
   advanceHead,
   applyPurgeMarkers,
   appliedEntry,
+  buildAppendRequest,
   checkpoint,
   diagnose,
-  encodeDecision,
   insertPartition,
   type FailureContext,
   type HubRecoveryOptions,
@@ -120,7 +119,6 @@ import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { takeOverOperations } from "./take-over-pull.ts";
-import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
@@ -141,14 +139,15 @@ import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import {
   heldSources,
-  sourceBindingOperations,
-  sourceBindingReads,
+  jiraLaunchStopped,
+  sourceBindings,
 } from "./source-bindings.ts";
 import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
 import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { namedViewerOperations } from "./issuer-names.ts";
+import { recoveredEvidenceOperations } from "./recovered-evidence.ts";
 import { teamOperations } from "./teams.ts";
 import { viewerWorkingSetOperations } from "./viewer-working-set.ts";
 import { workOperations } from "./work.ts";
@@ -160,6 +159,8 @@ interface MutationConfig {
   readonly retryKey?: string;
   /** Evaluated after a decision that appends, so it can name what that created. */
   readonly evidence?: () => AppendRecoveryEntry["evidence"];
+  /** Up to five independently erasable texts committed with the decision. */
+  readonly evidenceList?: () => AppendRecoveryEntry["evidenceList"];
 }
 
 type Refused = Extract<Decision, { ok: false }>;
@@ -174,6 +175,12 @@ export type RecoveryMutation = <Result extends Decision>(
 /** Purge one object's evidence unless `settled` already answers the caller. */
 export type RecoveryPurge = (
   marker: RecoveryPurgeMarker,
+  settled: (db: Queries) => Decision | undefined,
+) => Promise<Decision>;
+
+/** Store erasable evidence outside `recovery_entry` under the writer fence. */
+export type RecoveryEvidenceStore = (
+  evidence: RecoveryEvidence,
   settled: (db: Queries) => Decision | undefined,
 ) => Promise<Decision>;
 
@@ -344,20 +351,18 @@ function coordinatorWriter(
           ? await transitionsAt(inspect, feedChange, atMs, entry)
           : [];
       if (hasPaused() || disposed) return refuse("recovery-paused");
-      const evidence = config?.evidence?.();
-      const request: AppendRecoveryEntry = {
-        ...fence,
+      const request = buildAppendRequest({
+        fence,
         partition,
-        expectedPrevSeq: previous.seq,
-        expectedPrevDigest: previous.digest,
+        previous,
         opId,
-        version: 1,
+        serial,
+        priorOpId: position.op_id,
         retryKey: config?.retryKey ?? null,
-        decidedTransition: encodeDecision({ serial, opId: position.op_id }),
         payload,
-        payloadDigest: digestBytes(payload),
-        ...(evidence ? { evidence } : {}),
-      };
+        evidence: config?.evidence?.(),
+        evidenceList: config?.evidenceList?.(),
+      });
       const expected = entryDigest({ ...request, seq });
       beginDurableWrite(entry);
       const confirmed = await observeLoopPass("storage.recovery-append", () =>
@@ -526,18 +531,30 @@ function coordinatorWriter(
       return changed;
     });
 
+  const storeEvidence: RecoveryEvidenceStore = (evidence, settled) =>
+    write(async (_position, beginDurableWrite) => {
+      const answer = settled(db);
+      if (answer) return answer;
+      const entry = appliedEntry(db, "directory");
+      beginDurableWrite(entry);
+      const stored = await options.log.storeEvidence(fence, evidence);
+      if (!stored.ok) return pause(stored.code, entry);
+      if (disposed) return pause();
+      return changed;
+    });
+
   /** The independent log creates the partition first. If this process stops
    * before its own commit, the next recovery copies the partition. */
-  function addPartition(partition: string): Promise<Decision> {
-    return write(async (_position, beginDurableWrite) => {
+  function addPartition(partition: string, isLate = () => false) {
+    return write<Decision>(async (_position, beginDurableWrite) => {
+      if (isLate()) return refuse("deadline-passed");
       if (!addedPartitionKind(partition))
         throw new HubStorageError(
           "invalid-input",
           "expected a Hub host, repository or tracker partition",
         );
       if (readHead(db, partition)) return unchanged;
-      // The partition's empty head, before its first entry.
-      const entry = { partition, seq: 0 };
+      const entry = { partition, seq: 0 }; // The head before any entry.
       beginDurableWrite(entry);
       const added = await options.log.addPartition(fence, partition);
       if (!added.ok) return pause(added.code, entry);
@@ -615,8 +632,7 @@ function coordinatorWriter(
   async function stop() {
     if (disposed) return;
     await exclusively(async () => {
-      // A paused run may owe the database an entry of its log, so it has no
-      // clean end.
+      // A paused run may owe the database an entry of its log, so it has no clean end.
       if (hasPaused()) return;
       try {
         store.begin();
@@ -654,6 +670,7 @@ function coordinatorWriter(
     gathered,
     sign,
     purge,
+    storeEvidence,
     addPartition,
     recordNonce,
     keepDerived,
@@ -679,8 +696,7 @@ function coordinatorWriter(
   };
 }
 
-/** Open authority over a SQLite file, only after a successful fence advance and
- * complete replay. */
+/** Open authority over a SQLite file, only after a successful fence advance and complete replay. */
 export const recoverHubStorage = (
   config: ListenerStorageConfig,
   options: HubRecoveryOptions,
@@ -729,8 +745,7 @@ export async function recoverStorage(
         baseMergeabilityOperations(read, mutate),
         deliveryRepairOperations(read, mutate, now),
         Object.assign(
-          sourceBindingReads(read),
-          sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
+          sourceBindings(read, writer, fence, now, config),
           giveBackReads(read),
           giveBackOperations(writer.mutate),
         ),
@@ -743,7 +758,7 @@ export async function recoverStorage(
     );
     const sources = Object.assign(
       intake,
-      sourceReadOperations(read, mutate, now),
+      sourceReadOperations(read, mutate, now, config, served),
       Object.assign(
         sourceItemOperations(read),
         Object.assign(
@@ -771,7 +786,7 @@ export async function recoverStorage(
     const decisions = Object.assign(
       work,
       Object.assign(
-        claimOperations(writer.mutate, read, now, held, config),
+        claimOperations(writer.mutate, read, now, held, config, options.start),
         offerOperations(writer.mutate, read, now, held, config),
         resultOperations(writer.mutate, now, config),
         Object.assign(
@@ -815,10 +830,8 @@ export async function recoverStorage(
       joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
       Object.assign(
         enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
-        Object.assign(
-          namedViewerOperations(writer.mutate, read, now),
-          teamOperations(writer.mutate, read, now),
-        ),
+        namedViewerOperations(writer.mutate, read, now),
+        teamOperations(writer.mutate, read, now),
         viewerWorkingSetOperations(writer.mutate, read, now),
       ),
       Object.assign(
@@ -878,50 +891,24 @@ export async function recoverStorage(
         now,
         config.pickupLabels,
         config.spendCaps,
+        jiraLaunchStopped(fence.recoveryEpoch),
+        payerCheck(config.payingAccounts, load.hasGone),
       ),
       Object.assign(
         settlementOperations(writer.mutate, read, fence.instanceId, now),
         effectOutcomeOperations(writer.mutate, now),
         operatorOperations(writer.mutate, read, now),
       ),
-      effectEvidenceOperations(
-        writer.mutate,
+      recoveredEvidenceOperations(
+        writer,
         read,
         options.log,
         fence,
-        writer.purge,
-        writer.serving,
         now,
-      ),
-      Object.assign(
-        requestReasonOperations(
-          writer.mutate,
-          read,
-          options.log,
-          fence,
-          writer.purge,
-          writer.serving,
-          now,
-          (db, requestId) => storedViewerRequest(db, requestId, now()),
-        ),
-        inboxMessageOperations(
-          writer.mutate,
-          read,
-          now,
-          options.log,
-          fence,
-          writer.purge,
-          writer.serving,
-        ),
+        options.random,
       ),
     );
-    const measured = measurementOperations(
-      writer.mutate,
-      read,
-      writer.purge,
-      now,
-      cycles,
-    );
+    const measured = measurementOperations(writer, read, now, config, cycles);
     return success(
       Object.assign(
         connectors,
@@ -964,7 +951,9 @@ export async function recoverStorage(
               ) => T,
             ): T {
               return writer.together((gathered) =>
-                build(sourceReadOperations(read, gathered, now)),
+                build(
+                  sourceReadOperations(read, gathered, now, config, served),
+                ),
               );
             },
             addPartition: writer.addPartition,
@@ -994,6 +983,7 @@ export async function recoverStorage(
   }
 }
 
+export { coordinatorWriter };
 export type RecoveredHubStorage = Extract<
   Awaited<ReturnType<typeof recoverHubStorage>>,
   { ok: true }

@@ -339,8 +339,8 @@ async function numberedIssue(
 }
 
 export function createJiraReader(options: JiraReaderOptions): LinearReader {
-  const { sourceInstanceId, projects, siteRead } = options;
-  const context = { sourceInstanceId, projects };
+  const { sourceInstanceId, projects, listedValues, siteRead } = options;
+  const context = { sourceInstanceId, projects, listedValues };
   const partition = trackerPartition(sourceInstanceId);
   const { background, pollFrom, readFrom } = trackerLanes(options);
   const subject = (projectId: string) =>

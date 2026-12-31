@@ -13,7 +13,10 @@ import {
   safeInteger,
   storedInteger,
   unchanged,
+  withDispensable,
 } from "./connection.ts";
+import { packageWords, recordClaimFacts } from "./claim-facts.ts";
+import type { ClaimRules } from "./claim-item.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkDutyLease } from "./owner-leases.ts";
 import { decidedNow } from "./records.ts";
@@ -159,7 +162,9 @@ export function claimOperations(
     repositories = [],
     sourceInstanceClaimKeys: namesSource,
   }: ClaimKeyConfig & Pick<ListenerStorageConfig, "repositories"> = {},
+  { hubDigest }: { readonly hubDigest?: string } = {},
 ) {
+  const words = packageWords(mutate);
   return {
     /** Called under the reply's signing fence, after the claim has committed. */
     claimOwnerLive(claim: WorkGrantedReply["payload"]) {
@@ -177,7 +182,11 @@ export function claimOperations(
       );
     },
 
-    async claimWork(request: KeyedWorkClaim, providerRefusal?: string) {
+    async claimWork(
+      request: KeyedWorkClaim,
+      providerRefusal?: string,
+      rules?: ClaimRules,
+    ) {
       const {
         workId,
         offerId,
@@ -211,48 +220,64 @@ export function claimOperations(
         },
         receivedAtMs,
       );
-      const decision = await mutate(
-        "work",
-        ["directory"],
-        (tx, opId) => {
-          const input = decidedNow(request, now);
-          const { nowMs } = input;
-          const checked = checkWorkReplay(tx, input, identity, "start");
-          if (!checked.ok) return checked;
-          if (checked.replay.kind === "prior")
-            return replayClaim(tx, input, checked.replay.outcome);
-          const scope = offeredScopeRefusal(tx, input, repositories);
-          if (scope) return scope;
-          if (providerRefusal !== undefined) {
-            const ownership = checkDutyLease(
-              tx,
-              input,
-              ownerDutyOfOffer(tx, input.offerId),
-              input,
-            );
-            if (!ownership.ok) return ownership;
-            return endOfferForProviderPolicy(tx, input, providerRefusal);
-          }
-          if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
-          if (retrySlotObstacle(tx, workId, nowMs))
-            return refuse("work-unavailable");
-          const decided = decideWorkClaim(tx, input, held, namesSource);
-          if (!decided.ok) return decided;
-          const value: WorkClaimReceipt = {
-            workId,
-            attempt: decided.attempt,
-            leaseId,
-            leaseExpiresAtMs: expiresAtMs,
-            evidenceRevision: expectedEvidenceRevision,
-            evaluationGeneration,
-            grantedAtMs: nowMs,
-          };
-          tx.run(sql`INSERT INTO attempt_recovery(p,work_id,attempt_no,offer_id,grant_rev)
+      const decision = await withDispensable((dispensable) =>
+        mutate(
+          "work",
+          ["directory"],
+          (tx, opId) => {
+            const input = decidedNow(request, now);
+            const { nowMs } = input;
+            const checked = checkWorkReplay(tx, input, identity, "start");
+            if (!checked.ok) return checked;
+            if (checked.replay.kind === "prior")
+              return replayClaim(tx, input, checked.replay.outcome);
+            const scope = offeredScopeRefusal(tx, input, repositories);
+            if (scope) return scope;
+            if (providerRefusal !== undefined) {
+              const ownership = checkDutyLease(
+                tx,
+                input,
+                ownerDutyOfOffer(tx, input.offerId),
+                input,
+              );
+              if (!ownership.ok) return ownership;
+              return endOfferForProviderPolicy(tx, input, providerRefusal);
+            }
+            if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
+            if (retrySlotObstacle(tx, workId, nowMs))
+              return refuse("work-unavailable");
+            const decided = decideWorkClaim(tx, input, held, namesSource);
+            if (!decided.ok) return decided;
+            const value: WorkClaimReceipt = {
+              workId,
+              attempt: decided.attempt,
+              leaseId,
+              leaseExpiresAtMs: expiresAtMs,
+              evidenceRevision: expectedEvidenceRevision,
+              evaluationGeneration,
+              grantedAtMs: nowMs,
+            };
+            tx.run(sql`INSERT INTO attempt_recovery(p,work_id,attempt_no,offer_id,grant_rev)
           VALUES ('work',${workId},${value.attempt},${offerId},${grantRevision})`);
-          saveReplay(tx, identity, "work", opId, value);
-          return { ...changed, value };
-        },
-        { retryKey: identity.key },
+            dispensable(() =>
+              recordClaimFacts(
+                tx,
+                {
+                  workId,
+                  attempt: value.attempt,
+                  hostId: input.hostId,
+                  boot: input.boot,
+                  nowMs,
+                  words,
+                },
+                { hubDigest, rules },
+              ),
+            );
+            saveReplay(tx, identity, "work", opId, value);
+            return { ...changed, value };
+          },
+          { retryKey: identity.key },
+        ),
       );
       // Reply with the refusal only after the closure is durable.
       if (!decision.ok) return decision;

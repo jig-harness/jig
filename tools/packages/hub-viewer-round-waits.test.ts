@@ -457,7 +457,8 @@ test.each(["budget-exhausted", "server-fault"] as const)(
     else await on.refuse(next);
     scratch.advance(11 * MINUTE);
     const text = await on.reason();
-    expect(text).toStartWith("The checks did not finish in time");
+    expect(text).toStartWith("The next repair round has waited since ");
+    expect(text).toContain("for this commit’s checks; a person can rerun them");
     expect(text).toContain(
       `Jig has not read the pull request since ${since}. The next try is due after ${minuteOf(next)}.`,
     );

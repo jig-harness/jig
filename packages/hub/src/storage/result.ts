@@ -18,6 +18,7 @@ import {
   HubStorageError,
   identifier,
   type Queries,
+  type ReviewDigest,
   refuse,
   safeInteger,
   storedInteger,
@@ -403,9 +404,11 @@ export function resultOperations(
   {
     spendCaps = new Map(),
     pickupLabels = [],
+    reviewDigest,
   }: {
     readonly spendCaps?: SpendCaps | undefined;
     readonly pickupLabels?: readonly string[] | undefined;
+    readonly reviewDigest?: ReviewDigest | undefined;
   },
 ) {
   return {
@@ -465,6 +468,7 @@ export function resultOperations(
             ),
             result,
             receivedAtMs: nowMs,
+            reviewDigest,
           });
           recordSpend(tx, spendCaps, result);
           if (

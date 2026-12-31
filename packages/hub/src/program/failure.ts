@@ -12,6 +12,7 @@ import {
   ForeignInstance,
 } from "../storage/connection.ts";
 import type { ShortDisk } from "../storage/copy.ts";
+import { DatabaseServing } from "../storage/program.ts";
 
 export type Code =
   | HubStartupFailureCode
@@ -94,6 +95,18 @@ const lossyHints: Readonly<Record<LossyWay["source"], string>> = {
 const poorerCopyHint =
   "this synchronous copy is not as the Hub left it, or lost something that the recovery log still holds. No damage was found in the log itself, and it holds all that this copy tells of. If recoveryCopyPath names the wrong file, correct it. Otherwise make the copy again. Stop the Hub. Move this file and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again";
 
+/** What `provision` could not do, and the way out once no Hub runs. */
+const unaskedHints = {
+  socket: [
+    "this administration socket could not be asked whether a Hub still runs",
+    "Then start the Hub that served last once more, with its own release and account, and stop it: its start replaces this file. Or let the account that owns the folder, or root, remove this one file",
+  ],
+  folder: [
+    "this folder of the Hub's administration sockets could not be read",
+    "The account that runs the Hub must own this folder, with mode 0700, and be able to enter every folder above it. Let its owner or root correct that, or move it away if it is no folder",
+  ],
+} as const;
+
 /** Comes before a step that gives up a file, where a passing error of the disk
  * could have led to the same refusal. */
 const onceMoreHint =
@@ -131,6 +144,25 @@ export class Refusal extends Error {
       "storage-unavailable",
       cause,
       `${path}: this database is damaged, so no backup was written. Keep the backups you have, stop the Hub, and follow the README's section "After the database is damaged"`,
+    );
+  }
+  static databaseServing(cause: DatabaseServing) {
+    return new Refusal(
+      "storage-unavailable",
+      cause,
+      cause.engine === "sqlite"
+        ? "a Hub or another program has this database open, so nothing was changed. Stop the Hub, wait until it ends, and run: main.js provision <configuration>"
+        : "a Hub is running, or another program holds this database, so nothing was changed. Stop the Hub, wait until it ends, and run: main.js provision <configuration>. If its machine is gone, PostgreSQL ends the session in about 25 seconds (up to 1 minute for a decision, 10 minutes during recovery). If a Hub hangs on a live machine, stop or end it first. This command sees a Hub on another machine only while that Hub holds the session for its decisions, so make sure yourself that none runs there",
+    );
+  }
+  /** `provision` could not ask a socket of the Hub's administration, or not
+   * read their folder, so a Hub may run that it does not see. */
+  static unaskedHub(path: string, kind: "socket" | "folder", cause: unknown) {
+    const [what, wayOut] = unaskedHints[kind];
+    return new Refusal(
+      "storage-unavailable",
+      cause,
+      `${path}: ${what} (${problemOf(cause)}), so nothing was changed. It may belong to another account, for example because a Hub once ran as root. First make sure that no Hub runs on this database, under any account. Never remove or change this ${kind} while one could still run. ${wayOut}. Then run: main.js provision <configuration>`,
     );
   }
   static log(fault: RecoveryLogFault, cause: unknown = fault) {
@@ -241,6 +273,7 @@ export function atStep(step: string, error: unknown): unknown {
 
 function refused(code: Code, cause: unknown): Refusal {
   if (cause instanceof Refusal) return cause;
+  if (cause instanceof DatabaseServing) return Refusal.databaseServing(cause);
   return new Refusal(
     cause instanceof ForeignInstance ? "foreign-database" : code,
     cause,

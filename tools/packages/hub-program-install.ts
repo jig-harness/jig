@@ -1,18 +1,17 @@
 import { expect } from "bun:test";
 import { SQL } from "bun";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
-import { once } from "node:events";
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -24,6 +23,7 @@ import {
 } from "../../packages/protocol/src/host-proof.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
+import { openHostForwarder } from "./hub-enrollment-helpers.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import {
   collectProgramStderr,
@@ -156,52 +156,6 @@ export async function readCoordinator(ownerUrl: string) {
   }
 }
 
-/** An enrolled host keeps its URL while the installed program restarts.
- * Hold that loopback port in the fixture and forward to the current process.
- * Without a connection the host reaches no process, also not the next one. */
-export async function openHostForwarder() {
-  let target: URL | undefined;
-  let connected = true;
-  const clients = new Set<Socket>();
-  const server = createServer((client) => {
-    if (!target || !connected) {
-      client.destroy();
-      return;
-    }
-    const hub = connect(Number(target.port), target.hostname);
-    clients.add(client);
-    client.once("error", () => client.destroy());
-    hub.once("error", () => hub.destroy());
-    client.once("close", () => {
-      clients.delete(client);
-      hub.destroy();
-    });
-    hub.once("close", () => client.destroy());
-    client.pipe(hub).pipe(client);
-  });
-  server.listen(loopback.port, loopback.hostname);
-  await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
-  const origin = `http://${loopback.hostname}:${port}`;
-
-  function forwardTo(host?: string) {
-    for (const client of clients) client.destroy();
-    target = host === undefined ? undefined : new URL(host);
-  }
-  return {
-    origin,
-    forwardTo,
-    connect(isConnected: boolean) {
-      connected = isConnected;
-      if (!connected) for (const client of clients) client.destroy();
-    },
-    [Symbol.asyncDispose]() {
-      forwardTo();
-      return new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
-}
-
 type CheckProgram = (hub: Program) => Promise<void>;
 
 async function buildPrograms(cwd: string) {
@@ -269,6 +223,60 @@ export async function withProgram(
     await check(await install(cwd, forwarder, await prepare(cwd)));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+/** Another program that has the recovery log open, and may be writing. It is
+ * killed at the end, since a program that closes the log would fold it. */
+export async function holdLog(path: string, begin: string) {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `import { Database } from "bun:sqlite";
+       const db = new Database(${JSON.stringify(path)}, { readwrite: true, create: false });
+       db.query("SELECT 1 FROM main.sqlite_schema").get();
+       ${begin}
+       console.log("held");
+       setInterval(() => db, 60_000);`,
+    ],
+    { stdout: "pipe", stderr: "inherit" },
+  );
+  const reader = child.stdout.getReader();
+  const { value } = await reader.read();
+  reader.releaseLock();
+  expect(new TextDecoder().decode(value)).toContain("held");
+  return {
+    async [Symbol.asyncDispose]() {
+      child.kill("SIGKILL");
+      await child.exited;
+    },
+  };
+}
+
+/** `provision` says what to do about an administration socket, and then about
+ * the folder of these sockets, that another account keeps from it. A file whose
+ * mode shuts this account out answers it as another account's does. */
+export function expectUnaskedSocket(folder: string, refuse: () => string) {
+  const [name] = readdirSync(folder);
+  const socket = join(folder, name ?? "no socket was left");
+  for (const { path, mode, wayOut } of [
+    { path: socket, mode: 0o600, wayOut: "start the Hub that served last" },
+    { path: folder, mode: 0o700, wayOut: "mode 0700" },
+  ]) {
+    chmodSync(path, 0);
+    try {
+      const refusal = refuse();
+      expect(refusal).toContain(`storage-unavailable: ${path}: `);
+      expect(refusal).toContain("(EACCES), so nothing was changed");
+      expect(refusal).toContain("First make sure that no Hub runs");
+      expect(refusal).toContain("while one could still run");
+      expect(refusal).toContain(wayOut);
+      expect(refusal).toContain("main.js provision <configuration>");
+    } finally {
+      chmodSync(path, mode);
+    }
   }
 }
 
@@ -483,8 +491,10 @@ Object.defineProperty(performance, "now", { value: () => {
   ): Promise<LogRow[]> {
     const before = clock.now();
     const { overrides, preload } = options;
+    // A store on PostgreSQL names no file and is this program's own.
+    const served: { databasePath?: string } = { ...config, ...overrides };
     const primary =
-      { ...config, ...overrides }.databasePath === config.databasePath;
+      (served.databasePath ?? config.databasePath) === config.databasePath;
     const child = Bun.spawn(command("start", overrides, preload), {
       cwd,
       env: { ...env, ...options.env },

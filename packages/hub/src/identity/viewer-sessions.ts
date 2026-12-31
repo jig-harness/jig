@@ -30,8 +30,10 @@ import { RequestRefusal } from "../server/refusal.ts";
 import type { HubAuth, ViewerPrincipal } from "../server/types.ts";
 import type { StoredSession } from "../storage/index.ts";
 import { type ViewerProfile, viewerSubject } from "../storage/viewers.ts";
+import { heldPolls } from "../viewer/limit.ts";
 import { derivedKey, type IdentityContext, secretHash } from "./context.ts";
 import { accepted, viewerRefusal, viewerValue } from "./refusals.ts";
+import { topicMark } from "./topic-mark.ts";
 import { frontPrincipal } from "./viewer-names.ts";
 
 const SESSION_LIFETIME = 12 * 3_600_000;
@@ -97,7 +99,13 @@ export async function viewerSessions(context: IdentityContext) {
   const { instanceId } = instance;
   const groups =
     oidc && groupAccess(oidc.groupGrants, oidc.served, () => hub.teams());
-  const directory = createRecoveredViewerDirectory(hub, { groups, now });
+  const { personReachesTopic } = context;
+  const directory = createRecoveredViewerDirectory(hub, {
+    groups,
+    now,
+    personReachesTopic,
+    topicMark: topicMark(context),
+  });
   const authority = createViewerAuthority(instanceId, directory, now);
   const csrfKey = derivedKey(context, "viewer-csrf");
   const cursorKey = await crypto.subtle.importKey(
@@ -228,6 +236,8 @@ export async function viewerSessions(context: IdentityContext) {
     tokens: createViewerTokens(instanceId, directory, cursorKey, now),
     verifyAccess: accessCheck(context, directory),
     accessNow,
+    /** The requests that this Hub holds open, of pages and of agents. */
+    polls: heldPolls(now),
     /** The secret of this instance for the cursors of the feed and the list. */
     feedKey: derivedKey(context, "viewer-feed"),
 

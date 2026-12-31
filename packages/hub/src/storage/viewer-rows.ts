@@ -8,6 +8,7 @@ import {
   type LiveViewerGrant,
   type ViewerTokenRecord,
 } from "../core/viewer/ports.ts";
+import { storedAgentTerms } from "../core/viewer/topic-reach.ts";
 import {
   HubStorageError,
   type Queries,
@@ -140,6 +141,7 @@ const FIELDS: Readonly<
     grantRevision: whole,
     requestKey: text,
     sessionHash: maybe(text),
+    forAgent: maybe((value) => storedAgentTerms(value) !== undefined),
     rotation: maybe(
       shaped<keyof NonNullable<ViewerTokenRecord["rotation"]>>({
         successorId: text,

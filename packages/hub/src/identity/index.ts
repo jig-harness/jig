@@ -8,6 +8,7 @@ import {
   proofOf,
 } from "../storage/merge-publisher-proof.ts";
 import { effectHandlers } from "../effects/handlers.ts";
+import { jiraClaimHandlers } from "../effects/jira-claim.ts";
 import { administration } from "./administration.ts";
 import type { HubHandler } from "../server/types.ts";
 import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
@@ -25,7 +26,11 @@ import { type HubIdentityOptions, identityContext } from "./context.ts";
 import { hostHandlers } from "./hosts.ts";
 import { joinHandlers } from "./joins.ts";
 import { teamAdministration, teamChanges } from "./team-administration.ts";
+import { decisionHandlers } from "./decision-handlers.ts";
 import { teamHandlers } from "./team-handlers.ts";
+import { ownTopicsHandler } from "./own-topics.ts";
+import { topicPageHandlers } from "./topic-page-handlers.ts";
+import { topicHandlers } from "./topic-handlers.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { signInHandlers } from "./sign-in.ts";
@@ -83,6 +88,19 @@ export async function createHubIdentity({
     viewers,
     mergeOptions,
   );
+  const ownTopics: Readonly<Record<string, HubHandler>> = ownTopicsHandler(
+    context,
+    viewers,
+  );
+  const decisions: Readonly<Record<string, HubHandler>> = decisionHandlers(
+    context,
+    viewers,
+    mergeOptions.repositories,
+  );
+  const topicPages: Readonly<Record<string, HubHandler>> = topicPageHandlers(
+    context,
+    viewers,
+  );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
     handlers: {
@@ -93,6 +111,7 @@ export async function createHubIdentity({
         ...leaseHandlers({ ...context, offeredTarget }),
         ...ownerLeaseHandlers(context),
         ...effectHandlers(context),
+        ...jiraClaimHandlers(context),
         "merge.send": mergePublisherHandler(context, mergeOptions),
         ...resultHandlers(context),
         ...hostStatusHandlers(context),
@@ -103,13 +122,20 @@ export async function createHubIdentity({
         ...auth,
         ...controls,
         ...merges,
+        ...ownTopics,
+        ...decisions,
+        ...topicPages,
         ...signInHandlers(context, viewers, signIn),
       },
       feed: {
         ...feed,
         ...controls,
         ...merges,
+        ...decisions,
         ...teamHandlers(context, viewers, changeTeam),
+        ...topicHandlers(context, viewers),
+        ...ownTopics,
+        ...topicPages,
       },
     },
     administration: {

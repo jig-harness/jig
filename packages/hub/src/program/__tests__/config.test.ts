@@ -273,6 +273,20 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(rate({ backupMiBPerSecond: 25 })).toBe(25 * mib);
     for (const backupMiBPerSecond of [0, -1, 1.5, "100", null, 10_001])
       expect(() => rate({ backupMiBPerSecond })).toThrow();
+    // Without a payer in the file the store hears of no rule at all.
+    const paying = (extra: object) => {
+      writeFileSync(
+        join(dir, "payer.json"),
+        JSON.stringify({ ...JSON.parse(text), ...extra }),
+      );
+      return readConfig(join(dir, "payer.json"), "provision").storage;
+    };
+    expect(paying({})).not.toHaveProperty("payingAccounts");
+    const payer = { name: "acme", accounts: ["Cedar"] };
+    expect(paying({ payer })).toHaveProperty("payingAccounts", {
+      own: new Set(["Cedar"]),
+      standIns: new Set(),
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

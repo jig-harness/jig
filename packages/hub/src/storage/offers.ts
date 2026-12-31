@@ -1,3 +1,4 @@
+import { endPlaceWait } from "./place-waits.ts";
 import { reviewerHold } from "./reviewer-health.ts";
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
@@ -6,6 +7,7 @@ import { closedPullStep, type StartOfWork } from "./closed-pulls.ts";
 import {
   linkedPullOpen,
   linkedPullsInTheWay,
+  onlyUnread,
   pullName,
 } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
@@ -55,6 +57,7 @@ import { takeoverInTheWay } from "./merged-rest.ts";
 import { closedSinceDispatch } from "./source.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import {
+  latestGap,
   latestWatermark,
   offerEvidenceMatches,
   pickupBlocked,
@@ -68,6 +71,7 @@ import {
   offerBody,
   offeredEventRow,
   offerStands,
+  wentPast,
   type WorkOffer,
 } from "./work.ts";
 import { isolationVerified } from "./publication-record.ts";
@@ -299,6 +303,7 @@ export function dispatchAccepted(
     workId.split(":");
   const work = {
     workId,
+    byPerson: true,
     target: canonicalJson([ref.partition, ref.item]),
     targets: [
       { kind: "tracker-assignment", sourceInstanceId, workspaceId, itemId },
@@ -418,6 +423,7 @@ function recordOffer(
     namesSource,
   );
   if (!stored.ok) return stored;
+  endPlaceWait(tx, workId, nowMs);
   if (terms.evaluated) {
     const { wait } = terms.evaluated;
     const { pickupPosition } = terms.evaluated;
@@ -499,12 +505,17 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
   readonly lifetimeMs: number;
 };
 
+/** A read that left an open gap on the issue is tried again after this long. */
+const GAP_RETRY_MS = 60_000;
+
+const explicitOffer = sql`json_type(o.payload,'$.automatic') IS NULL
+  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL`;
+
 // A decline starts a retry of the explicit dispatch. Its last offer can then
 // expire on a dispatcher that never declines. A claim ends this retry.
 export const waitingDispatch = sql`o.evaluation=w.evaluation
   AND o.status IN ('declined','pending','invalidated')
-  AND json_type(o.payload,'$.automatic') IS NULL
-  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
+  AND ${explicitOffer}
   AND EXISTS (SELECT 1 FROM offer d WHERE d.p=o.p AND d.work_id=o.work_id
     AND d.status='declined' AND d.evaluation > COALESCE((
       SELECT max(evaluation) FROM offer c WHERE c.p=o.p AND c.work_id=o.work_id AND c.status='claimed'
@@ -514,8 +525,7 @@ export const waitingDispatch = sql`o.evaluation=w.evaluation
 // work for it any more. `reofferDispatch` finds this offer stale, so its caller
 // renews the dispatch from a fresh read of the issue.
 export const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
-  AND json_type(o.payload,'$.automatic') IS NULL
-  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
+  AND ${explicitOffer}
   AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r
       ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
     WHERE a.p=o.p AND a.work_id=o.work_id AND a.terminal='asked' AND r.offer_id=o.offer_id
@@ -601,6 +611,7 @@ function replaceDeclined(
     namesSource,
   );
   if (stored.ok) {
+    endPlaceWait(tx, workId, nowMs);
     clearBaseRefusal(tx, workId);
     announce(tx, input, {
       ...original,
@@ -709,6 +720,36 @@ export function offerOperations(
                 ? storedInteger(expires_ms, "offer expiry")
                 : 0,
           })),
+      );
+    },
+
+    /** The issues whose open explicit offer only waits for a newer read of the
+     * issue and of its closing pull requests, and when each is due. */
+    heldDispatches() {
+      return readQuery(() =>
+        read
+          .all<{ offer_id: string; work_id: string }>(
+            sql`SELECT o.offer_id,o.work_id FROM offer AS o
+              WHERE o.p='work' AND o.status='pending' AND o.expires_ms>${now()}
+                AND ${explicitOffer}`,
+          )
+          .flatMap(({ offer_id: offerId, work_id: workId }) => {
+            const pulls = linkedPullsInTheWay(read, workId).filter(
+              (pull) =>
+                !(onlyUnread(pull) && wentPast(read, workId, pull, offerId)),
+            );
+            const due = pulls.flatMap(({ issueDueAtMs }) => issueDueAtMs ?? []);
+            // A read that did not find the issue holds the offer back alone.
+            const { partition, item: target = "" } = sourceItemOf(workId) ?? {};
+            const gap =
+              pulls.length === 0 && partition
+                ? latestGap(read, { partition, target })
+                : undefined;
+            if (gap?.open) due.push(gap.observedAtMs + GAP_RETRY_MS);
+            // One that is known to be open keeps the offer back all the same.
+            if (due.length === 0 || due.length < pulls.length) return [];
+            return [{ offerId, workId, dueAtMs: Math.min(...due) }];
+          }),
       );
     },
 

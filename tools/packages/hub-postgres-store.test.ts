@@ -23,6 +23,7 @@ import {
   askedOneMoreRoundAt,
   askedRoundDeadlinesAfter,
   endStoppedRounds,
+  newestAskedRound,
   oneMoreRoundId,
 } from "../../packages/hub/src/storage/one-more-round.ts";
 import { pullReadinessOperations } from "../../packages/hub/src/storage/pull-readiness.ts";
@@ -690,6 +691,8 @@ test.skipIf(!address)(
         asked(tx),
         tx.all(askedRoundDeadlinesAfter(askedAtMs, HOUR)),
         tx.all(askedRoundDeadlinesAfter(askedAtMs + HOUR, HOUR)),
+        newestAskedRound(tx, work, askedAtMs - 1)?.atMs,
+        newestAskedRound(tx, work, askedAtMs),
       );
       for (const [atMs, shown, state] of [
         [askedAtMs, "c".repeat(40), "open"],
@@ -737,6 +740,8 @@ test.skipIf(!address)(
       askedAtMs,
       [expect.objectContaining({ partition: ref.partition, item: ref.item })],
       [],
+      askedAtMs,
+      undefined,
       undefined,
       undefined,
       askedAtMs,

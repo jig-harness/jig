@@ -12,6 +12,7 @@ import { EXPORT_ROUTES } from "./hub-export.ts";
 import { INBOX_ROUTES } from "./inbox-post.ts";
 import { PRIORITIES_STATUS_ROUTE } from "./priorities-status.ts";
 import { TEAM_ROUTES } from "./teams.ts";
+import { TOPIC_ROUTES } from "./topic-calls.ts";
 import { WORK_ROUNDS_ROUTE } from "./work-rounds.ts";
 
 /** The calls beside the frozen contract that a page and a token both make. */
@@ -29,6 +30,7 @@ export const TOKEN_ONLY_ROUTES = {
   [API_DESCRIBE_ROUTE.name]: API_DESCRIBE_ROUTE,
   ...TEAM_ROUTES,
   ...EXPORT_ROUTES,
+  ...TOPIC_ROUTES,
 } as const;
 
 type Decision =
@@ -36,6 +38,9 @@ type Decision =
   | "by-capability"
   /** Open to every valid token. It tells the token only of itself. */
   | "any-token"
+  /** Open to a token that a person made for an agent, and to no other. Which
+   * topics it reaches is asked for each one. */
+  | "agent-token"
   /** A person's own session makes this call, and no token does. */
   | "never";
 
@@ -53,6 +58,7 @@ const DECISIONS = {
   "viewer.token.revoke": "any-token",
   "viewer.token.issue": "never",
   "viewer.token.refresh": "never",
+  "decision.ask": "agent-token",
   "export.page": "by-capability",
   "export.start": "by-capability",
   "health.check": "by-capability",
@@ -71,6 +77,9 @@ const DECISIONS = {
   "teams.remove": "by-capability",
   "teams.replace": "by-capability",
   "thread.get": "by-capability",
+  "topic.read": "agent-token",
+  "topic.wait": "agent-token",
+  "topic.write": "agent-token",
   "viewer.changes": "by-capability",
   "viewer.snapshot": "by-capability",
   "work.hold": "by-capability",
@@ -101,11 +110,22 @@ export const isTokenCall = ({ name, capabilities }: Decided): boolean => {
   const decision = decisions[name];
   return (
     decision === "any-token" ||
+    decision === "agent-token" ||
     (decision === "by-capability" && !!capabilities?.length)
   );
 };
 
-/** Whether a token that gives these capabilities now may make this call. */
-export const tokenMay = (call: Decided, held: readonly string[]): boolean =>
+/** Whether only a token for an agent can make this call. */
+export const isAgentCall = ({ name }: Pick<Decided, "name">): boolean =>
+  Object.hasOwn(decisions, name) && decisions[name] === "agent-token";
+
+/** Whether a token that gives these capabilities now may make this call. One
+ * whose person did not make it for an agent says so with `forAgent` left out. */
+export const tokenMay = (
+  call: Decided,
+  held: readonly string[],
+  forAgent = false,
+): boolean =>
   isTokenCall(call) &&
+  (forAgent || !isAgentCall(call)) &&
   (!call.capabilities || call.capabilities.some((one) => held.includes(one)));

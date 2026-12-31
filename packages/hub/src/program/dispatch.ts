@@ -17,6 +17,7 @@ import {
   type RepoHoldLabels,
   trackerPartition,
 } from "../storage/index.ts";
+import { type PlaceNotes, placeNotes } from "../storage/place-waits.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
@@ -100,6 +101,8 @@ export interface LinearKey {
 /** The command line stops waiting after 30 s. */
 export const READ_MS = 20_000;
 const REOFFER_RETRY_MS = 60_000;
+/** The rest of the held offers wait for the next look, a second later. */
+const HELD_READS = 10;
 /** A delivery can overtake the read that the offer rests on. */
 export const MAX_TRIES = 3;
 
@@ -539,11 +542,46 @@ async function readClosers(
     );
 }
 
+/** Read again each issue whose open offer waits only for that, one after the
+ * other and a few in a pass. A failed read stores nothing, so the wait after
+ * each, twice as long as the last, is kept here. */
+export function createHeldReads(
+  { storage, clock }: Pick<DispatchOptions, "storage" | "clock">,
+  { refresher }: IssueSource,
+) {
+  const tries = new Map<string, { untilMs: number; waitMs: number }>();
+  const waiting = () =>
+    storage.heldDispatches().map(({ dueAtMs, ...offer }) => {
+      const { untilMs = 0 } = tries.get(offer.offerId) ?? {};
+      return { ...offer, dueAtMs: Math.max(dueAtMs, untilMs) };
+    });
+  return async (stopping: AbortSignal): Promise<number | null> => {
+    const signal = AbortSignal.any([stopping, AbortSignal.timeout(READ_MS)]);
+    const held = waiting();
+    const open = new Set(held.map(({ offerId }) => offerId));
+    for (const id of tries.keys()) if (!open.has(id)) tries.delete(id);
+    const due = held.filter(({ dueAtMs }) => dueAtMs <= clock.wallMs());
+    for (const { offerId, workId } of due.slice(0, HELD_READS)) {
+      const issue = sourceItemOf(workId);
+      if (!issue || signal.aborted) break;
+      const waitMs = 2 * (tries.get(offerId)?.waitMs ?? REOFFER_RETRY_MS / 2);
+      tries.set(offerId, { untilMs: clock.wallMs() + waitMs, waitMs });
+      const { partition, item: target } = issue;
+      const done = await refresher.confirm?.({ partition, target }, signal);
+      if (done?.kind === "refreshed") tries.delete(offerId);
+    }
+    const next = Math.min(...waiting().map(({ dueAtMs }) => dueAtMs));
+    return Number.isFinite(next) ? next : null;
+  };
+}
+
 /** An explicit dispatch goes on waiting even without a pickup label. */
 export async function reofferDispatches(
   options: DispatchOptions,
   source: IssueSource,
   signal: AbortSignal,
+  /** Takes the work that lacks a place. */
+  places: PlaceNotes = placeNotes(),
 ): Promise<number | null> {
   const { storage, clock, random } = options;
   async function reoffer(previous: OfferedWork) {
@@ -552,17 +590,18 @@ export async function reofferDispatches(
     const repository = source.repositories.find(
       (candidate) => repoName(candidate) === repo,
     );
-    if (
-      !repository ||
-      !hostChoice(storage, clock.wallMs()).pick(
-        repo,
-        undefined,
-        workId,
-        false,
-        "pickup",
-      ).host
-    )
+    if (!repository) return;
+    const picked = hostChoice(storage, clock.wallMs()).pick(
+      repo,
+      undefined,
+      workId,
+      false,
+      "pickup",
+    );
+    if (!picked.host) {
+      if (picked.lacks) places[picked.lacks].push(workId);
       return;
+    }
     if (!(await stillBound(storage, source, repository, workId))) return;
     await readClosers(options, source, workId, signal);
     const policy = await readProviderPolicy(source, repository, signal);
@@ -578,6 +617,7 @@ export async function reofferDispatches(
         workId,
         target.itemId,
         signal,
+        places,
       );
     let stale = false;
     const result = await offerToHost(
@@ -595,6 +635,8 @@ export async function reofferDispatches(
         stale = !result.ok && result.code === "stale-evidence";
         return result;
       },
+      undefined,
+      places,
     );
     if (result === "provider-not-allowed")
       return keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
@@ -613,6 +655,7 @@ export async function reofferDispatches(
         workId,
         target.itemId,
         signal,
+        places,
       );
   }
   let due = Infinity;
@@ -650,6 +693,7 @@ async function renewDispatch(
   workId: string,
   number: string,
   signal: AbortSignal,
+  places: PlaceNotes,
 ) {
   const { storage, random } = options;
   const issue = readDispatchIssue(source, repository, workId, number);
@@ -704,6 +748,8 @@ async function renewDispatch(
           ...(linear ? { checkTrackerQueue: true } : {}),
         });
       },
+      undefined,
+      places,
     );
     if (result === "test-postgres-unavailable" && testPostgres)
       await keepWorkProviderRefusal(

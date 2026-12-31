@@ -77,11 +77,8 @@ mock.module("../../packages/hub/src/storage/recover.ts", () => ({
   openSqliteStore(config: Config) {
     const url = urls.get(config.databasePath);
     return url
-      ? openPostgresStore({
-          url,
-          instance: config.instance,
-          timeoutMs: PATIENCE_MS,
-        })
+      ? // The whole configuration, as the program hands it over.
+        openPostgresStore({ ...config, url, timeoutMs: PATIENCE_MS })
       : openSqliteStore(config);
   },
 }));

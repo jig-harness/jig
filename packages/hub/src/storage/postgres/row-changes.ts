@@ -26,20 +26,26 @@ function bound(text: string, args: readonly Cell[]): SQL {
   ]);
 }
 
-export function postgresRecoveryRows(db: Queries) {
-  const { encode, apply, writes } = rowCodec({
-    columns: (table) =>
-      db.all<Column>(
-        // The row's number is this engine's own.
-        sql.raw(`SELECT a.attname::text AS name,
+export function postgresRecoveryRows(
+  db: Queries,
+  topicMigrations?: readonly string[],
+) {
+  const { encode, apply, writes } = rowCodec(
+    {
+      columns: (table) =>
+        db.all<Column>(
+          // The row's number is this engine's own.
+          sql.raw(`SELECT a.attname::text AS name,
             CASE WHEN a.attnum=ANY(i.indkey) THEN 1 ELSE 0 END AS pk
           FROM pg_attribute AS a JOIN pg_index AS i ON i.indrelid=a.attrelid AND i.indisprimary
           WHERE a.attrelid='${table}'::regclass AND a.attnum>0 AND NOT a.attisdropped AND a.attname<>'rowid'
           ORDER BY a.attnum`),
-      ),
-    first: (text, args) => db.all(bound(text, args))[0],
-    run: (text, args) => void db.run(bound(text, args)),
-  });
+        ),
+      first: (text, args) => db.all(bound(text, args))[0],
+      run: (text, args) => void db.run(bound(text, args)),
+    },
+    topicMigrations,
+  );
   const count = () =>
     db.all<{ count: bigint }>(sql`SELECT total_changes() AS count`)[0]?.count ??
     0n;

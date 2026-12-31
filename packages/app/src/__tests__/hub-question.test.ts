@@ -315,7 +315,7 @@ test("a refused answer says why, and only an open question can be answered again
   await tryWith(new ViewerRefusal("effect-forbidden"));
   await until(() => on.text().includes("The question still waits."));
   expect(on.text()).toContain("dashboardApprovalHosts");
-  expect(on.list()).toContain("Needs your answer · 1");
+  expect(on.list()).toContain("Waits for you · 1");
   await tryWith(new ViewerRefusal("outside-scope"));
   await until(() => on.text().includes("Your access no longer allows"));
   await tryWith(new ViewerRefusal("stale-revision"));
@@ -495,7 +495,9 @@ test("hostile text in every field of a question stands as text", async () => {
         "img, b, code, .prose-link, a[href*='evil.example']",
       ),
     ).toBeNull();
-    expect(on.root.querySelector("img, b, a[href*='evil']")).toBeNull();
+    expect(
+      on.root.querySelector("img, b:not(.count), a[href*='evil']"),
+    ).toBeNull();
   };
   for (const name of ["question", "why", "step", "done", "fact", "from", "to"])
     expect(on.text()).toContain(seen(name));

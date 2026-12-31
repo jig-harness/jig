@@ -3,8 +3,8 @@
 // them. Both sides share one clock, so a test can move three months.
 import { settingRows } from "../../packages/hub/src/program/setting-rows.ts";
 import { hubExportHandlers } from "../../packages/hub/src/viewer/hub-export.ts";
+import type { PayingAccounts } from "../../packages/hub/src/storage/launch-payer.ts";
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
-import { SQL } from "bun";
 import { strict as assert } from "node:assert";
 import {
   createHash,
@@ -46,15 +46,17 @@ import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
-import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
+import {
+  HUB_SCHEMA_VERSION,
+  type RunningHub,
+  startHub,
+} from "../../packages/hub/src/server.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { databaseOf } from "../../packages/hub/src/storage/database.ts";
 import type {
   HubRecoveryOptions,
   RecoveredHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
-import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
-import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -81,13 +83,9 @@ import {
   pullReaderOf,
 } from "../../packages/hub/src/viewer/linked-pulls.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
-import { adoptProvider } from "../../packages/hub/src/program/adopt-provider.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
-import {
-  type PushDeliveryHandle,
-  pushTransitionKeysFor,
-} from "../../packages/hub/src/push/delivery.ts";
+import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
 import {
   openOptionalPushStore,
   optionalPushHandlers,
@@ -106,8 +104,19 @@ import {
   signHostRequest,
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
-import { databaseAt, onPostgres } from "../design/hub-storage-fixture.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
+import {
+  adoptedProvider,
+  endFirstStartHold,
+  fixturePushTransitions,
+  githubPolicy,
+  openHostForwarder,
+  provisionStore,
+  type Rollout,
+  rolloutStart,
+  runCleanupStep,
+  throwCollected,
+  verifiedHostsOf,
+} from "./hub-enrollment-helpers.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
 const systemNow = () => Temporal.Now.instant().epochMilliseconds;
@@ -173,95 +182,6 @@ export function enrollmentScratch({
 
 export type Scratch = ReturnType<typeof enrollmentScratch>;
 
-/** An empty store for the Hub, on the engine that these tests run on. */
-async function provisionStore(config: Parameters<typeof provision>[0]) {
-  if (!onPostgres) return provision(config);
-  const { storeUrl } = await import("./hub-postgres-engine.ts");
-  const { databasePath, instance } = config;
-  const url = storeUrl(databasePath);
-  await provisionPostgres({ url, instance, timeoutMs: 60_000 });
-}
-
-/** These cases start after a new Hub's first six minutes: a deadline long past
- * stands for a first start that is over. */
-async function endFirstStartHold(config: {
-  readonly databasePath: string;
-  readonly postgres?: { readonly url: string };
-}) {
-  if (config.postgres) {
-    const db = new SQL(config.postgres.url, { max: 1, connectionTimeout: 5 });
-    try {
-      await db`UPDATE instance_root SET quarantine_until=1`;
-    } finally {
-      await db.close({ timeout: 1 });
-    }
-    return;
-  }
-  using db = databaseAt(config.databasePath);
-  db.run("UPDATE instance_root SET quarantine_until=1");
-}
-
-type Rollout = NonNullable<Parameters<typeof createHubIdentity>[0]["rollout"]> &
-  Pick<NonNullable<HubRecoveryOptions["start"]>, "cleanStop">;
-
-/** What one start of a Hub does when it takes part in rolling upgrades. */
-function rolloutStart(rollout?: Rollout) {
-  return {
-    rollout,
-    recovery: rollout ? { start: rollout } : {},
-    async settle(hub: RecoveredHubStorage) {
-      if (rollout) assert((await hub.settleHubStart(rollout.hubDigest)).ok);
-    },
-  };
-}
-
-const verifiedHostsOf = (options: {
-  dashboardApprovalHosts?: readonly string[];
-}) => options.dashboardApprovalHosts ?? [];
-
-/** What the Hub reads of a repository's GitHub policy, as far as a test gives
- * it. */
-function githubPolicy({
-  githubParking,
-  githubCloseLabels,
-}: {
-  readonly githubParking?: HubIdentityOptions["githubParking"];
-  readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
-}) {
-  return {
-    ...(githubParking ? { githubParking } : {}),
-    ...(githubCloseLabels ? { githubCloseLabels } : {}),
-  };
-}
-
-function fixturePushTransitions(
-  options: {
-    readonly push?: PushRuntimeConfig;
-    readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
-  },
-  repositories: Parameters<typeof pushTransitionKeysFor>[0],
-) {
-  return (
-    options.pushTransitionKeys ??
-    (options.push ? pushTransitionKeysFor(repositories) : undefined)
-  );
-}
-
-/** The provider's settings of this start, with their mapping adopted as the
- * program does. */
-async function adoptedProvider(
-  hub: Pick<RecoveredHubStorage, "adoptGroupGrants">,
-  settings: (() => Omit<OidcAccess, "served"> | undefined) | undefined,
-  repositories: readonly { readonly repoId: string }[],
-  pushStore: Parameters<typeof adoptProvider>[2],
-): Promise<OidcAccess | undefined> {
-  const oidc = settings?.();
-  assert((await adoptProvider(hub, oidc, pushStore)).ok);
-  return (
-    oidc && { ...oidc, served: () => repositories.map(({ repoId }) => repoId) }
-  );
-}
-
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -285,6 +205,8 @@ export async function openHub(
     /** Wraps each handler for hosts, to see what a host asks. */
     readonly watched?: (kind: string, handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    /** Hears which part of the identity operations failed. */
+    readonly onDefect?: (phase: string) => void;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
       Pick<ConnectorIntakeOptions, "config" | "sources" | "clock">
@@ -298,6 +220,8 @@ export async function openHub(
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
+    readonly claimRules?: HubIdentityOptions["claimRules"];
+    readonly personReachesTopic?: HubIdentityOptions["personReachesTopic"];
     /** A private Unix socket for the `auth` listener, as behind a front. */
     readonly authSocket?: string;
     /** The address people open, when a test needs another than `ORIGIN`. */
@@ -314,10 +238,14 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** The pickup labels that the storage knows from the configuration. */
     readonly pickupLabels?: readonly string[];
+    /** The IDs of the Jira projects that the storage knows. */
+    readonly jiraProjects?: readonly string[];
     /** Whether the stored claim keys name the source instance. */
     readonly sourceInstanceClaimKeys?: boolean;
     /** The spend caps of metered accounts. */
     readonly spendCaps?: SpendCaps;
+    /** The accounts whose payers the administrator allowed. */
+    readonly payingAccounts?: PayingAccounts | undefined;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;
@@ -357,8 +285,12 @@ export async function openHub(
     pickupLabels: options.pickupLabels ?? [],
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
+    ...(options.jiraProjects ? { jiraProjects: options.jiraProjects } : {}),
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
     ...(options.postgres ? { postgres: options.postgres } : {}),
+    ...(options.payingAccounts
+      ? { payingAccounts: options.payingAccounts }
+      : {}),
   };
   const database = databaseOf(config);
   if (config.postgres) await database.provision();
@@ -405,107 +337,89 @@ export async function openHub(
 
   const authListener = (path?: string) => (path ? { path } : listener);
 
-  async function start(
-    port = 0,
-    reason: "reconcile" | "restore" = "reconcile",
-  ) {
-    const coordinator = options.recovery?.coordinator ?? anchor;
-    const starting = rolloutStart(options.rollout?.());
-    const fence = await coordinator.readCoordinator(instanceId);
-    assert(fence.ok);
-    const log = options.recovery?.log ?? anchor;
-    const repositories = options.repositories ?? [];
+  const closeHubStorage = (hub: RecoveredHubStorage) =>
+    options.recovery || options.postgres ? hub.stop() : hub[Symbol.dispose]();
 
-    const recovered = await database.recover({
-      log: options.wrapLog?.(log) ?? log,
-      coordinator,
-      expectedFence: fence.value,
-      reason,
-      now: scratch.clock.now,
-      ...starting.recovery,
-      pushTransitionKeys: fixturePushTransitions(options, repositories),
-    });
-    assert(recovered.ok, JSON.stringify(recovered));
-    const hub = recovered.value;
-    await starting.settle(hub);
-    const pushStore = openOptionalPushStore(
-      config.databasePath,
-      instanceId,
-      options.push,
+  type StartResources = {
+    hub?: RecoveredHubStorage | undefined;
+    pushStore?: ReturnType<typeof openOptionalPushStore> | undefined;
+    hostOffers?: ReturnType<typeof hostFeed> | undefined;
+    feed?: ReturnType<typeof feedReads> | undefined;
+    server?: RunningHub | undefined;
+    notices?: AsyncDisposable | undefined;
+    pushDelivery?: PushDeliveryHandle | undefined;
+  };
+  type ClosedKey = keyof StartResources;
+  const closedState = (target: StartResources) =>
+    new Set<ClosedKey>(
+      (Object.keys(target) as ClosedKey[]).filter((key) => target[key]),
     );
-    const oidc = await adoptedProvider(
-      hub,
-      options.oidc,
-      repositories,
-      pushStore,
-    );
-    assert((await hub.resumeGrants()).ok);
-    assert((await hub.repairTrackerAssignees()).ok);
-    const { repositoryOf } = createRecoveredWorkProjection({
-      storage: hub,
-      repositories,
-      now: scratch.clock.now,
-    });
-    let pushDelivery: PushDeliveryHandle | undefined;
-    const getPushDelivery = () => pushDelivery;
-    const identityOptions = {
-      hub,
-      instance: config.instance,
-      signingKey,
-      dashboardOrigin,
-      now: scratch.clock.now,
-      frontSecret: FRONT_SECRET,
-      oidc,
-      ...(options.forge ? { forge: options.forge } : {}),
-      ...githubPolicy(options),
-      random,
-      rollout: starting.rollout,
-      agentQuestions: agentQuestions(),
-      ...(options.dashboardApprovalHosts
-        ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
-        : {}),
-      ...(options.repositories ? { repositoryOf } : {}),
-      offeredTarget: options.offeredTarget ?? hub.offeredTarget,
-      providerRefusal: options.providerRefusal,
-      merge: {
-        repositories,
-        ...options.merge,
-      },
-      githubPickupLabel: options.githubPickupLabel,
-      pullReader: pullReaderNow(options.dispatchSource),
-      ...pushCleanupHooks(pushStore, getPushDelivery),
-    };
-    const identity = await createHubIdentity(identityOptions);
-    const hostOffers = hostFeed(identityOptions);
-    const defects: IntakeDefect[] = [];
-    const connectors = connectConnectors({
-      config: { repositories: [], snapshotKeys: [] },
-      sources: undefined,
-      clock: { ...createSystemClock(), wallMs: scratch.clock.now },
-      ...options.connectors,
-      storage: hub,
-      onDefect: (defect) => defects.push(defect),
-    });
-    const views = {
-      hub,
-      viewers: identity.viewers,
-      repositories,
-      now: scratch.clock.now,
-      positions: viewPositions({
-        hub,
-        repositories,
-        now: scratch.clock.now,
-      }),
-    };
-    const feed = feedReads({
-      ...views,
-      pickupLabels: config.pickupLabels,
-      sourceHealth: options.sourceHealth?.(hub),
-      ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
-    });
-    const viewReads = {
+
+  async function closeInstance(
+    target: StartResources,
+    open: Set<ClosedKey>,
+    errors: unknown[],
+    checkDefects?: () => void,
+  ) {
+    const steps: readonly [ClosedKey, () => unknown][] = [
+      ["pushDelivery", () => target.pushDelivery?.stop()],
+      ["pushStore", () => target.pushStore?.close()],
+      ["hostOffers", () => target.hostOffers?.stop()],
+      ["feed", () => target.feed?.[Symbol.dispose]()],
+      [
+        "server",
+        async () => {
+          const stopped = await target.server?.stop(1_000);
+          assert(stopped?.ok, JSON.stringify(stopped));
+        },
+      ],
+      ["notices", () => target.notices?.[Symbol.asyncDispose]()],
+    ];
+    for (const [key, step] of steps) {
+      if (await runCleanupStep(!open.has(key), errors, step)) open.delete(key);
+    }
+    if (checkDefects) await runCleanupStep(false, errors, checkDefects);
+    if (
+      await runCleanupStep(
+        !open.has("hub"),
+        errors,
+        () => target.hub && closeHubStorage(target.hub),
+      )
+    ) {
+      open.delete("hub");
+    }
+    return open.size === 0;
+  }
+
+  async function unwindStart(
+    opened: StartResources,
+    error: unknown,
+  ): Promise<never> {
+    const errors: unknown[] = [error];
+    await closeInstance(opened, closedState(opened), errors);
+    throwCollected(errors, "Hub start failed");
+    throw error;
+  }
+
+  function buildViewReads(
+    views: {
+      hub: RecoveredHubStorage;
+      viewers: Awaited<ReturnType<typeof createHubIdentity>>["viewers"];
+      repositories: typeof config.repositories;
+      now: () => number;
+      positions: ReturnType<typeof viewPositions>;
+    },
+    repositoryOf: ReturnType<
+      typeof createRecoveredWorkProjection
+    >["repositoryOf"],
+    rollout: ReturnType<typeof rolloutStart>["rollout"],
+    pushStore: ReturnType<typeof openOptionalPushStore>,
+    getPushDelivery: () => PushDeliveryHandle | undefined,
+    feed: ReturnType<typeof feedReads>,
+  ) {
+    return {
       ...workReadHandlers(views),
-      ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
+      ...rolloutStatusHandler({ ...views, rollout }),
       ...healthTotalsHandler(views),
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
@@ -540,8 +454,8 @@ export async function openHub(
       }),
       ...(options.dispatchSource
         ? workDispatchActions({
-            hub,
-            viewers: identity.viewers,
+            hub: views.hub,
+            viewers: views.viewers,
             source: options.dispatchSource,
             clock: { wallMs: scratch.clock.now },
             random,
@@ -549,112 +463,267 @@ export async function openHub(
           })
         : {}),
     };
-    // Only a token exports, so the listener of a page has no such handler.
-    const exported = hubExportHandlers(
-      { ...views, roundRepositories: repositories, onLeftOut },
-      feed,
-      settingRows(settings),
-    );
-    const head = EMPTY_RECOVERY_CHECKPOINT;
-    const started = await startHub({
-      instanceId,
-      recoveryEpoch: hub.fence.recoveryEpoch,
-      startup: {
-        expectedManifestDigest: MANIFEST,
-        expectedPackageDigest: HUB_PACKAGE,
-        packageDigest: HUB_PACKAGE,
-        compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
-        schemaVersion: HUB_SCHEMA_VERSION,
-        recovery: {
-          local: head,
-          anchor: head,
-          recoveryEpoch: hub.fence.recoveryEpoch,
-          quarantineEndsAtMs: null,
-        },
-      },
-      listeners: {
-        host: { ...listener, port },
-        webhooks: listener,
-        feed: listener,
-        auth: authListener(options.authSocket),
-      },
-      authMode: "both",
-      dashboardOrigin,
-      signingKey,
-      ...(options.relay ? { relay: options.relay } : {}),
-      serviceWorker: options.serviceWorker,
-      authority: hub,
-      auth: identity.auth,
-      handlers: {
-        ...identity.handlers,
-        host: watchedHandlers({
-          ...hostHandlers(identity.handlers.host),
-          ...hostOffers.handlers,
-          ...connectors.handlers,
-          ...hostOverrides(identity.handlers.host),
-        }),
-        feed: { ...identity.handlers.feed, ...viewReads, ...exported },
-        auth: { ...identity.handlers.auth, ...viewReads },
-      },
-      onDefect: ({ cause }) => {
-        console.error(cause);
-      },
-      now: scratch.clock.now,
-    });
-    assert(started.ok, JSON.stringify(started));
-    const notices = connectors.start();
-    const pushClock = {
-      ...createSystemClock(),
-      wallMs: scratch.clock.now,
-      monotonicMs: scratch.elapsedMs,
-    };
-    pushDelivery = startOptionalPushDelivery({
-      instanceId,
-      dashboardOrigin,
-      recoveryEpoch: hub.fence.recoveryEpoch,
-      storage: hub,
-      repositories,
-      sources: options.sources,
-      groups: identity.viewers.groups,
-      clock: pushClock,
-      config: options.push,
-      defaultCoalesceMs: 20,
-      store: pushStore,
-    });
-    return {
-      hub,
-      identity,
-      hostOffers,
-      feed,
-      server: started.value,
-      notices,
-      defects,
-      pushStore,
-      pushDelivery,
-    };
   }
 
-  let running = await start();
+  async function start(
+    port = 0,
+    reason: "reconcile" | "restore" = "reconcile",
+  ) {
+    const opened: StartResources = {};
+    try {
+      const coordinator = options.recovery?.coordinator ?? anchor;
+      const starting = rolloutStart(options.rollout?.());
+      const fence = await coordinator.readCoordinator(instanceId);
+      assert(fence.ok);
+      const log = options.recovery?.log ?? anchor;
+      const repositories = options.repositories ?? [];
+
+      const recovered = await database.recover({
+        log: options.wrapLog?.(log) ?? log,
+        coordinator,
+        expectedFence: fence.value,
+        reason,
+        now: scratch.clock.now,
+        ...starting.recovery,
+        pushTransitionKeys: fixturePushTransitions(options, repositories),
+      });
+      assert(recovered.ok, JSON.stringify(recovered));
+      const hub = recovered.value;
+      opened.hub = hub;
+      await starting.settle(hub);
+      const pushStore = openOptionalPushStore(
+        config.databasePath,
+        instanceId,
+        options.push,
+      );
+      opened.pushStore = pushStore;
+      const oidc = await adoptedProvider(
+        hub,
+        options.oidc,
+        repositories,
+        pushStore,
+      );
+      assert((await hub.resumeGrants()).ok);
+      assert((await hub.repairTrackerAssignees()).ok);
+      const { repositoryOf } = createRecoveredWorkProjection({
+        storage: hub,
+        repositories,
+        now: scratch.clock.now,
+      });
+      let pushDelivery: PushDeliveryHandle | undefined;
+      const getPushDelivery = () => pushDelivery;
+      const identityOptions = {
+        hub,
+        instance: config.instance,
+        signingKey,
+        databasePath: config.databasePath,
+        onDefect: options.onDefect ?? (() => undefined),
+        dashboardOrigin,
+        now: scratch.clock.now,
+        frontSecret: FRONT_SECRET,
+        oidc,
+        ...(options.forge ? { forge: options.forge } : {}),
+        ...githubPolicy(options),
+        random,
+        rollout: starting.rollout,
+        agentQuestions: agentQuestions(),
+        ...(options.dashboardApprovalHosts
+          ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
+          : {}),
+        ...(options.repositories ? { repositoryOf } : {}),
+        offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+        providerRefusal: options.providerRefusal,
+        claimRules: options.claimRules,
+        personReachesTopic: options.personReachesTopic,
+        merge: {
+          repositories,
+          ...options.merge,
+        },
+        githubPickupLabel: options.githubPickupLabel,
+        pullReader: pullReaderNow(options.dispatchSource),
+        ...pushCleanupHooks(pushStore, getPushDelivery),
+      };
+      const identity = await createHubIdentity(identityOptions);
+      const hostOffers = hostFeed(identityOptions);
+      opened.hostOffers = hostOffers;
+      const defects: IntakeDefect[] = [];
+      const connectors = connectConnectors({
+        config: { repositories: [], snapshotKeys: [] },
+        sources: undefined,
+        clock: { ...createSystemClock(), wallMs: scratch.clock.now },
+        ...options.connectors,
+        storage: hub,
+        onDefect: (defect) => defects.push(defect),
+      });
+      const views = {
+        hub,
+        viewers: identity.viewers,
+        repositories,
+        now: scratch.clock.now,
+        positions: viewPositions({
+          hub,
+          repositories,
+          now: scratch.clock.now,
+        }),
+      };
+      const feed = feedReads({
+        ...views,
+        pickupLabels: config.pickupLabels,
+        sourceHealth: options.sourceHealth?.(hub),
+        ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
+      });
+      opened.feed = feed;
+      const viewReads = buildViewReads(
+        views,
+        repositoryOf,
+        starting.rollout,
+        pushStore,
+        getPushDelivery,
+        feed,
+      );
+      // Only a token exports, so the listener of a page has no such handler.
+      const exported = hubExportHandlers(
+        { ...views, roundRepositories: repositories, onLeftOut },
+        feed,
+        settingRows(settings),
+      );
+      const head = EMPTY_RECOVERY_CHECKPOINT;
+      const started = await startHub({
+        instanceId,
+        recoveryEpoch: hub.fence.recoveryEpoch,
+        startup: {
+          expectedManifestDigest: MANIFEST,
+          expectedPackageDigest: HUB_PACKAGE,
+          packageDigest: HUB_PACKAGE,
+          compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
+          schemaVersion: HUB_SCHEMA_VERSION,
+          recovery: {
+            local: head,
+            anchor: head,
+            recoveryEpoch: hub.fence.recoveryEpoch,
+            quarantineEndsAtMs: null,
+          },
+        },
+        listeners: {
+          host: { ...listener, port },
+          webhooks: listener,
+          feed: listener,
+          auth: authListener(options.authSocket),
+        },
+        authMode: "both",
+        dashboardOrigin,
+        signingKey,
+        ...(options.relay ? { relay: options.relay } : {}),
+        serviceWorker: options.serviceWorker,
+        authority: hub,
+        auth: identity.auth,
+        handlers: {
+          ...identity.handlers,
+          host: watchedHandlers({
+            ...hostHandlers(identity.handlers.host),
+            ...hostOffers.handlers,
+            ...connectors.handlers,
+            ...hostOverrides(identity.handlers.host),
+          }),
+          feed: { ...identity.handlers.feed, ...viewReads, ...exported },
+          auth: { ...identity.handlers.auth, ...viewReads },
+        },
+        onDefect: ({ cause }) => {
+          console.error(cause);
+        },
+        now: scratch.clock.now,
+      });
+      assert(started.ok, JSON.stringify(started));
+      opened.server = started.value;
+      const notices = connectors.start();
+      opened.notices = notices;
+      const pushClock = {
+        ...createSystemClock(),
+        wallMs: scratch.clock.now,
+        monotonicMs: scratch.elapsedMs,
+      };
+      pushDelivery = startOptionalPushDelivery({
+        instanceId,
+        dashboardOrigin,
+        recoveryEpoch: hub.fence.recoveryEpoch,
+        storage: hub,
+        repositories,
+        sources: options.sources,
+        groups: identity.viewers.groups,
+        clock: pushClock,
+        config: options.push,
+        defaultCoalesceMs: 20,
+        store: pushStore,
+      });
+      opened.pushDelivery = pushDelivery;
+      return {
+        hub,
+        identity,
+        hostOffers,
+        feed,
+        server: started.value,
+        notices,
+        defects,
+        pushStore,
+        pushDelivery,
+        closed: closedState(opened),
+      };
+    } catch (error) {
+      return await unwindStart(opened, error);
+    }
+  }
+
+  let running: Awaited<ReturnType<typeof start>> | undefined;
+  const active = () => running ?? assert.fail("the Hub is stopped");
   async function stop() {
-    if (running.pushDelivery) await running.pushDelivery.stop();
-    running.pushStore?.close();
-    running.hostOffers.stop();
-    running.feed[Symbol.dispose]();
-    await running.server.stop(1_000);
-    await running.notices[Symbol.asyncDispose]();
-    assert.deepEqual(running.defects, []);
-    if (options.recovery || options.postgres) await running.hub.stop();
-    else running.hub[Symbol.dispose]();
+    const current = running;
+    if (!current) return;
+    const errors: unknown[] = [];
+    const done = await closeInstance(current, current.closed, errors, () =>
+      assert.deepEqual(current.defects, []),
+    );
+    if (done) running = undefined;
+    throwCollected(errors, "Hub stop failed");
+  }
+
+  let forwarder: Awaited<ReturnType<typeof openHostForwarder>>;
+  try {
+    forwarder = await openHostForwarder();
+  } catch (error) {
+    anchor[Symbol.dispose]();
+    throw error;
+  }
+  const outerClosed = { forwarder: false, anchor: false };
+  async function disposeAll(errors: unknown[]) {
+    await runCleanupStep(!running, errors, stop);
+    outerClosed.forwarder = await runCleanupStep(
+      outerClosed.forwarder,
+      errors,
+      () => forwarder[Symbol.asyncDispose](),
+    );
+    outerClosed.anchor = await runCleanupStep(outerClosed.anchor, errors, () =>
+      anchor[Symbol.dispose](),
+    );
+  }
+  try {
+    running = await start();
+    forwarder.forwardTo(running.server.listeners.host.origin);
+  } catch (error) {
+    const errors: unknown[] = [error];
+    await disposeAll(errors);
+    throwCollected(errors, "Hub startup failed");
+    throw error;
   }
   return {
     config,
     anchor,
     get hub(): RecoveredHubStorage {
-      return running.hub;
+      return active().hub;
     },
     get push() {
-      const store = running.pushStore;
-      const delivery = running.pushDelivery;
+      const current = active();
+      const store = current.pushStore;
+      const delivery = current.pushDelivery;
       return store && delivery
         ? {
             store,
@@ -664,26 +733,26 @@ export async function openHub(
         : undefined;
     },
     get admin() {
-      return running.identity.administration;
+      return active().identity.administration;
     },
     get handlers() {
-      return running.identity.handlers;
+      return active().identity.handlers;
     },
     get feed() {
-      return running.feed;
+      return active().feed;
     },
     get viewers() {
-      return running.identity.viewers;
+      return active().identity.viewers;
     },
     get signIn() {
-      return running.identity.signIn;
+      return active().identity.signIn;
     },
     get listeners() {
-      return running.server.listeners;
+      return active().server.listeners;
     },
     get pin(): HubPin {
       return {
-        hubUrl: running.server.listeners.host.origin,
+        hubUrl: forwarder.origin,
         instanceId,
         hubKeyFingerprint: keyFingerprint(
           wirePublicKey(createPublicKey(signingKey)),
@@ -696,12 +765,15 @@ export async function openHub(
       whileStopped?: () => void | Promise<void>,
     ) {
       await stop();
+      await forwarder.drain();
       await whileStopped?.();
       running = await start(port, reason);
+      forwarder.forwardTo(running.server.listeners.host.origin);
     },
     async [Symbol.asyncDispose]() {
-      await stop();
-      anchor[Symbol.dispose]();
+      const errors: unknown[] = [];
+      await disposeAll(errors);
+      throwCollected(errors, "Hub disposal failed");
     },
   };
 }
@@ -793,31 +865,18 @@ export const hello = (previousIncarnation?: string) => ({
 
 /** Join as a person does, who asks again when the Hub was too slow to answer.
  * The Hub commits a join on its own thread, so one slow sync of a busy disk
- * takes the request past its deadline. A Hub that enrolled the host before its
- * answer came too late is not asked again: that would leave two hosts. */
+ * takes the request past its deadline. A host that the Hub may have enrolled
+ * ends with `join-uncertain` and is not asked again: that would leave two. */
 export async function joinUntilAnswered(
   host: ReturnType<typeof openHost>,
   asked?: JoinRequest,
 ) {
   const until = performance.now() + 30_000;
-  const active = () =>
-    host.hub.admin
-      .hosts()
-      .filter(({ status }) => status === "active")
-      .map(({ hostId }) => hostId);
   for (;;) {
-    const before = active();
     try {
       return await host.join(asked);
     } catch (error) {
-      if (!waitsItOut(error)) throw error;
-      const late = active().filter((hostId) => !before.includes(hostId));
-      if (late.length > 0)
-        throw new HubFixtureError(
-          `The Hub enrolled ${late.join(", ")} but answered too late; a second join would leave two hosts`,
-          { cause: error },
-        );
-      if (performance.now() >= until) throw error;
+      if (!waitsItOut(error) || performance.now() >= until) throw error;
       await Bun.sleep(250);
     }
   }

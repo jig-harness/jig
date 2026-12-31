@@ -34,6 +34,7 @@ import {
   waits,
 } from "./merge-words.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
+import { ciOf } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { deviceNow, utcText } from "./wall-time.ts";
@@ -51,6 +52,9 @@ interface Target {
   readonly unanswered?: string | undefined;
   /** The page that stays open while this is merged, if not Merge. */
   readonly at?: string;
+  /** Where a ready one is merged, if not here: a link to it stands in place of
+   * the Merge button. */
+  readonly mergedAt?: string;
   /** The Inbox item a card shows: only its commit is merged there, on the
    * evidence it stands for. */
   readonly occurrenceId?: string;
@@ -70,11 +74,12 @@ function targetKey(target: Target | undefined) {
       target.repoId,
       target.prNumber,
       target.occurrenceId,
+      target.mergedAt,
     ])
   );
 }
 
-export function status(item: MergeControl): [string, string] {
+export function status(item: MergeControl, reason?: string): [string, string] {
   const { wish, button } = item;
   if (
     wish?.stage === "ended" &&
@@ -96,7 +101,7 @@ export function status(item: MergeControl): [string, string] {
       [unavailable[item.unavailable], ...waitDetails(item)].join(" "),
     ];
   return button === "merge"
-    ? ["Ready", "Checks and review passed."]
+    ? ["Ready", `${ciOf(reason)} and review passed.`]
     : ["Waiting", waiting(item)];
 }
 
@@ -194,6 +199,8 @@ function code(error: unknown): string {
   return error instanceof ViewerError ? error.code : "invalid-request";
 }
 
+const paintCopy = (note: string, msg: string, keep: boolean) =>
+  (note && keep ? [note, msg] : [note || msg]).map((t) => h("p", "", t));
 export class MergeActions {
   readonly root = h("div", "merge-standing");
   readonly dialog = h("dialog", "merge-confirmation");
@@ -229,6 +236,8 @@ export class MergeActions {
     this.#viewer = viewer;
     this.#state = viewer.state;
     this.root.setAttribute("aria-live", "polite");
+    // Keeps the focus here when the control that had it goes.
+    this.root.tabIndex = -1;
     this.dialog.setAttribute("aria-label", "Confirm merge");
     this.dialog.addEventListener("close", () => {
       if (this.dialog.open) return;
@@ -257,6 +266,9 @@ export class MergeActions {
   /** A request is on its way, or the Hub's answer to it is being read. */
   get busy(): boolean {
     return this.#sending;
+  }
+  get showsUnanswered(): boolean {
+    return !this.root.hidden && this.#live && Boolean(this.#target?.unanswered);
   }
 
   /** Why the Hub's answer brings no Merge button, once it is here: facts from
@@ -293,6 +305,8 @@ export class MergeActions {
     this.#restoreRetry();
     this.#stamp = "";
     this.#confirmed = undefined;
+    this.#paintKey = "";
+    this.root.style.minBlockSize = "";
     if (this.dialog.open) this.dialog.close();
   }
 
@@ -585,9 +599,14 @@ export class MergeActions {
   }
 
   #switch(on: boolean, run: () => void): HTMLElement {
-    const button = action("Merge when ready", run);
+    const waits = this.#sending || this.#retry !== undefined;
+    const button = action("Merge when ready", () => {
+      if (!waits) run();
+    });
     button.setAttribute("role", "switch");
     button.setAttribute("aria-checked", String(on));
+    // It stays in its place, with the focus, while Jig is asked.
+    if (waits) button.setAttribute("aria-disabled", "true");
     const item = this.#item;
     return h(
       "div",
@@ -676,7 +695,14 @@ export class MergeActions {
   }
 
   #actions(item: MergeControl): HTMLElement[] {
-    if (this.#sending || this.#retry || !this.#live) return [];
+    if (!this.#live) return [];
+    const controls = this.#controls(item);
+    return this.#sending || this.#retry
+      ? controls.filter((control) => control.querySelector('[role="switch"]'))
+      : controls;
+  }
+
+  #controls(item: MergeControl): HTMLElement[] {
     if (!this.#isShown(item)) return this.#elsewhere(item);
     const { wish, workId } = item;
     if (this.#state.phase !== "live") return this.#earlyOffer(item);
@@ -706,8 +732,29 @@ export class MergeActions {
         expectedOccurrenceId: shown.occurrenceId,
       });
     return current && this.#allowed && !item.wish
-      ? [mergeAction(() => this.#open(shown))]
+      ? [this.#mergeControl(shown)]
       : [];
+  }
+
+  #mergeControl(shown: Confirmation): HTMLElement {
+    const page = this.#target?.mergedAt;
+    return page
+      ? link("Open in Merge", page, "button subtle")
+      : mergeAction(() => this.#open(shown));
+  }
+
+  /** The commit all of this is about, where the page does not show it. */
+  #commit(item: MergeControl | undefined): HTMLElement[] {
+    if (!this.#target?.mergedAt || !item?.headSha || !item.baseRef) return [];
+    return [
+      h(
+        "p",
+        "merge-id",
+        h("code", "", item.headSha.slice(0, 7)),
+        " → ",
+        h("code", "", item.baseRef),
+      ),
+    ];
   }
 
   /** Merge shows what stands now, where a card's commit is not known to. */
@@ -734,7 +781,7 @@ export class MergeActions {
         ...(item.waitsFor.includes("evidence") ? this.#onGitHub(item) : []),
       ];
     const shown = wish?.stage !== "needs-person" && confirmation(item);
-    if (shown) return [mergeAction(() => this.#open(shown))];
+    if (shown) return [this.#mergeControl(shown)];
     if (item.button === "merge")
       return [
         h(
@@ -805,7 +852,7 @@ export class MergeActions {
   #status(): readonly [string, string] {
     if (this.#live && this.#target?.unanswered)
       return ["No answer from the forge", this.#target.unanswered];
-    if (this.#live && this.#item) return status(this.#item);
+    if (this.#live && this.#item) return status(this.#item, this.#reason());
     const offline = this.#stamp
       ? `Can’t reach Jig. Last update on ${this.#stamp}. Merge controls are off.`
       : "Waiting for Jig.";
@@ -833,6 +880,13 @@ export class MergeActions {
     return "checking";
   }
 
+  /** At the end of a page a shorter answer would scroll all above it. */
+  #keepHeight(): void {
+    const { offsetHeight, style } = this.root;
+    style.minBlockSize = `${offsetHeight}px`;
+  }
+
+  #reason = () => this.#state.view?.rows.get(this.#item?.workId ?? "")?.reason;
   #paint(): void {
     const key = JSON.stringify([
       this.#item,
@@ -848,10 +902,17 @@ export class MergeActions {
       !!this.#target && mayOperate(this.#state, this.#target.repoId),
       this.#target?.url,
       this.#target?.unanswered,
+      this.#reason(),
     ]);
     if (key === this.#paintKey) return;
     this.#paintKey = key;
     this.root.hidden = !this.#target || (!this.#allowed && !this.#canCancel);
+    if (this.root.hidden) this.root.replaceChildren();
+    else this.#paintStatus();
+    this.#painted?.();
+  }
+
+  #paintStatus(): void {
     const item = this.#item;
     const waiting = this.#live && this.#target?.unanswered;
     const [title, message] = this.#status();
@@ -872,13 +933,14 @@ export class MergeActions {
     replaceWithFocus(
       this.root,
       heading,
-      h("p", "", this.#note || message),
+      ...this.#commit(item),
+      ...paintCopy(this.#note, message, Boolean(waiting)),
       ...this.#nextActor(),
       ...(item ? this.#actions(item) : []),
       ...this.#askAgain(waiting ? this.#target?.workId : undefined),
       ...this.#retryButton(),
       ...mergeBranchQueue(item),
     );
-    this.#painted?.();
+    if (this.#target?.mergedAt) this.#keepHeight();
   }
 }

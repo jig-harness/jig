@@ -5,6 +5,7 @@ export const DAY_MS = 86_400_000;
 const EVIDENCE_DAYS = 28;
 const DAILY_DAYS = 400;
 const MONTHLY_MONTHS = 24;
+const KEPT_DAYS = 180;
 
 export type Resolution = "day" | "month";
 
@@ -26,6 +27,10 @@ export interface Horizons {
   readonly dailyMs: number;
   readonly monthlyMs: number;
 }
+
+/** What the Hub keeps of runs, claims, waits and answers has had its time once it
+ * is of this moment or an earlier one. Nothing writes or tells it again then. */
+export const keptAfter = (nowMs: number) => nowMs - KEPT_DAYS * DAY_MS;
 
 export function horizons(nowMs: number): Horizons {
   const today = dayOf(nowMs);

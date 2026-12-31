@@ -10,6 +10,7 @@ import {
 import { sealCredential } from "@jig/protocol/host-proof";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
+import type { SaidPackages } from "../storage/claim-facts.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import { type IdentityContext, secretHash } from "./context.ts";
 import { checkKey, reply } from "./joins.ts";
@@ -43,6 +44,7 @@ export async function hostHello(
   { hub, instance, now }: IdentityContext,
   request: HubRequest,
   payload: HostHelloRequest["payload"],
+  packages: SaidPackages,
 ) {
   const { credentialId, incarnation } = enrolledCaller(request);
   const found = hub.findCredential(credentialId);
@@ -53,6 +55,7 @@ export async function hostHello(
       credentialId,
       incarnation,
       payload.previousIncarnation,
+      packages,
     ),
   );
   const { hostId } = enrollment;
@@ -93,7 +96,9 @@ export function hostHandlers(
         context,
         message,
         "host.hello",
-        await hostHello(context, request, message.payload),
+        await hostHello(context, request, message.payload, {
+          dispatcher: message.payload.packageDigest,
+        }),
       );
     },
 

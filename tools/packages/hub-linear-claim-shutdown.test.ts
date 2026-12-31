@@ -1,7 +1,6 @@
 // Scope: a host stops after launching a Linear pickup, then its returned
 // attempt is offered again only if nobody took the issue.
 import { expect, spyOn, test } from "bun:test";
-import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,10 +10,10 @@ import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
 import type { ClaimRecord } from "../../packages/dispatcher/src/host/linear-claim.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { OUTPUT } from "../../packages/dispatcher/src/host/workspace.ts";
-import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { dispatchTarget } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import {
   type ClaimWorld,
+  evaluator,
   now,
   openClaimWorld,
   released,
@@ -46,18 +45,6 @@ async function until(seen: () => boolean) {
       throw new Error("The host did not reach the expected step");
     await sleep(5);
   }
-}
-
-function evaluator(world: ClaimWorld) {
-  const source = world.intake.issues;
-  if (!source) throw new Error("No issue source is configured");
-  return createPickups({
-    storage: world.storage,
-    clock: { wallMs: now, sleep: async () => "elapsed" },
-    source,
-    inTurn: (run) => run(),
-    random: randomBytes,
-  });
 }
 
 const workOf = (world: ClaimWorld) => world.storage.workItem(WORK_ID, ["1001"]);

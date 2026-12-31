@@ -685,15 +685,57 @@ test("one page at a time for a viewer and two for the Hub, and none is in the wa
     page(hub, headers, cursor);
   // Another reader is under way, so both pages that are let in wait for it.
   const gate = Promise.withResolvers<void>();
-  const reading = hub.hub.readViewer(scratch.clock.now(), () => gate.promise);
-  const waiting = [next(alice), next(bob)];
+  const readingStarted = Promise.withResolvers<void>();
+  const reading = hub.hub.readViewer(scratch.clock.now(), () => {
+    readingStarted.resolve();
+    return gate.promise;
+  });
+  const { readViewer } = hub.hub;
+  const { verifyAccess } = hub.viewers;
+  const waiting: ReturnType<typeof next>[] = [];
   await using _open = {
     async [Symbol.asyncDispose]() {
+      Object.assign(hub.hub, { readViewer });
+      Object.assign(hub.viewers, { verifyAccess });
       gate.resolve();
       await Promise.allSettled([reading, ...waiting]);
     },
   };
-  await Bun.sleep(300);
+  await Promise.race([readingStarted.promise, reading]);
+  // Wait for Alice to enter the Hub's reader queue before Bob starts, so the
+  // arrival order between the two waiting exports is certain.
+  const aliceQueued = Promise.withResolvers<void>();
+  Object.assign(hub.hub, {
+    readViewer: (...args: Parameters<typeof readViewer>) => {
+      const read = readViewer(...args);
+      aliceQueued.resolve();
+      return read;
+    },
+  });
+  const alicePage = next(alice);
+  waiting.push(alicePage);
+  try {
+    await Promise.race([aliceQueued.promise, alicePage]);
+  } finally {
+    Object.assign(hub.hub, { readViewer });
+  }
+  // Wait for Bob to hold the second page slot before checking the limits.
+  const bobEntered = Promise.withResolvers<void>();
+  Object.assign(hub.viewers, {
+    verifyAccess: (...args: Parameters<typeof verifyAccess>) => {
+      const checked = verifyAccess(...args);
+      if (args[0].principalId === "front:bob:40example.com")
+        bobEntered.resolve();
+      return checked;
+    },
+  });
+  const bobPage = next(bob);
+  waiting.push(bobPage);
+  try {
+    await Promise.race([bobEntered.promise, bobPage]);
+  } finally {
+    Object.assign(hub.viewers, { verifyAccess });
+  }
   expect(await next(alice)).toMatchObject({
     status: 429,
     payload: { code: "rate-limited" },
@@ -706,8 +748,7 @@ test("one page at a time for a viewer and two for the Hub, and none is in the wa
   });
   // A person's page comes: the export that would be before it leaves.
   const person = hub.hub.readViewer(scratch.clock.now(), async () => "read");
-  const [first] = await Promise.all(waiting.slice(0, 1));
-  expect(first).toMatchObject({
+  expect(await alicePage).toMatchObject({
     status: 503,
     payload: { code: "hub-busy" },
     retryMs: 250,
@@ -715,7 +756,7 @@ test("one page at a time for a viewer and two for the Hub, and none is in the wa
   gate.resolve();
   await reading;
   expect(await person).toBe("read");
-  expect(await waiting[1]).toMatchObject({ status: 200 });
+  expect(await bobPage).toMatchObject({ status: 200 });
   // Nothing stays taken.
   for (const one of asking)
     expect(await next(one)).toMatchObject({ status: 200 });

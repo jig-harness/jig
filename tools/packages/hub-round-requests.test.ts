@@ -186,7 +186,7 @@ test("a stop survives a restart, stands in Work, and its release starts no round
   const { hub } = on;
   const alice = await browser(hub);
   expect((await stopHere(on, "stop", alice)).status).toBe(200);
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  await hub.restart();
   await on.read();
   const stopped = await snapshot(hub);
   expect(stopped.inbox).toEqual([]);

@@ -21,6 +21,12 @@ import {
   namingChange,
   RefusedChange,
 } from "./refused-change.ts";
+import { BEFORE_TOPICS, migrations } from "./schema.ts";
+import {
+  isTopicPersonId,
+  isTopicSessionId,
+  topicPersonGuardFromMigrations,
+} from "./topic-person-schema.ts";
 
 // Version 1 of the redo format, the same on both engines, covers the durable tables written by
 // these storage operations. It contains values and prior rows, never SQL.
@@ -72,6 +78,22 @@ export const RECORDED_TABLES = [
   "rollout_switch",
   "rollout_handover",
   "rollout_audit",
+  "topic",
+  "topic_member",
+  "topic_lead",
+  "ask",
+  "ask_revision",
+  "ask_answer",
+  "ask_link",
+  "ask_cause",
+  "subject_link",
+  "shelf_item",
+  "shelf_banned",
+  "shelf_version",
+  "topic_shelf",
+  "citation",
+  "entry_comment",
+  "topics_used",
 ] as const;
 
 // The schema's own triggers keep `head_change` from the observations above. An
@@ -277,10 +299,52 @@ const REVOKED_HOLDER = `SELECT 1 FROM attempt AS a JOIN access_revision AS g
   WHERE a.p='work' AND a.work_id=? AND a.attempt_no=?`;
 
 /** Reads, writes back and seals the rows of recovery entries. */
-export function rowCodec(rows: RecordedRows) {
+export function rowCodec(
+  rows: RecordedRows,
+  topicMigrations: readonly string[] = migrations.slice(BEFORE_TOPICS),
+) {
   const schemas = new Map<string, readonly Column[]>(
     RECORDED_TABLES.map((table) => [table, rows.columns(table)]),
   );
+  const topicGuard = topicPersonGuardFromMigrations(
+    topicMigrations,
+    RECORDED_TABLES,
+  );
+
+  function isValidOpaqueCell(
+    kind: "person" | "session",
+    cell: Cell | undefined,
+  ): boolean {
+    if (cell === null || cell === undefined) return true;
+    return kind === "person" ? isTopicPersonId(cell) : isTopicSessionId(cell);
+  }
+
+  function checkGuardedRow(
+    guarded: ReadonlyMap<string, "person" | "session">,
+    columns: readonly Column[],
+    cells: Cell[] | null,
+  ) {
+    if (!cells) return;
+    columns.forEach((col, index) => {
+      const kind = guarded.get(col.name);
+      if (kind && !isValidOpaqueCell(kind, cells[index])) {
+        invalidChange("refused-value");
+      }
+    });
+  }
+
+  function verifyTopicPersonColumns(
+    table: string,
+    columns: readonly Column[],
+    before: Cell[] | null,
+    after: Cell[] | null,
+  ) {
+    const guarded = topicGuard.get(table);
+    if (guarded) {
+      checkGuardedRow(guarded, columns, before);
+      checkGuardedRow(guarded, columns, after);
+    }
+  }
 
   /** The one write of a directory entry to another partition: a revocation
    * escalates an open effect of a revoked host and changes nothing else. */
@@ -341,6 +405,7 @@ export function rowCodec(rows: RecordedRows) {
         invalidChange();
       return [{ name, value }];
     });
+    verifyTopicPersonColumns(table, columns, before, after);
     const projection = beforeProjection(table, columns, before, after);
     return { columns, beforeRow, afterRow, before, after, key, projection };
   }
@@ -451,23 +516,30 @@ export function rowCodec(rows: RecordedRows) {
   };
 }
 
-export function recoveryRows(sqlite: Database) {
+export function recoveryRows(
+  sqlite: Database,
+  topicMigrations?: readonly string[],
+) {
   sqlite.function("chat_link_object", { deterministic: true }, chatLinkObject);
   sqlite.function(
     "chat_receipt_image",
     { deterministic: true },
     legacyReceiptImage,
   );
-  const { schemas, encode, apply, writes } = rowCodec({
-    columns: (table) =>
-      sqlite
-        .query<Column, [string]>(
-          "SELECT name,pk FROM pragma_table_info(?) ORDER BY cid",
-        )
-        .all(table),
-    first: (text, args) => sqlite.query<unknown, Cell[]>(text).get(...args),
-    run: (text, args) => void sqlite.query<unknown, Cell[]>(text).run(...args),
-  });
+  const { schemas, encode, apply, writes } = rowCodec(
+    {
+      columns: (table) =>
+        sqlite
+          .query<Column, [string]>(
+            "SELECT name,pk FROM pragma_table_info(?) ORDER BY cid",
+          )
+          .all(table),
+      first: (text, args) => sqlite.query<unknown, Cell[]>(text).get(...args),
+      run: (text, args) =>
+        void sqlite.query<unknown, Cell[]>(text).run(...args),
+    },
+    topicMigrations,
+  );
 
   return {
     apply,

@@ -1,6 +1,7 @@
 // What ends the dispatcher, its Hub, its unit or its agent while an attempt
 // runs: the attempt was started once, nothing of it stays behind, and its lease
 // is given back or taken over.
+import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -12,10 +13,14 @@ import {
   expect,
   test,
 } from "bun:test";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
+import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import {
   launchesOf,
   pickupPlan,
+  query,
   terminalOf,
+  type World,
 } from "./dispatcher-attempts-fixture.ts";
 import {
   eventually,
@@ -95,30 +100,168 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
     SLOW,
   );
 
+  /** A Hub that is back from an outage, but not yet for what `isAway` names. */
+  const returningHub = (isAway: (kind: string) => boolean) => {
+    const releases: unknown[] = [];
+    const watched =
+      (kind: string, handle: HubHandler): HubHandler =>
+      async (request) => {
+        if (isAway(kind)) throw new RequestRefusal("recovery-paused", 10);
+        const answer = await handle(request);
+        if (kind === "lease.release") releases.push(answer.message);
+        return answer;
+      };
+    return { releases, watched };
+  };
+
+  /** End the agent while the Hub is stopped, and start the Hub again once the
+   * proposal is saved: the exit's first report has failed by then. */
+  const exitInOutage = async (
+    world: World,
+    loop: ReturnType<World["start"]>,
+    onceSaved: () => unknown,
+  ) => {
+    await loop.event("following");
+    await world.offer();
+    await agentEvent(suite, "staying");
+    await eventually(
+      "the reported start",
+      () => launchesOf(world)[0]?.[1] === "running",
+    );
+    await world.hub.restart(0, "reconcile", async () => {
+      signalIsolatedAgent(suite);
+      await eventually("the saved proposal", () =>
+        world.calls().find(({ call }) => call === "finish"),
+      );
+      await onceSaved();
+    });
+    expect(world.calls().filter(({ call }) => call === "exited")).toMatchObject(
+      [{ attempt: 1, reported: false }],
+    );
+  };
+
+  /** One agent ran, and its one proposal is there. */
+  const expectOneProposal = (world: World) => {
+    expect(
+      agentLog(suite).filter(({ event }) => event === "started"),
+    ).toHaveLength(1);
+    expect(world.calls().filter(({ call }) => call === "finish")).toMatchObject(
+      [{ answer: { kind: "proposed" } }],
+    );
+  };
+
+  /** Stop the dispatcher, which locks its journal while it runs, and read what
+   * the host itself holds of each launch's end. */
+  const exitsOnHost = async (
+    world: World,
+    loop: ReturnType<World["start"]>,
+  ) => {
+    loop.child.kill("SIGTERM");
+    await loop.ended(0);
+    using db = new Database(world.path("host", "effects.sqlite"), {
+      readonly: true,
+    });
+    return db
+      .query(
+        "SELECT attempt,step,json_extract(proof,'$.kind'),reported FROM effect_try",
+      )
+      .values();
+  };
+
+  const heldTargets = (world: World) =>
+    query(world, "SELECT resource_kind FROM exclusive_target").flat();
+
   test(
     "a Hub outage at worker exit keeps the proposal and settles the launch",
     async () => {
+      // The Hub is back only after the release's first try. Each try reports the
+      // exit first, so a release that comes before any report since the outage
+      // is that first try. Otherwise the stopped Hub has missed it already.
+      let isFirstTry = false;
+      const { releases, watched } = returningHub((kind) => {
+        if (!["effect.reconcile", "lease.release"].includes(kind)) return false;
+        const isMissed = isFirstTry && kind === "lease.release";
+        isFirstTry = false;
+        return isMissed;
+      });
       planAgent(suite, STAYS);
-      await using world = await openExecutionHost(suite, "outage");
+      await using world = await openExecutionHost(
+        suite,
+        "outage",
+        {},
+        undefined,
+        { watched },
+      );
       const loop = world.start();
-      await loop.event("following");
-      await world.offer();
-      await agentEvent(suite, "staying");
-      const port = Number(new URL(world.hub.pin.hubUrl).port);
-      await world.hub.restart(port, "reconcile", async () => {
-        signalIsolatedAgent(suite);
-        await eventually("the saved proposal", () =>
-          world.calls().find(({ call }) => call === "finish"),
+      await exitInOutage(world, loop, async () => {
+        isFirstTry = true;
+        // The report of the release's first try fails in the outage too.
+        await eventually("the release's first try", () =>
+          world
+            .calls()
+            .map(({ call }) => call)
+            .join()
+            .includes("finish,recover"),
         );
       });
       await loop.event("released");
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
-      expect(
-        agentLog(suite).filter(({ event }) => event === "started"),
-      ).toHaveLength(1);
-      expect(
-        world.calls().filter(({ call }) => call === "finish"),
-      ).toMatchObject([{ answer: { kind: "proposed" } }]);
+      expect(releases).toMatchObject([
+        { payload: { exclusivityStillHeld: false } },
+      ]);
+      expect(heldTargets(world)).toEqual([]);
+      await eventually("the free place", () => world.slots().length === 0);
+      expect(await exitsOnHost(world, loop)).toEqual([
+        [1, "applied", "launch-exited", 1],
+      ]);
+      expectOneProposal(world);
+    },
+    SLOW,
+  );
+
+  test(
+    "a Hub that returns between the exit's report and the release frees the place, and the next recovery settles the launch",
+    async () => {
+      let takesReports = true;
+      const { releases, watched } = returningHub(
+        (kind) => kind === "effect.reconcile" && !takesReports,
+      );
+      planAgent(suite, STAYS);
+      await using world = await openExecutionHost(
+        suite,
+        "outage-between",
+        {},
+        undefined,
+        { watched },
+      );
+      const loop = world.start();
+      await exitInOutage(world, loop, () => {
+        takesReports = false;
+      });
+      await loop.event("released");
+      await eventually("the free place", () => world.slots().length === 0);
+      // The Hub took the release without the exit, so it still holds the work.
+      expect(releases).toMatchObject([
+        { payload: { exclusivityStillHeld: true } },
+      ]);
+      expect(launchesOf(world)).toEqual([[1, "running"]]);
+      expect(heldTargets(world)).not.toEqual([]);
+      expectOneProposal(world);
+      expect(await exitsOnHost(world, loop)).toEqual([
+        [1, "applied", "launch-exited", 0],
+      ]);
+      // A dispatcher recovers before it follows the feed.
+      takesReports = true;
+      const next = world.start();
+      await next.event("following");
+      expect(launchesOf(world)).toEqual([[1, "settled"]]);
+      expect(heldTargets(world)).toEqual([]);
+      expect(releases).toHaveLength(1);
+      expect(world.slots()).toEqual([]);
+      expect(await exitsOnHost(world, next)).toEqual([
+        [1, "applied", "launch-exited", 1],
+      ]);
+      expectOneProposal(world);
     },
     SLOW,
   );

@@ -3,7 +3,7 @@ import type { HostPorts, LaunchLedger } from "./attempt.ts";
 import { OfferMismatch } from "./attempt-refusal.ts";
 import type { Runner } from "./config.ts";
 import { readIssueFields } from "./issue.ts";
-import { trackerKind } from "./linear-claim.ts";
+import { trackerOf } from "./tracker-port.ts";
 import { tierOf } from "./pickup-tier.ts";
 import { ProgramFailed } from "./process.ts";
 import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
@@ -27,10 +27,11 @@ function checkPinnedRunner(
 
 /** Calculate the runner constraints for an offer before reserving a seat. */
 export function offerRoutes(
-  { config, linear }: Pick<HostPorts, "config" | "linear">,
+  ports: Pick<HostPorts, "config" | "linear" | "jira">,
   readGithubIssue: ReturnType<typeof issueReads>,
   limits: { signal: AbortSignal; timeoutMs: number },
 ) {
+  const { config } = ports;
   const readReviewTier = reviewTierReads(config);
   /** A changed issue is a new offer, with its own pickup route. */
   const wishes = new Map<string, { wish: string | undefined; route: Route }>();
@@ -57,7 +58,7 @@ export function offerRoutes(
     if (target.targetKind !== "pickup") return { wish: undefined, route };
     const previous = wishes.get(offerId);
     if (previous) return previous;
-    const tracker = trackerKind(workId) === "linear" ? linear : undefined;
+    const tracker = trackerOf(ports, workId);
     const source = tracker
       ? await tracker
           .readIssue(workId, repo, limits, { openOnly: true })

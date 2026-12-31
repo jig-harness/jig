@@ -288,6 +288,25 @@ access, so such a subscription has a term:
   Multiple undelivered transitions for a device in one coalesced pass (for
   example 200 parked decisions) collapse into one summary notification.
 
+#### One number on the icon
+
+Decided on 2026-12-29 and not built yet
+([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md),
+[design](topics-and-decisions.md#in-the-dashboard)): the app's icon will count
+everything that waits for the person, the same number as in the menu and the page
+title. Merge will be a tab of the Inbox, and `/#merge/<id>` will open that pull
+request there. The act, its words and its checks stay. Today the icon and the page
+title count only pull requests that are ready to merge.
+
+Notices follow repositories today: their kinds, the check before each send, and
+the rule that a device's subscriptions are deleted when its person can read no
+repository any more. A topic needs its own kind of notice. What holds for a
+person who has topics and no repository is
+[open](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#before-sharing-is-built).
+It can already touch the first release: an owner who can read no repository any
+more. It is settled before the first notice about a topic is sent. What a device
+keeps of a topic is open too, and is settled before sharing is built.
+
 #### Seed boundary and transition positions
 
 The Hub keeps the Push seed boundary and its captured baseline entries in

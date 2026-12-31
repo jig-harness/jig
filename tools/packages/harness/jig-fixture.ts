@@ -169,8 +169,11 @@ export async function installMachine(
 /** The installed harness program. */
 export const programOf = (m: Machine): string => m.record().harness.path;
 
-/** Makes the fake scheduler hold the daily job, scheduled for the installed program. */
-export async function scheduleJob(m: Machine): Promise<void> {
+/** Makes the fake scheduler hold the daily job, scheduled by the installed program or through `program`. */
+export async function scheduleJob(
+  m: Machine,
+  program: string = programOf(m),
+): Promise<void> {
   const git = (args: string[]) =>
     expectSpawnExit(
       Bun.spawnSync(["git", ...args], {
@@ -192,7 +195,7 @@ export async function scheduleJob(m: Machine): Promise<void> {
   git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
   git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
   const ran = await runProgram(
-    programOf(m),
+    program,
     ["gc", "install", "--yes", "--repo", m.repo],
     { cwd: m.repo, env: m.env },
   );

@@ -11,6 +11,7 @@ import {
   type MergeStatus,
   mergeStatus,
 } from "./merge-evidence.ts";
+import { checkNoteIn as noteIn } from "@jig/protocol/ready-check-note";
 import { prose } from "./prose.ts";
 import { type RepoIcons, repoIcon, repoName } from "./repo.ts";
 
@@ -226,6 +227,11 @@ const mergeLabels: Record<NonNullable<MergeStatus>, string> = {
   blocked: "Waiting",
   checking: "Checking",
 };
+export const readyReason = (r?: ViewerRowUpdate, t?: number) =>
+  !r || (t !== undefined && mergeStatus(r, t) !== "ready") || !noteIn(r.reason)
+    ? []
+    : [h("p", "muted ready-reason", noteIn(r.reason))];
+export const ciOf = (r?: string) => (noteIn(r) ? "Required checks" : "Checks");
 
 function workflowLabel(row: ViewerRowUpdate): string | undefined {
   return row.trackerState ?? (row.workflowState && words(row.workflowState));
@@ -277,6 +283,7 @@ type PullFacts = Pick<
   | "isDraft"
   | "mergeableState"
   | "ciStatus"
+  | "reason"
   | "commentCount"
   | "unresolvedThreadCount"
   | "additions"
@@ -297,8 +304,9 @@ export function pullFacts(row: PullFacts, size = true): HTMLElement {
   if (row.requestedReviewers?.length)
     fact(`Review requested from ${row.requestedReviewers.join(", ")}`);
   if (row.mergeableState) fact(`Mergeability ${row.mergeableState}`);
+  const ci = row.ciStatus === "passed" ? ciOf(row.reason) : "Checks";
   if (row.ciStatus)
-    fact(`Checks ${row.ciStatus}`, row.ciStatus === "failed" ? "bad" : "");
+    fact(`${ci} ${row.ciStatus}`, row.ciStatus === "failed" ? "bad" : "");
   if (row.commentCount !== undefined)
     fact(counted(row.commentCount, "comment", "comments"));
   if (row.unresolvedThreadCount !== undefined)

@@ -38,6 +38,7 @@ import {
   validatePackageHalves,
   withDiscoveredPackageTests,
 } from "./ci-shard-halves.ts";
+import { registeredCaseTitles } from "./ci-shard-case-inventory.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -660,25 +661,67 @@ function caseSource(file: string): string {
 
 test("checkpoint and retry phases exist explicitly and every required case matches its own test file", () => {
   const allPhases = PACKAGE_SHARDS.flatMap((s) => s.phases);
-  const checkpoint = allPhases.filter((p) => p.kind === "checkpoint");
-  expect(checkpoint.map((p) => p.files)).toEqual([
+  const checkpoints = PACKAGE_SHARDS.flatMap(({ name, phases }) =>
+    phases
+      .filter(({ kind }) => kind === "checkpoint")
+      .map(({ files }) => [name, files]),
+  );
+  expect(checkpoints).toEqual([
+    ["hub-postgres", ["tools/packages/hub-postgres-schema.test.ts"]],
     [
-      "tools/packages/recovery-log/postgres-checkpoint.test.ts",
-      "tools/packages/recovery-log/hub-start.test.ts",
-      "tools/packages/hub-postgres-schema.test.ts",
-      "tools/packages/hub-head-changes.test.ts",
+      "hub-topics",
+      [
+        "tools/packages/hub-topic-people-evidence.test.ts",
+        "tools/packages/hub-topic-people.test.ts",
+        "tools/packages/hub-topics-schema.test.ts",
+        "tools/packages/recovery-log/multi-evidence.test.ts",
+      ],
+    ],
+    [
+      "hub-recovery",
+      [
+        "tools/packages/hub-head-changes.test.ts",
+        "tools/packages/recovery-log/hub-start.test.ts",
+        "tools/packages/recovery-log/postgres-checkpoint.test.ts",
+      ],
     ],
   ]);
-  for (const { file, cases } of checkpoint.flatMap(({ files, requiredCases }) =>
-    files.map((file) => ({ file, cases: requiredCases?.[file] })),
+  for (const { files, requiredCases } of allPhases.filter(
+    ({ kind }) => kind === "checkpoint",
   )) {
-    const expected = [
-      ...readFileSync(join(ROOT, file), "utf8").matchAll(
-        /^test[^"]*"([^"]+)"/gm,
-      ),
-    ].map((match) => String(match[1]));
-    expect(expected.length).toBeGreaterThan(0);
-    expect(cases).toEqual(expected);
+    for (const file of files) {
+      const expected = (requiredCases?.[file] ?? []).toSorted();
+      expect(expected.length, file).toBeGreaterThan(0);
+      expect(
+        registeredCaseTitles(ROOT, file, "with-postgres").toSorted(),
+        `${file} with a primary URL`,
+      ).toEqual(expected);
+      const withoutPostgres = [...expected];
+      if (file === "tools/packages/recovery-log/multi-evidence.test.ts") {
+        // With no database URL, Bun registers the standby case as skipped.
+        // The packages job has a primary URL and omits the standby case.
+        withoutPostgres.push(
+          "PostgreSQL 18 with a synchronous standby: the standby holds the entry and all five texts, and none stays while it is away",
+        );
+      }
+      expect(
+        registeredCaseTitles(ROOT, file).toSorted(),
+        `${file} without a primary URL`,
+      ).toEqual(withoutPostgres.toSorted());
+    }
+  }
+
+  const lock = "tools/packages/hub-start-wait-lock.test.ts";
+  const lockCases =
+    PACKAGE_SHARDS.find(({ name }) => name === "program")?.phases.find(
+      ({ kind }) => kind === "walkthrough",
+    )?.requiredCases?.[lock] ?? [];
+  expect(lockCases, lock).toHaveLength(2);
+  for (const mode of ["without-postgres", "with-postgres"] as const) {
+    expect(
+      registeredCaseTitles(ROOT, lock, mode).toSorted(),
+      `${lock} (${mode})`,
+    ).toEqual(lockCases.toSorted());
   }
 
   const retry = allPhases.filter((p) => p.kind === "retry");

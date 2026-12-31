@@ -7,6 +7,7 @@ import {
   refuse,
   safeInteger,
 } from "./connection.ts";
+import { endPlaceWait } from "./place-waits.ts";
 import { claimable, nextEvaluation, type PendingOffer } from "./offers.ts";
 import {
   canonicalJson,
@@ -85,6 +86,7 @@ export function recordPullOffer(
     namesSource,
   );
   if (!result.ok) return result;
+  endPlaceWait(tx, terms.workId, nowMs);
   tx.run(sql`UPDATE work_order SET remaining=1,
       eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal')
     WHERE p='work' AND work_id=${terms.workId}`);

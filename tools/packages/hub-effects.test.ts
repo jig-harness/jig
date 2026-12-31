@@ -116,6 +116,60 @@ test("the ledger's signed write rechecks the owner lease between reservation and
   });
 });
 
+const BARRED =
+  "Account Cedar may not pay for work here until the administrator allows it in Jig's setting payer";
+
+test("a launch whose payer is taken out after its reservation is told so and starts nothing", async () => {
+  using scratch = enrollmentScratch();
+  const paying = new Set(["Cedar"]);
+  await using hub = await openHub(scratch, "hub", {
+    payingAccounts: { own: paying, standIns: new Set() },
+  });
+  const host = openHost(scratch, hub);
+  const enrollment = await host.join();
+  const lease = await claimed(hub, enrollment, scratch.clock.now());
+  let refused: HubRefusal | undefined;
+  let sent = false;
+  using ledger = openLedger(
+    join(scratch.directory, "host"),
+    "hub",
+    scratch.clock.now,
+    {
+      wrap: (client) => ({
+        ...client,
+        async consume(request) {
+          paying.delete("Cedar");
+          try {
+            return await client.consume(request);
+          } catch (error) {
+            if (error instanceof HubRefusal) refused = error;
+            throw error;
+          }
+        },
+      }),
+    },
+  );
+  const route = { runner: "sample", account: "Cedar" };
+  const outcome = await ledger.perform(
+    lease,
+    { ...launch, target: { ...launch.target, route } },
+    async () => {
+      sent = true;
+      return { applied: launched };
+    },
+  );
+  // The code is the one with which every host passes an account over.
+  expect(outcome).toMatchObject({
+    state: "not-started",
+    code: "budget-exhausted",
+    reason: BARRED,
+    retryMs: 3_600_000,
+    reported: true,
+  });
+  expect(refused?.message).toBe(BARRED);
+  expect(sent).toBe(false);
+});
+
 test("one attempt launches, pushes and opens its pull request, each once", async () => {
   await using on = await attemptOnHub();
   const { lease, destination } = on;
@@ -504,6 +558,85 @@ test("the Hub refuses what an attempt may not do", async () => {
     expect(
       await ledger.perform(lease, effect, () => assert.fail()),
     ).toMatchObject({ state: "not-started", code: "effect-forbidden" });
+});
+
+test("a Jira pickup makes both statuses and both comments once each, in slots of their own", async () => {
+  const [site, project, itemId] = ["jira.site-1", "10000", "10042"];
+  await using on = await attemptOnHub({
+    workId: `issue:${site}:${project}:${itemId}`,
+  });
+  let reserved = 0;
+  using ledger = on.open({
+    wrap: (hub) => ({
+      ...hub,
+      reserve: (...asked) => {
+        reserved += 1;
+        return hub.reserve(...asked);
+      },
+    }),
+  });
+  const { lease, destination } = on;
+  const proof = {
+    kind: "tracker-write-applied",
+    trackerRevision: 5,
+    observedAtMs: 1,
+  } as const;
+  type Tracker = Extract<
+    Parameters<typeof ledger.perform>[1],
+    { effectKind: "tracker.write" }
+  >;
+  const write = (
+    change: { action: string } & Record<string, unknown>,
+    bodyDigest = PATCH,
+  ) =>
+    ledger.perform(
+      lease,
+      {
+        effectKind: "tracker.write",
+        target: {
+          sourceInstanceId: site,
+          itemId,
+          bodyDigest,
+          bindingAuthorityGeneration: 1,
+          ...change,
+        },
+      } as Tracker,
+      async () => {
+        destination.send(change.action);
+        return { applied: proof };
+      },
+    );
+  const claim = [
+    { action: "assign", assignee: "557058:ours" },
+    { action: "state-transition", targetState: "In Progress" },
+    { action: "comment" },
+  ];
+  const publication = [
+    { action: "park-issue", targetState: "In Review", removeLabels: [] },
+    { action: "operator-comment" },
+  ];
+  const forbidden = { state: "not-started", code: "effect-forbidden" };
+  for (const one of claim) expect(await write(one)).toEqual(applied(proof));
+  for (const one of publication)
+    expect(await write(one)).toMatchObject(forbidden);
+  await ledger.perform(lease, launch, async () => ({ applied: launched }));
+  await ledger.exited(lease.workId, lease.attempt, exited);
+  await ledger.perform(lease, push, async () => ({ applied: pushed }));
+  await ledger.perform(lease, pullRequest, async () => ({ applied: opened }));
+  // Repeated, each is known; with another content, it is a second of its name.
+  for (const _ of ["made", "repeated"])
+    for (const one of [...claim, ...publication])
+      expect(await write(one)).toEqual(applied(proof));
+  const before = reserved;
+  for (const one of [...claim, ...publication])
+    expect(await write(one, `sha256:${"9".repeat(64)}`)).toMatchObject(
+      forbidden,
+    );
+  // The ledger knows that by itself.
+  expect(reserved).toBe(before);
+  expect(destination.sent()).toEqual(
+    [...claim, ...publication].map(({ action }) => action),
+  );
 });
 
 test("another host neither sees nor settles an effect", async () => {

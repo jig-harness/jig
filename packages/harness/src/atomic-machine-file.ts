@@ -2,6 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { renameWithRetry } from "../../../plugin/shared/rename-with-retry.ts";
 
+/** How the folder of an unfinished write begins. */
+export const STAGING_PREFIX = ".jig-write-";
+
 /** Publishes a complete machine file from private staging on the same filesystem. */
 export function writeMachineFile(
   path: string,
@@ -10,7 +13,7 @@ export function writeMachineFile(
 ): void {
   const parent = dirname(path);
   mkdirSync(parent, { recursive: true });
-  const dir = mkdtempSync(join(parent, ".jig-write-"));
+  const dir = mkdtempSync(join(parent, STAGING_PREFIX));
   try {
     const staged = join(dir, "file");
     writeFileSync(staged, text, { flag: "wx", mode });

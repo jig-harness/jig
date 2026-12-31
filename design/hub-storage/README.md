@@ -188,10 +188,11 @@ table leaves out.
 | `mergeability-attempt` | Pull, in its repository partition | The pull | The `watermark`, the start `since`, the `next` read, the last time the forge was `asked` and whether it is still `unanswered` | `OP-SRC-03` | The hub (`OP-SRC-03`) and the viewer (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `readiness-attempt` | Pull, in its repository partition | The pull | The `watermark`, the `headSha`, the start `since` of unsuccessful full readiness reads, the last time the forge was `asked` for one and, after reads that brought no answer, `unreadSince` when and when the `next` is due | `OP-SRC-03` | The hub (`OP-SRC-03`) and the viewer (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `publisher-base-move` | Repository | Repository | The `ref` retired in the work partition, and the repository's `through` cursor after it applies the event | `OP-EFF-10`, `OP-SRC-03` | `OP-SRC-03` |
-| `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it. `roundWait` keeps the start and evidence of a wait on this head | `OP-SRC-03` | The Hub in Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`, `OP-VIEW-04`, `OP-VIEW-05`) |
+| `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it. `roundWait` keeps the start and evidence of a wait on this head. `openWaits` keeps since when the pull has waited for its checks over all its commits, and after a read that can't tell, also for its base branch and until when each was known | `OP-SRC-03` | The Hub in Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`, `OP-VIEW-04`, `OP-VIEW-05`) |
 | `repair-place-wait` | Taken-over pull, in its repository partition | The pull | The current wait `reason` and its first observation time. The Hub removes this record when the wait ends | The Hub when it checks repair places | The Hub for automatic takeovers and Work (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `awaited-issue` | Merged pull, in its repository partition | The pull | The `key` of a known Jira issue that the merge names and Jira has not proven, the last `result` (`absent`, `unanswered`, `unconfirmed` or `elsewhere`) and `againAtMs`, null once seven days are over and a person follows up. Only the newest record is kept, and the Hub removes it once the merge no longer waits | The Hub when it looks for the issues that merges name | Work and the Inbox (`OP-VIEW-02`, `OP-VIEW-03`) |
-| `round-standing-wait` | Managed pull, in its repository partition | The pull | What only a change from outside ends: the `reason` (`base-red`, `unrelated-check` or `comparison-refused`), the `headSha`, `baseSha` and `baseBranch` it counts for, and in `waits` each run of a check with its start and, for a red base, the start that the pulls waiting for it share. The Hub removes this record when the wait ends | `OP-SRC-03` | The Hub in Work and the Inbox (`OP-VIEW-02`, `OP-VIEW-03`) |
+| `round-standing-wait` | Managed pull, in its repository partition | The pull | What only a change from outside ends: the `reason` (`base-red`, `unrelated-check` or `comparison-refused`), the `headSha`, `baseSha` and `baseBranch` it counts for, and in `waits` each run of a check with its start and, for a red base, the start that the pulls waiting for it share. `began` is the start of the pull's whole wait, where another commit or run began these anew. The Hub removes this record when the wait ends | `OP-SRC-03` | The Hub in Work and the Inbox (`OP-VIEW-02`, `OP-VIEW-03`) |
+| `round-held-back` | Managed pull, in its repository partition | The pull | What holds its next repair round back: the `reason`, with the `headSha` and the newest `attempt` it counts for. The time of the record is when the reason was first seen. The Hub removes this record when the reason ends | `OP-SRC-03` | The Hub in Work and the Inbox (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `reviewer-health` | Managed base, in its repository partition | The managed base | `health` holds reviewer activity, waiting heads and the recovery or start of an incident. `policyObservedAtMs` records when the latest policy read began | `OP-SRC-03` | The Hub when offering, claiming and reporting Health (`OP-HOST-01`, `OP-HOST-04`, `OP-VIEW-02`, `OP-VIEW-03`) |
 | `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge (`OP-HOST-01`, `OP-HOST-04`), and Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `merge-author-policy` | The configured authors of all repositories, in the work partition | The setting itself | The `enabled` map: for each repository partition, each enabled login and when its current period of eligibility began | The Hub when it starts | The Hub when looking for merges that need a follow-up |
@@ -206,9 +207,16 @@ table leaves out.
 | `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared, whether it makes the enumeration `complete` and `next`, the source's cursor of the page after it, or null | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-deletion` | Item, in its source partition | The scan boundary ID | The `scanBoundaryId`, `grantRevision`, the last `sourceRevision` and `evidenceRevision` of the deleted row, `verifiedAtMs` and `hubVerificationDigest` | `OP-SRC-08` | `OP-SRC-08`, and `OP-SRC-05` and `OP-SRC-06`, whose older reports cannot bring the item back |
 | `source-binding` | Repository or tracker namespace, in the directory partition | The owner's account or workspace, by its stable ID | One version of a [source binding](../../GLOSSARY.md#source-binding) that the hub keeps itself: `subject`, `record` (a `ModeRecord`, linked to the version before it) and the operating-system `actor`. No version is removed, because each one proves the next | `OP-ID-11`, through the operator's `bind-source` command | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
-| `source-owner` | Forge account or tracker workspace, in the directory partition | The owner's account or workspace, by its stable ID | The `owner`, the `recoveryEpoch` the operator last confirmed it in, the operating-system `actor`, `inRegistry` once the bindings went into a registry, which then alone answers for them, and `otherHubs`: by source, the instance ID of another hub that was seen there since the last confirmation | `OP-ID-11`, through the operator's `bind-source` command | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
+| `source-owner` | Forge account or tracker workspace, in the directory partition | The owner's account or workspace, by its stable ID | The `owner`, the `recoveryEpoch` the operator last confirmed it in, the operating-system `actor`, `inRegistry` once the bindings went into a registry, which then alone answers for them, and `otherHubs`: by source, the instance ID of another hub that was seen there since the last confirmation. Of a Jira project it holds the reason instead, and `otherHubs.evidence` the `reason`, `id`, `atMs` and `itemId` of what shows it. `settled` holds, by project, the evidence that the last confirmation covers although its time does not say so. Both keep at most 50 for a project. `otherHubs.unlisted` names a project of which more came than that; without it, no more came. `otherHubs.ownSinceMs` holds, for a project that stayed stopped at a confirmation because it was not configured, the time of the last confirmation that covers it. The first one that covers it again removes it | `OP-ID-11`, through the operator's `bind-source` command, and a dispatcher's `jira-claim.stop` | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
 | `source-give-back` | Repository, in the directory partition | The owner's account, by its stable ID | That the operator gives a repository that the hub binds itself back to another dispatcher: the `subject`, the `authorityGeneration` of the binding it is about, `inForce` (false once it was called off) and the operating-system `actor`. It counts for that one generation, so the end of the binding or a new one ends it | `OP-ID-11`, through the operator's `give-back` and `take-back` commands | `OP-ID-11`, and the hub's decisions that offer work, admit a claim or admit a merge |
 | [`chat-link`](../../GLOSSARY.md#chat-link) | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
+| `host-packages` | Host, in the directory partition, with one revision for each process, or for each new thing it said | The boot of that process, or nothing once a later word of it could not be kept, so that no later claim names the row | The `packages` the process said it runs: from version 2 of the hello its `platform` and the digests of `dispatcher`, `harness`, each of `plugins` and, where it has one, `integration`; from version 1 the dispatcher's alone. A `platform` that Jig is not built for stands as `other`, and tools that it doesn't start stand together as `other: true` among the `plugins`. A revision goes once no claim names it, unless it is the newest word of a running process | `OP-ID-06` | The Hub in delivery measurement, by the host of an attempt and the revision that its `claim-facts` name. No figure uses it yet |
+| `claim-facts` | Work ID, in the work partition, with the attempt's number as the revision | A list with the repository of the item at the claim, empty when none is known | What was in force at the claim: the `hubDigest` of the Hub that granted it, the `hostPackages` revision of what the host's process had said by then, and the item's `type`, `size`, `areas`, `priority` and `parent`. A type, size, area or priority is kept only if `.config/jig.yaml` on the managed base of the item's repository lists it, as the Hub last read it, and then in the spelling of that file. A native priority that is a rank from 0 to 4 is kept without a listing, and a name that stood in its place only if the file also listed it when the issue was read. Any other one stands as `{"listed": false}`, once however many areas there were, and as `{"listed": null}` when that file was not known. Of more than eight listed areas the first eight stand, and `{"listed": true}` for the rest. Null, or an empty list of areas, was read as none. What was not known or could not be read is left out. A priority field that was read and holds none wins over a label, and a native type or priority that a read could not see is left out, whatever the labels say. Where the repository names no priority field, and on a pull request, the labels alone decide. A parent has its `id` as work, its `repository` where that is another one than the item's, and `epic`: whether it counted as an epic under the label roles of its repository, left out when that is not known or the parent's repository isn't. Written once, but a claim that finds a row in its place writes its own facts and time over it and says `replaced`. A row goes 180 days after the last end of its runs, or after the claim if none is known. A purge of a repository removes those of its work, and from other work the parent that is an item of it. A purge of any repository also takes a claim or a parent that can't be read or that nothing gives a repository. A purge of a pull request does the same for the work on it | `OP-HOST-04` | The Hub in delivery measurement. No figure uses it yet |
+| `run-record` | Work ID, in the work partition, with the attempt's number as the revision | A list of the repositories of the work when it was reported, as far as they were known, empty when none was or when they are too many for an index | `reports`, what each report of a run said: its `kind` (`proposal` or `terminal`), the number of its `run` inside the attempt (1 for the attempt's own, and 52 bits of a digest of any other name, which is not kept), `atMs`, when the run ended or when the Hub heard of it if that was earlier, its `outcome`, `stage`, `billing` and `coverage`, `durationMs`, model `calls`, and `tokens` by model: input, output, cache read, cache write and reasoning, which is a part of the output. `longCacheWriteTokens` is the part of all cache writes that is kept for longer, one sum for the report. A model stands under its name only if Jig's own catalog of models has it, also with a level of effort; all others stand together as `other`, as does a stage that is no order of the harness. What was not stated is left out or null, and a sum that no stored number can hold is `too-large`. A second statement of a run changes nothing but `disputed`: `first` when the entry holds the first statement, `later` when that was gone. `more` says that there were more reports than the eight a row takes, `lost` that an earlier row could not be read, and `isPartial` that a repository of the work was not known. `repositories` lists those that are too many for the binding. The route, the purpose and the start of the run stay with its launch and its offer. A row goes 180 days after the last of its runs ended. A purge of a repository removes the reports that ended, or that the Hub heard of, until then, also of work that is about another repository too. A purge of any repository also takes a row that can't be read, and the reports until then of one that nothing gives a repository. A purge of a pull request does the same for the work on it | `OP-HOST-07` | The Hub, to add the next report. No figure uses it yet |
+| `place-wait` | Work ID, in the work partition | The loop that looks for a host: `pickups`, `rounds` or `followups` | `seenMs`, the last noted look that found no host with a free slot for the work. The time of the row is the first one. A wait that goes on is noted again after five minutes, and a note speaks for seven. `paused` says that only paused hosts could take the work since its last offer: the row then has no start, its times are rounded down to five minutes, and no wait is recorded from it. Such a note speaks for twelve minutes, because the rounding takes up to five. The Hub removes this record at the offer of the work, or once its note no longer speaks. `repositories` lists those that the work was in since the row began, as far as they were known, and it is left out when none was. A purge of one of them removes the row, also the mark of a pause, and so does a purge of the pull request that the work is on | `OP-HOST-01`, when the Hub looks for a host | The Hub, to end the wait |
+| `ended-wait` | Pull, in its repository partition, or work ID, in the work partition, with one revision for each wait that ended | A list of the repositories of the pull or the work when the wait ended, and of those that work was in while it waited for a place, as far as they were known, empty when none was or when they are too many for an index | A wait that is over: its `reason` and `sinceMs`, when it began. The time of the row is its end. `checks` is a required check of the pull that had not ended or appeared, or one that failed for a reason outside the change, and `base-red` a check that also failed on the base branch, both in the repository partition. `place` is work that no host had a free slot for, in the work partition. It is no such wait while each host that could take the work is paused. Another commit, base commit or check didn't end a wait. `cut` says that the end was not seen, or that a pause of the hosts ended the wait: the row ends where the last look stopped to speak, for `place` at the last noted look, and what still waited at the next look began anew. No check, branch, commit or person is named, and a wait for a person or a reviewer is never recorded. A row goes 180 days after the wait ended, and a wait that began before that leaves none. A purge of a repository removes the waits that ended until then, and one that began before it leaves no row. A purge of any repository also takes a row that can't be read or that nothing gives a repository. A purge of a pull request does the same for the work on it | `OP-SRC-03` for a check and a red base, `OP-HOST-01` for a free slot | The Hub in delivery measurement. No figure uses it yet |
+| `review-answers` | Work ID, in the work partition, with the attempt's number as the revision, or a digest of one review comment's thread, in its repository partition | A list of the repositories of the work when it answered, as far as they were known, empty when none was. For a comment, its repository | In the work partition what one attempt said of the comments of its review round: `answers`, each with the digest of its `thread`, the `answer` (`fixed`, `answered`, `deferred`, `person`, which leaves it to one, or `rejected`) and what the Hub knew of the comment by then, `raisedBy` and `seenOn`; and `hasCommit`, whether the round handed in a commit with them. They stand in the order of the digests, not of the offer. An attempt whose host did not say has no row, which means not known. `dropped` says that something else came with them, which is not kept: a thread that the attempt's own offer did not name, one a second time, or any answer of an attempt that is no review round. The first statement stands, and `disputed` says that a later one differs. In a repository partition one row for each comment that a read showed, answered or not: `raisedBy`, `person` or `automatic`, and `seenOn`, a digest of the version it was written on. An app is `automatic`, and so is an account that the repository's configuration names as its reviewer. What nobody knew is left out. `pull` is a digest of the comment and its pull request together, by which only a purge of that one finds the row, and no two rows share it. The time of that row is the start of the day on which the comment was raised. `lost` says that an earlier row could not be read. The digests are made with a key of the Hub's own, from the repository, the word thread, version or pull, and the thread's ID, the commit or the pull request with the thread's digest. So each is the same in every round, a thread never equals a version, and no ID, commit, login or text is kept. With another signing key a thread looks new. A row goes 180 days after its time. A purge of a repository removes the answers of the runs that ended until then and the comments up to the day of the purge, and a purge of any repository a row that can't be read or that nothing gives a repository. A purge of a pull request does the same for the work on it | `OP-HOST-07` and `OP-SRC-03` | The Hub in delivery measurement. No figure uses it yet |
+| `topic-event` | Topic ID, in the work partition, with one revision for each write to the topic | The topic ID | One write to the topic: `what` it was and the `term` of the lead. A session that leads writes `created`, `lead-taken`, `brief-written`, `journal` and `asked`. A person on their own page writes `answered`, `own-words`, `explain`, `archived` and `taken-back`, and the body never says who, because the answer's own row does and only the owner can archive. `by`, in the first revision alone, is a mark of the token that created the topic: a digest of the topic and the token under a key of the Hub, so that the permanent log leads from no topic to a person. `textRevision` and `digest` name the brief, `text` and `digest` the words of a journal entry, and `batchId` and `numbers` the questions of one call. An answer has the `number` of its question, its `answerNo`, the one it `changes` and the Hub's key of the `option`. Own words and a request to explain have the `number`, `tellId`, `text` and `digest`. Every word stands only in a text of its own that can be erased. The revision is the cursor with which a session goes on | The Hub when a token for an agent writes to a topic, and when a person answers a question on their page | The Hub when such a token reads one, when it checks whether the token may, and when a page shows whether an answer was read |
 
 ### Delivery family lifecycle
 
@@ -244,6 +252,84 @@ text. The text is sensitive evidence beside the log, under the request's ID,
 and commits with the entry. A purge marker removes it from every recoverable
 copy while the control stays in force. A missing or altered text changes no
 decision.
+
+### Topic person numbers
+
+Every `/*P*/` column in the schema-14 topic, decision, task and shelf tables
+holds a Hub-local `person:<32 lowercase hex>` number, 128 random bits from the
+operating system (or `session:<32 lowercase hex>` for `session_id` and
+`reporter`), never an account or viewer identifier. The redo codec derives the
+guarded columns directly from the schema migrations from step 14 onward and
+refuses any other value before it can enter `recovery_payload`. Every recorded
+column added from step 14 onward must carry `/*P*/` or appear on
+`NON_PERSON_TOPIC_COLUMNS` beside the schema check, and any unparseable DDL
+statement fails the check and runtime guard.
+
+- **Where the joining entry lives:** Each person's joining entry
+  `{ v: 1, personNumber, principalId, salt }` (16 random salt bytes) is bound
+  directly to a fresh random `person:<32 lowercase hex>` and stored only in
+  erasable `recovery_evidence` under
+  `object_id = "topic-person:" + personNumber`, `revision = 1`, written via
+  `storeEvidence` (`public.recovery_store_evidence` on PostgreSQL; mirrored
+  `file.write` on SQLite). Binding appends zero `recovery_entry` rows and zero
+  `event_record` rows, so the permanent log learns nothing about when any number
+  was bound.
+- **Backup, restore, standby and way back:** Database backups and log-only
+  restores replay every `purge_marker` into `applied_purge`, while the recovery
+  log (and its synchronous copy on SQLite or synchronous standby on PostgreSQL)
+  carries `recovery_evidence` for every live binding. Because there is no
+  reusable pool of pre-allocated numbers, a missing joining entry does not free
+  its number for another person: across restore, copy rebuild, standby takeover,
+  database transfer, or an entry lost without a restore. The Hub keeps no list
+  of the numbers it gave. A new number is compared with every live, damaged and
+  erased entry, but one whose entry is missing is kept apart from new ones by
+  its 128 random bits alone: after a million numbers, a new draw meets one of
+  them with a chance of about 1 in 3 × 10³². Nobody gets access through a
+  missing, damaged or doubled entry. If a person's entry is truly gone and they
+  later bind afresh, they receive a new number and lose access to the old
+  number's topics; if the joining-entry store cannot be read or answers late,
+  binding refuses and writes nothing. The Hub waits at most 10 seconds for that
+  read, and the next look-up reads again. On SQLite, the first prefix read after
+  a start runs `PRAGMA integrity_check('recovery_evidence')` (once after it
+  passes) and refuses if the table or its index is not whole; while the table or
+  its index is damaged, nobody's number is found (including intact people) until
+  it is repaired or rebuilt from an intact copy and restarted. Any
+  `topic-person:` entry with corrupted bytes, invalid JSON, a malformed key, a
+  revision other than 1, or a doubled binding counts as damaged: everyone who
+  already has an intact number keeps serving, while lookups and new bindings for
+  anyone without a verified number fail (refusing new numbers with
+  `damaged-joining-entry`) so the damaged entry's owner neither sees a false
+  empty list nor gets a second number. An operator repairs the entry from an
+  intact copy and restarts, or removes a well-formed number with
+  `removeTopicPerson` (which takes effect without a restart and permanently
+  loses that person's topics); an entry with a malformed key or non-1 revision
+  can only be repaired and restarted, not removed. What stays open: changing the
+  `topic-person:` prefix itself in both the row and its index alike, changing
+  `instance_id` by hand (either moves the row outside what the Hub reads; on
+  SQLite a single flipped bit in either field is caught, and the synchronous
+  copy catches file tampering at startup), or rewriting an entry by hand
+  (payload and digest together) into a valid entry for another person. While no
+  topic row has been written, SQLite can still return to schema 13 without a new
+  migration.
+- **At sign-in and reads:** Sign-in writes zero `recovery_evidence`. The first
+  lookup after a start hydrates all live joining entries in one prefix read
+  (`readEvidencePrefix`) and one `applied_purge` range read, verifying rows in
+  chunks so the event loop stays responsive; later lookups are in-memory
+  (re-checking `applied_purge`). A person with no number yet or whose joining
+  entry was purged resolves to `undefined`, yielding the exact same empty or
+  absent reply shape (including `{ items: [], more: false }` for bounded
+  readers) as a non-member while keeping every topic reader SQL query on its
+  indexes. The storage readers return raw person numbers in internal row
+  fields; any route exposing those rows must strip or resolve them before
+  replying.
+- **Erasing and scope:** Removing a joining entry writes a permanent
+  `purge_marker` / `applied_purge` and deletes `recovery_evidence`, leaving the
+  number with past choices and unjoined forever. This change covers what topics
+  write. It does not make a person anonymous to somebody who holds the whole
+  recovery log. Records from before topics are unchanged and are a matter of
+  their own. Binding immutability rests on `recovery_evidence`'s write-once
+  store (`SECURITY DEFINER`, mirrored copy, `purge_marker`) rather than
+  `recovery_entry`'s hash chain.
 
 ### Outbound holds
 
@@ -813,13 +899,21 @@ from a reader who may see only one of them.
 
 Upkeep takes one kind of step in each decision, in this order:
 
-1. Store the totals of the next finished day, then of the next finished month.
-2. Remove the rows of a purge.
-3. Give the charges of merged work the day of the merge, at most one batch
+1. Remove what is kept of the claims, runs, answers and waits of a purge. Once
+   none is left, remove what is kept of those that ended 180 days ago, and then
+   the totals that a purge covers.
+2. Store the totals of the next finished day, then of the next finished month.
+3. Remove the evidence of a purge.
+4. Take up the stored reports that no kept row holds.
+5. Give the charges of merged work the day of the merge, at most one batch
    of charges in a decision.
-4. Withdraw the days of trimmed evidence that has no lineage.
-5. Trim evidence that has had its time.
-6. Expire totals that have had their time.
+6. Withdraw the days of trimmed evidence that has no lineage.
+7. Trim evidence that has had its time.
+8. Expire totals that have had their time.
+9. End the waits for a host whose last note no longer speaks.
+
+In the directory partition the one step removes what hosts said of their packages
+and no claim names any more.
 
 `measurement_progress` says how far days and months are stored, and evidence
 after that point is never trimmed. A total that cannot be stored exactly is
@@ -877,15 +971,25 @@ purge has come. Erasing tracker history keeps only an event identity digest in
 `erased_tracker_event`. A move removes covered events that upkeep has yet to
 erase and records their identity digests too. The Hub uses those digests to
 reject the same events on later source reads, including in the new repository.
-Every total with a part in the repository is withdrawn, months included.
-A day that is not stored yet gets its withdrawn totals before the
-first row goes, or it would look whole afterwards.
+Every total with a part in the repository goes, months included, because its row
+would still name the repository, a day on which it was worked on and a model. The
+marker alone says that no figure up to then is whole for a reader who sees the
+repository. For work that it shared with others, their list without it gets a row
+for the period and each measure that the work counted in. Its measure is
+`purged`, its only dimension the name of that measure, and it has no figure.
+Their readers get `withheld` for that measure and keep every other one. A row
+that names no measure stands for all of them. A day that is not stored yet gets that row before
+the first evidence goes, or it would look whole afterwards.
+
+A purge of one pull request is a marker under `measurement-pull:` and the pull
+request's work ID. It ends the kept rows of its runs, claims, answers, waits and
+comments, and no total. An older release ignores it.
 
 Rows removed by a purge of a repository's measurements, and by the clean-up
 after 28 days, are gone from the recovery log and its copy once the Hub begins a
 new log. That is built together with shortening the recovery log
 ([#5485](https://github.com/jig-harness/jig/issues/5485)). Until that is built,
-no release has a command, route or page that starts such a purge. The accepted
+no release has a command, route or page that starts either purge. The accepted
 cost is that the Hub stands still once, estimated at half a minute to four
 minutes, and no older backup can be used after that. It does not erase a person:
 titles, authors and reviewers of current issues and pull requests stay on
@@ -980,6 +1084,79 @@ rewritten one.
 A release with schema 12 therefore repeats every log entry of this one, and
 `provision <configuration> --schema 12` gives it the database: it drops the
 table with what keeps it, and leaves every other row as it was.
+
+### Entries with several erasable texts
+
+One recovery-log entry can carry up to five independently erasable texts in one
+transaction (`MAX_ENTRY_EVIDENCE = 5`, `evidenceList`). Existing entries with
+zero or one erasable text keep `version = 1` and
+`{"kind":"sqlite-redo-v1","opId":...,"serial":N}` in `decided_transition` byte
+for byte.
+
+- **New entry form:** An entry carrying `evidenceList` (1 to 5 items) keeps
+  `recovery_entry.version = 1` and writes canonical JSON
+  `{"evidence":[{"digest":"sha256:...","objectId":"...","revision":1},...],"kind":"sqlite-redo-v2","opId":...,"serial":N}`
+  in `decided_transition`. Because `entry_digest` hashes `decided_transition`
+  verbatim on both engines, the log's hash chain covers every `(objectId,
+  revision, digest)` reference. Each text is stored in its own
+  `recovery_evidence` row in the same transaction as `recovery_entry` and
+  `anchor_head` (and `recovery_payload` on SQLite).
+- **Refusals before any write:** Before writing payload, evidence or entry on
+  either engine, validation refuses a sixth text, a repeated `objectId` within
+  one entry, a missing or malformed item (including an empty list or a mismatch
+  between the `sqlite-redo-v2` manifest and `evidenceList`), a list under any
+  other kind or spelling of the transition, which no start could decode, a
+  digest mismatch, or mixing `evidence` with `evidenceList`. It also refuses a
+  list of more than 64 MiB in total (`MAX_ENTRY_EVIDENCE_BYTES`) and an
+  `objectId` in a list of more than 1,024 UTF-8 bytes
+  (`MAX_EVIDENCE_OBJECT_ID_BYTES`, because PostgreSQL cannot index a much longer
+  one). The Hub's writer makes these checks before it calls the log, so the
+  decision is undone, nothing is written and the Hub goes on, alike on SQLite
+  and PostgreSQL. An entry with a single `evidence` keeps the rules it had.
+- **SQLite and PostgreSQL:** Neither `anchor.sql`, `payload.sql`, `sqlite.sql`
+  nor `postgres.sql` changes, so PostgreSQL operators need no routine update or
+  new grant. On PostgreSQL, after storing the payload, each
+  `recovery_store_evidence` call and `recovery_append` run inside one
+  `BEGIN ... COMMIT` transaction under `synchronous_commit = 'on'`, replicating
+  all five texts and the entry to the synchronous standby in one commit or
+  rolling back all of them on any refusal or kill. On SQLite, `file.write`
+  commits all rows together on the log and its synchronous copy.
+- **Erasing one of five:** `purgeEvidence` removes a single
+  `(object_id, revision)` row, writes its `purge_marker`, and empties SQLite's
+  write-ahead log (and synchronous copy). The other four texts stay readable
+  and the hash chain stays intact across live stores, copies, `rehearse-restore`,
+  restores from older backups (`applied_purge` and `repeatLostPurges`), and
+  database transfers (`transferDatabase`). On PostgreSQL an erased text can no
+  longer be read through the log, but its bytes stay in the server's table file
+  and write-ahead log, on the primary and the standby. `VACUUM` only frees their
+  place: they stay until other rows are written over them, or until
+  `VACUUM FULL` rewrites the table. The write-ahead log keeps them until the
+  server overwrites or removes those files; archives and backups keep their own
+  copies. This holds for every erasable text today, not only for these.
+- **Damage to one of five:** A `recovery_evidence` row whose bytes no longer
+  match its stored digest fails only reads of that key
+  (`payload-digest-mismatch`) on PostgreSQL and single-file SQLite, while replay
+  and the other four keep working. On SQLite with a synchronous copy, opening
+  after single-file damage catches the mismatch and directs `rebuild-log` from
+  the healthy copy. `readEvidence` compares a row only with the digest stored
+  beside it, so it cannot see that two whole texts were exchanged. A reader
+  must therefore compare the digest with the one in its own record, as
+  `readVerifiedEvidence` does. A missing text without a purge marker is damage,
+  not an erasure, although both read as absent.
+- **Serving order and way back:** A write to a topic that carries
+  texts appends `sqlite-redo-v2`, also for a single one, and every other write
+  appends `sqlite-redo-v1`. The release that brought step 14 already read and
+  replayed both, so it could serve before the first of these writes. A release
+  before that one accepts only `sqlite-redo-v1`, and a start also reads the last
+  entry that the database has applied in each partition. So it refuses to start
+  (`recovery-unsafe`, `invalid-anchor-evidence`) while a `sqlite-redo-v2` entry
+  is the last one of its partition, and refuses every restore or rehearsal that
+  has to repeat one, on SQLite and PostgreSQL. It starts only when a later entry
+  of the old form stands above it in the same partition. A schema-13 release
+  opens a schema-14 database only after `provision <configuration> --schema 13`,
+  which SQLite alone has and which refuses once a topic or shelf row exists;
+  after it, that release behaves in the same way. Nothing is lost by any of
+  these refusals: go on with this release or a newer one.
 
 ### A recovery log in a file
 

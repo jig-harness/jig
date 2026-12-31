@@ -81,6 +81,28 @@ export interface GrantSources {
   readonly now: () => number;
 }
 
+/** Whether a person may use a topic now, in one read that answers the same for
+ * a topic that is closed to them and for one that does not exist. */
+export type PersonReachesTopic = (
+  principalId: string,
+  topicId: string,
+) => boolean | Promise<boolean>;
+
+/** A person uses the active topics that they own. Someone who has no number in
+ * any topic reaches none, and neither does one whose number cannot be read. */
+const ownTopics =
+  (
+    hub: Pick<RecoveredHubStorage, "findTopicPerson" | "personOwnsTopic">,
+  ): PersonReachesTopic =>
+  async (principalId, topicId) => {
+    const person = await hub.findTopicPerson(principalId);
+    return (
+      person.ok &&
+      person.value !== undefined &&
+      hub.personOwnsTopic(person.value, topicId)
+    );
+  };
+
 /** What a person holds now: their own terms, and through this session what the
  * running mapping gives its groups. Without a group part it is the stored
  * grant, whose end date the caller checks. */
@@ -166,8 +188,14 @@ function viewerChanges() {
 /** Viewer tokens as decisions of the recovered coordinator. */
 export function createRecoveredViewerDirectory(
   hub: RecoveredHubStorage,
-  sources: GrantSources,
+  sources: GrantSources & {
+    /** Left out, it is asked of the topics that the Hub stores. */
+    readonly personReachesTopic?: PersonReachesTopic | undefined;
+    /** How the permanent log names a topic in a token's row. */
+    readonly topicMark: (topicId: string, tokenId: string) => string;
+  },
 ) {
+  const { personReachesTopic = ownTopics(hub), topicMark } = sources;
   const grantNow = grantReader(hub, sources);
   const turn = inTurn();
   const changes = viewerChanges();
@@ -214,6 +242,11 @@ export function createRecoveredViewerDirectory(
       token(tokenId) {
         const token = hub.findToken(tokenId);
         return token?.principalId === principalId ? token : undefined;
+      },
+      async markOfTopic(topicId, tokenId) {
+        return (await personReachesTopic(principalId, topicId))
+          ? topicMark(topicId, tokenId)
+          : undefined;
       },
       activeCount: (nowMs) => hub.tokensOf(principalId, nowMs).length,
       listAfter: (after, limit) => hub.tokensAfter(principalId, after, limit),

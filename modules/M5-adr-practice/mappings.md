@@ -11,7 +11,7 @@ managers, [CI](../../GLOSSARY.md) providers, and issue trackers. Replace
 | Gate | Local (hook) | CI (authority) |
 |------|--------------|----------------|
 | ADR numbering | pre-push: `check-adr-numbers.ts` | blocking; mirror of the hook so `--no-verify` can't ship a duplicate |
-| ADR-rule checks | pre-commit over staged code | blocking (critical) / advisory (warnings) |
+| ADR-rule checks | pre-commit over working-tree files with staged changes | blocking (critical) / advisory (warnings) |
 | Skeleton files | `commit-msg`: `check-skeleton-adr.ts <message-file>` | blocking; the authority, over the pull request's whole range, in a job of its own |
 
 ADR *frontmatter* validity is not a separate gate here — it rides on
@@ -31,10 +31,25 @@ jobs:
         with: { fetch-depth: 0 }
       - name: ADR numbers unique (blocking)
         run: bun reference/numbering-gate/check-adr-numbers.ts
-      - name: ADR-rule self-test (blocking)
-        run: bun test reference/decisions-to-checks/adr-rules-check.test.ts
+  adr-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: oven-sh/setup-bun@<full-commit-sha> # v2
+        with: { bun-version: <bun-version> }
       - name: ADR rules on changed code (blocking on critical)
-        run: RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts $(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git clone -q https://github.com/jig-harness/jig "$RUNNER_TEMP/jig"
+          git -C "$RUNNER_TEMP/jig" checkout -q --detach <jig-commit-sha>
+          (cd "$RUNNER_TEMP/jig" && bun test ./modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.test.ts)
+          : > "$RUNNER_TEMP/bunfig.toml"
+          git show "$BASE_SHA:.adr-rules.yaml" > "$RUNNER_TEMP/adr-rules.yaml"
+          git diff --name-only -z --no-renames --diff-filter=ACMT "$BASE_SHA...HEAD" -- <code-paths> > "$RUNNER_TEMP/changed"
+          RULES="$RUNNER_TEMP/adr-rules.yaml" xargs -0 bun --config="$RUNNER_TEMP/bunfig.toml" --no-env-file \
+            "$RUNNER_TEMP/jig/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts" < "$RUNNER_TEMP/changed"
   skeleton:
     runs-on: ubuntu-latest
     steps:
@@ -53,8 +68,8 @@ jobs:
 ```
 
 The skeleton gate reads the pull request's commits; it never runs their code.
-Each part of the `skeleton` job closes a way a change could make it pass
-without touching the inventory or naming a record:
+The job compares matching inventory entries from the merge base and head.
+It reads records at the head. Protect the job definition separately.
 
 - **The gate's code** comes from a Jig checkout pinned to one commit, outside
   the checkout under review, so a change cannot replace the gate or a helper
@@ -71,7 +86,16 @@ without touching the inventory or naming a record:
   and could move a ref that step reads. The base is the event's commit
   (`pull_request.base.sha`), not a branch name resolved at run time.
 
-The head is the pull request's own head commit, not the merge commit GitHub
+The `adr-rules` job runs the pinned checker with the base commit's catalog
+on the checked-out merge result. Replace `<code-paths>` with source paths
+such as `src/ packages/`. The NUL-separated list preserves spaces and
+brackets. Git lists additions, modifications and type changes, including
+rename destinations. It omits deletions. Write the list first so a failed
+diff stops the step. Use an `xargs` implementation that runs the checker
+once even for an empty list. See the [copy instructions](reference/decisions-to-checks/README.md#usage)
+for the YAML reader and required files.
+
+For the skeleton check, the head is the pull request's own head commit, not the merge commit GitHub
 builds for the run: the merge commit's message is not the author's, and its
 tree is not the one the author wrote. `fetch-depth: 0` makes that commit and
 the base's history available.
@@ -84,8 +108,32 @@ adr:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
     - bun reference/numbering-gate/check-adr-numbers.ts
-    - bun test reference/decisions-to-checks/adr-rules-check.test.ts
-    - RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts $(git diff --name-only "$CI_MERGE_REQUEST_DIFF_BASE_SHA"...HEAD)
+
+adr-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  inherit: { default: false }
+  image: <image-with-bun-and-git>@sha256:<digest>
+  variables: { GIT_DEPTH: 0 }
+  script:
+    - jig="$(mktemp -d)/jig" && git clone -q https://github.com/jig-harness/jig "$jig"
+    - git -C "$jig" checkout -q --detach <jig-commit-sha>
+    - (cd "$jig" && bun test ./modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.test.ts)
+    - bunfig="$(mktemp)" && rules="$(mktemp)" && changed="$(mktemp)"
+    - |
+      if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}" ]; then
+        rules_ref="$CI_MERGE_REQUEST_TARGET_BRANCH_SHA"
+      else
+        target="${CI_MERGE_REQUEST_PROJECT_URL:?}.git"
+        if [ "${CI_PROJECT_URL:-}" = "$CI_MERGE_REQUEST_PROJECT_URL" ]; then
+          target=origin
+        fi
+        git fetch -q -- "$target" "refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:?}" || exit 1
+        rules_ref=FETCH_HEAD
+      fi
+      git show "$rules_ref:.adr-rules.yaml" > "$rules"
+    - git diff --name-only -z --no-renames --diff-filter=ACMT "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-$CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD -- <code-paths> > "$changed"
+    - RULES="$rules" xargs -0 bun --config="$bunfig" --no-env-file "$jig/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts" < "$changed"
 
 skeleton:
   rules:
@@ -100,9 +148,21 @@ skeleton:
     - bun --config="$bunfig" --no-env-file "$jig/modules/M5-adr-practice/reference/skeleton-gate/check-skeleton-adr.ts" --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
 ```
 
-Both jobs read `CI_MERGE_REQUEST_DIFF_BASE_SHA`, which exists only in a
-merge-request pipeline, and a job without `rules` is left out of those
-pipelines, so each selects `merge_request_event` explicitly.
+The `adr-rules` job loads `.adr-rules.yaml` from the current target branch
+commit (`CI_MERGE_REQUEST_TARGET_BRANCH_SHA` in a merged-results or
+merge-train pipeline, or by fetching `refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`
+in an ordinary merge-request pipeline) rather than from the older diff base, so
+rules merged after the branch diverged are enforced. It compares the checked
+tree, `HEAD`, with `CI_MERGE_REQUEST_TARGET_BRANCH_SHA` when set (where `HEAD`
+is the synthetic merge) and with the merge base otherwise.
+
+Use trusted CI configuration and GitLab's predefined project URLs. In a fork
+pipeline, `origin` points to the fork, so fetch from the merge request's
+target project (`CI_MERGE_REQUEST_PROJECT_URL`). The runner needs read access
+to that project. If the target cannot be read, the job must fail.
+
+The skeleton job compares the merge request's diff base and source head.
+Each job selects `merge_request_event` explicitly.
 As on GitHub, the gate runs from a pinned Jig checkout in a job of its own
 (`inherit: { default: false }` keeps a shared `before_script` from running
 the change's code first). That also drops the default `image`, so the job
@@ -118,8 +178,8 @@ messages, so its job needs full history (`GIT_DEPTH: 0`), as the GitHub job's
 
 | Manager | Wiring |
 |---------|--------|
-| [lefthook](https://github.com/evilmartians/lefthook) | pre-push `adr-numbers`: `run: bun reference/numbering-gate/check-adr-numbers.ts`; pre-commit `adr-rules`: `glob: "**/*.{ts,js,py,go}"`, `run: RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts {staged_files}` |
-| [husky](https://typicode.github.io/husky/) | `.husky/pre-push` runs the numbering gate; `.husky/pre-commit` runs the rules check over `git diff --cached --name-only --diff-filter=ACM` |
+| [lefthook](https://github.com/evilmartians/lefthook) | pre-push `adr-numbers`: `run: bun reference/numbering-gate/check-adr-numbers.ts`; pre-commit `adr-rules`: `glob: "**/*.{ts,js,py,go}"`, `run: RULES=.adr-rules.yaml bun <jig>/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts {staged_files}` |
+| [husky](https://typicode.github.io/husky/) | `.husky/pre-push` runs the numbering gate; `.husky/pre-commit` uses the [rules hook](reference/decisions-to-checks/README.md#usage) |
 | [pre-commit framework](https://pre-commit.com) | a `repo: local` hook `id: adr-numbers` (`always_run: true`, `pass_filenames: false`) and one `id: adr-rules` with `files:` scoped to code |
 
 The skeleton gate is a `commit-msg` hook, the one hook that sees the message

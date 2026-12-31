@@ -1,11 +1,16 @@
 import { createHash } from "node:crypto";
 import { isAsyncFunction } from "node:util/types";
 import {
+  parseEvidenceManifest,
+  validateAppendEvidence,
+} from "./evidence-list.ts";
+import {
   type AppendRecoveryEntry,
   EMPTY_RECOVERY_CHECKPOINT,
   type ReadRecoveryTail,
   type RecoveryCheckpoint,
   type RecoveryEntry,
+  type RecoveryEvidence,
   type RecoveryEvidenceKey,
   type RecoveryFailureCode,
   type FenceAdvance,
@@ -141,13 +146,16 @@ export function validateAppend(
   }
   if (digestBytes(request.payload) !== request.payloadDigest)
     return "payload-digest-mismatch";
-  if (request.evidence !== undefined) {
-    const evidence = request.evidence;
-    if (!validEvidenceKey(evidence) || !(evidence.bytes instanceof Uint8Array))
-      return "invalid-input";
-    if (digestBytes(evidence.bytes) !== evidence.digest)
-      return "payload-digest-mismatch";
-  }
+  return validateAppendEvidence(request);
+}
+
+export function validateEvidence(
+  evidence: RecoveryEvidence,
+): RecoveryFailureCode | undefined {
+  if (!validEvidenceKey(evidence) || !(evidence.bytes instanceof Uint8Array))
+    return "invalid-input";
+  if (digestBytes(evidence.bytes) !== evidence.digest)
+    return "payload-digest-mismatch";
   return undefined;
 }
 
@@ -293,6 +301,9 @@ export function verifyEntry(
   };
   if (!matchesEntry(request, previous, entry)) {
     return failure("entry-digest-mismatch", seq);
+  }
+  if (parseEvidenceManifest(entry.decidedTransition).kind === "invalid") {
+    return failure("invalid-anchor-evidence", seq);
   }
   return success(entry);
 }
