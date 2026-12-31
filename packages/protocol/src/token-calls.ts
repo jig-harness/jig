@@ -78,6 +78,7 @@ const DECISIONS = {
   "teams.replace": "by-capability",
   "thread.get": "by-capability",
   "topic.read": "agent-token",
+  "topic.wait": "agent-token",
   "topic.write": "agent-token",
   "viewer.changes": "by-capability",
   "viewer.snapshot": "by-capability",

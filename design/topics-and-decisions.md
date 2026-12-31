@@ -13,7 +13,8 @@ kinds (`scope`, `next-item`, `design`, `naming`) are on `main` (#5666), and
 schema 14's storage tables, readers and Hub-local random person numbers (#5702)
 are in place. An agent's session keeps a topic and asks up to five questions with
 `jig topic` and `jig decision ask` (#5712). The Hub takes a person's answer from
-their signed-in page (#5713), which has no card for it yet, and the remaining work still needs the
+their signed-in page (#5713), which has no card for it yet. A session waits for
+answers with `jig topic wait`, and the owner's next one takes the lead (#5714). The remaining work still needs the
 [changes to earlier decisions](#what-this-changes-in-earlier-decisions) first.
 It extends the [orchestration notebook](../GLOSSARY.md) and the
 [notebooks planned for the Hub](post-hub-experience.md)
@@ -248,7 +249,8 @@ An answer on a phone must not wait until somebody types in the agent's chat.
   at the time limit below, whether or not the machine could reach the Hub. A
   comment does not end it.
 - **In the first release a wait ends with the token's life,** 24 hours at most,
-  because an agent cannot renew its token. An answer that comes later, or that
+  because an agent cannot renew its token. The command ends 30 seconds before it,
+  to fetch what came until then. An answer that comes later, or that
   the session has not read by then, is kept, and the topic's next session picks
   it up. Once agents can renew their tokens, a wait lasts seven days at most.
 - **Not every agent program continues** a session when a command ends. There

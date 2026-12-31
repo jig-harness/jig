@@ -105,13 +105,17 @@ token is refused, and only the topic's owner sees the topic.
 jig topic write create --title "Where the shelf goes"
 jig topic write brief --lead lead-0123456789abcdef --revision 1 --file brief.json
 jig decision ask --lead lead-0123456789abcdef --revision 2 --file questions.json
+jig topic wait --lead lead-0123456789abcdef
 jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
 ```
 
 - **One session leads.** *Create* and *lead* print the name of a lead. Its key
   stays in `$JIG_HOME/topic-leads/`, in a file that only your account can open,
   and no command prints it. `jig topic write lead` starts the next session's
-  lead and ends the one before.
+  lead and ends the one before. The new session gets the answers that no
+  session has read yet in the same reply, a hundred at most. If there are more,
+  `say` names the command for the rest. The old one can write nothing more, and
+  each refusal says since when another one leads.
 - **A topic outlives its token.** When the token has ended, the command says so.
   Your person then makes the next one in the dashboard and
   [chooses the topic for it](../hub/README.md#a-token-for-an-agent). Set
@@ -130,6 +134,11 @@ jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
   the Hub that the session has it. An answer that `changes` an earlier one takes
   its place. *Resume* counts what is `unread`, also when nothing else changed.
   An answer moves the topic on, so a write that has not read it is refused.
+- **Waiting costs no model time.** A session that can go no further starts
+  `jig topic wait --lead <name>` as its last act. It is one process with one
+  open request to the Hub. When it ends, an agent program that continues a
+  session at the end of a command goes on with the answers. See
+  [how a wait ends](#how-a-wait-ends).
 - **A person decides.** No command answers a question, shares a topic or marks
   it done. The Hub also says which question needs a signed-in person, whatever
   the agent states.
@@ -137,6 +146,33 @@ jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
 `jig topic --help` and `jig decision --help` list the options and limits, each
 with an example that works as it stands.
 `jig hub call` makes none of these calls, because it would print a lead's key.
+
+### How a wait ends
+
+`jig topic wait` prints one line of JSON: `end`, `say` with the next act, and in
+`entries` the answers that no session has read yet, a hundred at most. The exit
+code tells the ends apart.
+
+| `end` | Exit code | When |
+| --- | --- | --- |
+| `answered` | 0 | Three minutes after the last answer, so that several in a row come back together. A wait for named questions (`jig topic wait 3 4 --lead <name>`) ends at once when none of them is open any more and one was answered. |
+| `questions-ended` | 20 | No question is open any more, and there is no new answer to one: it was withdrawn, has expired or was closed. What your person said to other questions is not printed and stays unread, and `say` tells how to read it. |
+| `time-limit` | 21 | 30 seconds before the token ends, after 24 hours, or after `--for <minutes>`. Act on the `entries` first. The same command goes on where this one stopped. |
+| `lead-lost` | 22 | Another session leads the topic. |
+| `access-lost` | 23 | The token was revoked, or the person lost the access. Nothing of the topic is shown. |
+| `cancelled` | 130 or 143 | Ctrl-C or SIGTERM. |
+
+A wait that never began is refused like every other command, on standard error.
+That includes a Hub that could not be reached at the start, for two minutes or
+for as long as `--for` says, if that is shorter. Once
+the wait has begun, a Hub that is away or restarts does not end it, and the time
+limit holds without the Hub. An answer that comes after the end is kept for the
+next wait, the next read or the next session.
+
+The Hub counts an answer as read only after the command has printed it and
+confirmed receipt. If the command is killed before confirmation, the next read
+shows the answer if it is still unread. When the Hub is away just then, the
+command tries for at most two minutes more, also past `--for`.
 
 ## Refused hand-ins
 

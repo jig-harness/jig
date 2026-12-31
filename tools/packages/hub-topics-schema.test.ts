@@ -798,6 +798,7 @@ test("only an agent's calls and a person's own page offer topics, and none offer
     "/feed/decisions/tell",
     "/feed/topics/own",
     "/feed/topics/read",
+    "/feed/topics/wait",
     "/feed/topics/write",
     "decision.answer",
     "decision.ask",
@@ -806,6 +807,7 @@ test("only an agent's calls and a person's own page offer topics, and none offer
     "decision.tell",
     "topic.own",
     "topic.read",
+    "topic.wait",
     "topic.write",
   ]);
 });

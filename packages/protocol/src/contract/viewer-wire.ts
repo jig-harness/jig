@@ -115,6 +115,7 @@ export function viewerReplyLimit(route: string): number {
 export function viewerDeadlineMs(route: string): number {
   switch (route) {
     case "viewer.changes":
+    case "topic.wait":
       return 40_000;
     case "export.page":
       return 15_000;

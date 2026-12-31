@@ -145,6 +145,8 @@ describe.each(ENGINES)("on %s", (engine) => {
           .filter(
             ([kind, payload]) =>
               kind !== "topic.read" &&
+              // A wait names no revision, so another one refuses it nothing.
+              !(kind === "topic.wait" && one.revision !== lead.revision) &&
               !(
                 "act" in payload &&
                 payload.act === "lead" &&

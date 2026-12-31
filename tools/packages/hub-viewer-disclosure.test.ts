@@ -137,6 +137,7 @@ const TOLD: Readonly<Record<string, string>> = {
   // Neither is a token for an agent. hub-topic-access.test.ts has those.
   "topic.read 0": "403 outside-scope",
   "topic.read 1": "403 outside-scope",
+  "topic.wait 0": "403 outside-scope",
   "topic.write 0": "403 outside-scope",
   "topic.write 1": "403 outside-scope",
   "decision.ask 0": "403 outside-scope",

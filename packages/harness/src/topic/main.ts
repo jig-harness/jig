@@ -3,13 +3,13 @@
 // file and from there to the Hub, and into nothing that this program prints.
 import { closeSync, openSync, readSync } from "node:fs";
 import { viewerExit } from "@jig/protocol/bindings/cli";
-import type { ErrorEnvelope } from "@jig/protocol/contract";
 import {
   MAX_ASK_BYTES,
   PERSON_REQUIRED,
   type TopicCalls,
   topicPayloadProblem,
 } from "@jig/protocol/topic-calls";
+import { isoFromMs } from "../../../../plugin/shared/time.ts";
 import { cliRequest } from "../hub/arguments.ts";
 import { connectHub, type HubClient } from "../hub/client.ts";
 import { jigHome } from "../record.ts";
@@ -21,10 +21,20 @@ import {
   keptLead,
   prepareLeads,
 } from "./lead-file.ts";
+import {
+  backOff,
+  type Code,
+  endOf,
+  type Held,
+  mayPass,
+  type Refusal,
+  unreadAnswers,
+  WAIT_EXITS,
+  waitForAnswers,
+  WaitRefused,
+} from "./wait.ts";
 
 type Call = Extract<TopicInvocation, { kind: "call" }>;
-type Held = Pick<KeptLead, "topicId" | "term" | "leadKey">;
-type Code = ErrorEnvelope["payload"]["code"];
 
 /** What helps after a refusal of the token itself. The Hub refuses it before it
  * looks at the call, so it can't name what the session needs next. */
@@ -32,6 +42,9 @@ const TOKEN_ENDED =
   "Ask your person for a new one: in Jig, under Jig tokens, for An agent I talk to. A topic goes on only if they choose it there. Then set JIG_HUB_TOKEN.";
 const hubSaid = (code: Code, reason: string) =>
   code === "token-revoked" ? `${reason}. ${TOKEN_ENDED}` : reason;
+
+const refusalTold = ({ code, reason }: Refusal) =>
+  new Told(code, hubSaid(code, reason));
 
 /** Ends the command. The reason never holds a key, a token or a file's words. */
 class Told extends Error {
@@ -84,6 +97,13 @@ function fileValue({ path, field }: NonNullable<Call["file"]>): unknown {
   }
 }
 
+/** The kept lead, with the key that only the Hub gets. */
+function leadNamed(home: string, name: string): KeptLead {
+  const kept = keptLead(home, name);
+  if (typeof kept === "string") throw new Told("invalid-request", kept);
+  return kept;
+}
+
 /** The whole payload, with the lead that the file keeps. */
 function payloadOf({ route, payload, lead, file }: Call, home: string) {
   const whole = { ...payload };
@@ -91,8 +111,7 @@ function payloadOf({ route, payload, lead, file }: Call, home: string) {
   let instanceId: string | undefined;
   let held: Held | undefined;
   if (lead !== undefined) {
-    const kept = keptLead(home, lead);
-    if (typeof kept === "string") throw new Told("invalid-request", kept);
+    const kept = leadNamed(home, lead);
     const { topicId, term, leadKey } = kept;
     // Reading takes no lead. Saying what was read does.
     held = { topicId, term, leadKey };
@@ -128,9 +147,10 @@ interface Sent {
   readonly printed?: () => Promise<void>;
 }
 
-/** Tells the Hub, once the answers were printed, that this session has them. */
+/** Tells the Hub, once the answers were printed, that this session has them.
+ * `patient` stands a short outage, for a command that nobody watches. */
 const receivedBy =
-  (client: HubClient, held: Held, through: number) =>
+  (client: HubClient, held: Held, through: number, patient = false) =>
   async (): Promise<void> => {
     const heard = {
       act: "heard",
@@ -138,15 +158,22 @@ const receivedBy =
       through,
       idempotencyKey: crypto.randomUUID(),
     };
-    const said = await client.call(
-      "topic.write",
-      cliRequest("topic.write", heard),
-    );
+    const say = () =>
+      client.call("topic.write", cliRequest("topic.write", heard));
+    let said = await say();
+    for (
+      let tries = 0;
+      patient && !said.ok && mayPass(said.error.payload.code) && tries < 8;
+      tries++
+    ) {
+      await backOff(tries, said.error.payload, 10_000);
+      said = await say();
+    }
     if (said.ok) return;
     const { code, reason } = said.error.payload;
     throw new Told(
       code,
-      `${reason} The answers stand above, but the Hub does not know that you have them. The next read shows them again.`,
+      `${reason} The answers are printed above. This command could not confirm their receipt.`,
     );
   };
 
@@ -159,11 +186,7 @@ async function reachedHub(env: NodeJS.ProcessEnv, ownHub: string | undefined) {
       connection.error.payload.reason,
     );
   const hello = await connection.client.hello();
-  if (!hello.ok)
-    throw new Told(
-      hello.error.payload.code,
-      hubSaid(hello.error.payload.code, hello.error.payload.reason),
-    );
+  if (!hello.ok) throw refusalTold(hello.error.payload);
   const { instanceId } = hello.reply.payload;
   if (ownHub !== undefined && ownHub !== instanceId)
     throw new Told(
@@ -171,6 +194,72 @@ async function reachedHub(env: NodeJS.ProcessEnv, ownHub: string | undefined) {
       "Another Hub gave this lead. Nothing was sent.",
     );
   return { client: connection.client, instanceId };
+}
+
+/** What no session read yet, for the one that just took the lead. */
+async function unreadFor(client: HubClient, held: Held, lead: string) {
+  const next = `jig topic read answers --lead ${lead}`;
+  const read = await unreadAnswers(() => client, held.topicId);
+  if (!("entries" in read))
+    return {
+      shown: {
+        say: `The answers could not be read. Read them before you do anything else: ${next}`,
+      },
+    };
+  const { entries, through, more } = read;
+  return entries.length && through !== undefined
+    ? {
+        shown: {
+          answers: { entries, through, more },
+          ...(more
+            ? {
+                say: `There are more answers. Read them before you do anything else, until none is left: ${next}`,
+              }
+            : {}),
+        },
+        printed: receivedBy(client, held, through),
+      }
+    : { shown: {} };
+}
+
+/** Keeps the key that a write gave, and shows the name of the lead instead. */
+async function leadTaken(
+  {
+    leadKey,
+    ...receipt
+  }: TopicCalls["topic.write"]["reply"]["payload"] & {
+    readonly leadKey: string;
+  },
+  {
+    home,
+    client,
+    instanceId,
+    isNext,
+    again,
+  }: {
+    home: string;
+    client: HubClient;
+    instanceId: string;
+    isNext: boolean;
+    again: string;
+  },
+): Promise<Sent> {
+  const { topicId, term } = receipt;
+  const held = { topicId, term, leadKey };
+  let lead: string;
+  try {
+    lead = keepLead(home, { instanceId, ...held });
+  } catch (error) {
+    throw new Told(
+      "dependency-unavailable",
+      `The Hub wrote it, but the key of the lead could not be kept here: ${errorName(error)}. ${again}`,
+    );
+  }
+  const { shown = {}, printed } = isNext
+    ? await unreadFor(client, held, lead)
+    : {};
+  const line = JSON.stringify({ ...receipt, lead, ...shown });
+  return printed ? { line, printed } : { line };
 }
 
 async function send(call: Call, env: NodeJS.ProcessEnv): Promise<Sent> {
@@ -216,25 +305,100 @@ async function send(call: Call, env: NodeJS.ProcessEnv): Promise<Sent> {
       printed: receivedBy(client, held, shown.through),
     };
   }
-  const { leadKey, ...receipt } =
-    payload as TopicCalls["topic.write"]["reply"]["payload"];
-  if (leadKey === undefined) return { line };
-  const { topicId, term } = receipt;
-  try {
-    const lead = keepLead(home, { instanceId, topicId, term, leadKey });
-    return { line: JSON.stringify({ ...receipt, lead }) };
-  } catch (error) {
-    throw new Told(
-      "dependency-unavailable",
-      `The Hub wrote it, but the key of the lead could not be kept here: ${errorName(error)}. ${again}`,
-    );
-  }
+  const written = payload as TopicCalls["topic.write"]["reply"]["payload"];
+  const { leadKey } = written;
+  return leadKey === undefined
+    ? { line }
+    : leadTaken(
+        { ...written, leadKey },
+        { home, client, instanceId, isNext: whole.act === "lead", again },
+      );
 }
 
 const say = (text: string): Promise<void> =>
   new Promise((resolve, reject) => {
     process.stdout.write(text, (error) => (error ? reject(error) : resolve()));
   });
+
+const CANCELLED =
+  "The wait was cancelled. Nothing was read, and every answer is kept. Read them with jig topic read answers, or wait again.";
+const CANCELS = { SIGINT: 130, SIGTERM: 143 } as const;
+
+/** Waits, prints how it ended, and then says what was received. */
+async function wait(
+  { lead, numbers, forMs }: Extract<TopicInvocation, { kind: "wait" }>,
+  env: NodeJS.ProcessEnv,
+): Promise<number> {
+  const { instanceId, ...held } = leadNamed(jigHome(env.JIG_HOME), lead);
+  const own = env.JIG_HUB_INSTANCE_ID;
+  if (own !== undefined && own !== instanceId)
+    throw new Told(
+      "instance-mismatch",
+      "Another Hub gave this lead. Nothing was sent.",
+    );
+  const connect = (signal: AbortSignal): HubClient => {
+    const connection = connectHub(
+      // No other Hub answers for the one that gave the lead.
+      { ...env, JIG_HUB_INSTANCE_ID: instanceId },
+      signal,
+    );
+    if (!("error" in connection)) return connection.client;
+    const { code, reason } = connection.error.payload;
+    throw new Told(code, reason);
+  };
+  const cancel = new AbortController();
+  let cancelled = 0;
+  const stops = Object.entries(CANCELS).map(([name, exit]) => {
+    const stop = () => {
+      cancelled = exit;
+      cancel.abort();
+    };
+    process.once(name, stop);
+    return () => process.off(name, stop);
+  });
+  const outcome = await waitForAnswers(
+    held,
+    { numbers, forMs },
+    {
+      connect,
+      cancelled: cancel.signal,
+      began: (untilMs) =>
+        console.error(
+          `Waiting for your person's answers, until ${isoFromMs(untilMs)} at the latest.`,
+        ),
+    },
+  )
+    .catch((error: unknown) => {
+      if (!(error instanceof WaitRefused)) throw error;
+      throw refusalTold(error.refusal);
+    })
+    // From here on a signal ends the command as usual, and what was not
+    // printed stays unread.
+    .finally(() => {
+      for (const stop of stops) stop();
+    });
+  if (!outcome) {
+    const { topicId } = held;
+    await say(
+      `${JSON.stringify({ end: "cancelled", topicId, say: CANCELLED })}\n`,
+    );
+    return cancelled;
+  }
+  const { end, shown, through } = outcome;
+  await say(`${JSON.stringify(shown)}\n`);
+  if (through !== undefined)
+    try {
+      const client = connect(new AbortController().signal);
+      await receivedBy(client, held, through, true)();
+    } catch (error) {
+      if (!(error instanceof Told)) throw error;
+      const { code, message: reason } = error;
+      console.error(`${code}: ${reason}`);
+      const lost = endOf({ code, reason });
+      return lost ? WAIT_EXITS[lost] : viewerExit(code);
+    }
+  return WAIT_EXITS[end];
+}
 
 export async function runTopic(
   family: "topic" | "decision",
@@ -253,6 +417,7 @@ export async function runTopic(
       throw new Told("invalid-request", parsed.reason);
     if (parsed.kind === "person")
       throw new Told("outside-scope", PERSON_REQUIRED);
+    if (parsed.kind === "wait") return await wait(parsed, env);
     const { line, printed } = await send(parsed, env);
     await say(`${line}\n`);
     await printed?.();

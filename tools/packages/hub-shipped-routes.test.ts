@@ -63,6 +63,7 @@ const BESIDE = new Map<string, string>([
   ["feed PUT /feed/teams", "teams.replace"],
   ["feed POST /feed/teams/remove", "teams.remove"],
   ["feed POST /feed/topics/read", "topic.read"],
+  ["feed POST /feed/topics/wait", "topic.wait"],
   ["feed POST /feed/topics/write", "topic.write"],
   ["feed POST /feed/decisions/ask", "decision.ask"],
   ...["list", "answer", "tell", "later"].flatMap((name) =>

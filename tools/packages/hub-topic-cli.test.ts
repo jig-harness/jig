@@ -2,6 +2,7 @@
 // against a whole Hub on SQLite and on PostgreSQL. A lead's key is in no
 // output, no refusal and no log, and only the machine's account can read it.
 import { describe, expect, test } from "bun:test";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type { DecisionCard } from "../../packages/protocol/src/decision-calls.ts";
 import {
   answerTo,
@@ -20,7 +21,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { machine, type Shown } from "./hub-topic-cli-fixture.ts";
+import { answer } from "./hub-topic-wait-fixture.ts";
 import {
   NO_CHANGES,
   PERSON_REQUIRED,
@@ -35,64 +37,6 @@ import {
   tokenOf,
 } from "./hub-topic-write-fixture.ts";
 import { HOUR } from "./hub-viewer-requests.ts";
-
-const ROOT = join(import.meta.dir, "../..");
-type Shown = Record<string, never> & {
-  topicId: string;
-  revision: number;
-  term: number;
-  lead: string;
-};
-
-/** Runs the command as a process, and keeps everything that it printed. */
-function machine(directory: string, url: string, token: string) {
-  const home = join(directory, "jig-home");
-  const printed: string[] = [];
-  async function run(
-    words: readonly string[],
-    {
-      exit = 0,
-      input = "",
-      env = {},
-    }: { exit?: number; input?: string; env?: Record<string, string> } = {},
-  ) {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        `--config=${join(ROOT, "packages/bunfig.toml")}`,
-        join(ROOT, "packages/harness/src/main.ts"),
-        ...words,
-      ],
-      {
-        env: {
-          JIG_HOME: home,
-          JIG_HUB_URL: url,
-          JIG_HUB_TOKEN: token,
-          ...env,
-        },
-        stdin: new Blob([input]),
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    printed.push(stdout, stderr);
-    expectSpawnExit({ exitCode, stdout, stderr }, exit, words.join(" "));
-    return { stdout, stderr };
-  }
-  return {
-    home,
-    printed,
-    run,
-    json: async (words: readonly string[], input = "") =>
-      JSON.parse((await run(words, { input })).stdout) as Shown,
-  };
-}
 
 const keysIn = (home: string) =>
   readdirSync(join(home, "topic-leads")).map(
@@ -444,10 +388,13 @@ test("a session reads the answers once, and says that it has them only once they
     entries: [one],
   });
 
-  // Another session took the lead, so this one shows the answer and says that
-  // the Hub does not count it as received.
+  // Another session took the lead and got the answer with it. What comes after
+  // that is shown here too, and does not count as received.
   await pressAnswer(hub, page, answerTo(second));
   await json(["topic", "write", "lead", topicId, "--revision", "4"]);
+  const read = await cardOf(hub, page, second.askId);
+  expect(read.answer?.received).toBe(true);
+  await answer(hub, page, read, "o2");
   const { stdout, stderr } = await run(answers, { exit: 5 });
   expect(JSON.parse(stdout)).toMatchObject({ entries: [{ number: 2 }] });
   expect(stderr).toStartWith("lease-lost: ");

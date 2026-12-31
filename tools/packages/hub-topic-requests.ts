@@ -6,8 +6,11 @@ import {
   type AskReceipt,
   DECISION_ASK_PATH,
   TOPIC_READ_PATH,
+  TOPIC_WAIT_PATH,
   TOPIC_WRITE_PATH,
+  type TopicCalls,
   type TopicReceipt,
+  type TopicWait,
 } from "../../packages/protocol/src/topic-calls.ts";
 import {
   type OwnTopics,
@@ -64,12 +67,13 @@ export const AGENT = { createTopics: true };
 export async function send<Payload = Readonly<Record<string, unknown>>>(
   hub: TestHub,
   headers: Record<string, string>,
-  kind: "topic.write" | "topic.read" | "decision.ask",
+  kind: keyof TopicCalls,
   payload: object,
 ) {
   const path = {
     "topic.write": TOPIC_WRITE_PATH,
     "topic.read": TOPIC_READ_PATH,
+    "topic.wait": TOPIC_WAIT_PATH,
     "decision.ask": DECISION_ASK_PATH,
   }[kind];
   const response = await fetch(`${hub.listeners.feed.origin}${path}`, {
@@ -84,6 +88,11 @@ export async function send<Payload = Readonly<Record<string, unknown>>>(
 export interface Lead extends TopicReceipt {
   readonly leadKey: string;
 }
+/** What a session asks that waits, unless a test changes that. */
+export const waitOf = (
+  { topicId, term, leadKey }: Lead,
+  changed: Partial<TopicWait> = {},
+) => ({ topicId, term, leadKey, after: 0, waitMs: 0, ...changed });
 /** Every operation on one topic, as a session with this lead would send it. */
 export const everyCall = (lead: Lead, key = "any") =>
   [
@@ -95,6 +104,7 @@ export const everyCall = (lead: Lead, key = "any") =>
     ["topic.read", { view: "brief", topicId: lead.topicId }],
     ["topic.read", { view: "history", topicId: lead.topicId }],
     ["topic.read", { view: "question", topicId: lead.topicId, number: 1 }],
+    ["topic.wait", waitOf(lead)],
     [
       "topic.write",
       {

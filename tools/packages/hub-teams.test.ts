@@ -117,6 +117,7 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "topic.own": "nothing",
   // Nobody here has a token for an agent. hub-topic-access.test.ts has those.
   "topic.read": "nothing",
+  "topic.wait": "nothing",
   "topic.write": "nothing",
   "decision.ask": "nothing",
   // Nobody asked them anything. hub-decision-answers.test.ts has who was asked.
@@ -145,6 +146,7 @@ const UNANSWERED = [
   "teams.replace",
   "thread.get",
   "topic.read",
+  "topic.wait",
   "topic.write",
   "viewer.token.refresh",
   "viewer.token.revoke",

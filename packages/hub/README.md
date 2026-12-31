@@ -3621,6 +3621,13 @@ changed first, and nobody else's. It has at most 100 and says when there are
 more. One token takes up to 50. The new token opens the topics that you chose
 and those that it creates, and no other topic of yours.
 
+While an agent [waits for your answers](../harness/README.md#how-a-wait-ends),
+the Hub holds one request of its session for up to 30 seconds at a time. It holds
+32 of them at once and 16 for one person. The others are answered at once and ask
+again after 30 seconds, so every session gets its answers. To end a wait, revoke
+the token: the Hub ends a held request at once and tells the session nothing of
+the topic.
+
 Give the Hub a new signing key only when no agent is in the middle of a write.
 Every topic is then closed to the tokens made before, so make new ones and choose
 the topics again. A *create* that a session sends again after the change makes a
@@ -4044,7 +4051,7 @@ told and does not end the wait.
 | Pages of one part | Kept for 5 minutes, for the newest four parts of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
 | Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
-| Waiting polls | 8 for each viewer and 96 in all. |
+| Waiting polls | 8 for each viewer and 96 in all, with the [waits of agents](#a-token-for-an-agent). |
 
 `inbox` is always empty.
 
@@ -6914,7 +6921,10 @@ work that settle after the response deadline.
 The viewer feed admits 128 active requests in total. One viewer, counted
 across all its tokens, holds at most 24 of them and sends at most 240
 requests a minute. Change polls can be held for 30 seconds, so they have
-their own bounds: 96 in total and 8 for one viewer. The other 32 slots serve
+their own bounds: 96 in total and 8 for one viewer. The waits of agents share
+the 96, at most 32 in total and 16 for one viewer. They count neither toward the
+8 nor toward the 24 and the 240, and one that finds no slot is answered at once
+instead of refused. The other 32 slots serve
 every other request, operator requests included. A viewer's own reads and
 operator requests share its 24. A viewer over its share gets `rate-limited`,
 and a request that finds the shared slots taken gets `hub-busy`. Both carry
