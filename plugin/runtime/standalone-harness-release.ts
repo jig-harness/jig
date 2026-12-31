@@ -47,8 +47,25 @@ const location = s.string({ minLength: 1, maxLength: 4096 });
 const dependencyDir = s.string({
   pattern: /^(?!\.{1,2}$)(?!\.[gG][iI][tT]$)[A-Za-z0-9._-]{1,64}$/.source,
 });
+/** The version of a client that `jig clients` put in use, in the harness's form. */
+const clientVersion = s.string({
+  pattern: /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/.source,
+});
 const sequence = s.integer({ minimum: 1 });
-const toolId = s.enum([CLAUDE_CODE_RUNTIME, CODEX_RUNTIME]);
+/** The agent tools this launcher knows. */
+const KNOWN_TOOLS: readonly string[] = [CLAUDE_CODE_RUNTIME, CODEX_RUNTIME];
+/**
+ * A tool's name: lower-case letters and digits, in words joined by single
+ * hyphens, a letter first. A later release may list a tool this launcher does
+ * not know. Its entry is held to the same form as any other, and then nothing
+ * but its name is read: `isKnown` passes it over.
+ */
+const toolName = s.string({
+  pattern: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.source,
+  maxLength: 64,
+});
+const isKnown = (tool: { id: string }): boolean =>
+  KNOWN_TOOLS.includes(tool.id);
 
 const MANIFEST = s.object(
   {
@@ -75,7 +92,7 @@ const MANIFEST = s.object(
         tools: s.array(
           s.object(
             {
-              id: toolId,
+              id: toolName,
               pluginVersion: label,
               pluginDigest: digest,
               requires: s.array(operation, MOST),
@@ -99,7 +116,8 @@ const MANIFEST = s.object(
   CLOSED,
 );
 
-const RECORD = s.object(
+/** The installation record. A test holds its fields to those the harness reads and writes. */
+export const INSTALLATION_RECORD = s.object(
   {
     schema: s.literal(RECORD_SCHEMA),
     sequence,
@@ -109,10 +127,11 @@ const RECORD = s.object(
     tools: s.array(
       s.object(
         {
-          id: toolId,
+          id: toolName,
           pluginRoot: location,
           program: location,
           programDigest: digest,
+          clientVersion: s.optional(clientVersion),
         },
         CLOSED,
       ),
@@ -132,7 +151,7 @@ const RECORD = s.object(
 
 type Signed = Infer<typeof MANIFEST>;
 type Manifest = Signed["manifest"];
-type InstallationRecord = Infer<typeof RECORD>;
+type InstallationRecord = Infer<typeof INSTALLATION_RECORD>;
 
 type Checked<T> = Outcome<T, "version-incompatible">;
 
@@ -190,7 +209,7 @@ function recorded(env: NodeJS.ProcessEnv, cwd: string): Checked<Expected> {
     "the installation record",
     recordPath(env),
     cwd,
-    RECORD,
+    INSTALLATION_RECORD,
   );
   if (!read.ok) return read;
   const record = read.value.value;
@@ -303,6 +322,7 @@ function buildProblem(manifest: Manifest, digest: string): string | null {
  */
 function ownTools(record: InstallationRecord, own: string): string[] {
   return record.tools
+    .filter(isKnown)
     .filter((tool) => {
       const root = attempt("missing", tool.id, () =>
         realpathSync(tool.pluginRoot),
@@ -312,20 +332,27 @@ function ownTools(record: InstallationRecord, own: string): string[] {
     .map((tool) => tool.id);
 }
 
+/** Why the harness was installed for no agent tool this launcher knows, or `null`. */
+function toolProblem({ tools }: InstallationRecord): string | null {
+  return tools.length === 0 || tools.some(isKnown)
+    ? null
+    : `the harness was installed for ${tools.map((tool) => tool.id).join(" and ")}, and this launcher knows only ${KNOWN_TOOLS.join(" and ")}`;
+}
+
 /**
  * Why the harness does not offer every operation this start needs, or `null`:
  * the handshake, what the caller names, and what the manifest says this
- * plugin needs. A copy the record does not know is held to what every plugin
- * the manifest pins needs, which can only ask for more.
+ * plugin needs. A copy the record does not know is held to what the plugin of
+ * every known tool in the manifest needs, which can only ask for more.
  */
 function operationsProblem(
   manifest: Manifest,
   own: readonly string[],
   required: readonly string[],
 ): string | null {
-  const pinned = manifest.tools.filter(
-    (tool) => own.length === 0 || own.includes(tool.id),
-  );
+  const pinned = manifest.tools
+    .filter(isKnown)
+    .filter((tool) => own.length === 0 || own.includes(tool.id));
   const unpinned = own.filter((id) => !pinned.some((tool) => tool.id === id));
   if (unpinned.length > 0)
     return `the release manifest pins no plugin for ${unpinned.join(" and ")}`;
@@ -378,6 +405,7 @@ export function verifyHarness(
     recordProblem(signed.manifest, manifestDigest, record) ??
     signatureProblem(signed, key.value) ??
     buildProblem(signed.manifest, digest) ??
+    toolProblem(record) ??
     operationsProblem(signed.manifest, own, required);
   if (problem !== null) return refused(problem);
   const binary = trustedDigest("the harness", path, cwd);
