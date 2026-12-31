@@ -644,6 +644,8 @@ function parseKillMessage(line: string): {
   trying?: number;
   opId?: string;
   committed?: number;
+  ms?: number;
+  refused?: string;
   keys?: string[];
 } {
   const obj = parseJsonObject(line);
@@ -651,6 +653,8 @@ function parseKillMessage(line: string): {
   if (typeof obj.trying === "number") out.trying = obj.trying;
   if (typeof obj.opId === "string") out.opId = obj.opId;
   if (typeof obj.committed === "number") out.committed = obj.committed;
+  if (typeof obj.ms === "number") out.ms = obj.ms;
+  if (typeof obj.code === "string") out.refused = obj.code;
   if (
     Array.isArray(obj.keys) &&
     obj.keys.every((k): k is string => typeof k === "string")
@@ -660,13 +664,11 @@ function parseKillMessage(line: string): {
   return out;
 }
 
-/** Runs the writer and kills it `share` of a write (0 to 1) after it announced
- * batch number `killAfter`, by the time that its write before that one took. */
-async function runOneKillRound(
-  cmd: string[],
-  killAfter: number,
-  share: number,
-) {
+/** Runs the writer and kills it inside a write, from batch number `killFrom` on:
+ * `share` of a write (0 to 1) after the batch was announced, by the time that
+ * the write before took. A write that ends before its kill hands the kill on to
+ * the next one, so a slow write before costs a batch, not the round. */
+async function runOneKillRound(cmd: string[], killFrom: number, share: number) {
   const tried = new Map<number, TriedBatch>();
   const committed = new Set<number>();
   const child = Bun.spawn({
@@ -679,7 +681,7 @@ async function runOneKillRound(
   const decoder = new TextDecoder();
   let buf = "";
   let killed = false;
-  let announcedAt = 0;
+  let inFlight = false;
   let writeMs = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const kill = () => {
@@ -689,14 +691,18 @@ async function runOneKillRound(
   const read = (line: string) => {
     if (!line.trim()) return;
     const msg = parseKillMessage(line);
+    if (msg.refused) throw new HubFixtureError(`append: ${msg.refused}`);
     if (msg.committed !== undefined) {
+      clearTimeout(timer);
+      inFlight = false;
       committed.add(msg.committed);
-      writeMs = performance.now() - announcedAt;
+      writeMs = msg.ms ?? 0;
     }
     if (msg.trying === undefined || !msg.keys || msg.opId === undefined) return;
     tried.set(msg.trying, { opId: msg.opId, keys: msg.keys });
-    announcedAt = performance.now();
-    if (tried.size === killAfter) timer = setTimeout(kill, writeMs * share);
+    inFlight = true;
+    if (tried.size >= killFrom && !killed)
+      timer = setTimeout(kill, writeMs * share);
   };
   try {
     for (;;) {
@@ -712,8 +718,12 @@ async function runOneKillRound(
     reader.releaseLock();
   }
   await child.exited;
-  return { tried, committed, killed };
+  // All that the writer said is read: its last batch was announced, not done.
+  return { tried, committed, hit: killed && inFlight };
 }
+
+/** The test gives up at this many rounds without a kill inside a write. */
+const MISSED_ROUNDS = 5;
 
 export async function runKillRounds(
   mode: "sqlite" | "postgres",
@@ -730,7 +740,9 @@ export async function runKillRounds(
   let batchNo = 1;
   let totalCommitted = 0;
   let killedInFlight = 0;
-  for (let round = 0; round < rounds; round += 1) {
+  let missed = 0;
+  while (killedInFlight < rounds && missed < MISSED_ROUNDS) {
+    const round = killedInFlight;
     const state = await readHead();
     const cmd = [
       process.execPath,
@@ -743,16 +755,17 @@ export async function runKillRounds(
       state.opId ?? "",
       String(state.fence.coordinatorFenceToken),
       String(state.fence.recoveryEpoch),
-      "20",
+      "40",
       String(batchNo),
       state.fence.instanceId,
     ];
-    const { tried, committed, killed } = await runOneKillRound(
+    const { tried, committed, hit } = await runOneKillRound(
       cmd,
       2 + (round % 3),
       (round + 0.5) / rounds,
     );
-    if (killed) killedInFlight += 1;
+    if (hit) killedInFlight += 1;
+    else missed += 1;
     const present = (await readStores()).map((state) =>
       expectWholeOrNothing(state, tried, committed),
     );
@@ -761,6 +774,8 @@ export async function runKillRounds(
     totalCommitted += itemAt(present, 0);
     batchNo += tried.size + 1;
   }
+  if (missed > 0)
+    console.log(`${mode}: ${missed} rounds without a kill inside a write`);
   expect(killedInFlight).toBe(rounds);
   return { totalCommitted, killedInFlight };
 }

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { evidenceRefsOf } from "../../../packages/hub/src/recovery-log/evidence-list.ts";
 import { digestBytes } from "../../../packages/hub/src/recovery-log/integrity.ts";
@@ -45,12 +46,24 @@ function parseKillArgs(argv: readonly string[]) {
   };
 }
 
+/** On a fast disk a whole SQLite write takes a millisecond or two, less than a
+ * timer can divide. A wait before each statement lets a kill fall between any
+ * two of them. */
+function spaceStatements(ms: number) {
+  const { run } = Database.prototype;
+  Database.prototype.run = function (this: Database, ...args) {
+    Bun.sleepSync(ms);
+    return run.apply(this, args);
+  };
+}
+
 function openTargetLog(
   mode: string | undefined,
   target: string,
   copyPath: string | undefined,
 ): { log: HostedRecoveryLog; close: () => Promise<void> | void } {
   if (mode === "sqlite") {
+    spaceStatements(3);
     const opened = openSqliteRecoveryLog(
       target,
       copyPath ? { copyPath } : undefined,
@@ -95,7 +108,9 @@ async function run() {
       process.stdout.write(
         `${JSON.stringify({ trying: batch, opId, keys: items.map((e) => e.objectId) })}\n`,
       );
+      const startedAt = performance.now();
       const appended = await log.append(request);
+      const ms = performance.now() - startedAt;
       if (!appended.ok) {
         process.stdout.write(
           `${JSON.stringify({ refused: batch, code: appended.code })}\n`,
@@ -105,7 +120,7 @@ async function run() {
       head = appended.value;
       prevOpId = opId;
       process.stdout.write(
-        `${JSON.stringify({ committed: batch, seq: head.seq, opId, keys: items.map((e) => e.objectId) })}\n`,
+        `${JSON.stringify({ committed: batch, ms, seq: head.seq, opId, keys: items.map((e) => e.objectId) })}\n`,
       );
     }
   } finally {
