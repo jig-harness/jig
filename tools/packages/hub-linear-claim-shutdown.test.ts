@@ -137,7 +137,7 @@ test.each([
 );
 
 test.each([
-  ["returns the claim when publication never began", false],
+  ["returns the claim when the disk did not take the result", false],
   ["keeps the claim when publication can resume", true],
 ] as const)(
   "a host stop at a saved proposal %s",
@@ -146,6 +146,7 @@ test.each([
     const { host } = world;
     const { offer, grant } = await host.claimNewest();
     const claim: ClaimRecord = {};
+    const { proposed: _, ...unsaved } = host.ports;
     const { linear, ledger } = host.ports;
     if (!linear || !ledger)
       throw new Error("The host has no Linear publisher or ledger");
@@ -180,7 +181,7 @@ test.each([
     );
     lease.workerEnded();
     const reason = await finishExecution(
-      resumable ? { ...host.ports, outlives: () => true } : host.ports,
+      resumable ? host.ports : unsaved,
       {
         offer,
         grant,
@@ -229,11 +230,21 @@ test.each([
 );
 
 test.each([
-  ["the saved exit", true],
-  ["exit proof read on a later pass", false],
+  ["gives back a launched Linear claim with the saved exit", true, "none"],
+  [
+    "gives back a launched Linear claim with exit proof read on a later pass",
+    false,
+    "none",
+  ],
+  [
+    "gives back the Linear claim of an answer that the Hub never got",
+    true,
+    "answer",
+  ],
+  ["keeps the Linear claim of a result that the Hub has", true, "result"],
 ] as const)(
-  "a restarted host gives back a launched Linear claim with %s",
-  async (_case, saved) => {
+  "a restarted host %s",
+  async (_case, saved, kept) => {
     using gate = workerGate();
     await using world = await openClaimWorld({}, gate);
     const { ledger } = world.host.ports;
@@ -267,7 +278,18 @@ test.each([
     using status = spyOn(world.host.hub, "status");
     const stop = new AbortController();
     const loop = runHost(
-      { ...world.host.ports, takeOver: world.host.takeOver },
+      {
+        ...world.host.ports,
+        takeOver: world.host.takeOver,
+        // What a publication that cannot go on says.
+        resume: () =>
+          kept === "none"
+            ? undefined
+            : async ({ proposed }) => {
+                if (kept === "result") proposed();
+                return "host-shutdown";
+              },
+      },
       stop.signal,
     );
     try {
@@ -281,7 +303,11 @@ test.each([
       await loop;
     }
     expect(released(world)).toMatchObject({ reason: "host-shutdown" });
-    expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+    expect(world.issue).toMatchObject(
+      kept === "result"
+        ? { state: { name: "In Progress" }, assignee: VIEWER_A }
+        : { state: TODO, assignee: null },
+    );
     expect(world.remaining()).toBe(1);
   },
   40_000,

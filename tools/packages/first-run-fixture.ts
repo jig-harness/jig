@@ -171,8 +171,8 @@ const armRefusal = () => {
     const { code, only } = read(own.readFileSync(refusedAt, "utf8"));
     const name = String(path).slice(refusedBelow.length);
     if (only !== undefined && !new RegExp(only).test(name)) return;
-    // A full disk still renames.
-    if (what === "rename" && code === "ENOSPC") return;
+    // A full disk still renames, and takes other bytes in a file's own blocks.
+    if ((what === "rename" || what === "overwrite") && code === "ENOSPC") return;
     own.appendFileSync(refusedAt + ".log", what + " " + name + "\\n");
     const said = what === "sqlite"
       ? { ENOSPC: "SQLITE_FULL", EROFS: "SQLITE_READONLY", EIO: "SQLITE_IOERR_WRITE" }[code]
@@ -181,7 +181,8 @@ const armRefusal = () => {
   };
   const { openSync, mkdirSync, renameSync: rename } = fs;
   fs.openSync = (path, flags, ...rest) => {
-    if (/[wa+]/.test(String(flags ?? "r"))) refuse("open", path);
+    if (/[wa+]/.test(String(flags ?? "r")))
+      refuse(flags === "r+" ? "overwrite" : "open", path);
     return openSync(path, flags, ...rest);
   };
   fs.mkdirSync = (path, ...rest) => {

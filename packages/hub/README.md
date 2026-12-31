@@ -1317,9 +1317,9 @@ the Hub answers again.
 A finished proposal is saved under `unpublished/` in the host's state
 directory before it reports the agent's exit. The same dispatcher process can
 hand in the proposal when the Hub comes back if the attempt is still open.
-After a dispatcher restart, resuming a pickup requires the Hub to have already
-recorded its proposal. The saved files remain available in either case if the
-attempt ends before publication.
+After a dispatcher restart, the [next process](#run-work-on-a-host) hands it in.
+The saved files remain available in either case if the attempt ends before
+publication.
 
 When the disk refuses a write that a finished attempt needs, because it is full,
 read only or failing, the dispatcher keeps the attempt, its workspace and its
@@ -1329,14 +1329,32 @@ lease, and makes the same write again, at most 30 seconds later each time. It lo
 takes no new work, and its card in Health says that the disk refuses writes and
 which results wait for it. It names a result only to a viewer who may read that
 work. A hold, a stop or a lost lease counts as at any other
-time. Free some space, and the result is published without a second run. Until
-then, do not restart the dispatcher: a result that the disk never took is known
-to this process alone. After a restart its attempt is spent, what the agent left
-stays in `attempts/<lease>/output` or `unpublished/<lease>`, and the log names
-that directory in `files-kept`. One write is the exception: when the disk
-refuses the note that a push, or the opening of a pull request, was handed over,
-nobody can know whether it happened. A person then decides, and nothing is sent
-twice.
+time. Free some space, and the result is published without a second run.
+
+This also holds when the dispatcher is restarted or killed meanwhile. Before an
+agent starts, the dispatcher takes 512 KiB for its answer in
+`publisher/answers/` of its state directory, and a full disk can still take the
+answer into that room. If the disk has too little space for the reserve, the
+dispatcher logs `answer-room-unavailable` with the attempt and the disk's error
+code, and the attempt can still run when its other writes fit. Saving its answer
+then needs a new file. When a full disk refuses that file too, the dispatcher
+makes it once there is room, before it publishes: with less than 512 KiB free at
+the start and a full disk at the end, a restart or a kill before then loses the
+result.
+
+After a restart, free space before the lease ends, five minutes after its
+last successful renewal. The Hub renews it for the next process only once it has
+the result. The attempt is spent if the lease runs out first or the dispatcher
+is killed before it finishes saving the first answer. A read-only or failing
+disk can refuse that save, as can a full file system that writes each change to
+a new place, such as Btrfs. An answer longer than 256 KiB also needs a new file.
+It can be recovered if there was space to write that file.
+What the agent left then stays in `attempts/<lease>/output` or
+`unpublished/<lease>`, and the log names that directory in `files-kept`.
+
+One write is the exception: when the disk refuses the note that a push, or the
+opening of a pull request, was handed over, nobody can know whether it happened.
+A person then decides, and nothing is sent twice.
 
 Git does not always say that a disk is full. So when a git command fails on the
 publisher's own copy of a repository, the dispatcher asks the disk itself: less
@@ -1750,8 +1768,8 @@ last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
 whose draft was [already on its way](#publish-what-an-attempt-made), and one
 whose result the dispatcher had already saved: of an issue, a repair round or a
-follow-up. The result of a round or a follow-up is saved the moment the harness
-hands it over, before the agent's session has ended. The new dispatcher then
+follow-up. A result is saved the moment the harness hands it over, before the
+agent's session has ended. The new dispatcher then
 first makes sure that nothing of the agent still runs. If it cannot tell within
 30 seconds, it publishes nothing and the attempt is spent. A saved result keeps waiting for its approval, which you can give
 before, during or after the restart, and the new dispatcher makes each write

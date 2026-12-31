@@ -404,6 +404,8 @@ export function attemptRelease(
     );
     const measured = unreported(previous, rootOf(grant), grant, reason);
     const isSaved = await disk.until(grant, () => {
+      // A refused removal is retried before a slot write needs that space.
+      ports.discardUnfinishedAnswer?.(grant);
       slot.write({
         phase: "ending",
         offer,
@@ -455,6 +457,7 @@ export function attemptRelease(
   function leaveToLapse(slot: Slot, offer: Offer, grant: Grant) {
     const previous = slot.read();
     const cleanup = cleanupNote(previous, grant, true);
+    ports.discardUnfinishedAnswer?.(grant);
     if (cleanup)
       slot.write({
         phase: "cleanup",

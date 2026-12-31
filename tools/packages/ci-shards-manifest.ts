@@ -108,6 +108,11 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     "tools/packages/agent-question.test.ts": [
       "an agent asks, a person answers, and the next attempt has the answer",
     ],
+    "tools/packages/first-run-answer-kills.test.ts": [
+      "a result that a full disk refused outlives a restart, a kill and what is decided meanwhile",
+      "a dispatcher killed at every step from the answer to the Hub's record publishes the result once",
+      "a result without reserved room is saved once the disk has room again, and outlives a kill before the Hub has it",
+    ],
     "tools/packages/first-run-full-disk-controls.test.ts": [
       "a stop, a hold and a restart count while and after a result waits for the disk",
     ],
