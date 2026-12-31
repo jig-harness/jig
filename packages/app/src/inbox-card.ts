@@ -13,7 +13,7 @@ import { readyReason, recordId, recordLinks } from "./record-presentation.ts";
 import { asksHub, holdsWork } from "./hub-question.ts";
 import { kindOf, labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
-import { relayHref } from "./routes.ts";
+import { inboxHref, type InboxTab, relayHref } from "./routes.ts";
 import type { SentAnswer } from "./sent-answers.ts";
 
 export type Stage =
@@ -101,14 +101,17 @@ export function entryRow(
   {
     opened,
     now,
+    tab,
     title: line = titleOf(item),
   }: {
     readonly opened: boolean;
     readonly now: number;
+    /** The tab the row stands under, which its address keeps. */
+    readonly tab?: InboxTab;
     readonly title?: string;
   },
 ): HTMLElement {
-  const title = link("", relayHref("inbox", item.inboxId), "record-title");
+  const title = link("", inboxHref(tab, item.inboxId), "record-title");
   title.append(revealProse(line));
   title.dataset.focus = item.inboxId;
   if (opened) title.setAttribute("aria-current", "true");

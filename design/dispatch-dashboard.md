@@ -251,6 +251,11 @@ own
 checks stay, and so does the suggested order. Until the tab is built, the Hub
 keeps [its Merge page](merge-from-dashboard.md).
 
+The Hub's Inbox already has the tabs *All*, *Decisions* and *Tasks*. In place of
+the groups **Needs your answer** and **Needs your action** below, it has *Waits
+for you* and *Pull requests*, and under *Recent outcomes* only what was settled
+from that page.
+
 **Inbox view.** Inbox carries every need the board's Needs you holds, including
 needs with no choice to pick (stopped drives, double claims, forge-blocked pull
 requests): these show as **Needs your action** cards with their evidence and

@@ -27,7 +27,7 @@ test("a pressed Publish leaves a receipt with what the Hub reports now", async (
   await until(() => view.detail.textContent?.includes("Publish recorded"));
   expect(asked).toEqual(["work.publication.decide"]);
   // Still listed, so it still waits.
-  expect(view.root.textContent).toContain("Needs your action · 1");
+  expect(view.root.textContent).toContain("Waits for you · 1");
 
   set([], { ...row, reason: "Attempt 1 opened draft pull request #41." });
   expect(view.root.textContent).toContain("Recent outcomes · 1");
@@ -46,7 +46,7 @@ test("a pressed Publish leaves a receipt with what the Hub reports now", async (
 
   // Asked again, the item takes its place back and the receipt is gone.
   set([publication]);
-  expect(view.root.textContent).toContain("Needs your action · 1");
+  expect(view.root.textContent).toContain("Waits for you · 1");
   set([]);
   expect(view.root.textContent).toContain("Recent outcomes · 0");
   view.dispose();
@@ -216,7 +216,7 @@ test("the feed may drop an item before the Hub's reply: its press still ends in 
   // No further news from the feed is needed.
   await until(() => !!view.detail.textContent?.includes("You · Publish"));
   expect(view.root.textContent).toContain("Recent outcomes · 1");
-  expect(view.root.textContent).not.toContain("Needs your action · 1");
+  expect(view.root.textContent).not.toContain("Waits for you · 1");
   view.dispose();
 });
 

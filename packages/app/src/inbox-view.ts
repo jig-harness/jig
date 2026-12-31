@@ -1,14 +1,14 @@
-// Scope: the Inbox. Items waiting for a person appear in priority order
-// (escalated writes, publications waiting for approval, handed-off rounds and
-// follow-ups, merge-ready pull requests, then remaining items), apart from
-// structured questions and answers sent from this page.
+// Scope: the Inbox. Under each tab, questions come first and then the other
+// items in priority order (escalated writes, publications waiting for approval,
+// handed-off rounds and follow-ups, then remaining items). Pull requests and
+// the answers sent from this page stand apart.
 import type {
   ViewerDecision,
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { h, link, notice, paint, replaceWithFocus, timestamp } from "./dom.ts";
-import { icon, type IconName } from "./icons.ts";
+import { icon } from "./icons.ts";
 import { asksHub, endedText, mayAnswer, stillHeld } from "./hub-question.ts";
 import {
   answerReceipt,
@@ -26,8 +26,18 @@ import {
   stageOf,
   stageText,
 } from "./inbox-card.ts";
-import { InboxSettlement, mayPress, pressOf } from "./inbox-settle.ts";
+import { InboxCoverage } from "./inbox-coverage.ts";
+import { groupSections, type Listed } from "./inbox-groups.ts";
+import {
+  countWaiting,
+  isIn,
+  isPartial,
+  placeOf,
+  waitingItems,
+} from "./inbox-kinds.ts";
 import { InboxMessages } from "./inbox-messages.ts";
+import { InboxSettlement, mayPress, pressOf } from "./inbox-settle.ts";
+import { InboxTabs } from "./inbox-tabs.ts";
 import {
   mergeWithheld,
   nextOf,
@@ -40,7 +50,7 @@ import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
 import { type HubPause, pauseText } from "./pause-words.ts";
 import { QuestionPanel } from "./question-panel.ts";
-import { relayHref } from "./routes.ts";
+import { inboxHref, type InboxTab } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { type SentAnswer, SentAnswers } from "./sent-answers.ts";
 import { stable } from "./stable.ts";
@@ -54,12 +64,7 @@ const NOTE_LABEL = "Note (optional, public)";
 const WORDS_LABEL = "Your answer (public)";
 const PENDING =
   "Waiting for Jig to report what happened next. This shows only that GitHub has the answer.";
-const UNCOVERED_QUESTIONS =
-  "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.";
-const PARTIAL_EMPTY = "Unknown while source coverage is partial.";
 const INBOX_TRUNCATED = "inbox:truncated";
-const TRUNCATED_NOTICE =
-  "Showing the first 200 waiting items by priority. Additional lower-priority items are not shown here.";
 const UNCONFIRMED_NOTICE =
   "Saved on this device. Waiting for Jig to confirm whether this item still waits for you.";
 
@@ -91,17 +96,6 @@ type Standing = {
   readonly may: boolean;
   /** It no longer waits: it was settled from this page, or it ended. */
   readonly over: boolean;
-};
-
-type Group = {
-  readonly id: "answers" | "actions" | "outcomes";
-  readonly title: string;
-  readonly sign: IconName;
-  readonly entries: readonly Entry[];
-  /** What the group says when it has nothing, if it stands even then. */
-  readonly empty?: string;
-  /** Whether the Hub reports such items completely, so none means zero. */
-  readonly known?: boolean;
 };
 
 function byUrgency(a: ViewerInboxItem, b: ViewerInboxItem): number {
@@ -140,47 +134,6 @@ function answerEntry({ item, fate }: SentAnswer): Entry {
 /** A line under Recent outcomes, and when this page sent what it tells of. */
 type Told = { readonly entry: Entry; readonly atMs: number };
 
-function buildGroups(
-  questions: readonly Entry[],
-  actions: readonly Entry[],
-  outcomes: readonly Entry[],
-  degraded: boolean,
-  truncated: boolean,
-  asks: boolean,
-  kept: boolean,
-): readonly Group[] {
-  const answersGroup: Group = {
-    id: "answers",
-    title: "Needs your answer",
-    sign: "question",
-    entries: questions,
-    known: asks && !degraded && !kept,
-    empty: degraded
-      ? PARTIAL_EMPTY
-      : asks
-        ? "No open requests in this view."
-        : UNCOVERED_QUESTIONS,
-  };
-  const actionsGroup: Group = {
-    id: "actions",
-    title: "Needs your action",
-    sign: "warning",
-    entries: actions,
-    known: !degraded && !truncated && !kept,
-    ...(actions.length === 0 && degraded ? { empty: PARTIAL_EMPTY } : {}),
-  };
-  const outcomesGroup: Group = {
-    id: "outcomes",
-    title: "Recent outcomes",
-    sign: "clock",
-    entries: outcomes,
-    empty: "What you answer or settle on this page appears here.",
-  };
-  return actions.length > 0 && questions.length === 0
-    ? [actionsGroup, answersGroup, outcomesGroup]
-    : [answersGroup, actionsGroup, outcomesGroup];
-}
-
 export class InboxView {
   readonly root = h("section", "list-column inbox-list");
   readonly detail = h("aside", "work-detail");
@@ -193,9 +146,16 @@ export class InboxView {
   readonly #unsubscribe: (() => void) | undefined;
   readonly #pressed = new Map<string, Pressed>();
   #state: LiveState;
-  #route: { selected?: string | undefined; opensFirst: boolean } = {
-    opensFirst: false,
-  };
+  #route: {
+    selected?: string | undefined;
+    opensFirst: boolean;
+    tab: InboxTab;
+  } = { opensFirst: false, tab: "all" };
+  readonly #tabs = new InboxTabs();
+  /** The tab that is shown, which holds the item in the address. */
+  #tab: InboxTab = "all";
+  /** The person chose, typed or pressed something on the open card. */
+  #touched = false;
   #item: ViewerInboxItem | undefined;
   /** The item that stands open without a choice, kept while it is here so
    * that an answer's receipt is not replaced by the next item. */
@@ -205,8 +165,11 @@ export class InboxView {
   #asks = false;
   #scopeEpoch = 0;
   readonly #top = h("div", "detail-top");
-  readonly #back = link("← Inbox", relayHref("inbox"), "detail-back");
+  readonly #back = link("← Inbox", inboxHref(), "detail-back");
   readonly #stage = h("span", "");
+  readonly #draft = h("span", "muted inbox-draft", "Draft from Decisions");
+  readonly #listCoverage = new InboxCoverage();
+  readonly #cardCoverage = new InboxCoverage();
   readonly #origin = h("div", "inbox-origin");
   readonly #receipt = h("div", "inbox-receipt");
   readonly #ask = h("div", "inbox-ask");
@@ -229,11 +192,12 @@ export class InboxView {
     this.#send = new SendPanel(writes);
     this.#answers = answers;
     this.#question = answers && new QuestionPanel(answers);
-    this.#messages = viewer && new InboxMessages(viewer);
-    this.#unsubscribe = answers?.subscribe(() => {
-      const { selected, opensFirst } = this.#route;
-      this.update(this.#state, selected, opensFirst);
-    });
+    this.#messages =
+      viewer &&
+      new InboxMessages(viewer, (questions) =>
+        this.#listCoverage.computerQuestions(questions),
+      );
+    this.#unsubscribe = answers?.subscribe(() => this.#again());
     this.#settlement =
       viewer &&
       new InboxSettlement(
@@ -249,9 +213,7 @@ export class InboxView {
           // The feed may have dropped the item before this reply, and may have
           // nothing more to say. The control finishes its own step first.
           queueMicrotask(() => {
-            const { selected, opensFirst } = this.#route;
-            if (this.#item === item)
-              this.update(this.#state, selected, opensFirst);
+            if (this.#item === item) this.#again();
           });
         },
         () => this.#guide(),
@@ -260,16 +222,44 @@ export class InboxView {
     this.detail.tabIndex = -1;
     this.detail.setAttribute("aria-label", "Inbox item");
     this.#back.dataset.focus = "close-detail";
+    this.#tabs.root.append(this.#listCoverage.root);
+    this.#cardCoverage.root.classList.add("inbox-card-coverage");
+    const touch = () => {
+      this.#touched = true;
+    };
+    this.detail.addEventListener("input", touch);
+    this.detail.addEventListener("change", () => {
+      touch();
+      this.#markDraft(this.#item);
+    });
+    this.detail.addEventListener("click", ({ target }) => {
+      if (target instanceof HTMLElement && target.closest("button")) touch();
+    });
+  }
+
+  #again(): void {
+    const { selected, opensFirst, tab } = this.#route;
+    this.update(this.#state, selected, opensFirst, tab);
+  }
+
+  /** Where the focus goes when only the tab changed. */
+  focusTab(): void {
+    this.#tabs.focus();
+  }
+
+  /** The visible tab can be All if the link named a tab outside the item. */
+  get tab(): InboxTab {
+    return this.#tab;
   }
 
   update(
     state: LiveState,
     selected: string | undefined,
     opensFirst = false,
+    tab: InboxTab = "all",
   ): void {
     this.#state = state;
-    this.#route = { selected, opensFirst };
-    this.#messages?.update(state);
+    this.#route = { selected, opensFirst, tab };
     const sameScope = state.scopeEpoch === this.#scopeEpoch;
     if (!sameScope) {
       this.#scopeEpoch = state.scopeEpoch;
@@ -300,31 +290,60 @@ export class InboxView {
     const degradedAll = state.view?.health.degradedSources ?? [];
     const truncated = degradedAll.includes(INBOX_TRUNCATED);
     const degraded = degradedAll.some((source) => source !== INBOX_TRUNCATED);
-    const actionsFirst = actions.length > 0 && questions.length === 0;
-    const entries = actionsFirst
-      ? [...actions, ...questions, ...outcomes]
-      : [...outcomes, ...questions, ...actions];
+    const isPull = ({ item }: Entry) => placeOf(item) === "pull";
+    const waiting = [
+      ...questions,
+      ...actions.filter((entry) => !isPull(entry)),
+      ...actions.filter(isPull),
+    ];
+    const entries = [...outcomes, ...waiting];
     const find = (inboxId: string | undefined) =>
       entries.find(({ item }) => item.inboxId === inboxId);
-    const [lead] = actionsFirst ? actions : [...questions, ...actions];
+    this.#turnTo(tab, selected, find(selected)?.item, waiting);
+    this.#route.tab = this.#tab;
+    const lead = waiting.find(({ item }) => isIn(this.#tab, item));
     const chosen = () => selected ?? (opensFirst ? this.#first : undefined);
     const ended = sameScope ? this.#ended(all, chosen()) : undefined;
     if (!find(this.#first) && ended === undefined)
       this.#first = lead?.item.inboxId;
     const shown = chosen();
+    this.#messages?.update(state, this.#tab);
+    const named = find(selected)?.item;
+    this.#tabs.update(
+      this.#tab,
+      countWaiting(waitingItems(state, this.#writes, this.#answers)),
+      !kept && isPartial(state.view),
+      (one) => (named && isIn(one, named) ? named.inboxId : undefined),
+    );
     this.#renderList(
-      buildGroups(
-        questions,
-        actions,
-        outcomes,
-        degraded,
-        truncated,
-        this.#asks,
-        kept,
-      ),
+      { waiting, outcomes, degraded, truncated, asks: this.#asks, kept },
       shown,
     );
     this.#renderCard(find(shown) ?? ended, shown, selected !== undefined, kept);
+  }
+
+  /** Shows the tab of the address, or All where that tab does not hold the
+   * item the address names. What stands open beside the list gives way to an
+   * item of the new tab, unless the person has begun to settle it. */
+  #turnTo(
+    wanted: InboxTab,
+    selected: string | undefined,
+    named: ViewerInboxItem | undefined,
+    waiting: readonly Entry[],
+  ): void {
+    const open = this.#item;
+    const item = named ?? (open?.inboxId === selected ? open : undefined);
+    const tab = item && !isIn(wanted, item) ? "all" : wanted;
+    if (tab === this.#tab) return;
+    this.#tab = tab;
+    this.#back.href = inboxHref(tab);
+    if (selected !== undefined) return;
+    const waits = (inboxId: string | undefined) =>
+      waiting.find((entry) => entry.item.inboxId === inboxId)?.item;
+    const begun = this.#touched ? waits(open?.inboxId) : undefined;
+    const first = waits(this.#first);
+    this.#first =
+      begun?.inboxId ?? (first && isIn(tab, first) ? this.#first : undefined);
   }
 
   /** The items that wait, without those answered from this page. */
@@ -432,60 +451,44 @@ export class InboxView {
     };
   }
 
-  #renderList(groups: readonly Group[], shown: string | undefined): void {
+  #renderList(
+    listed: Omit<Listed, "tab" | "unasked">,
+    shown: string | undefined,
+  ): void {
     const { view, now, pause } = this.#state;
     const paused = pause ? [pauseCard(pause)] : [];
+    const sources = (view?.health.degradedSources ?? []).filter(
+      (source) => source !== INBOX_TRUNCATED,
+    );
+    this.#listCoverage.update(listed.truncated, sources);
+    this.#cardCoverage.update(listed.truncated, sources);
     if (!view) {
-      paint(this.root, [...paused, notice("Waiting for Jig.")]);
+      paint(this.root, [
+        ...paused,
+        this.#tabs.root,
+        notice("Waiting for Jig."),
+      ]);
       return;
     }
-    const unasked = unaskedWork(view);
-    const degraded = view.health.degradedSources;
-    const truncated = degraded.includes(INBOX_TRUNCATED);
-    const sources = degraded.filter((source) => source !== INBOX_TRUNCATED);
-    const warnings = [
-      ...(truncated ? [notice(TRUNCATED_NOTICE)] : []),
-      ...(sources.length
-        ? [
-            notice(
-              `Source coverage is partial (${sources.join(", ")}). Items waiting there may be missing.`,
-            ),
-          ]
-        : []),
+    const tab = this.#tab;
+    const work = unaskedWork(view);
+    const unasked = [
+      ...(tab === "tasks" ? [] : decisionsLine(work)),
+      ...(tab === "decisions" ? [] : behindBaseLine(work)),
     ];
     paint(this.root, [
       ...paused,
-      ...warnings,
+      this.#tabs.root,
       ...(this.#messages ? [this.#messages.root] : []),
-      ...groups
-        .filter(({ entries, empty }) => entries.length || empty)
-        .map(({ id, title, sign, entries, empty, known = true }) =>
-          h(
-            "section",
-            "",
-            h(
-              "h2",
-              "eyebrow inbox-group",
-              icon(sign, 15),
-              known ? `${title} · ${entries.length}` : title,
-            ),
-            entries.length
-              ? h(
-                  "ul",
-                  "inbox-rows",
-                  ...entries.map((entry) =>
-                    entryRow(entry, this.#originOf(entry.item), {
-                      opened: entry.item.inboxId === shown,
-                      now,
-                      title: this.#titleOf(entry.item),
-                    }),
-                  ),
-                )
-              : h("p", "muted", empty),
-            ...(id === "answers" ? decisionsLine(unasked) : []),
-            ...(id === "actions" ? behindBaseLine(unasked) : []),
-          ),
-        ),
+      ...groupSections({ ...listed, tab, unasked }, (entry) =>
+        entryRow(entry, this.#originOf(entry.item), {
+          opened: entry.item.inboxId === shown,
+          now,
+          tab,
+          title: this.#titleOf(entry.item),
+        }),
+      ),
+      ...(this.#messages ? [this.#messages.computer] : []),
     ]);
   }
 
@@ -508,12 +511,14 @@ export class InboxView {
         item !== undefined && item.inboxId === this.#item?.inboxId;
       this.#cardKey = key;
       this.#optionId = undefined;
+      this.#touched &&= reframed;
       this.detail.hidden = shown === undefined;
       replaceWithFocus(
         this.detail,
         ...(item
           ? this.#card(item, reframed, standing)
           : [this.#top, ...leftCard(left)]),
+        this.#cardCoverage.root,
       );
     }
     this.#item = item;
@@ -525,11 +530,22 @@ export class InboxView {
     }
     const waits = kept || standing.over ? undefined : item;
     this.#question?.update(this.#state, waits);
+    this.#markDraft(waits);
     // An item held for its reply may have lost its row with its place.
     if (!item || item !== this.#sending())
       this.#settlement?.update(this.#state, waits);
     this.#guide();
     this.#offer();
+  }
+
+  #markDraft(item: ViewerInboxItem | undefined): void {
+    this.#draft.hidden = !(
+      item?.category === "needs-decision" &&
+      !isIn(this.#tab, item) &&
+      (asksHub(item)
+        ? this.#question?.hasDraft
+        : this.#optionId !== undefined && !this.#writes.answered(item))
+    );
   }
 
   /** What the open card ends with, for the person who looks at it. */
@@ -672,7 +688,12 @@ export class InboxView {
     const texts = isDecision && !asksHub(item) ? [why, item.summary] : [why];
     return [
       top,
-      h("div", "inbox-line", cardHead(item), this.#stage),
+      h(
+        "div",
+        "inbox-line",
+        cardHead(item),
+        h("span", "", this.#draft, this.#stage),
+      ),
       // Only an agent's own words stand as a quotation.
       isDecision
         ? h(

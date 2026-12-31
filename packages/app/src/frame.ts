@@ -51,23 +51,37 @@ function showHealthSign(count: HTMLElement, says: readonly string[]): void {
   );
 }
 
-function showCount(
+export const INBOX_COUNT_SCOPE =
+  "Tab and menu counts leave out posted questions and messages.";
+
+/** A number that may not be the whole one says so. */
+export const countText = (number: number, partial?: boolean): string =>
+  partial ? `${number}+` : String(number);
+
+/** `sayNone` shows 0+ where other tabs have items, even if this one has none. */
+export function showCount(
   count: HTMLElement,
   number: number,
   words: string,
   partial?: boolean,
+  sayNone = false,
 ): void {
-  count.hidden = number === 0;
-  if (number === 0) {
+  count.hidden = number === 0 && !partial && !sayNone;
+  if (count.hidden) {
     if (count.hasChildNodes()) count.replaceChildren();
     return;
   }
-  const label = partial ? `${number}+` : String(number);
-  const description = partial
-    ? " items shown. Some waiting items may be missing."
-    : words;
-  if (count.textContent !== label + description)
-    count.replaceChildren(label, h("span", "sr-only", description));
+  const unknown = number === 0 && partial && !sayNone;
+  const label = unknown ? "?" : countText(number, partial);
+  const description = unknown
+    ? " Waiting item count unknown."
+    : partial
+      ? " items shown. Some waiting items may be missing."
+      : words;
+  if (count.textContent === label + description) return;
+  const mark = unknown ? h("span", "", label) : label;
+  if (typeof mark !== "string") mark.setAttribute("aria-hidden", "true");
+  count.replaceChildren(mark, h("span", "sr-only", description));
 }
 
 /** Reveal the newly selected tab without scrolling the page or moving focus. */
@@ -103,6 +117,10 @@ export class Frame {
       const count = h("b", `count ${section}`);
       if (section === "health") count.hidden = true;
       const node = link("", relayHref(section));
+      if (section === "inbox") {
+        node.title = INBOX_COUNT_SCOPE;
+        node.setAttribute("aria-description", INBOX_COUNT_SCOPE);
+      }
       node.append(icon(section, 19), h("span", "tab-label", label), count);
       nav.append(node);
       this.#tabs.set(section, { node, count });
@@ -226,7 +244,7 @@ export class QuickLinks {
     partial = false,
   ): void {
     this.#ready.textContent = String(ready);
-    this.#decisions.textContent = partial ? `${decisions}+` : String(decisions);
+    this.#decisions.textContent = countText(decisions, partial);
     this.#decide.href = decideAt;
   }
 }

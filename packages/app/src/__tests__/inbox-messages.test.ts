@@ -3,6 +3,7 @@ import type { InboxMessage } from "@jig/protocol/inbox-post";
 import { InboxMessages, type MessageReader } from "../inbox-messages.ts";
 import type { LiveState } from "../live-viewer.ts";
 import { ViewerError } from "../protocol.ts";
+import type { InboxTab } from "../routes.ts";
 import { until, useDocument } from "./dom.ts";
 
 useDocument();
@@ -47,6 +48,15 @@ function reader(
   return { state, capacityFrom: 0, status };
 }
 
+/** Moves the clock to the next read. */
+function later(viewer: MessageReader): void {
+  const { state } = viewer;
+  (viewer as { state: LiveState }).state = {
+    ...state,
+    now: state.now + 30_000,
+  };
+}
+
 const facts = (item: Element) =>
   [...item.querySelectorAll(".inbox-fact")].map((node) => [
     node.querySelector("dt")?.textContent,
@@ -62,7 +72,7 @@ test("the Inbox lists messages in the Hub's order with the due date, what an ans
   await until(() => !section.root.hidden);
 
   expect(section.root.querySelector("h2")?.textContent).toBe(
-    "Messages and questions · 4",
+    "Messages and questions · 2+",
   );
   const items = [...section.root.querySelectorAll("li.inbox-message")];
   expect(
@@ -124,8 +134,63 @@ test("another grant shows nothing of what the previous grant read, even when its
   await until(() => reads === 2);
   await until(() => section.root.querySelector(".notice") !== null);
   expect(section.root.querySelector("h2")?.textContent).toBe(
-    "Messages and questions · 0",
+    "Messages and questions",
   );
   expect(section.root.textContent).not.toContain("more are not shown");
+  section.dispose();
+});
+
+test("Decisions says that questions may be missing from a list cut short, and gives no number of them", async () => {
+  let messages = [question, message];
+  const viewer = reader(() => Promise.resolve({ messages, more: 2 }));
+  const section = new InboxMessages(viewer);
+  const lines = (tab: InboxTab) => {
+    section.update(viewer.state, tab);
+    return [...section.root.children]
+      .filter((node) => node.matches("h2, p.muted"))
+      .map(({ textContent }) => textContent)
+      .filter((text) => !text?.startsWith("Answer where"));
+  };
+  const cut =
+    "This list is cut short, so posted questions may be missing here.";
+  section.update(viewer.state);
+  await until(() => !section.root.hidden);
+  // The Hub's number is of messages and questions, as All lists them.
+  expect(lines("all")).toEqual([
+    "Messages and questions · 2+",
+    "2 more are not shown here.",
+  ]);
+  expect(lines("decisions")).toEqual(["Messages and questions · 1+", cut]);
+  expect(lines("tasks")).toEqual([]);
+
+  // Where no question is listed, their number is unknown and not none.
+  messages = [message];
+  later(viewer);
+  section.update(viewer.state);
+  await until(() => lines("all")[0] === "Messages and questions · 1+");
+  expect(lines("decisions")).toEqual(["Messages and questions", cut]);
+  section.dispose();
+});
+
+test("a Hub that stops serving messages leaves no word of those it had left out", async () => {
+  let reads = 0;
+  const viewer = reader(() => {
+    reads += 1;
+    return reads === 1
+      ? Promise.resolve({ messages: [question], more: 3 })
+      : Promise.reject(new ViewerError("not-found"));
+  });
+  const section = new InboxMessages(viewer);
+  section.update(viewer.state);
+  await until(() => !section.root.hidden);
+  later(viewer);
+  section.update(viewer.state);
+  await until(() => !section.root.querySelector(".inbox-message"));
+  for (const tab of ["all", "decisions", "tasks"] as const) {
+    section.update(viewer.state, tab);
+    expect(section.root.textContent).toBe("");
+    expect(section.root.hidden).toBe(true);
+  }
+  expect(reads).toBe(2);
   section.dispose();
 });

@@ -185,6 +185,7 @@ export async function inbox(
   };
   return {
     view,
+    state: () => fixture.state,
     set,
     press,
     asked,

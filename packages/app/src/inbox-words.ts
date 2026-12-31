@@ -8,26 +8,28 @@ import { isUnread, roundNext, roundsStopped } from "./round-card.ts";
 import { namedWork, standingWaitOf } from "./standing-wait-card.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
-type Kind =
-  | "question"
-  | "unknown-merge"
-  | "unknown-launch"
-  | "unknown-write"
-  | "publication"
-  | "changes-requested"
-  | "approval"
-  | "merge-decision"
-  | "merge-ready"
-  | "refused"
-  | "hold"
-  | "hold-result"
-  | "round"
-  | "base-red"
-  | "followup"
-  | "followup-manual"
-  | "away"
-  | "away-write"
-  | "exhausted";
+export const KINDS = [
+  "question",
+  "unknown-merge",
+  "unknown-launch",
+  "unknown-write",
+  "publication",
+  "changes-requested",
+  "approval",
+  "merge-decision",
+  "merge-ready",
+  "refused",
+  "hold",
+  "hold-result",
+  "round",
+  "base-red",
+  "followup",
+  "followup-manual",
+  "away",
+  "away-write",
+  "exhausted",
+] as const;
+export type Kind = (typeof KINDS)[number];
 
 const reviewKind = (summary: string): Kind =>
   summary.startsWith("Changes requested")
@@ -43,19 +45,25 @@ const HANDED_OFF = [
   "base-red",
   "away",
   "followup-manual",
+  "followup",
+  "exhausted",
 ] as const;
 
-function handedOffKind(inboxId: string, summary: string): Kind {
+function handedOffKind(inboxId: string, summary: string): Kind | undefined {
   const kind = HANDED_OFF.find((prefix) => inboxId.startsWith(`${prefix}:`));
   // A stop gives up an unpublished result, but settles no write.
   if (kind === "away" && summary.startsWith("Machine away with a write "))
     return "away-write";
   if (kind === "hold" && summary.startsWith("Follow-up result held"))
     return "hold-result";
-  return kind ?? (inboxId.startsWith("followup") ? "followup" : "exhausted");
+  return kind;
 }
 
-export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
+export function kindOf({
+  category,
+  inboxId,
+  summary,
+}: ViewerInboxItem): Kind | undefined {
   switch (category) {
     case "needs-decision":
       return "question";
@@ -253,6 +261,7 @@ export const refusalOf = (item: ViewerInboxItem): string | undefined =>
 
 export function titleOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
+  if (kind === undefined) return item.summary;
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
   const wait = standingWaitOf(item);
@@ -269,6 +278,7 @@ const LABEL_MAX = 60;
 
 export function labelOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
+  if (kind === undefined) return "Decision";
   if (kind === "round" && isUnread(item)) return "Not fully read from GitHub";
   const label = standingWaitOf(item)?.label;
   if (label) return label;
@@ -293,6 +303,7 @@ export function refOf(item: ViewerInboxItem): string | undefined {
 
 export function whyOf(item: ViewerInboxItem): string | undefined {
   const kind = kindOf(item);
+  if (kind === undefined) return undefined;
   const wait = standingWaitOf(item);
   if (wait) return wait.why;
   if (kind === "round") return roundsStopped(item);
@@ -304,7 +315,8 @@ export function whyOf(item: ViewerInboxItem): string | undefined {
 /** Plain-language next step for an item that is not a structured question. */
 export function nextOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
-  if (kind === "question") return "Open the source to settle this one.";
+  if (kind === undefined || kind === "question")
+    return "Open the source to settle this one.";
   const next = standingWaitOf(item)?.next;
   if (next) return next;
   if (kind === "round") return roundNext(item);
