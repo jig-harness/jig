@@ -1,6 +1,7 @@
 // The Hub keeps one row of each merged pull request that it opened or took over:
 // the runs that led to it, how large it was and which areas it touched.
 import { expect, test } from "bun:test";
+import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
 import {
   attemptsOf,
   changeHub,
@@ -29,10 +30,28 @@ import {
   terminal,
 } from "./hub-kept-runs-fixture.ts";
 import { DAY, DAY_ONE, HOUR, NOON } from "./hub-measurement-fixture.ts";
-import { sha } from "./hub-storage-read-fixture.ts";
+import { approvedBy, sha } from "./hub-storage-read-fixture.ts";
 import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const { atMs: _atMs, run: _run, ...REPORT } = SAID;
+const PULL_FACTS: PullReadinessFacts = {
+  headBranch: { name: "change", repositoryId: "repository" },
+  points: [],
+  policy: {
+    revision: null,
+    requiredChecks: ["gates"],
+    reviewerApp: null,
+    reviewerPattern: null,
+    reviewWitness: null,
+    holdLabels: [],
+  },
+  checks: [],
+  mergeable: "MERGEABLE",
+  mergeState: "CLEAN",
+  threadsComplete: true,
+  reviewedHead: false,
+  earlierLine: {},
+};
 const withoutRow = "DELETE FROM event_record WHERE family='change-record'";
 
 test("a merged change has one row with its day, its runs and its version", async () => {
@@ -52,6 +71,7 @@ test("a merged change has one row with its day, its runs and its version", async
             workId: ONE.workId,
             attempt: 1,
             dayMs: DAY_ONE,
+            startDayMs: DAY_ONE,
             beforeEndMs: HOUR,
             ranMs: HOUR,
             purpose: "first-version",
@@ -181,7 +201,10 @@ test("what the row knows stays when the facts below it have gone", async () => {
   m = { ...(await reopened(f, m)), launch: m.launch };
   await m.settle();
   const row = changes(f);
-  expect(changeOf(f)).toMatchObject({ versions: [{ additions: 3 }] });
+  expect(changeOf(f)).toMatchObject({
+    versions: [{ additions: 3 }],
+    lastRead: 1,
+  });
   forgetRows(f);
   f.db.run(
     "DELETE FROM event_record WHERE family IN ('claim-facts','pull-readiness')",
@@ -190,7 +213,94 @@ test("what the row knows stays when the facts below it have gone", async () => {
   const again = await reopened(f, m);
   await again.settle();
   expect(changes(f)).toEqual(row);
+  // A later read adds to it.
+  reading(f, 2, NOON, compared("c", "b", [[2, 0]]));
+  const last = await reopened(f, again);
+  await last.settle();
+  expect(changeOf(f)).toMatchObject({
+    versions: [
+      { head: sha("a"), additions: 3 },
+      { head: sha("c"), additions: 2 },
+    ],
+    last: 0,
+    lastRead: 2,
+  });
+  await last.hub.stop();
+});
+
+test("a run stays when nothing else says any more that it started", async () => {
+  using f = recoveryFixture();
+  const m = await merged(f);
+  const row = changes(f);
+  forgetRows(f);
+  f.db.run(
+    "UPDATE effect SET status='confirmed-absent' WHERE effect_kind='launch'",
+  );
+  const again = await reopened(f, m);
+  await again.settle();
+  expect(changes(f)).toEqual(row);
   await again.hub.stop();
+});
+
+test("a read that is stored after the row fills the gap that the row had", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  await launching(m)(ONE);
+  opened(f, ONE.workId, 1, 7);
+  // The forge's clock is ahead, so later reads are still from before the merge.
+  await ends(m, 7, "merged", m.clock.ms + HOUR);
+  await m.settle();
+  expect(changeOf(f)?.versions).toEqual([{ head: sha("a"), base: sha("b") }]);
+  const { facts } = compared("a", "b", [[5, 2]]);
+  m.clock.ms += 1;
+  await m.readPull(
+    pullWork(7),
+    { prNumber: 7, state: "merged", approvalEvidence: approvedBy([]) },
+    { pullReadiness: { ...PULL_FACTS, ...facts } as PullReadinessFacts },
+  );
+  await m.settle();
+  expect(changeOf(f)?.versions).toEqual([
+    { head: sha("a"), base: sha("b"), additions: 5, deletions: 2 },
+  ]);
+  await m.hub.stop();
+});
+
+test("a late report on a replaced pull request reaches the change that has its runs", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  const launch = launching(m);
+  await launch(ONE);
+  opened(f, ONE.workId, 1, 7);
+  const work = await launch(pullWork(7), 1, "ci.repair", null);
+  await launch(ONE, 2);
+  opened(f, ONE.workId, 2, 8);
+  await ends(m, 7, "closed");
+  await ends(m, 8);
+  await m.settle();
+  expect(runsOf(f, 8).at(-1)).not.toHaveProperty("reports");
+  await say(m, terminal(work), work);
+  await m.settle();
+  expect(runsOf(f, 8).at(-1)?.reports).toHaveLength(1);
+  await m.hub.stop();
+});
+
+test("an attempt counts for the pull request that was handed over next", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  const launch = launching(m);
+  await launch(ONE);
+  const firstAtMs = m.clock.ms;
+  await launch(ONE, 2);
+  const secondAtMs = m.clock.ms;
+  await launch(ONE, 3);
+  // The lower number was handed over last.
+  takenOver(f, 9, ONE.workId, firstAtMs - 1);
+  takenOver(f, 7, ONE.workId, secondAtMs - 1);
+  for (const number of [7, 9]) await ends(m, number);
+  await m.settle();
+  expect(attemptsOf(f, 9)).toEqual([`${ONE.workId} 1`]);
+  expect(attemptsOf(f, 7)).toEqual([`${ONE.workId} 2`, `${ONE.workId} 3`]);
+  await m.hub.stop();
 });
 
 test("a row that nobody can read is made again and says that something was lost", async () => {
@@ -256,6 +366,8 @@ test("each version stands once, with what a read before the merge counted", asyn
     // The base moved on, and the read compared an older head.
     compared("d", "f", [[4, 0]]),
     { ...compared("c", "f", [[8, 8]]), headSha: sha("1") },
+    // The read compared an older base.
+    { ...compared("1", "f", [[6, 6]]), baseSha: sha("2") },
   ];
   for (const [n, body] of reads.entries()) reading(f, n + 1, NOON, body);
   m.clock.ms += HOUR;
@@ -267,6 +379,7 @@ test("each version stands once, with what a read before the merge counted", asyn
     { head: sha("d"), base: sha("b") },
     { head: sha("d"), base: sha("f"), additions: 4, deletions: 0 },
     { head: sha("1"), base: sha("f") },
+    { head: sha("1"), base: sha("2") },
     { head: sha("a"), base: sha("b") },
   ]);
   expect(changeOf(f)).toMatchObject({

@@ -11,6 +11,7 @@ import {
   takenPullIds,
   takeoverOfWork,
 } from "../pull-takeover.ts";
+import { PULL_READINESS } from "../round-waits.ts";
 import type { RowWrite, StoredCells } from "../row-changes.ts";
 import { sourceItemOf, workIdOf } from "../work-id.ts";
 import { CHANGE_RECORD, withoutRuns } from "./change-record.ts";
@@ -131,16 +132,23 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
   const sweeps = new Map<string, Sweep>();
   /** Work whose runs a decision told something of. */
   const worked = new Set<string>();
+  /** The items with a new governed read, by their partition. */
+  const read = new Map<string, Set<string>>();
   /** Pull requests that ended or opened again, which can move the runs of others. */
   const ended = new Set<string>();
 
   function reset() {
     sweeps.clear();
     worked.clear();
+    read.clear();
     ended.clear();
   }
 
   function markRecord(row: StoredCells) {
+    if (row.family === PULL_READINESS) {
+      const items = read.get(String(row.p)) ?? new Set();
+      read.set(String(row.p), items.add(String(row.entity)));
+    }
     if (row.family === RUN_RECORD || row.family === CLAIM_FACTS)
       worked.add(String(row.entity));
     if (row.family !== TAKEOVER_FAMILY) return;
@@ -186,7 +194,12 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
 
   /** The pull requests that the marked work can count for. */
   function pullsOfMarked(tx: Queries): readonly string[] {
-    const pulls = [...ended];
+    const pulls = [
+      ...new Set([
+        ...ended,
+        ...[...worked].filter((id) => id.startsWith("pull:")),
+      ]),
+    ];
     const openings = pulls.length > 0 ? openingsFor(tx) : () => [];
     const works = new Set([
       ...worked,
@@ -198,7 +211,6 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
     const issues = [...works].filter((id) => !id.startsWith("pull:"));
     return [
       ...pulls,
-      ...[...works].filter((id) => id.startsWith("pull:")),
       ...openedByIndex(tx, issues).map(({ pullId }) => pullId),
       ...issues.flatMap((issue) => takenPullIds(tx, issue)),
     ];
@@ -211,6 +223,19 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
     }
     worked.clear();
     ended.clear();
+  }
+
+  /** Look again at the merged ones that a read came in for. Most reads are of open
+   * pull requests. */
+  function queueRead(tx: Queries, partition: string, { queue }: Sweep) {
+    const items = read.get(partition);
+    if (!items) return;
+    read.delete(partition);
+    for (const { item } of tx.all<{ item: string }>(
+      sql`SELECT item FROM source_item WHERE p=${partition} AND source_state='merged'
+        AND item IN (SELECT value FROM json_each(${JSON.stringify([...items])}))`,
+    ))
+      queue.add(item);
   }
 
   /** Look at one change. A change that can't be read is passed over, so it stops
@@ -251,6 +276,7 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
     };
     sweeps.set(partition, sweep);
     if (worked.size + ended.size > 0) queueMarked(tx);
+    queueRead(tx, partition, sweep);
     const aged = forgetOldRuns(tx, partition, sweep, nowMs);
     if (aged !== "done") return true;
     for (let looked = 0; looked < LOOKS; looked += 1) {

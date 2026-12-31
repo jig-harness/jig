@@ -15,6 +15,7 @@ import { ofRepository } from "./boundary.ts";
 import {
   CHANGE_RECORD,
   changeRecordIn,
+  parentDayOf,
   withoutParent,
   withoutRuns,
 } from "./change-record.ts";
@@ -259,7 +260,7 @@ function endedChanges(tx: Queries, page: readonly KeptRow[]): Ended {
         ({ workId, attempt, dayMs }) =>
           covered(names, dayMs) || ended(workId, dayMs, attempt),
         (run) =>
-          losesParent(parentIn(run.start), run.dayMs)
+          losesParent(parentIn(run.start), parentDayOf(run))
             ? withoutParent(run)
             : run,
       );

@@ -118,14 +118,19 @@ export async function ends(
 }
 
 /** Say that a pull request of the repository was handed over to the Hub. */
-export const takenOver = (f: Database, number: number, issue: string) =>
+export const takenOver = (
+  f: Database,
+  number: number,
+  issue: string,
+  atMs = NOON,
+) =>
   put(f, [
     {
       family: "pull-takeover",
       entity: `["pull",${number}]`,
       p: OWN,
       binding: issue,
-      atMs: NOON,
+      atMs,
       body: {
         version: 1,
         repo: ALPHA.repo,

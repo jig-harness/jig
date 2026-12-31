@@ -15,6 +15,7 @@ import {
   changeRecordIn,
   type ChangeRun,
   type ChangeSizes,
+  parentDayOf,
   withoutParent,
 } from "./change-record.ts";
 import {
@@ -24,10 +25,12 @@ import {
   withKnown,
 } from "./change-runs.ts";
 import {
+  hasNewReads,
   NO_READS,
   readSizes,
   type SizesSoFar,
   withFinalHead,
+  withHeld,
 } from "./change-sizes.ts";
 import { pullPurges, purgeOf } from "./erased.ts";
 import {
@@ -56,7 +59,7 @@ export interface BuiltChange {
   readonly dayMs: number;
   readonly names: readonly string[];
   readonly row: Omit<ChangeRecord, keyof ChangeSizes | "repositories">;
-  /** The sizes that an earlier row has. No read of an ended change adds any. */
+  /** The sizes that an earlier row has. */
   readonly sizes?: ChangeSizes;
   /** Reads up to this time were purged. */
   readonly purgedMs: number;
@@ -126,7 +129,9 @@ function lastingRuns(
         !ended(workId, dayMs, attempt),
     )
     .map((run) =>
-      losesParent(parentIn(run.start), run.dayMs) ? withoutParent(run) : run,
+      losesParent(parentIn(run.start), parentDayOf(run))
+        ? withoutParent(run)
+        : run,
     );
 }
 
@@ -212,12 +217,11 @@ export function buildChange(
   ]);
   if (coveredBy(tx)(names, dayMs) || endedWithPull(tx, [pullId])(pullId, dayMs))
     return undefined;
-  const all = known.map(({ run }) =>
-    withKnown(
-      run,
-      held?.runs.find((one) => isSameAttempt(one, run)),
-    ),
-  );
+  const all = part.attempts.flatMap((one) => {
+    const run = known.find((other) => isSameAttempt(other.run, one))?.run;
+    const before = held?.runs.find((other) => isSameAttempt(other, one));
+    return run ? withKnown(run, before) : (before ?? []);
+  });
   const lasting = lastingRuns(tx, all, names, nowMs);
   const purgedMs = purgedThrough(tx, names, pullId);
   return {
@@ -243,21 +247,23 @@ export function buildChange(
 }
 
 /** The sizes of a change, with the next page of its reads when no earlier row has
- * them. */
+ * them, or when there are new ones. */
 export function sizesOf(
   tx: Queries,
   { ref, endMs, head, base }: Merged,
   built: BuiltChange,
   so: SizesSoFar = NO_READS,
 ): { readonly sizes: SizesSoFar; readonly isDone: boolean } {
-  if (built.sizes) return { sizes: { ...built.sizes, after: 0 }, isDone: true };
+  const held = built.sizes;
+  if (held && !hasNewReads(tx, ref, held.lastRead ?? 0))
+    return { sizes: { ...held, after: 0 }, isDone: true };
   const { sizes, isDone } = readSizes(tx, ref, so, {
     afterMs: built.purgedMs,
     endMs,
   });
-  return isDone
-    ? { sizes: { ...withFinalHead(sizes, head, base), after: 0 }, isDone }
-    : { sizes, isDone };
+  if (!isDone) return { sizes, isDone };
+  const read = withHeld(withFinalHead(sizes, head, base), held);
+  return { sizes: { ...read, lastRead: sizes.after, after: 0 }, isDone };
 }
 
 /** Write the row in place of the earlier one. False when it says the same. */
@@ -265,7 +271,7 @@ export function writeChange(
   tx: Queries,
   { ref: { partition, item } }: Merged,
   { row, names, dayMs, stored }: BuiltChange,
-  { versions, last, moreVersions, areas }: ChangeSizes,
+  { versions, last, lastRead, moreVersions, areas }: ChangeSizes,
 ): boolean {
   const listed = canonicalJson(names);
   const isShort = Buffer.byteLength(listed) <= MAX_BINDING;
@@ -274,6 +280,7 @@ export function writeChange(
     ...row,
     versions,
     ...(last === undefined ? {} : { last }),
+    ...(lastRead ? { lastRead } : {}),
     ...(moreVersions && { moreVersions }),
     ...(areas && { areas }),
     ...(isShort ? {} : { repositories: names }),

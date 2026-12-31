@@ -40,8 +40,9 @@ export interface ChangeRun {
   readonly reports?: readonly Fields[];
   /** Not all of its reports are there. */
   readonly isLess?: true;
-  /** What was in force at the first start of this work. */
+  /** What was in force at the first start of this work, and the day of it. */
   readonly start?: Fields;
+  readonly startDayMs?: number;
 }
 
 /** One version of the change as a read compared it with its base. */
@@ -71,6 +72,8 @@ export interface ChangeSizes {
   readonly versions: readonly ChangeVersion[];
   /** The place of the one that ended, when that is not the last one. */
   readonly last?: number;
+  /** The number of the last read that was gone through. */
+  readonly lastRead?: number;
   /** Versions between the last two are left out. */
   readonly moreVersions?: true;
   readonly areas?: ChangeAreas;
@@ -137,6 +140,11 @@ export function withoutRuns(
   });
   return text === canonicalJson(record) ? undefined : text;
 }
+
+/** The day by which a purge ends the parent of a run's item, as it does in the
+ * facts of its claim. A report can end much later. */
+export const parentDayOf = ({ startDayMs, dayMs }: ChangeRun): number =>
+  startDayMs ?? dayMs;
 
 /** The run without the parent of its item. */
 export function withoutParent({ start, ...run }: ChangeRun): ChangeRun {

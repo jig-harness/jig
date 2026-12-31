@@ -7,8 +7,13 @@ import { byCodeUnit } from "../../core/source-bindings/checkpoint.ts";
 import { CLAIM_FACTS, HOST_PACKAGES } from "../claim-facts.ts";
 import { first, type Queries } from "../connection.ts";
 import { type OpenedPull, openedByIndex } from "../publication.ts";
-import { CONFIGURED_MERGE_ACTOR, takenFor } from "../pull-takeover.ts";
+import {
+  CONFIGURED_MERGE_ACTOR,
+  TAKEOVER_FAMILY,
+  takenFor,
+} from "../pull-takeover.ts";
 import { parseStoredJson } from "../records.ts";
+import { latestEvent } from "../source-events.ts";
 import { sourceItemOf } from "../work-id.ts";
 import type { ChangeRun, Purpose } from "./change-record.ts";
 import { type Fields, fields, nonNegative } from "./model.ts";
@@ -19,6 +24,9 @@ import { keptModel } from "./run-words.ts";
 export interface Attempt {
   readonly workId: string;
   readonly attempt: number;
+}
+interface Granted extends Attempt {
+  readonly grantedAtMs: number;
 }
 
 const listed = (values: readonly string[]) =>
@@ -40,6 +48,14 @@ function statesOf(tx: Queries, pullIds: readonly string[]) {
   return states;
 }
 
+/** When a pull request was handed over for the work that it stands for now. */
+function takenAt(tx: Queries, pullId: string): number {
+  const ref = sourceItemOf(pullId);
+  const event =
+    ref && latestEvent(tx, ref.partition, TAKEOVER_FAMILY, ref.item);
+  return event?.occurredAtMs ?? 0;
+}
+
 /** The pull requests that the attempts of one issue led to. */
 function pullsOfIssue(tx: Queries, issue: string) {
   const opened = openedByIndex(tx, [issue]).toSorted(
@@ -47,39 +63,44 @@ function pullsOfIssue(tx: Queries, issue: string) {
   );
   const taken = takenFor(tx, issue)
     .filter(({ actor }) => actor !== CONFIGURED_MERGE_ACTOR)
-    .map(({ pullId }) => pullId);
-  const states = statesOf(tx, [
-    ...opened.map(({ pullId }) => pullId),
-    ...taken,
-  ]);
+    .map(({ pullId }) => ({ pullId, atMs: takenAt(tx, pullId) }))
+    .sort((a, b) => a.atMs - b.atMs || byCodeUnit(a.pullId, b.pullId));
+  const states = statesOf(
+    tx,
+    [...opened, ...taken].map(({ pullId }) => pullId),
+  );
+  const isClosed = (pullId: string) => states.get(pullId) === "closed";
   return {
     opened,
-    isClosed: (pullId: string) => states.get(pullId) === "closed",
-    /** The attempts after the last opening belong to the one taken over. */
-    taken: taken.findLast((pullId) => states.get(pullId) !== "closed"),
+    isClosed,
+    /** In the order in which they were handed over. */
+    taken: taken.filter(({ pullId }) => !isClosed(pullId)),
   };
 }
 
 /** The pull request that an attempt counts for: the next one that wasn't closed
- * without a merge. */
+ * without a merge. After the last opening it is the next one that was handed over
+ * for the issue, or else the last. */
 function ownerOf(
-  attempt: number,
+  { attempt, grantedAtMs }: Granted,
   { opened, isClosed, taken }: ReturnType<typeof pullsOfIssue>,
 ): string | undefined {
-  return (
-    opened.find((pull) => pull.attempt >= attempt && !isClosed(pull.pullId))
-      ?.pullId ?? taken
-  );
+  const next =
+    opened.find((pull) => pull.attempt >= attempt && !isClosed(pull.pullId)) ??
+    taken.find(({ atMs }) => atMs >= grantedAtMs) ??
+    taken.at(-1);
+  return next?.pullId;
 }
 
-const attemptsOf = (tx: Queries, workIds: readonly string[]): Attempt[] =>
+const attemptsOf = (tx: Queries, workIds: readonly string[]): Granted[] =>
   tx
-    .all<{ work_id: string; attempt_no: bigint }>(
-      sql`SELECT work_id,attempt_no FROM attempt WHERE p='work' AND work_id IN ${listed(workIds)}`,
+    .all<{ work_id: string; attempt_no: bigint; granted_ms: bigint }>(
+      sql`SELECT work_id,attempt_no,granted_ms FROM attempt WHERE p='work' AND work_id IN ${listed(workIds)}`,
     )
-    .map(({ work_id: workId, attempt_no }) => ({
+    .map(({ work_id: workId, attempt_no, granted_ms }) => ({
       workId,
       attempt: Number(attempt_no),
+      grantedAtMs: Number(granted_ms),
     }))
     .sort((a, b) => byCodeUnit(a.workId, b.workId) || a.attempt - b.attempt);
 
@@ -93,13 +114,13 @@ export function attemptsOfChange(
   const own: Attempt[] = [];
   for (const issue of issues) {
     const all = pullsOfIssue(tx, issue);
-    own.push(
-      ...attemptsOf(tx, [issue]).filter(
-        ({ attempt }) => ownerOf(attempt, all) === pullId,
-      ),
+    const mine = attemptsOf(tx, [issue]).filter(
+      (one) => ownerOf(one, all) === pullId,
     );
+    own.push(...mine);
+    const numbers = new Set(mine.map(({ attempt }) => attempt));
     const isReplaced = ({ attempt, pullId: other }: OpenedPull) =>
-      all.isClosed(other) && ownerOf(attempt, all) === pullId;
+      all.isClosed(other) && numbers.has(attempt);
     for (const pull of all.opened.filter(isReplaced)) pulls.add(pull.pullId);
   }
   return [...own, ...attemptsOf(tx, [...pulls])];
@@ -216,9 +237,9 @@ function routeOf(target: Fields | undefined) {
 /** What was in force at a claim, with the packages in place of the number of the
  * host's word, which leads nowhere once that word has gone. */
 function startOf(tx: Queries, { workId, attempt }: Attempt) {
-  const row = first<{ body: string; packages: string | null }>(
+  const row = first<{ at: bigint; body: string; packages: string | null }>(
     tx,
-    sql`SELECT c.body,(SELECT w.body FROM attempt AS a JOIN event_record AS w
+    sql`SELECT c.occurred_ms AS at,c.body,(SELECT w.body FROM attempt AS a JOIN event_record AS w
         ON w.p='directory' AND w.family=${HOST_PACKAGES} AND w.entity=a.host_id
           AND w.revision=CASE WHEN json_valid(c.body) THEN json_extract(c.body,'$.hostPackages') END
         WHERE a.p='work' AND a.work_id=c.entity AND a.attempt_no=c.revision) AS packages
@@ -226,15 +247,18 @@ function startOf(tx: Queries, { workId, attempt }: Attempt) {
         AND c.entity=${workId} AND c.revision=${attempt}`,
   );
   const body = fields(parseStoredJson(row?.body ?? "null"));
-  if (body?.version !== 1) return undefined;
+  if (!row || body?.version !== 1) return {};
   const {
     version: _version,
     hostPackages: _word,
     replaced: _mark,
     ...start
   } = body;
-  const packages = fields(parseStoredJson(row?.packages ?? "null"))?.packages;
-  return { ...start, ...(fields(packages) && { packages }) };
+  const packages = fields(parseStoredJson(row.packages ?? "null"))?.packages;
+  return {
+    start: { ...start, ...(fields(packages) && { packages }) },
+    startDayMs: dayOf(Number(row.at)),
+  };
 }
 
 function reportsOf(tx: Queries, workIds: readonly string[]) {
@@ -333,7 +357,7 @@ export function runsOf(
         purpose: purposeOf(launch?.target?.workflow, rounds.get(key)),
         ...routeOf(launch?.target),
         ...saidOf(report),
-        start: firsts.has(key) ? startOf(tx, one) : undefined,
+        ...(firsts.has(key) ? startOf(tx, one) : {}),
       }),
     } as ChangeRun;
     return [{ run, names: report?.kept?.names ?? [] }];

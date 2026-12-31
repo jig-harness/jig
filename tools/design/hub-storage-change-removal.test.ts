@@ -135,6 +135,42 @@ test("a change keeps no parent of a purged repository", async () => {
   await copy.hub.hub.stop();
 });
 
+test("a parent goes with a purge from after the start, also when the report came later", async () => {
+  using f = recoveryFixture();
+  let m = await changeHub(f);
+  const work = await launching(m)(ONE, 1, "pickup", null);
+  opened(f, ONE.workId, 1, 7);
+  f.db.run(
+    `UPDATE event_record SET body=json_set(body,'$.parent',
+      json('{"id":"issue:tracker:team:90","repository":"other"}'))
+      WHERE family='claim-facts' AND entity=?`,
+    [ONE.workId],
+  );
+  m.clock.ms += DAY;
+  await purge(m, "other", HOUR);
+  m.clock.ms += DAY;
+  await say(m, proposal(work, { completedAtMs: m.clock.ms }), work);
+  await ends(m);
+  await m.settle();
+  expect(runsOf(f)[0]).toMatchObject({
+    startDayMs: DAY_ONE,
+    dayMs: DAY_ONE + 2 * DAY,
+  });
+  expect(runsOf(f)[0]?.start).not.toHaveProperty("parent");
+  // An older Hub leaves the copy of the parent behind its own purge.
+  f.db.run(
+    `UPDATE event_record SET body=json_set(body,'$.runs[0].start.parent',
+      json('{"id":"issue:tracker:team:90","repository":"other"}'))
+      WHERE family='change-record'`,
+  );
+  f.db.run("DELETE FROM event_record WHERE family='claim-facts'");
+  expect(runsOf(f)[0]?.start).toHaveProperty("parent");
+  m = await reopened(f, m);
+  await m.settle();
+  expect(runsOf(f)[0]?.start).not.toHaveProperty("parent");
+  await m.hub.stop();
+});
+
 test("a purge of a pull request ends its change, or its runs in the one that replaced it", async () => {
   using f = recoveryFixture();
   let m = await changeHub(f);
@@ -218,6 +254,11 @@ test("a purge takes the parent also from a change that can't be made again", asy
   expect(runsOf(f)[0]?.start).toHaveProperty("parent");
   takenOver(f, 7, pullWork(7).workId);
   f.db.run("UPDATE event_record SET body='{' WHERE family='pull-takeover'");
+  // Its report came days after the start that copied the parent.
+  f.db.run(
+    `UPDATE event_record SET body=json_set(body,'$.runs[0].dayMs',${DAY_ONE + 5 * DAY})
+      WHERE family='change-record'`,
+  );
   await purge(m, "other", HOUR);
   expect(runsOf(f)[0]?.start).toEqual({});
   await m.hub.stop();

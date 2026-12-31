@@ -3,7 +3,7 @@
 // with the path of each file, so a row takes the sums and the names of the areas.
 import { sql } from "drizzle-orm/sql";
 import { byCodeUnit } from "../../core/source-bindings/checkpoint.ts";
-import type { Queries } from "../connection.ts";
+import { first, type Queries } from "../connection.ts";
 import { parseStoredJson } from "../records.ts";
 import { PULL_READINESS } from "../round-waits.ts";
 import type { SourceItemRef } from "../source-model.ts";
@@ -50,12 +50,13 @@ function areasIn(value: unknown): ChangeAreas | undefined {
 }
 
 /** What a read said, or undefined when it names no version. One that compared
- * another commit counted nothing of this one. */
+ * another commit or base counted nothing of this one. */
 function readingIn(text: string | null): Reading | undefined {
   const said = fields(text === null ? undefined : parseStoredJson(text));
-  const { head, base, compared } = said ?? {};
+  const { head, base, compared, comparedBase } = said ?? {};
   if (typeof head !== "string" || typeof base !== "string") return undefined;
-  if (compared !== head || said?.files !== "array") return { head, base };
+  if (compared !== head || comparedBase !== base || said?.files !== "array")
+    return { head, base };
   // The sum of no files is none.
   const additions = nonNegative(said.additions ?? 0);
   const deletions = nonNegative(said.deletions ?? 0);
@@ -115,6 +116,7 @@ export function readSizes(
     sql`SELECT revision,occurred_ms AS at,CASE WHEN json_valid(body) THEN json_object(
         'head',json_extract(body,'$.headSha'),'base',json_extract(body,'$.baseSha'),
         'compared',json_extract(body,'$.facts.changedFiles.headSha'),
+        'comparedBase',json_extract(body,'$.facts.changedFiles.baseSha'),
         'files',json_type(body,${FILES}),'additions',${summed("additions")},'deletions',${summed("deletions")},
         'areas',json_object('state',json_extract(body,'$.facts.changedFiles.areas.state'),
           'revision',json_extract(body,'$.facts.changedFiles.areas.revision'),
@@ -143,4 +145,36 @@ export function withFinalHead(
   if (!head || !base || lastOf(sizes)?.head === head) return sizes;
   const known = sizes.versions.findLast((one) => one.head === head);
   return withReading(sizes, known ?? { head, base });
+}
+
+/** Whether a pull has a read after this one. */
+export const hasNewReads = (
+  tx: Queries,
+  { partition, item }: SourceItemRef,
+  after: number,
+): boolean =>
+  first(
+    tx,
+    sql`SELECT 1 FROM event_record WHERE p=${partition} AND family=${PULL_READINESS}
+      AND entity=${item} AND revision>${after} LIMIT 1`,
+  ) !== undefined;
+
+/** Whether the reads that are left know less than an earlier row did. */
+const losesSizes = (held: ChangeSizes, read: ChangeSizes): boolean =>
+  held.versions.some((before) => {
+    const now = read.versions.find((one) => isSame(one, before));
+    return (
+      !now || (now.additions === undefined && before.additions !== undefined)
+    );
+  });
+
+/** What the reads say, and what an earlier row knows from reads that have gone. */
+export function withHeld(
+  read: ChangeSizes,
+  held: ChangeSizes | undefined,
+): ChangeSizes {
+  if (!held || !losesSizes(held, read)) return read;
+  const { areas = held.areas } = read;
+  const sizes = read.versions.reduce<ChangeSizes>(withReading, held);
+  return { ...sizes, ...(areas && { areas }) };
 }
