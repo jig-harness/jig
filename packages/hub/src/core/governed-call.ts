@@ -17,10 +17,10 @@ import {
   heldRefusal,
   openOnExhaustedFailure,
   raiseProbeFloor,
-  recoverRecord,
   settleProbe,
 } from "./breaker.ts";
 import type { BreakerRegistry, KeyRegistration } from "./breaker-registry.ts";
+import { transactBreakerKey } from "./breaker-scheduler.ts";
 import type { BreakerStore } from "./breaker-store.ts";
 import { bounded, type Bound } from "./bounded-wait.ts";
 import {
@@ -37,6 +37,8 @@ import type {
   OutboundBudget,
   Reservation,
 } from "./outbound-budget.ts";
+
+export { expireProbeLease, recoverKey } from "./breaker-scheduler.ts";
 
 export interface GovernedDependencies {
   readonly clock: HubClock;
@@ -642,8 +644,34 @@ async function admitProbe(
   if (!read.ok) return failed(read.code);
   if (deadline.aborted()) return failed("cancelled");
   if (deadline.expired()) return failed("deadline-passed");
-  if (read.record.state !== "open") return failed("probe-not-open");
-  if (!isDue(read.record, deps.clock.wallMs())) return failed("probe-not-due");
+  let { record } = read;
+  if (
+    record.state === "half-open" &&
+    record.probe !== null &&
+    deps.clock.wallMs() >= record.probe.expiresAtMs
+  ) {
+    // Recheck the latest record under the writer and keep the expiry's backoff.
+    // Another admission or the scheduler may already have expired this lease.
+    const expiry = await transactBreakerKey<BreakerRecord | null>(
+      deps,
+      request.key,
+      deadline,
+      (current, keyRegistration) => {
+        if (!deps.trust.check().ok) return { next: null, answer: null };
+        const next = expireProbe(
+          current,
+          keyRegistration,
+          momentOf(deps.clock),
+        );
+        return { next, answer: next ?? current };
+      },
+    );
+    if (!expiry.ok) return expiry;
+    if (expiry.value === null) return failed("time-untrusted");
+    record = expiry.value;
+  }
+  if (record.state !== "open") return failed("probe-not-open");
+  if (!isDue(record, deps.clock.wallMs())) return failed("probe-not-due");
   return ok(registration);
 }
 
@@ -928,78 +956,4 @@ export async function settleOnBreaker(
   if (settled.kind === "threw" || !settled.value.ok)
     return failed("store-unavailable");
   return ok({ sent, ...settled.value.value });
-}
-
-type SchedulerFailureCode =
-  | "key-unregistered"
-  | "cancelled"
-  | "deadline-passed"
-  | "store-unavailable";
-
-type KeyDependencies = Omit<GovernedDependencies, "budget" | "trust">;
-
-async function transactKey<Answer>(
-  deps: KeyDependencies,
-  key: string,
-  deadline: Deadline | undefined,
-  decide: (
-    current: BreakerRecord,
-    registration: KeyRegistration,
-  ) => { next: BreakerRecord | null; answer: Answer },
-): Promise<Outcome<Answer, SchedulerFailureCode>> {
-  const registration = deps.registry.get(key);
-  if (registration === undefined) return failed("key-unregistered");
-  const bound =
-    deadline ??
-    startDeadline(deps.clock, { allowancesMs: [registration.probeLeaseMs] });
-  let dropped = false;
-  const done = await bounded(deps.clock, bound, (signal) =>
-    deps.store.transact(
-      key,
-      (current) => {
-        const decision = decide(current, registration);
-        // A store that ignored the abort may decide after the caller was told
-        // the wait ended: that decision writes nothing.
-        dropped = signal.aborted || bound.aborted() || bound.expired();
-        return dropped ? { ...decision, next: null } : decision;
-      },
-      signal,
-    ),
-  );
-  if (done.kind === "cancelled" || done.kind === "deadline")
-    return failed(interrupted(done.kind, INTERRUPT));
-  if (done.kind === "threw" || !done.value.ok)
-    return failed("store-unavailable");
-  if (dropped) return failed(bound.aborted() ? "cancelled" : "deadline-passed");
-  return ok(done.value.value);
-}
-
-/** Reopen a key whose probe permit ran out (the scheduler's check on a timed wake). */
-export async function expireProbeLease(
-  deps: KeyDependencies,
-  key: string,
-  deadline?: Deadline,
-): Promise<Outcome<{ reopened: boolean }, SchedulerFailureCode>> {
-  return transactKey(deps, key, deadline, (current, registration) => {
-    const next = expireProbe(current, registration, momentOf(deps.clock));
-    return { next, answer: { reopened: next !== null } };
-  });
-}
-
-/** Move a key to a new recovery epoch after a restart or restore. */
-export async function recoverKey(
-  deps: KeyDependencies,
-  key: string,
-  recoveryEpoch: number,
-  deadline?: Deadline,
-): Promise<Outcome<{ advanced: boolean }, SchedulerFailureCode>> {
-  return transactKey(deps, key, deadline, (current, registration) => {
-    const next = recoverRecord(
-      current,
-      registration,
-      momentOf(deps.clock),
-      recoveryEpoch,
-    );
-    return { next, answer: { advanced: next !== null } };
-  });
 }

@@ -114,6 +114,8 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-topic-writes.test.ts": 43.91,
   "tools/packages/hub-topics-schema.test.ts": 10.25,
   "tools/packages/hub-viewer-rows.test.ts": 3.13,
+  // The median of four local runs with both database backends was 7.4 s.
+  "tools/packages/hub-web-push-restart.test.ts": 9,
   "tools/packages/postgres-own-databases.test.ts": 0.26,
   "tools/packages/recovery-log/hub-start.test.ts": 73.56,
   "tools/packages/recovery-log/multi-evidence.test.ts": 17.15,
