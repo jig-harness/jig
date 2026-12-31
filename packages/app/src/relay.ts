@@ -14,7 +14,7 @@ import {
   refuseKeeping,
 } from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { h, link, notice, setText } from "./dom.ts";
+import { focusTarget, h, link, notice, setText } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { isSilent } from "./health-model.ts";
@@ -47,6 +47,7 @@ import {
 } from "./routes.ts";
 import { SentAnswers } from "./sent-answers.ts";
 import { TopicQuestions } from "./topic-questions.ts";
+import { TopicsView } from "./topics-view.ts";
 import { ViewStore } from "./view-store.ts";
 import { indexedRecords } from "./view-store-idb.ts";
 import { destinations } from "./shortcuts.ts";
@@ -84,6 +85,7 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
   inbox: ["Inbox", ""],
+  topics: ["Topics", "What agents work on for you, and what you decided."],
   queue: [
     "Queue",
     "Queued in the tracker. Dispatch checks eligibility at pickup.",
@@ -137,6 +139,16 @@ function listText({ view }: LiveState): string {
 const NOTICES_GO_ON =
   "You are signed out. Notices could not be ended on this device. Block them in the browser’s settings for this site.";
 
+/** The item, or the question of a topic, that the way from `prior` to `route`
+ * closed. */
+function closedOnTheWay(prior: Route, route: Route): string | undefined {
+  if (route.section !== prior.section) return undefined;
+  if (!route.workId) return prior.workId;
+  return route.workId === prior.workId && prior.question && !route.question
+    ? `D${prior.question}`
+    : undefined;
+}
+
 export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const storage = browserStorage();
   const viewer =
@@ -159,6 +171,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     ["work", matchMedia("(max-width: 1050px)")],
     ["merge", matchMedia("(max-width: 965px)")],
     ["inbox", matchMedia("(max-width: 760px)")],
+    ["topics", matchMedia("(max-width: 760px)")],
   ]);
   const vault = new CredentialVault({
     storage,
@@ -291,7 +304,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   });
 
   function detailUpdate() {
-    if (["inbox", "queue", "account"].includes(route.section)) return;
+    if (["inbox", "topics", "queue", "account"].includes(route.section)) return;
     detail.update(
       state,
       route,
@@ -380,6 +393,11 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       };
       inboxPage = view;
       content = view;
+      grid.replaceChildren(view.root, view.detail);
+    } else if (route.section === "topics") {
+      const view = new TopicsView(state, viewer, topics);
+      refresh = () => view.update(state, route, opensFirst());
+      content = { root: view.root, dispose: () => view.dispose() };
       grid.replaceChildren(view.root, view.detail);
     } else if (route.section === "health") {
       const fleet = new FleetHealth(viewer, route.hostId);
@@ -527,7 +545,11 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         : " Source coverage is partial.";
     setText(
       gaps,
-      section !== "inbox" && view?.health.degradedSources.length ? gap : "",
+      section !== "inbox" &&
+        section !== "topics" &&
+        view?.health.degradedSources.length
+        ? gap
+        : "",
     );
     guidance.hidden = !guidance.textContent;
   }
@@ -685,13 +707,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   });
   /** Where the focus goes once the address leads from `prior` to `route`. */
   function focusAfter(prior: Route) {
-    const opener =
-      prior.workId && !route.workId && route.section === prior.section
-        ? [...grid.querySelectorAll<HTMLElement>("[data-focus]")].find(
-            ({ dataset }) => dataset.focus === prior.workId,
-          )
-        : undefined;
-    const opened = route.workId !== prior.workId;
+    const opener = focusTarget(closedOnTheWay(prior, route), grid);
+    const opened =
+      route.workId !== prior.workId || route.question !== prior.question;
     if (opened) showTop();
     if (
       route.section === prior.section &&
@@ -700,7 +718,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     ) {
       // The list changed under the tabs, and the person is still at them.
       inboxPage?.focusTab();
-    } else if (route.workId) {
+    } else if (route.workId && !opener) {
       const panel = grid.querySelector<HTMLElement>(".work-detail");
       panel?.focus({ preventScroll: true });
       if (narrow.matches || ownPage.get(route.section)?.matches)

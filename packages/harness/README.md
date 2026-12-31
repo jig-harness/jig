@@ -160,6 +160,7 @@ code tells the ends apart.
 | `time-limit` | 21 | 30 seconds before the token ends, after 24 hours, or after `--for <minutes>`. Act on the `entries` first. The same command goes on where this one stopped. |
 | `lead-lost` | 22 | Another session leads the topic. |
 | `access-lost` | 23 | The token was revoked, or the person lost the access. Nothing of the topic is shown. |
+| `archived` | 24 | The person archived the topic. What no session has read is kept, and is there again if they take the topic back. |
 | `cancelled` | 130 or 143 | Ctrl-C or SIGTERM. |
 
 A wait that never began is refused like every other command, on standard error.

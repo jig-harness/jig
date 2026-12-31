@@ -70,7 +70,7 @@ export const firstWords = (name: string, when: string, pressed = true) =>
 export const ABSENT =
   "This is not here. Either it does not exist, or it is not shared with you.";
 
-const WAITING = "Waiting for Jig.";
+export const WAITING = "Waiting for Jig.";
 export const UNREAD =
   "Jig could not read this just now. This page tries again by itself.";
 
@@ -97,23 +97,27 @@ const REFUSED: Readonly<Record<string, string>> = {
   "recovery-paused": "Jig is paused.",
 };
 
+/** A press on a question, or one that archives a topic or takes it back. */
+type Pressed = Act | "archive";
 /** What each press sends, and how a sentence about it begins. */
-const SENT: Readonly<Record<Act, readonly [what: string, begins: string]>> = {
-  answer: ["answer", "Your answer was"],
-  words: ["words", "Your words were"],
-  explain: ["request", "Your request was"],
-  later: ["press", "That was"],
-};
+const SENT: Readonly<Record<Pressed, readonly [what: string, begins: string]>> =
+  {
+    answer: ["answer", "Your answer was"],
+    words: ["words", "Your words were"],
+    explain: ["request", "Your request was"],
+    later: ["press", "That was"],
+    archive: ["press", "That was"],
+  };
 
-const earlierWords = (acts: readonly Act[]) =>
+const earlierWords = (acts: readonly Pressed[]) =>
   `Your earlier ${acts.map((act) => SENT[act][0]).join(" and ")} may be recorded or not.`;
 
 /** Why a press was refused, and that nothing came of it. It never says so
  * while the reply to an earlier press of the same kind is still missing. */
 export function refusedWords(
   code: string,
-  act: Act,
-  unsure: readonly Act[] = [],
+  act: Pressed,
+  unsure: readonly Pressed[] = [],
 ): string {
   const why = REFUSED[code] ?? `Jig refused this (${code}).`;
   if (unsure.includes(act))
@@ -125,7 +129,7 @@ export function refusedWords(
   return unsure.length ? `${nothing} ${earlierWords(unsure)}` : nothing;
 }
 
-const unknownWords = (act: Act) =>
+export const unknownWords = (act: Pressed) =>
   `Jig’s reply did not arrive, so your ${SENT[act][0]} may be recorded or not. Sending it again is safe.`;
 
 const ENDED: Readonly<Record<string, string>> = {
@@ -301,7 +305,13 @@ export function noteWords(draft: Draft, now: number): string {
 }
 
 /** What waits, named by whether it still does. */
-export function waitsTitle({ answer, stopped }: DecisionCard): string {
+export function waitsTitle({
+  answer,
+  stopped,
+}: {
+  readonly answer: unknown;
+  readonly stopped: boolean;
+}): string {
   if (answer) return "What waited for this";
   return stopped ? "Stands still until then" : "Waits for this";
 }

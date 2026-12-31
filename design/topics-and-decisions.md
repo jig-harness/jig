@@ -246,7 +246,8 @@ An answer on a phone must not wait until somebody types in the agent's chat.
   command ends a few minutes after the last answer, or when every question it
   named has ended: answered, withdrawn, expired or closed. The agent program
   then continues that session. It also ends, and says why, when the session
-  loses the lead or the person loses access, when the person cancels it, and
+  loses the lead or the person loses access, when the person archives the topic
+  or cancels the command, and
   at the time limit below, whether or not the machine could reach the Hub. A
   comment does not end it.
 - **In the first release a wait ends with the token's life,** 24 hours at most,
@@ -494,6 +495,9 @@ like the one in the menu, so it does not read as part of the name.
 | Its basis changed | "D41 was answered differently after this. Please check that your answer still holds." |
 | Task reopened | "Open again. The old key still works, so step 3 is not done." |
 | No access, or absent | "This is not here. Either it does not exist, or it is not shared with you." |
+| Empty topic | "Nothing stands here yet. The brief and the questions follow once an agent writes them." |
+| Nobody leads | "No agent leads this topic." |
+| Archived topic | "This topic is archived. It stays readable, and takes no question and no answer until its owner takes it back." |
 | Machine off | "pine has not reported since 14:10. Your answer is recorded, and the agent there has not received it yet." |
 
 ### For agents and programs

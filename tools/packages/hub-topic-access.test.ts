@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AGENT_TOKEN_NEEDED,
   DECISION_ASK_PATH,
+  TOPIC_ARCHIVED,
   TOPIC_NOT_HERE,
   TOPIC_READ_PATH,
   TOPIC_WAIT_PATH,
@@ -71,6 +72,8 @@ async function answers(
   return told;
 }
 const hidden = `404 ${JSON.stringify({ code: "not-found", reason: TOPIC_NOT_HERE })}`;
+
+const archived = `409 ${JSON.stringify({ code: "attempt-closed", reason: TOPIC_ARCHIVED })}`;
 
 /** A topic of Alice with one question, and the token that made it. */
 async function topicOfAlice(opened: TopicHub) {
@@ -231,8 +234,12 @@ describe.each(ENGINES)("on %s", (engine) => {
     ] as [string, string][]) {
       await opened.changeNow(change);
       const kept = [await opened.state(), opened.log()];
+      // Its own agent is told that the person archived it. hub-topic-page.test.ts
+      // holds that a token of another topic is not.
       expect(await answers(opened, alice.headers, stale)).toEqual(
-        everyCall(lead).map(() => hidden),
+        everyCall(lead).map(() =>
+          change.includes("'archived'") ? archived : hidden,
+        ),
       );
       expect(
         (await send(opened.hub, alice.headers, "topic.read", { view: "find" }))

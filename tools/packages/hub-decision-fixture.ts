@@ -10,6 +10,10 @@ import {
   type DecisionListed,
 } from "../../packages/protocol/src/decision-calls.ts";
 import type { AskedQuestion } from "../../packages/protocol/src/topic-calls.ts";
+import {
+  TOPIC_PAGE_ROUTES,
+  type TopicPageCall,
+} from "../../packages/protocol/src/topic-page.ts";
 import type { TestHub } from "./hub-enrollment-fixture.ts";
 import {
   AGENT,
@@ -33,11 +37,12 @@ export { ALICE };
 export async function press<Payload = Readonly<Record<string, unknown>>>(
   hub: TestHub,
   headers: Record<string, string>,
-  kind: DecisionCall,
+  kind: DecisionCall | TopicPageCall,
   payload: object,
   listener: "feed" | "auth" = "feed",
 ) {
-  const path = DECISION_ROUTES[kind].endpoints[0]?.path;
+  const path = { ...DECISION_ROUTES, ...TOPIC_PAGE_ROUTES }[kind].endpoints[0]
+    ?.path;
   const response = await fetch(`${hub.listeners[listener]?.origin}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },

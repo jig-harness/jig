@@ -126,6 +126,7 @@ export function derivedKey(
     | "host-cursor"
     | "review-comment"
     | "topics"
+    | "topic-list"
     | "topic-token",
 ) {
   const secret = signingKey.export({ type: "pkcs8", format: "der" });

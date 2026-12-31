@@ -93,6 +93,19 @@ import {
   TOPIC_OWN_ROUTE,
 } from "@jig/protocol/topic-own";
 import {
+  MAX_TOPIC_PAGE_BYTES,
+  type TopicArchive,
+  type TopicArchived,
+  type TopicList,
+  TOPIC_PAGE_ROUTES,
+  type TopicPageAsked,
+  type TopicPageCall,
+  type TopicPaged,
+  type TopicQuestionAsked,
+  type TopicQuestionRecord,
+  type TopicsListed,
+} from "@jig/protocol/topic-page";
+import {
   PUSH_ROUTES,
   type PushConfigReply,
   type PushConfigRequest,
@@ -108,8 +121,8 @@ import {
   type WorkingSetRequest,
 } from "@jig/protocol/working-set";
 
-/** One call of a page about an agent's question. */
-type Decision<N extends DecisionCall, Asked, Told> = {
+/** One call of a page about topics or their questions. */
+type PageCall<N extends DecisionCall | TopicPageCall, Asked, Told> = {
   request: { kind: N; v: 1; id: string; payload: Asked };
   reply:
     | { kind: N; v: 1; id: string; replyTo: string; payload: Told }
@@ -118,10 +131,18 @@ type Decision<N extends DecisionCall, Asked, Told> = {
 
 /** What the dashboard asks: the contract's browser calls, rollout, totals, and Web Push. */
 export type ViewerCalls = BrowserCalls & {
-  "decision.list": Decision<"decision.list", DecisionList, DecisionListed>;
-  "decision.answer": Decision<"decision.answer", DecisionAnswer, AnswerReceipt>;
-  "decision.tell": Decision<"decision.tell", DecisionTell, TellReceipt>;
-  "decision.later": Decision<"decision.later", DecisionLater, LaterReceipt>;
+  "decision.list": PageCall<"decision.list", DecisionList, DecisionListed>;
+  "decision.answer": PageCall<"decision.answer", DecisionAnswer, AnswerReceipt>;
+  "decision.tell": PageCall<"decision.tell", DecisionTell, TellReceipt>;
+  "decision.later": PageCall<"decision.later", DecisionLater, LaterReceipt>;
+  "topic.list": PageCall<"topic.list", TopicList, TopicsListed>;
+  "topic.page": PageCall<"topic.page", TopicPageAsked, TopicPaged>;
+  "topic.question": PageCall<
+    "topic.question",
+    TopicQuestionAsked,
+    TopicQuestionRecord
+  >;
+  "topic.archive": PageCall<"topic.archive", TopicArchive, TopicArchived>;
   "rollout.status": {
     request: RolloutStatusRequest;
     reply: RolloutStatusReply | ErrorEnvelope;
@@ -247,9 +268,10 @@ type Route =
   | Mutation;
 
 /** Calls that carry the session's synchronizer token: each that changes Hub
- * state, and every one about an agent's question. */
+ * state, and every one about a topic or an agent's question. */
 export type Mutation =
   | DecisionCall
+  | TopicPageCall
   | "work.dispatch"
   | "merge.wish"
   | "merge.withdraw"
@@ -299,6 +321,10 @@ const limits: Record<
   "decision.answer": [5_000, 16_384],
   "decision.tell": [5_000, 16_384],
   "decision.later": [5_000, 16_384],
+  "topic.list": [5_000, MAX_TOPIC_PAGE_BYTES],
+  "topic.page": [5_000, MAX_TOPIC_PAGE_BYTES],
+  "topic.question": [5_000, MAX_TOPIC_PAGE_BYTES],
+  "topic.archive": [5_000, 16_384],
   // The Hub asks GitHub before it answers either of these.
   "write.check": [15_000, 32_768],
   "write.settle": [15_000, 16_384],
@@ -501,6 +527,10 @@ function withExtensions({
       "decision.answer": extend(DECISION_ROUTES["decision.answer"]),
       "decision.tell": extend(DECISION_ROUTES["decision.tell"]),
       "decision.later": extend(DECISION_ROUTES["decision.later"]),
+      "topic.list": extend(TOPIC_PAGE_ROUTES["topic.list"]),
+      "topic.page": extend(TOPIC_PAGE_ROUTES["topic.page"]),
+      "topic.question": extend(TOPIC_PAGE_ROUTES["topic.question"]),
+      "topic.archive": extend(TOPIC_PAGE_ROUTES["topic.archive"]),
       "write.check": extend(WRITE_ROUTES["write.check"]),
       "write.settle": extend(WRITE_ROUTES["write.settle"]),
       "push.config": extend(PUSH_ROUTES["push.config"]),

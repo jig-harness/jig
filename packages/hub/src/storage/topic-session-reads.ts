@@ -11,8 +11,8 @@ import {
   MAX_TOPIC_MS,
   NO_CHANGES,
   type OneQuestion,
-  type TopicEventKind,
   type TopicHistory,
+  type TopicHistoryKind,
 } from "@jig/protocol/topic-calls";
 import { sql } from "drizzle-orm/sql";
 import { success } from "../recovery-log/integrity.ts";
@@ -56,7 +56,7 @@ const FROM_THE_FIRST = `${MAX_TOPIC_MS}.topic_${"0".repeat(32)}`;
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 /** The text, cut so that it takes at most `max` bytes in the reply. */
-function cutTo(text: string, max: number): string {
+export function cutTo(text: string, max: number): string {
   if (bytesOf(text) - 2 <= max) return text;
   let kept = "";
   let size = bytesOf("…") - 2;
@@ -272,13 +272,14 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
           read.all<{ revision: bigint; occurred_ms: bigint; body: string }>(
             sql`SELECT revision,occurred_ms,body FROM event_record
             WHERE p='work' AND family='topic-event' AND entity=${topicId} AND revision>${after}
+              AND json_extract(body,'$.what') NOT IN ('archived','taken-back')
             ORDER BY revision LIMIT ${most + 1}`,
           ),
         );
         const entries: TopicHistory["entries"][number][] = [];
         for (const row of rows.slice(0, most)) {
           const body = eventBody(row.body) as {
-            readonly what: TopicEventKind;
+            readonly what: TopicHistoryKind;
             readonly term: number;
             readonly text?: string;
             readonly digest?: string;

@@ -127,6 +127,10 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "teams.history 0": NEVER,
   // Neither has a topic here. hub-topic-own.test.ts has those.
   "topic.own 0": ["200", "200", "200"],
+  "topic.list 0": ["200", "200", "200"],
+  "topic.page 0": SAME,
+  "topic.question 0": SAME,
+  "topic.archive 0": SAME,
   // Neither has a token for an agent here. hub-topic-access.test.ts has those.
   "topic.read 0": NEVER,
   "topic.read 1": NEVER,

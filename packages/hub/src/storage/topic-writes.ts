@@ -55,7 +55,8 @@ export interface TopicSender {
     | "topic.write"
     | "decision.ask"
     | "decision.answer"
-    | "decision.tell";
+    | "decision.tell"
+    | "topic.archive";
   readonly keyMark: string;
   readonly requestMark: string;
 }
@@ -219,7 +220,7 @@ export function topicReceipts(mutate: RecoveryMutation, now: () => number) {
 
 /** What a person did on their page. It has limits of its own, so it never uses
  * up what agents may write. */
-const BY_PERSON = sql`COALESCE(json_extract(body,'$.what'),'') IN ('answered','own-words','explain')`;
+const BY_PERSON = sql`COALESCE(json_extract(body,'$.what'),'') IN ('answered','own-words','explain','archived','taken-back')`;
 
 export function topicWriteOperations(
   mutate: RecoveryMutation,

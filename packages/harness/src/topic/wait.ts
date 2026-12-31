@@ -5,6 +5,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { ErrorEnvelope } from "@jig/protocol/contract";
 import {
+  TOPIC_ARCHIVED,
   TOPIC_NOT_HERE,
   type TopicAnswers,
   type TopicWaited,
@@ -70,6 +71,7 @@ export const WAIT_EXITS = {
   "time-limit": 21,
   "lead-lost": 22,
   "access-lost": 23,
+  archived: 24,
 } as const;
 export type WaitEnd = keyof typeof WAIT_EXITS;
 
@@ -96,6 +98,7 @@ export const mayPass = (code: Code): boolean => PASSING.has(code);
 /** The end that a refusal means, if it means one. */
 export function endOf({ code, reason }: Refusal): WaitEnd | undefined {
   if (code === "lease-lost") return "lead-lost";
+  if (code === "attempt-closed" && reason === TOPIC_ARCHIVED) return "archived";
   return NO_ACCESS.has(code) ||
     (code === "not-found" && reason === TOPIC_NOT_HERE)
     ? "access-lost"
@@ -295,7 +298,7 @@ export async function waitForAnswers(
 
   const refusedAs = (refusal: Refusal): WaitOutcome => {
     const end = endOf(refusal);
-    if (end === "lead-lost")
+    if (end === "lead-lost" || end === "archived")
       return { end, shown: { end, topicId, say: refusal.reason } };
     if (end === "access-lost")
       return {

@@ -9,6 +9,7 @@ const tabs = [
   ["work", "Work"],
   ["merge", "Merge"],
   ["inbox", "Inbox"],
+  ["topics", "Topics"],
   ["queue", "Queue"],
   ["health", "Health"],
 ] as const satisfies readonly (readonly [Section & IconName, string])[];

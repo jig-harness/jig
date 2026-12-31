@@ -61,6 +61,9 @@ const MAX_FIRST_NUMBER = 1_000_000;
 /** What a reader gets for a topic that is absent, and for one that is hidden. */
 export const TOPIC_NOT_HERE =
   "This is not here. Either it does not exist, or it is not shared with you.";
+/** What an agent gets for a topic of its person that was archived. */
+export const TOPIC_ARCHIVED =
+  "Your person archived this topic. It takes no writes and no questions until they take it back. Stop here.";
 /** What every other token gets, before any topic is looked up. */
 export const AGENT_TOKEN_NEEDED =
   "Only a token that a person made for an agent works with topics. That person makes one in Jig, signed in.";
@@ -361,7 +364,12 @@ const WHAT = [
   "own-words",
   "explain",
 ] as const;
-export type TopicEventKind = (typeof WHAT)[number];
+/** What an agent reads in the history. */
+export type TopicHistoryKind = (typeof WHAT)[number];
+/** Every kind of change. The Hub gives it, and no sender names one. An agent
+ * hears of an archived topic in words instead, so a command that is older than
+ * the last two kinds goes on reading. */
+export type TopicEventKind = TopicHistoryKind | "archived" | "taken-back";
 const HISTORY = closed({
   view: literal("history"),
   topicId,
