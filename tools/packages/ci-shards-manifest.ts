@@ -556,7 +556,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       "the recovery log gives back the same answers",
     ],
     "tools/packages/hub-topic-own.test.ts": [
-      "a long list is cut short and says so",
+      "a long list is cut short and says so, also while its topics close",
     ],
     "tools/packages/hub-program.test.ts": [
       "open Relay, try login and work, stop during a held request and restart",

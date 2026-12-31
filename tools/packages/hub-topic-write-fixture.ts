@@ -134,6 +134,8 @@ export async function openTopicHub(
       if (database) return onServerDatabase(statement);
       using db = new Database(databasePath);
       db.run("PRAGMA busy_timeout=5000");
+      // Only the Hub folds its log. It pauses when another connection does.
+      db.run("PRAGMA wal_autocheckpoint=0");
       db.run(statement);
     },
     /** Keeps the database as it is now, before the topics of a test. */

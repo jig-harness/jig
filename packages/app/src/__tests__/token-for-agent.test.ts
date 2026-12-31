@@ -307,6 +307,24 @@ test("the list says when it is cut short, and takes no more than the Hub does", 
   form.tokens.dispose();
 });
 
+test("a list that changed while it was read does not say that there is no topic", async () => {
+  const form = await openForm(honest);
+  form.hub.own = () => ({ topics: [], more: true });
+  form.choose("agent");
+  await until(() => form.text().includes("changed while Jig read them"));
+  expect(form.text()).not.toContain("You have no topic yet.");
+  // What the sentence says to do lists them.
+  expect(form.text()).toContain(
+    "Choose “A program” and then “An agent I talk to” again to list them.",
+  );
+  form.hub.own = () => ({ topics: [topicOf(1)], more: false });
+  form.choose("program");
+  form.choose("agent");
+  await until(() => form.boxes().length === 1);
+  expect(form.text()).not.toContain("changed while Jig read them");
+  form.tokens.dispose();
+});
+
 test("a Hub without the list still makes a token, which names nothing", async () => {
   const form = await openForm(honest);
   form.hub.own = () => {

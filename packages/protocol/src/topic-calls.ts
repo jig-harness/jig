@@ -71,15 +71,18 @@ export const isLeadKey = (value: unknown): value is string =>
 export const isTopicId = (value: unknown): value is string =>
   typeof value === "string" && TOPIC_ID.test(value);
 const topicId = text(TOPIC_ID);
-/** Where a search goes on: right after the topic that it names. */
-const findMark = text(/^[0-9]{1,15}\.topic_[0-9a-f]{32}$/);
+/** The last moment that a topic can have changed. */
+export const MAX_TOPIC_MS = 8_640_000_000_000_000;
+/** Where a search goes on: right after the topic that it names. The time takes
+ * every moment up to the last, and only safe integers. */
+const findMark = text(/^[0-8]?[0-9]{1,15}\.topic_[0-9a-f]{32}$/);
 const askId = text(/^ask_[0-9a-f]{32}$/);
 const batchId = text(/^batch_[0-9a-f]{32}$/);
 const optionId = text(/^[A-Za-z0-9]{1,8}$/);
 const leadKey = text(LEAD_KEY);
 const positive = safeInt(1);
 const count = safeInt(0);
-const epochMs = safeInt(0, 8_640_000_000_000_000);
+const epochMs = safeInt(0, MAX_TOPIC_MS);
 
 /** Words of a person's agent: not blank, and whole characters. */
 const words = (max: number): ShapeReader<string> =>

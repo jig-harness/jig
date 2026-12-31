@@ -7,6 +7,7 @@
 import {
   MAX_FOUND_TOPICS,
   MAX_RESUME_BYTES,
+  MAX_TOPIC_MS,
   NO_CHANGES,
   type OneQuestion,
   type TopicEventKind,
@@ -60,8 +61,12 @@ type Answer<View extends TopicShown["view"]> = Promise<
 const TITLE_BYTES = 80;
 const QUESTION_BYTES = 64;
 const NEXT_ACT_BYTES = 240;
-/** How many titles one search reads. The next one goes on after them. */
+/** How many titles one look reads. The next one goes on after them. */
 const MAX_TITLES_READ = 100;
+/** How often one search looks, when all that it looked at closed meanwhile. */
+const MAX_SEARCH_ROUNDS = 3;
+/** The mark that stands before every topic and names none. */
+const FROM_THE_FIRST = `${MAX_TOPIC_MS}.topic_${"0".repeat(32)}`;
 
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -114,6 +119,11 @@ const factsOf = (row: AskRow) => ({
   dueAtMs: row.due_ms === null ? null : storedInteger(row.due_ms, "ask.due_ms"),
 });
 
+interface Search {
+  readonly title?: string;
+  readonly after?: string;
+  readonly most?: number;
+}
 /** The mark after which a search goes on. It names a topic that the caller has
  * just reached, and no other. */
 const markAfter = ({ changedAtMs, topicId }: TopicPlace) =>
@@ -168,6 +178,57 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
       stopping: storedInteger(Number(row?.stopping ?? 0), "stopping questions"),
     };
   };
+
+  /** One look at the caller's topics. With `more` it gives no `next` when every
+   * topic that it looked at closed meanwhile: a mark names none of those. */
+  async function onePage(
+    { person, reaches }: TopicReader,
+    { title, after, most = MAX_FOUND_TOPICS }: Search,
+  ): Promise<RecoveryResult<Shown<"find">>> {
+    const wanted = title?.trim().toLowerCase();
+    const place = after === undefined ? undefined : placeAfter(after);
+    const titles = wanted ? MAX_TITLES_READ : most;
+    // One more than is read says whether the list goes on.
+    const reached = readQuery(() =>
+      isErased(person)
+        ? []
+        : reachedTopics(read, person, reaches, titles + 1, place),
+    );
+    const found: Shown<"find">["topics"][number][] = [];
+    let seen = 0;
+    for (const topic of reached.slice(0, titles)) {
+      if (found.length === most) break;
+      seen += 1;
+      const head = await readText<HeadText>(headOf(topic));
+      if (!head.ok) return head;
+      const named = head.value?.title ?? null;
+      if (wanted && !named?.toLowerCase().includes(wanted)) continue;
+      const { topicId, revision, changedAtMs } = topic;
+      found.push({ topicId, title: named, revision, changedAtMs });
+    }
+    const looked = reached.slice(0, seen);
+    const here = readQuery(() =>
+      isErased(person)
+        ? undefined
+        : stillReached(
+            read,
+            person,
+            reaches,
+            looked.map(({ topicId }) => topicId),
+          ),
+    );
+    if (!here) return success({ view: "find", topics: [], more: false });
+    const topics = found.filter(({ topicId }) => here.has(topicId));
+    if (seen === reached.length)
+      return success({ view: "find", topics, more: false });
+    const last = looked.findLast(({ topicId }) => here.has(topicId));
+    return success({
+      view: "find",
+      topics,
+      more: true,
+      ...(last ? { next: markAfter(last) } : {}),
+    });
+  }
 
   return {
     /** Whether this person may use the topic now. */
@@ -304,59 +365,21 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
       }),
 
     /** The caller's topics, the last changed first, from the mark `after` on.
-     * With `title`, those whose title holds these words. */
+     * With `title`, those whose title holds these words. Where all that it looked
+     * at closed meanwhile, it looks again, a few times at most. */
     async findTopics(
-      { person, reaches }: TopicReader,
-      {
-        title,
-        after,
-        most = MAX_FOUND_TOPICS,
-      }: { title?: string; after?: string; most?: number } = {},
+      reader: TopicReader,
+      asked: Search = {},
     ): Promise<RecoveryResult<Shown<"find">>> {
-      const wanted = title?.trim().toLowerCase();
-      const place = after === undefined ? undefined : placeAfter(after);
-      const titles = wanted ? MAX_TITLES_READ : most;
-      // One more than is read says whether the list goes on.
-      const reached = readQuery(() =>
-        isErased(person)
-          ? []
-          : reachedTopics(read, person, reaches, titles + 1, place),
-      );
-      const found: Shown<"find">["topics"][number][] = [];
-      let seen = 0;
-      for (const topic of reached.slice(0, titles)) {
-        if (found.length === most) break;
-        seen += 1;
-        const head = await readText<HeadText>(headOf(topic));
-        if (!head.ok) return head;
-        const named = head.value?.title ?? null;
-        if (wanted && !named?.toLowerCase().includes(wanted)) continue;
-        const { topicId, revision, changedAtMs } = topic;
-        found.push({ topicId, title: named, revision, changedAtMs });
+      for (let round = 1; ; round += 1) {
+        const page = await onePage(reader, asked);
+        if (!page.ok || !page.value.more || page.value.next) return page;
+        if (round === MAX_SEARCH_ROUNDS)
+          return success({
+            ...page.value,
+            next: asked.after ?? FROM_THE_FIRST,
+          });
       }
-      const looked = reached.slice(0, seen);
-      const here = readQuery(() =>
-        isErased(person)
-          ? undefined
-          : stillReached(
-              read,
-              person,
-              reaches,
-              looked.map(({ topicId }) => topicId),
-            ),
-      );
-      if (!here) return success({ view: "find", topics: [], more: false });
-      const topics = found.filter(({ topicId }) => here.has(topicId));
-      if (seen === reached.length)
-        return success({ view: "find", topics, more: false });
-      const last = looked.findLast(({ topicId }) => here.has(topicId));
-      const next = last ? markAfter(last) : after;
-      return success({
-        view: "find",
-        topics,
-        more: true,
-        ...(next === undefined ? {} : { next }),
-      });
     },
   };
 }
