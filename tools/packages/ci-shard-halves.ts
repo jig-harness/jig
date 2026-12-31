@@ -94,7 +94,9 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/dispatcher-host-refusal.test.ts": 47,
   "tools/packages/hub-head-changes.test.ts": 2,
   "tools/packages/hub-topics-schema.test.ts": 7,
-  "tools/packages/hub-topic-people.test.ts": 40,
+  // Divide the original 40-second estimate across the two files by case timings.
+  "tools/packages/hub-topic-people.test.ts": 17,
+  "tools/packages/hub-topic-people-evidence.test.ts": 23,
   "tools/packages/hub-postgres-store.test.ts": 32,
   "tools/packages/hub-postgres-store-breaks.test.ts": 76,
   "tools/packages/hub-postgres-recovery.test.ts": 54,

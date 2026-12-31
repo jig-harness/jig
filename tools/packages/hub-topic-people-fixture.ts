@@ -270,7 +270,11 @@ export function riggedRandom(
 }
 
 /** Open a paired PostgreSQL 18 Hub DB + PostgreSQL 18 recovery log (with
- * synchronous standby). */
+ * synchronous standby).
+ * Each PostgreSQL recovery log and each coordinator can open up to 10 sessions.
+ * Dispose each fixture as soon as its case finishes so the next case can reuse
+ * the freed slots.
+ */
 export async function postgresHubAndLog(address: string) {
   const [hubRes, recRes] = await Promise.allSettled([
     disposableDatabase(address, "storage", [], "C"),
