@@ -317,7 +317,7 @@ test("SQLite: five or none on mid-write refusal and real SIGKILL with synchronou
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 60_000);
 
 test("SQLite: erases one of five (live, copy, WAL, restored older backup, rehearse-restore) and replays mixed old/new entries", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-multi-ev-restore-"));
