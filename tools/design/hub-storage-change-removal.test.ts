@@ -246,6 +246,29 @@ test("a row that an older Hub left behind its purge goes at the next start", asy
   await m.hub.stop();
 });
 
+test("a purge takes a run whose host's clock was ahead", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  await launching(m)(ONE, 1, "pickup", null);
+  opened(f, ONE.workId, 1, 7);
+  const { evidence } = f.db
+    .query<{ evidence: string }, []>(
+      "SELECT evidence FROM effect WHERE effect_kind='launch'",
+    )
+    .get() ?? { evidence: "{}" };
+  const said = JSON.parse(evidence);
+  said.startedAtMs += 5 * DAY;
+  f.db.run("UPDATE effect SET evidence=? WHERE effect_kind='launch'", [
+    JSON.stringify(said),
+  ]);
+  await purge(m, "repository", HOUR);
+  m.clock.ms += 2 * DAY;
+  await ends(m);
+  await m.settle();
+  expect(changeOf(f)).toMatchObject({ runs: [], isPartial: true });
+  await m.hub.stop();
+});
+
 test("a change has no size from the day of a purge", async () => {
   using f = recoveryFixture();
   const m = await changeHub(f);

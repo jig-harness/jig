@@ -6,20 +6,23 @@ import { TOOL_IDS } from "@jig/protocol/agent-tools";
 import { byCodeUnit } from "../../core/source-bindings/checkpoint.ts";
 import { CLAIM_FACTS, HOST_PACKAGES } from "../claim-facts.ts";
 import { first, type Queries } from "../connection.ts";
-import { type OpenedPull, openedByIndex } from "../publication.ts";
+import { openedByIndex } from "../publication.ts";
 import {
   CONFIGURED_MERGE_ACTOR,
   TAKEOVER_FAMILY,
   takenFor,
+  takeoverOfWork,
 } from "../pull-takeover.ts";
 import { parseStoredJson } from "../records.ts";
 import { latestEvent } from "../source-events.ts";
 import { sourceItemOf } from "../work-id.ts";
 import type { ChangeRun, Purpose } from "./change-record.ts";
 import { type Fields, fields, nonNegative } from "./model.ts";
+import { readable } from "./kept-names.ts";
 import { dayOf } from "./periods.ts";
 import { RUN_RECORD, runRecordIn } from "./run-record.ts";
 import { keptModel } from "./run-words.ts";
+import type { Openings } from "./samples.ts";
 
 export interface Attempt {
   readonly workId: string;
@@ -56,8 +59,9 @@ function takenAt(tx: Queries, pullId: string): number {
   return event?.occurredAtMs ?? 0;
 }
 
-/** The pull requests that the attempts of one issue led to. */
+/** The attempts of one issue and the pull requests that they led to. */
 function pullsOfIssue(tx: Queries, issue: string) {
+  const attempts = attemptsOf(tx, [issue]);
   const opened = openedByIndex(tx, [issue]).toSorted(
     (a, b) => a.attempt - b.attempt,
   );
@@ -69,27 +73,50 @@ function pullsOfIssue(tx: Queries, issue: string) {
     tx,
     [...opened, ...taken].map(({ pullId }) => pullId),
   );
-  const isClosed = (pullId: string) => states.get(pullId) === "closed";
   return {
+    attempts,
     opened,
-    isClosed,
     /** In the order in which they were handed over. */
-    taken: taken.filter(({ pullId }) => !isClosed(pullId)),
+    taken,
+    isClosed: (pullId: string) => states.get(pullId) === "closed",
   };
 }
+type IssuePulls = ReturnType<typeof pullsOfIssue>;
 
 /** The pull request that an attempt counts for: the next one that wasn't closed
  * without a merge. After the last opening it is the next one that was handed over
  * for the issue, or else the last. */
 function ownerOf(
-  { attempt, grantedAtMs }: Granted,
-  { opened, isClosed, taken }: ReturnType<typeof pullsOfIssue>,
+  { attempt, grantedAtMs }: Omit<Granted, "workId">,
+  { opened, isClosed, taken }: IssuePulls,
 ): string | undefined {
+  const isLeft = ({ pullId }: { readonly pullId: string }) => !isClosed(pullId);
+  const handed = taken.filter(isLeft);
   const next =
-    opened.find((pull) => pull.attempt >= attempt && !isClosed(pull.pullId)) ??
-    taken.find(({ atMs }) => atMs >= grantedAtMs) ??
-    taken.at(-1);
+    opened.find((pull) => pull.attempt >= attempt && isLeft(pull)) ??
+    handed.find(({ atMs }) => atMs >= grantedAtMs) ??
+    handed.at(-1);
   return next?.pullId;
+}
+
+/** The pull request that took the place of one that was closed without a merge:
+ * the owner of the attempt that opened it, or of the next one after it was handed
+ * over. */
+function successorOf(pullId: string, all: IssuePulls): string | undefined {
+  const isIt = (one: { readonly pullId: string }) => one.pullId === pullId;
+  const opening = all.opened.find(isIt);
+  const atMs = all.taken.find(isIt)?.atMs;
+  if (!opening && atMs === undefined) return undefined;
+  const from = all.attempts.find((one) =>
+    opening ? one.attempt === opening.attempt : one.grantedAtMs >= (atMs ?? 0),
+  );
+  return ownerOf(
+    {
+      attempt: opening?.attempt ?? from?.attempt ?? Number.POSITIVE_INFINITY,
+      grantedAtMs: (opening ? from?.grantedAtMs : atMs) ?? 0,
+    },
+    all,
+  );
 }
 
 const attemptsOf = (tx: Queries, workIds: readonly string[]): Granted[] =>
@@ -104,24 +131,44 @@ const attemptsOf = (tx: Queries, workIds: readonly string[]): Granted[] =>
     }))
     .sort((a, b) => byCodeUnit(a.workId, b.workId) || a.attempt - b.attempt);
 
-/** The attempts of a merged pull request, also those of one that it replaced. */
+/** The issues that a pull request stands for: those of the attempts that opened it
+ * and the one that it was handed over for. */
+export const issuesOfPull = (
+  tx: Queries,
+  pullId: string,
+  openings: Openings,
+): readonly string[] => {
+  const issue = readable(() => takeoverOfWork(tx, pullId)?.issue);
+  return [...new Set([...openings(pullId), ...(issue ? [issue] : [])])]
+    .filter((workId) => !workId.startsWith("pull:"))
+    .sort(byCodeUnit);
+};
+
+/** The attempts of a merged pull request, also those of one that it replaced. One
+ * that was closed for several issues counts for the successor in the first. */
 export function attemptsOfChange(
   tx: Queries,
   pullId: string,
   issues: readonly string[],
+  openings: Openings,
 ): readonly Attempt[] {
+  const known = new Map<string, IssuePulls>();
+  const pullsOf = (issue: string) => {
+    const all = known.get(issue) ?? pullsOfIssue(tx, issue);
+    known.set(issue, all);
+    return all;
+  };
+  const isReplaced = (closed: string) =>
+    issuesOfPull(tx, closed, openings)
+      .map((issue) => successorOf(closed, pullsOf(issue)))
+      .find((successor) => successor !== undefined) === pullId;
   const pulls = new Set([pullId]);
   const own: Attempt[] = [];
   for (const issue of issues) {
-    const all = pullsOfIssue(tx, issue);
-    const mine = attemptsOf(tx, [issue]).filter(
-      (one) => ownerOf(one, all) === pullId,
-    );
-    own.push(...mine);
-    const numbers = new Set(mine.map(({ attempt }) => attempt));
-    const isReplaced = ({ attempt, pullId: other }: OpenedPull) =>
-      all.isClosed(other) && numbers.has(attempt);
-    for (const pull of all.opened.filter(isReplaced)) pulls.add(pull.pullId);
+    const all = pullsOf(issue);
+    own.push(...all.attempts.filter((one) => ownerOf(one, all) === pullId));
+    for (const { pullId: other } of [...all.opened, ...all.taken])
+      if (all.isClosed(other) && isReplaced(other)) pulls.add(other);
   }
   return [...own, ...attemptsOf(tx, [...pulls])];
 }
@@ -132,7 +179,7 @@ interface Launch {
   readonly target: Fields | undefined;
   readonly startedAtMs: number | null;
   readonly exitedAtMs: number | null;
-  readonly sentAtMs: number | null;
+  readonly sentAtMs: number;
 }
 
 /** What the launches of each attempt say together: its first start, its last end
@@ -346,8 +393,10 @@ export function runsOf(
     const key = keyOf(one);
     const launch = launches.get(key);
     const report = reports.get(key);
-    const atMs = report?.atMs ?? launch?.startedAtMs ?? launch?.sentAtMs;
-    if (atMs === undefined || atMs === null) return [];
+    // The Hub's own clock says when it was sent. A host's clock can be days ahead,
+    // and a purge would then pass the run by.
+    const atMs = report?.atMs ?? launch?.sentAtMs;
+    if (atMs === undefined) return [];
     const run = {
       workId: one.workId,
       attempt: one.attempt,

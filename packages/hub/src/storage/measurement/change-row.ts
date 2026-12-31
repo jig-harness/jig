@@ -149,7 +149,7 @@ function partOf(
   const issues = [
     ...new Set([...openers, ...(taken ? [taken.issue] : [])]),
   ].filter((workId) => workId !== pullId);
-  const attempts = attemptsOfChange(tx, pullId, issues);
+  const attempts = attemptsOfChange(tx, pullId, issues, openings);
   if (attempts.length === 0 && openers.length === 0 && !taken) return undefined;
   const works = [
     ...new Set([pullId, ...issues, ...attempts.map(({ workId }) => workId)]),

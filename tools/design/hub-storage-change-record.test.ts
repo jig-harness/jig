@@ -160,6 +160,67 @@ test("an attempt counts for one change: a replaced pull request's go to the next
   await m.hub.stop();
 });
 
+test("the runs of a pull request that was closed for two issues count once", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  const launch = launching(m);
+  for (const work of [ONE, TWO]) {
+    await launch(work);
+    opened(f, work.workId, 1, 7);
+  }
+  await launch(pullWork(7), 1, "ci.repair");
+  for (const [work, number] of [
+    [ONE, 8],
+    [TWO, 9],
+  ] as const) {
+    await launch(work, 2);
+    opened(f, work.workId, 2, number);
+  }
+  await ends(m, 7, "closed");
+  await ends(m, 9);
+  await m.settle();
+  const repair = `${pullWork(7).workId} 1`;
+  expect(attemptsOf(f, 9)).toEqual([`${TWO.workId} 1`, `${TWO.workId} 2`]);
+  // The successor of the first issue is closed too, so the second one has them.
+  await ends(m, 8, "closed");
+  await m.settle();
+  expect(attemptsOf(f, 9)).toEqual([
+    `${TWO.workId} 1`,
+    `${TWO.workId} 2`,
+    repair,
+  ]);
+  await m.readPull(pullWork(8), { prNumber: 8, state: "open" });
+  await ends(m, 8);
+  await m.settle();
+  expect(attemptsOf(f, 8)).toEqual([
+    `${ONE.workId} 1`,
+    `${ONE.workId} 2`,
+    repair,
+  ]);
+  expect(attemptsOf(f, 9)).toEqual([`${TWO.workId} 1`, `${TWO.workId} 2`]);
+  await m.hub.stop();
+});
+
+test("the runs of one that was handed over and closed go to the next one", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  const launch = launching(m);
+  await launch(ONE);
+  opened(f, ONE.workId, 1, 6);
+  // The lower number was handed over last, and an earlier one was merged.
+  takenOver(f, 9, ONE.workId, m.clock.ms - 2);
+  takenOver(f, 8, ONE.workId, m.clock.ms - 1);
+  await launch(pullWork(8), 1, "ci.repair");
+  takenOver(f, 7, ONE.workId, m.clock.ms);
+  await ends(m, 8, "closed");
+  for (const number of [6, 7, 9]) await ends(m, number);
+  await m.settle();
+  expect(attemptsOf(f, 6)).toEqual([`${ONE.workId} 1`]);
+  expect(attemptsOf(f, 7)).toEqual([`${pullWork(8).workId} 1`]);
+  expect(attemptsOf(f, 9)).toEqual([]);
+  await m.hub.stop();
+});
+
 test("a change for several issues has the first start of each", async () => {
   using f = recoveryFixture();
   const m = await changeHub(f);
@@ -423,6 +484,45 @@ test("each version stands once, with what a read before the merge counted", asyn
   expect(changeOf(f)).toMatchObject({
     areas: { revision: sha("9"), names: ["hub"], isEarlier: true },
   });
+  await m.hub.stop();
+});
+
+const LISTS: Readonly<Record<string, object>> = {
+  "files of words": { files: ["x"] },
+  "files of lists": { files: [[1]] },
+  "a word as a count": { files: [{ additions: "x", deletions: 1 }] },
+  "counts past every number": {
+    files: Array(2).fill({ additions: Number.MAX_SAFE_INTEGER }),
+  },
+  "areas as a word": { areas: "hub" },
+  "areas of words": {
+    areas: { state: "known", revision: "r", areas: ["hub"] },
+  },
+};
+test("a damaged comparison is a gap and stops no other change", async () => {
+  using f = recoveryFixture();
+  const m = await changeHub(f);
+  const launch = launching(m);
+  await launch(ONE);
+  opened(f, ONE.workId, 1, 7);
+  await launch(TWO);
+  opened(f, TWO.workId, 1, 8);
+  const heads = "123456".split("");
+  for (const [n, damage] of Object.values(LISTS).entries()) {
+    const read = compared(heads[n] ?? "", "b", [[3, 1]]);
+    Object.assign(read.facts.changedFiles, damage);
+    reading(f, n + 1, NOON, read);
+  }
+  for (const number of [7, 8]) await ends(m, number);
+  await m.settle();
+  const gap = (head: string) => ({ head: sha(head), base: sha("b") });
+  const size = { additions: 3, deletions: 1 };
+  expect(changeOf(f)?.versions).toEqual([
+    ...heads.slice(0, 4).map(gap),
+    ...heads.slice(4).map((head) => ({ ...gap(head), ...size })),
+    gap("a"),
+  ]);
+  expect(changeOf(f, 8)).toBeDefined();
   await m.hub.stop();
 });
 

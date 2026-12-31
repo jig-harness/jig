@@ -35,14 +35,13 @@ interface Reading {
 }
 
 function areasIn(value: unknown): ChangeAreas | undefined {
-  const { state, revision, reason, names } = fields(value) ?? {};
+  const { state, revision, reason, areas } = fields(value) ?? {};
   if (state === "unknown" && typeof reason === "string") return { gap: reason };
   if (state !== "known" || typeof revision !== "string") return undefined;
-  const all = Array.isArray(names)
-    ? [...new Set(names.filter((name) => typeof name === "string"))].sort(
-        byCodeUnit,
-      )
-    : [];
+  if (!Array.isArray(areas)) return undefined;
+  const names = areas.map((one) => fields(one)?.area);
+  if (!names.every((name) => typeof name === "string")) return undefined;
+  const all = [...new Set(names)].sort(byCodeUnit);
   return {
     revision,
     names: all.slice(0, MAX_AREAS),
@@ -50,20 +49,35 @@ function areasIn(value: unknown): ChangeAreas | undefined {
   };
 }
 
+/** The lines added and removed in all files, or none when that can't be read. */
+function countsIn(files: unknown) {
+  if (!Array.isArray(files)) return {};
+  const counts = { additions: 0, deletions: 0 };
+  for (const file of files)
+    for (const name of ["additions", "deletions"] as const) {
+      const count = nonNegative(fields(file)?.[name] ?? (fields(file) && 0));
+      if (count === null) return {};
+      counts[name] += count;
+    }
+  return Object.values(counts).every(Number.isSafeInteger) ? counts : {};
+}
+
 /** What a read said, or undefined when it names no version. One that compared
  * another commit or base counted nothing of this one. */
 function readingIn(text: string | null): Reading | undefined {
   const said = fields(text === null ? undefined : parseStoredJson(text));
-  const { head, base, compared, comparedBase } = said ?? {};
+  const { head, base } = said ?? {};
   if (typeof head !== "string" || typeof base !== "string") return undefined;
-  if (compared !== head || comparedBase !== base || said?.files !== "array")
+  const compared = fields(said?.changed);
+  if (compared?.headSha !== head || compared.baseSha !== base)
     return { head, base };
-  // The sum of no files is none.
-  const additions = nonNegative(said.additions ?? 0);
-  const deletions = nonNegative(said.deletions ?? 0);
-  if (additions === null || deletions === null) return { head, base };
-  const areas = areasIn(said.areas);
-  return { head, base, additions, deletions, ...(areas && { areas }) };
+  const areas = areasIn(compared.areas);
+  return {
+    head,
+    base,
+    ...countsIn(compared.files),
+    ...(areas && { areas }),
+  };
 }
 
 const isSame = (one: ChangeVersion, other: ChangeVersion) =>
@@ -100,10 +114,6 @@ function withReading(
 const lastOf = ({ versions, last }: ChangeSizes) =>
   versions[last ?? versions.length - 1];
 
-const FILES = sql.raw("'$.facts.changedFiles.files'");
-const summed = (count: "additions" | "deletions") =>
-  sql`(SELECT sum(json_extract(f.value,${sql.raw(`'$.${count}'`)})) FROM json_each(body,${FILES}) AS f)`;
-
 /** Take in the next reads of a pull before it ended, and none up to the day of a
  * purge.
  * Undefined `next` when that were all of them. A read after the end compares with
@@ -117,14 +127,7 @@ export function readSizes(
   const page = tx.all<{ revision: bigint; at: bigint; said: string | null }>(
     sql`SELECT revision,occurred_ms AS at,CASE WHEN json_valid(body) THEN json_object(
         'head',json_extract(body,'$.headSha'),'base',json_extract(body,'$.baseSha'),
-        'compared',json_extract(body,'$.facts.changedFiles.headSha'),
-        'comparedBase',json_extract(body,'$.facts.changedFiles.baseSha'),
-        'files',json_type(body,${FILES}),'additions',${summed("additions")},'deletions',${summed("deletions")},
-        'areas',json_object('state',json_extract(body,'$.facts.changedFiles.areas.state'),
-          'revision',json_extract(body,'$.facts.changedFiles.areas.revision'),
-          'reason',json_extract(body,'$.facts.changedFiles.areas.reason'),
-          'names',json((SELECT json_group_array(json_extract(a.value,'$.area'))
-            FROM json_each(body,'$.facts.changedFiles.areas.areas') AS a)))) END AS said
+        'changed',json_extract(body,'$.facts.changedFiles')) END AS said
       FROM event_record WHERE p=${partition} AND family=${PULL_READINESS} AND entity=${item}
         AND revision>${so.after} ORDER BY revision LIMIT ${PAGE}`,
   );

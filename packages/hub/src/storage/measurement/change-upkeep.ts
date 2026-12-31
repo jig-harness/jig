@@ -6,11 +6,7 @@ import { sql } from "drizzle-orm/sql";
 import { CLAIM_FACTS } from "../claim-facts.ts";
 import { first, type Queries } from "../connection.ts";
 import { openedByIndex } from "../publication.ts";
-import {
-  TAKEOVER_FAMILY,
-  takenPullIds,
-  takeoverOfWork,
-} from "../pull-takeover.ts";
+import { TAKEOVER_FAMILY, takenPullIds } from "../pull-takeover.ts";
 import { PULL_READINESS } from "../round-waits.ts";
 import type { RowWrite, StoredCells } from "../row-changes.ts";
 import { sourceItemOf, workIdOf } from "../work-id.ts";
@@ -22,6 +18,7 @@ import {
   sizesOf,
   writeChange,
 } from "./change-row.ts";
+import { issuesOfPull } from "./change-runs.ts";
 import type { SizesSoFar } from "./change-sizes.ts";
 import { readable } from "./kept-names.ts";
 import { dayOf, keptAfter } from "./periods.ts";
@@ -194,28 +191,23 @@ export function changeUpkeep(openingsFor: (tx: Queries) => Openings) {
     if (worked.size + ended.size > MAX_MARKED) reset();
   }
 
-  /** The pull requests that the marked work can count for. */
-  function pullsOfMarked(tx: Queries): readonly string[] {
-    const pulls = [
-      ...new Set([
-        ...ended,
-        ...[...worked].filter((id) => id.startsWith("pull:")),
-      ]),
-    ];
-    const openings = pulls.length > 0 ? openingsFor(tx) : () => [];
-    const works = new Set([
-      ...worked,
-      ...pulls.flatMap((pullId) => [
-        ...openings(pullId),
-        readable(() => takeoverOfWork(tx, pullId)?.issue) ?? pullId,
-      ]),
-    ]);
-    const issues = [...works].filter((id) => !id.startsWith("pull:"));
-    return [
-      ...pulls,
-      ...openedByIndex(tx, issues).map(({ pullId }) => pullId),
-      ...issues.flatMap((issue) => takenPullIds(tx, issue)),
-    ];
+  /** The pull requests that the marked work can count for: all that its issues led
+   * to, and those of the other issues of each. */
+  function pullsOfMarked(tx: Queries): ReadonlySet<string> {
+    const pulls = new Set<string>();
+    const works = new Set([...worked, ...ended]);
+    // The set takes in what is added while it is walked.
+    for (const workId of works) {
+      if (!workId.startsWith("pull:")) {
+        for (const { pullId } of openedByIndex(tx, [workId])) works.add(pullId);
+        for (const pullId of takenPullIds(tx, workId)) works.add(pullId);
+        continue;
+      }
+      pulls.add(workId);
+      for (const issue of issuesOfPull(tx, workId, openingsFor(tx)))
+        works.add(issue);
+    }
+    return pulls;
   }
 
   function queueMarked(tx: Queries) {
