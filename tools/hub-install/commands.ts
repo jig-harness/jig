@@ -11,6 +11,7 @@ import {
   fchmodSync,
   fchownSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -69,6 +70,20 @@ export function mustRun(
       }`,
     );
   return ran;
+}
+
+/** Whether lstat found a file with the exact ownership and mode required. */
+export function ownedRegularFile(
+  stat: Stats,
+  uid: number,
+  mode: number,
+): boolean {
+  return (
+    stat.isFile() &&
+    stat.nlink === 1 &&
+    stat.uid === uid &&
+    (stat.mode & 0o777) === mode
+  );
 }
 
 /** Write a whole file beside its destination, then rename it into place. */
