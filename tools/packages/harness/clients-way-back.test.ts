@@ -1,7 +1,7 @@
 // Scope: what a client update may never cost: the way back when it is killed
 // at the switch, a person's rollback at the next scheduled run, a newer client
-// for an older one, a sign-in in the record of a refusal, and anything at all
-// on a host whose clients Jig does not manage.
+// for an older one, a sign-in in the record of a refusal, the installed `jig`
+// command, and anything at all on a host whose clients Jig does not manage.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -197,6 +198,75 @@ describe.skipIf(skipsIsolation("client-way-back"))(
         value: { results: [{ status: "skipped-refused", version: "1.6.1" }] },
       });
       expect(at.report().activeProgram).toBe(at.own);
+    }, 60_000);
+
+    test("the installed jig command runs after a client was updated and after it was taken back", async () => {
+      fx.routes.clear();
+      const installed = await installInto(
+        fx.suite,
+        "command-host",
+        fx.suite.release,
+        {
+          tools: ["claude-code", "codex"],
+          extra: ["--bun", realpathSync(process.execPath)],
+        },
+      );
+      expectSpawnExit(installed.ran, 0, "jig install");
+      const verify = async (when: string) =>
+        expectSpawnExit(
+          await runProgram(
+            "/bin/sh",
+            [join(installed.home, ".local", "bin", "jig"), "verify"],
+            { cwd: fx.suite.checkout, env: homeEnv(fx.suite, installed.home) },
+          ),
+          0,
+          `jig verify ${when}`,
+        );
+      await verify("after the install");
+
+      const home = join(installed.home, ".jig");
+      const place = {
+        recordPath: installed.recordFile,
+        caller: { cwd: process.cwd(), uid: process.getuid?.() },
+        running: {
+          platform: "linux-x64",
+          executable: installed.record().harness.path,
+        },
+      };
+      const installLockRoot = join(fx.scratch, "command-host-locks");
+      fx.publishCodex("0.190.0");
+      expect(
+        await updateClients({
+          home,
+          place,
+          tools: ["codex"],
+          env: {
+            ...process.env,
+            CODEX_HOME: fx.codexHome,
+            JIG_CODEX_URL: `http://127.0.0.1:${fx.mockModelPort}/codex`,
+          },
+          allowLoopbackSource: true,
+          sources: { codexApiBaseUrl: fx.publisherUrl },
+          installLockRoot,
+        }),
+      ).toMatchObject({
+        ok: true,
+        value: { results: [{ status: "updated", version: "0.190.0" }] },
+      });
+      const codex = () =>
+        installed.record().tools.find(({ id }) => id === "codex");
+      expect(codex()?.clientVersion).toBe("0.190.0");
+      await verify("after the update");
+
+      const back = await rollbackClient({
+        home,
+        place,
+        tool: "codex",
+        installLockRoot,
+      });
+      expect(back.ok).toBe(true);
+      expect(codex()?.clientVersion).toBeDefined();
+      await verify("after the way back");
     }, 60_000);
 
     test("the check's own repository starts no maintenance behind the check's back", () => {
