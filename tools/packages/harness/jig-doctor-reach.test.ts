@@ -262,14 +262,9 @@ console.log(JSON.stringify(await passReachChecks(${JSON.stringify(record)}, ${JS
       rmSync(join(home, ".ssh"), { recursive: true });
       // A link to itself opens for nobody, whatever the confinement.
       symlinkSync(join(home, ".ssh"), join(home, ".ssh"));
-      const closed = Bun.listen({
-        hostname: "127.0.0.1",
-        port: 0,
-        socket: { data: (socket) => void socket.end() },
-      });
-      const { port } = closed;
-      closed.stop(true);
-      const of = await reach(home, { port });
+      // The kernel assigns a different port to listeners that bind port zero.
+      // A raw connect probe to zero therefore cannot reach a listener.
+      const of = await reach(home, { port: 0 });
       const places = of("pass:claude-code:places");
       expect(places?.detail).toContain("could not be tested: ~/.ssh (ELOOP)");
       expect(places?.detail).not.toContain("denied");

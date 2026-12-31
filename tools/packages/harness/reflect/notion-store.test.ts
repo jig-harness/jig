@@ -4,6 +4,7 @@
  * view of the events, a status changed by hand, repair, the cache, paging,
  * retries, and a repository reflecting into a database `init` created.
  */
+import { openHostForwarder } from "../../hub-enrollment-helpers.ts";
 import { scriptArgv } from "../skill-argv.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -201,11 +202,10 @@ describe("the Notion store", () => {
       (await store(database, "list", "", { ...env, NOTION_TOKEN: "wrong" }))
         .code,
     ).toBe(EXIT.unavailable);
-    const port = fake.server.port;
-    fake.stop();
+    await using unreachable = await openHostForwarder();
     const r = await store(database, "list", "", {
       ...env,
-      JIG_NOTION_API_URL: `http://127.0.0.1:${port}`,
+      JIG_NOTION_API_URL: unreachable.origin,
     });
     expect(r.code).toBe(EXIT.unavailable);
   });
