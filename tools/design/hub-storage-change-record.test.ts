@@ -213,8 +213,8 @@ test("what the row knows stays when the facts below it have gone", async () => {
   const again = await reopened(f, m);
   await again.settle();
   expect(changes(f)).toEqual(row);
-  // A later read adds to it, and one without areas takes none away.
-  reading(f, 2, NOON, compared("c", "b", [[2, 0]], { state: "none" }));
+  // A later read adds to it.
+  reading(f, 2, NOON, compared("c", "b", [[2, 0]]));
   const last = await reopened(f, again);
   await last.settle();
   expect(changeOf(f)).toMatchObject({
@@ -229,20 +229,23 @@ test("what the row knows stays when the facts below it have gone", async () => {
   await last.hub.stop();
 });
 
-test("known areas stay when the reads that are left don't know them", async () => {
+test("known areas stay as they are when the reads that are left know none", async () => {
   using f = recoveryFixture();
   let m = await merged(f);
-  reading(f, 1, NOON, compared("a", "b", [[3, 1]]));
+  const counted = (areas?: object) => {
+    reading(f, areas ? 3 : 1, NOON, compared("c", "b", [[2, 0]], areas));
+    reading(f, areas ? 4 : 2, NOON, compared("a", "b", [[3, 1]], areas));
+  };
+  counted();
   m = { ...(await reopened(f, m)), launch: m.launch };
   await m.settle();
-  const known = changeOf(f)?.areas;
-  expect(known).toMatchObject({ names: ["hub"] });
+  const { lastRead: _read, ...known } = changeOf(f) ?? {};
+  expect(known.areas).toEqual({ revision: sha("9"), names: ["hub"] });
   f.db.run("DELETE FROM event_record WHERE family='pull-readiness'");
-  const unknown = { state: "unknown", reason: "catalog-unread" };
-  reading(f, 2, NOON, compared("a", "b", [[3, 1]], unknown));
+  counted({ state: "unknown", reason: "catalog-unread" });
   const again = await reopened(f, m);
   await again.settle();
-  expect(changeOf(f)).toMatchObject({ lastRead: 2, areas: known });
+  expect(changeOf(f)).toEqual({ ...known, lastRead: 4 });
   await again.hub.stop();
 });
 

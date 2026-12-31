@@ -255,18 +255,17 @@ export function sizesOf(
   so: SizesSoFar = NO_READS,
 ): { readonly sizes: SizesSoFar; readonly isDone: boolean } {
   const held = built.sizes;
+  const ended = (known: ChangeSizes) => withFinalHead(known, head, base);
   if (held && !hasNewReads(tx, ref, held.lastRead ?? 0))
-    return {
-      sizes: { ...withFinalHead({ ...held, after: 0 }, head, base), after: 0 },
-      isDone: true,
-    };
+    return { sizes: { ...ended(held), after: 0 }, isDone: true };
   const { sizes, isDone } = readSizes(tx, ref, so, {
     purgedMs: built.purgedMs,
     endMs,
   });
   if (!isDone) return { sizes, isDone };
-  const read = withHeld(withFinalHead(sizes, head, base), held);
-  return { sizes: { ...read, lastRead: sizes.after, after: 0 }, isDone };
+  const { after: lastRead, ...read } = sizes;
+  const known = ended(withHeld(ended(read), held));
+  return { sizes: { ...known, lastRead, after: 0 }, isDone };
 }
 
 /** Write the row in place of the earlier one. False when it says the same. */

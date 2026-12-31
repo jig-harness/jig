@@ -145,7 +145,7 @@ export function readSizes(
  * compared head stays the merged one when only its base moved on, since its size
  * would be lost otherwise. */
 export function withFinalHead(
-  { after: _after, ...sizes }: SizesSoFar,
+  sizes: ChangeSizes,
   head: string | null,
   base: string | null,
 ): ChangeSizes {
@@ -169,25 +169,27 @@ export const hasNewReads = (
 const knowsAreas = ({ areas }: ChangeSizes) =>
   areas !== undefined && !("gap" in areas);
 
-/** Whether the reads that are left know less than an earlier row did. */
-const losesSizes = (held: ChangeSizes, read: ChangeSizes): boolean =>
-  (knowsAreas(held) && !knowsAreas(read)) ||
-  held.versions.some((before) => {
-    const now = read.versions.find((one) => isSame(one, before));
-    return (
-      !now || (now.additions === undefined && before.additions !== undefined)
-    );
-  });
+/** Whether an earlier row knows this version, and as much of it. */
+const isHeld = ({ versions }: ChangeSizes, read: Reading) =>
+  versions.some(
+    (one) =>
+      isSame(one, read) &&
+      (one.additions !== undefined || read.additions === undefined),
+  );
 
 /** What the reads say, and what an earlier row knows from reads that have gone. */
 export function withHeld(
   read: ChangeSizes,
   held: ChangeSizes | undefined,
 ): ChangeSizes {
-  if (!held || !losesSizes(held, read)) return read;
-  let sizes = held;
-  for (const version of read.versions) sizes = withReading(sizes, version);
-  const isKept = knowsAreas(held) && !knowsAreas(read);
-  const areas = isKept ? sizes.areas : (read.areas ?? sizes.areas);
+  const isLess =
+    held &&
+    ((knowsAreas(held) && !knowsAreas(read)) ||
+      held.versions.some((one) => !isHeld(read, one)));
+  if (!isLess) return read;
+  const sizes = read.versions
+    .filter((one) => !isHeld(held, one))
+    .reduce((known, one) => withReading(known, one), held);
+  const areas = knowsAreas(held) && !knowsAreas(read) ? undefined : read.areas;
   return { ...sizes, ...(areas && { areas }) };
 }
