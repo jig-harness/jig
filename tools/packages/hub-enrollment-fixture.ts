@@ -655,6 +655,7 @@ export async function openHub(
         config: options.push,
         defaultCoalesceMs: 20,
         store: pushStore,
+        onDefect: identityOptions.onDefect,
       });
       opened.pushDelivery = pushDelivery;
       return {

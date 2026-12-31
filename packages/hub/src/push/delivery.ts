@@ -82,7 +82,9 @@ import {
   type InTopics,
   inTopics,
   needsTopics,
+  readTopics,
   stillNews,
+  TopicLooks,
   topicNews,
   untoldNews,
 } from "./topic-notices.ts";
@@ -477,6 +479,7 @@ export function startPushDelivery(
   let lastSweepAtMs = clock.wallMs();
   let pendingScan: DeltaScan | undefined;
 
+  const topics = new TopicLooks(() => abandoned);
   const gaveUp = Promise.withResolvers<void>();
 
   let refreshReady = true;
@@ -639,7 +642,7 @@ export function startPushDelivery(
   async function personBehind(sub: StoredPushSubscription): Promise<InTopics> {
     const grant = deviceViewerOf(grantOf, sub, clock.wallMs());
     return needsTopics(sub, grant)
-      ? await inTopics(storage, sub.viewer)
+      ? await topics.person(() => inTopics(storage, sub.viewer))
       : undefined;
   }
 
@@ -678,37 +681,40 @@ export function startPushDelivery(
         onDispatch: () => {
           sending.dispatched = true;
         },
-        authorizeBeforeWrite: async () => {
-          const person = await personBehind(sub);
-          if (!(await readyFor(tracked.signal))) return false;
-          // From here until the transport starts the request nothing waits.
-          const freshSub = store.findById(sub.subscriptionId);
-          if (!freshSub || freshSub.version !== sub.version) return false;
-          const freshCheck = checkViewerEligibility(
-            env,
-            freshSub,
-            frontTermMs,
-            clock.wallMs(),
-            person,
-          );
-          if (freshCheck.kind !== "ok") return false;
-          if (batch.some(({ questions }) => questions))
-            return stillNews(
-              batch,
-              topicNews(env, freshSub, person, clock.wallMs()),
-            );
-          const sharedOpenings = openings.for(
-            batch.map((event) => event.workId),
-          );
-          return batch.every((event) =>
-            authorizeEvent(
+        authorizeBeforeWrite: async () =>
+          (await topics.at(sub, async () => {
+            const person = await personBehind(sub);
+            if (!(await readyFor(tracked.signal))) return false;
+            // From here until the transport starts the request nothing waits.
+            const freshSub = store.findById(sub.subscriptionId);
+            if (!freshSub || freshSub.version !== sub.version) return false;
+            const freshCheck = checkViewerEligibility(
               env,
-              freshCheck.viewer,
-              event,
-              sharedOpenings.get(event.workId),
-            ),
-          );
-        },
+              freshSub,
+              frontTermMs,
+              clock.wallMs(),
+              person,
+            );
+            if (freshCheck.kind !== "ok") return false;
+            if (batch.some(({ questions }) => questions))
+              return stillNews(
+                batch,
+                readTopics(() =>
+                  topicNews(env, freshSub, person, clock.wallMs()),
+                ),
+              );
+            const sharedOpenings = openings.for(
+              batch.map((event) => event.workId),
+            );
+            return batch.every((event) =>
+              authorizeEvent(
+                env,
+                freshCheck.viewer,
+                event,
+                sharedOpenings.get(event.workId),
+              ),
+            );
+          })) ?? false,
       });
       if (!sending.settled && !abandoned) {
         sending.settled = true;
@@ -783,27 +789,50 @@ export function startPushDelivery(
     }
   }
 
+  async function isDue(subId: string, nowMs: number): Promise<boolean> {
+    // Read again: the person may have renewed the device since the list.
+    const person = await personOf(subId);
+    if (stopping.signal.aborted) return false;
+    const due = dueDevice(subId, person, nowMs);
+    return (
+      due !== undefined &&
+      (store.listPendingForSubscription(subId, nowMs).length > 0 ||
+        untoldNews(env, due.sub, person, nowMs).length > 0)
+    );
+  }
+
   async function collectDueSubscriptions(
     subs: readonly StoredPushSubscription[],
     nowMs: number,
-  ): Promise<string[]> {
-    const dueIds: string[] = [];
+  ): Promise<StoredPushSubscription[]> {
+    const dueSubs: StoredPushSubscription[] = [];
     let checked = 0;
-    for (const { subscriptionId } of subs) {
+    for (const sub of subs) {
       checked += 1;
       if (checked % YIELD_EVERY_ITEMS === 0) await yieldTurn();
       if (stopping.signal.aborted) return [];
-      // Read again: the person may have renewed the device since the list.
-      const person = await personOf(subscriptionId);
-      if (stopping.signal.aborted) return [];
-      const due = dueDevice(subscriptionId, person, nowMs);
-      if (!due) continue;
-      const hasPending =
-        store.listPendingForSubscription(subscriptionId, nowMs).length > 0;
-      if (hasPending || untoldNews(env, due.sub, person, nowMs).length > 0)
-        dueIds.push(subscriptionId);
+      if (await topics.at(sub, () => isDue(sub.subscriptionId, nowMs)))
+        dueSubs.push(sub);
     }
-    return dueIds;
+    return stopping.signal.aborted ? [] : dueSubs;
+  }
+
+  /** What failed for some devices is reported once for the pass. */
+  async function deliverTo(
+    subs: readonly StoredPushSubscription[],
+    openings: OpeningsReader,
+  ): Promise<void> {
+    let hasFailed = false;
+    for (const group of topics.begin(subs))
+      await runBounded(
+        await collectDueSubscriptions(group, clock.wallMs()),
+        MAX_CONCURRENCY,
+        (sub) => topics.at(sub, () => deliverOne(sub.subscriptionId, openings)),
+        () => {
+          hasFailed = true;
+        },
+      );
+    if (hasFailed || topics.hasFailed) options.onDefect?.("push");
   }
 
   async function drain(): Promise<void> {
@@ -854,13 +883,7 @@ export function startPushDelivery(
         );
         store.pruneExpired(nowMs);
       });
-      const dueIds = await collectDueSubscriptions(subs, nowMs);
-      await runBounded(
-        dueIds,
-        MAX_CONCURRENCY,
-        (subId) => deliverOne(subId, openings),
-        () => options.onDefect?.("push"),
-      );
+      await deliverTo(subs, openings);
     } catch (error) {
       reportPushDefect(error);
     }
