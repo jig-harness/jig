@@ -114,9 +114,15 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "teams.replace": "nothing",
   "teams.remove": "nothing",
   "teams.history": "id to who sets up teams",
+  "topic.own": "nothing",
+  // Nobody here has a token for an agent. hub-topic-access.test.ts has those.
+  "topic.read": "nothing",
+  "topic.write": "nothing",
+  "decision.ask": "nothing",
 };
 /** What this Hub answers nobody, so its row above says nothing yet. */
 const UNANSWERED = [
+  "decision.ask",
   "export.page",
   "export.start",
   "health.check",
@@ -130,6 +136,8 @@ const UNANSWERED = [
   "teams.remove",
   "teams.replace",
   "thread.get",
+  "topic.read",
+  "topic.write",
   "viewer.token.refresh",
   "viewer.token.revoke",
   "work.answer",

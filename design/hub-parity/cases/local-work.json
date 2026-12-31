@@ -1268,6 +1268,70 @@
       "duty": "failure",
       "outcome": "failed",
       "result": "the script is not listed for the skill"
+    },
+    {
+      "type": "exercise",
+      "at": 157,
+      "workflow": "cli:topic",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "reads the topic, or writes to it once for one request key"
+    },
+    {
+      "type": "exercise",
+      "at": 158,
+      "workflow": "cli:topic",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the topic is not there for the token"
+    },
+    {
+      "type": "exercise",
+      "at": 159,
+      "workflow": "cli:topic",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "another session has the lead"
+    },
+    {
+      "type": "exercise",
+      "at": 160,
+      "workflow": "cli:topic",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the topic changed since it was read"
+    },
+    {
+      "type": "exercise",
+      "at": 161,
+      "workflow": "cli:decision",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "asks all of them under consecutive numbers, or none"
+    },
+    {
+      "type": "exercise",
+      "at": 162,
+      "workflow": "cli:decision",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a question is wrong"
+    },
+    {
+      "type": "exercise",
+      "at": 163,
+      "workflow": "cli:decision",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "another session has the lead"
+    },
+    {
+      "type": "exercise",
+      "at": 164,
+      "workflow": "cli:decision",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "too many questions are open"
     }
   ],
   "baseline": {

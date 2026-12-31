@@ -840,12 +840,16 @@ bun --no-env-file --no-install main.js provision hub.json --schema 13
 This removes the empty tables for topics, decisions and the shelf and nothing
 else, and refuses while a Hub serves the database. The older release then opens
 the same database and recovery log with no decision lost and no restore needed,
-and `provision` of the newer release brings the database forward again. Because
-this release writes no topic or shelf item, the way back stays open after
-serving it. Once a later release records a first topic or shelf write,
+and `provision` of the newer release brings the database forward again. The way
+back stays open until an agent creates the first topic. From then on
 `topics_used` keeps that fact even if every topic is deleted again, and
-`provision --schema 13` (as well as `--schema 12` and `--schema 7`) refuses;
-go on with this release or a newer one.
+`provision --schema 13` (as well as `--schema 12` and `--schema 7`) refuses.
+
+Agents can create topics from the release that has `jig topic`. Before you
+install it, let the Hub serve a storage release: one that has schema 14 and
+whose recovery log can keep several texts in one entry. Then take a backup.
+After the first topic you can go back to that storage release and to none
+before it. It keeps the topics, but serves no call on them.
 
 A schema-13 release refuses a SQLite backup made by a schema-14 release
 (`restore` answers `recovery-unsafe`, `rehearse-restore` answers
@@ -862,9 +866,9 @@ database [as described above](#the-database-in-postgresql) (with the C locale;
 `restore` refuses any other), load the pre-step `pg_dump` into it, name it in
 `databaseUrlFile`, and run `restore` and `start` with the schema-13 release
 (which replays decisions recorded under schema 14 from the recovery log,
-including newly enrolled hosts). Once a later release writes
-a topic or shelf row to the recovery log, the schema-13 release cannot replay
-that entry; go on with this release or a newer one.
+including newly enrolled hosts). Once an agent has created a topic, the
+recovery log holds an entry that the schema-13 release cannot replay. Go on
+with this release, a newer one or the storage release named above.
 
 ### Go back to a release with schema 12
 
@@ -3602,17 +3606,29 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 and answers any valid token. `jig hub api` prints it.
 
 This command always makes a token for a program, and cannot make one for an
-agent that a person talks to. Only the person can, in the dashboard, and the
-dashboard does not offer it until there is an operation on topics. Then *Used by*
-in *Jig tokens* gets the choice *An agent I talk to*, and *Let it create topics*
-opens the topics that the token creates and no other topic of yours. Both are off
-until you choose them.
+agent that a person talks to. Only the person can, in the dashboard: *Used by*
+in *Jig tokens* has the choice *An agent I talk to*, and *Let it create topics*
+opens the topics that the token creates. Both are off until you choose them. The
+agent then works with
+[`jig topic` and `jig decision`](../harness/README.md#topics-and-questions).
+
+A topic closes to its agent when the token ends, after 1, 8 or 24 hours. To let
+the work go on, make another token for an agent and choose the topic under
+*Topics it goes on with*. The list shows your own open topics by title, the last
+changed first, and nobody else's. It has at most 100 and says when there are
+more. One token takes up to 50. The new token opens the topics that you chose
+and those that it creates, and no other topic of yours.
+
+Give the Hub a new signing key only when no agent is in the middle of a write.
+Every topic is then closed to the tokens made before, so make new ones and choose
+the topics again. A *create* that a session sends again after the change makes a
+second topic.
 
 A refresh keeps these terms and adds nothing to them. A token that an
 administrator made, a service's token and one from before this choice existed
 are a program's. So is a token that an earlier version of the Hub refreshed. To
-get the right, make a new token. The list says which token is for an agent, and
-once the choice is there, also which is for a program. A front of an earlier
+get the right, make a new token. The list says which token is for an agent and
+which is for a program. A front of an earlier
 version leaves that out, so the dashboard revokes a new agent's token
 at once and says that Jig needs an update. Update the front with the Hub.
 

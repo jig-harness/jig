@@ -74,6 +74,12 @@ import {
   type RolloutStatusRequest,
 } from "@jig/protocol/rolling-upgrade-viewer";
 import {
+  MAX_OWN_TOPICS_BYTES,
+  type OwnTopicsReply,
+  type OwnTopicsRequest,
+  TOPIC_OWN_ROUTE,
+} from "@jig/protocol/topic-own";
+import {
   PUSH_ROUTES,
   type PushConfigReply,
   type PushConfigRequest,
@@ -118,6 +124,10 @@ export type ViewerCalls = BrowserCalls & {
   "inbox.list": {
     request: InboxListRequest;
     reply: InboxListReply | ErrorEnvelope;
+  };
+  "topic.own": {
+    request: OwnTopicsRequest;
+    reply: OwnTopicsReply | ErrorEnvelope;
   };
   "work.diff": {
     request: WorkDiffRequest;
@@ -173,6 +183,7 @@ export type ViewerSessionRoute =
   | `health.${"totals" | "deliveries" | "stall" | "use"}`
   | "work.diff"
   | "work.rounds"
+  | "topic.own"
   | "viewer.token.list"
   | "push.config"
   | Mutation;
@@ -205,6 +216,7 @@ type Route =
   | "work.rounds"
   | "priorities.status"
   | "inbox.list"
+  | "topic.own"
   | "viewer.token.list"
   | "push.config"
   | Mutation;
@@ -235,6 +247,7 @@ type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 export const SIGNED_READS: ReadonlySet<string> = new Set([
   "health.stall",
   "inbox.list",
+  "topic.own",
 ]);
 
 /** The time a snapshot page has before its read is aborted. */
@@ -272,6 +285,7 @@ const limits: Record<
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
   "inbox.list": [5_000, MAX_INBOX_LIST_BYTES],
+  "topic.own": [5_000, MAX_OWN_TOPICS_BYTES],
   "viewer.token.list": [2_000, 1_048_576],
   "viewer.token.issue": [2_000, 65_536],
   "viewer.token.revoke": [2_000, 16_384],
@@ -451,6 +465,7 @@ function withExtensions({
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
       [INBOX_LIST_ROUTE.name]: extend(INBOX_LIST_ROUTE),
+      [TOPIC_OWN_ROUTE.name]: extend(TOPIC_OWN_ROUTE),
       "write.check": extend(WRITE_ROUTES["write.check"]),
       "write.settle": extend(WRITE_ROUTES["write.settle"]),
       "push.config": extend(PUSH_ROUTES["push.config"]),

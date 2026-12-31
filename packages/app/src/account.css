@@ -54,8 +54,12 @@
 
 .push-switch, .push-kind { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .push-switch { margin-block-start: 14px; font-weight: 650; }
-.push-kinds { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
-.push-kinds legend { padding: 0 6px; color: var(--muted); font-size: 13px; font-weight: 650; }
+.push-kinds, .topic-choice { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.push-kinds legend, .topic-choice legend { padding: 0 6px; color: var(--muted); font-size: 13px; font-weight: 650; }
+.account-panel .topic-choice { grid-column: 1 / -1; min-width: 0; margin: 0; }
+.topic-choice > p { margin: 0 0 8px; }
+.topic-choice-list { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; overflow-wrap: anywhere; }
+.topic-choice-list input { flex: none; }
 .push-status { margin-block-start: 12px; }
 .push-status > p { margin: 0; font-size: 13px; }
 

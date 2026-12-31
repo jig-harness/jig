@@ -1186,6 +1186,34 @@
       "duties": [],
       "evidence": "local-work: the command carries the worker protocol, whose messages the hub's contract cases hold; it starts no work the hub does not see.",
       "cases": ["local-work"]
+    },
+    {
+      "id": "cli:topic",
+      "entryPoint": "jig topic",
+      "inputs": "a topic of the token's person, and what to read of it or write to it",
+      "result": "reads the topic, or writes to it once for one request key",
+      "failures": [
+        "the topic is not there for the token",
+        "another session has the lead",
+        "the topic changed since it was read"
+      ],
+      "duties": [],
+      "evidence": "local-work: the command keeps an agent's own notes in the hub and starts no work. tools/packages/hub-topic-cli.test.ts holds its behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:decision",
+      "entryPoint": "jig decision",
+      "inputs": "one to five questions for the topic's owner",
+      "result": "asks all of them under consecutive numbers, or none",
+      "failures": [
+        "a question is wrong",
+        "another session has the lead",
+        "too many questions are open"
+      ],
+      "duties": [],
+      "evidence": "local-work: the command asks a person and starts no work. tools/packages/hub-topic-cli.test.ts holds its behaviour.",
+      "cases": ["local-work"]
     }
   ]
 }

@@ -132,6 +132,14 @@ const TOLD: Readonly<Record<string, string>> = {
   "teams.replace 0": "403 outside-scope",
   "teams.remove 0": "403 outside-scope",
   "teams.history 0": "403 outside-scope",
+  // This person has no topic. hub-topic-own.test.ts has who has.
+  "topic.own 0": "200",
+  // Neither is a token for an agent. hub-topic-access.test.ts has those.
+  "topic.read 0": "403 outside-scope",
+  "topic.read 1": "403 outside-scope",
+  "topic.write 0": "403 outside-scope",
+  "topic.write 1": "403 outside-scope",
+  "decision.ask 0": "403 outside-scope",
 };
 
 /** Where one way differs: a token starts no session and issues no token, and

@@ -93,6 +93,46 @@ administrator can remove the text. Leave out passwords and personal details.
 A reason has at most 256 characters on `work retry` and `work stop`, and 512
 on `work hold` and `work release`.
 
+## Topics and questions
+
+`jig topic` keeps the work of an agent's session in the Hub as a topic, and
+`jig decision ask` asks the person whose agent it is up to five questions there.
+Both need a [token that this person made for an
+agent](../hub/README.md#a-token-for-an-agent) in `JIG_HUB_TOKEN`. Every other
+token is refused, and only the topic's owner sees the topic.
+
+```sh
+jig topic write create --title "Where the shelf goes"
+jig topic write brief --lead lead-0123456789abcdef --revision 1 --file brief.json
+jig decision ask --lead lead-0123456789abcdef --revision 2 --file questions.json
+jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
+```
+
+- **One session leads.** *Create* and *lead* print the name of a lead. Its key
+  stays in `$JIG_HOME/topic-leads/`, in a file that only your account can open,
+  and no command prints it. `jig topic write lead` starts the next session's
+  lead and ends the one before.
+- **A topic outlives its token.** When the token has ended, the command says so.
+  Your person then makes the next one in the dashboard and
+  [chooses the topic for it](../hub/README.md#a-token-for-an-agent). Set
+  `JIG_HUB_TOKEN`, read *resume* and take the lead.
+- **Every write names the revision it read.** If the topic has changed, nothing
+  is written. If the outcome of a write is unknown, the command prints a key.
+  Run the same command again with `--key`, and the write happens once.
+- **Five questions are one call.** They get consecutive numbers, or none does. A
+  refusal names each question that is wrong.
+- **Reading is short.** *Resume* gives the next act, the counts and the first
+  three questions. *Brief*, *history* and *question* are reads of their own.
+  *Find* gives up to 20 topics and reads up to 100 titles. If it says `more`,
+  run it again with `--after` and the mark in `next`, also when it found none.
+- **A person decides.** No command answers a question, shares a topic or marks
+  it done. The Hub also says which question needs a signed-in person, whatever
+  the agent states.
+
+`jig topic --help` and `jig decision --help` list the options and limits, each
+with an example that works as it stands.
+`jig hub call` makes none of these calls, because it would print a lead's key.
+
 ## Refused hand-ins
 
 The dispatcher log names the host directory that holds a refused hand-in.

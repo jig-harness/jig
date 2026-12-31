@@ -721,7 +721,7 @@ test("a recovery log served by schema 14 without topic writes replays onto schem
   }
 });
 
-test("no operation, route, binding or tool offers topics or the shelf", () => {
+test("only the calls of an agent and a person's own list offer topics, and none offers the shelf", () => {
   const forbidden = /topic|decision|task|shelf/i;
   for (const canary of [
     "topics.list",
@@ -785,9 +785,21 @@ test("no operation, route, binding or tool offers topics or the shelf", () => {
       v ?? "",
     ]),
   ];
-  for (const [label, value] of entries) {
-    expect(forbidden.test(value), label).toBe(false);
-  }
+  // hub-topic-access.test.ts holds who may make them, and hub-topic-own.test.ts
+  // who may list.
+  const offered = new Set(
+    entries.flatMap(([, value]) => (forbidden.test(value) ? [value] : [])),
+  );
+  expect([...offered].sort()).toEqual([
+    "/feed/decisions/ask",
+    "/feed/topics/own",
+    "/feed/topics/read",
+    "/feed/topics/write",
+    "decision.ask",
+    "topic.own",
+    "topic.read",
+    "topic.write",
+  ]);
 });
 
 test("SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on SQLite", () => {

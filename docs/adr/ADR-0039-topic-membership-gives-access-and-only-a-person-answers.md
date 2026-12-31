@@ -27,8 +27,9 @@ tags: [adr, hub, topics, access, answers, security]
 The question-kind classifier and its four ordinary kinds (`scope`,
 `next-item`, `design`, `naming`) are on `main` (#5666), and schema 14's
 storage tables, readers and Hub-local random person numbers (#5702) are in
-place without a writer. No operation, route or tool offers topics yet; this
-record says what the code has to hold once topics are built.
+place. A session with a token for an agent creates a topic and asks questions in
+it (#5712). Answering, sharing and tasks are not built; this record says what
+their code has to hold.
 
 ## Context
 

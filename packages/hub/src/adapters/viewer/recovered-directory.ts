@@ -86,7 +86,22 @@ export interface GrantSources {
 export type PersonReachesTopic = (
   principalId: string,
   topicId: string,
-) => boolean;
+) => boolean | Promise<boolean>;
+
+/** A person uses the active topics that they own. Someone who has no number in
+ * any topic reaches none, and neither does one whose number cannot be read. */
+const ownTopics =
+  (
+    hub: Pick<RecoveredHubStorage, "findTopicPerson" | "personOwnsTopic">,
+  ): PersonReachesTopic =>
+  async (principalId, topicId) => {
+    const person = await hub.findTopicPerson(principalId);
+    return (
+      person.ok &&
+      person.value !== undefined &&
+      hub.personOwnsTopic(person.value, topicId)
+    );
+  };
 
 /** What a person holds now: their own terms, and through this session what the
  * running mapping gives its groups. Without a group part it is the stored
@@ -174,11 +189,13 @@ function viewerChanges() {
 export function createRecoveredViewerDirectory(
   hub: RecoveredHubStorage,
   sources: GrantSources & {
-    /** Left out, as long as the Hub stores no topics, nobody reaches one. */
+    /** Left out, it is asked of the topics that the Hub stores. */
     readonly personReachesTopic?: PersonReachesTopic | undefined;
+    /** How the permanent log names a topic in a token's row. */
+    readonly topicMark: (topicId: string, tokenId: string) => string;
   },
 ) {
-  const { personReachesTopic = () => false } = sources;
+  const { personReachesTopic = ownTopics(hub), topicMark } = sources;
   const grantNow = grantReader(hub, sources);
   const turn = inTurn();
   const changes = viewerChanges();
@@ -226,7 +243,11 @@ export function createRecoveredViewerDirectory(
         const token = hub.findToken(tokenId);
         return token?.principalId === principalId ? token : undefined;
       },
-      reachesTopic: (topicId) => personReachesTopic(principalId, topicId),
+      async markOfTopic(topicId, tokenId) {
+        return (await personReachesTopic(principalId, topicId))
+          ? topicMark(topicId, tokenId)
+          : undefined;
+      },
       activeCount: (nowMs) => hub.tokensOf(principalId, nowMs).length,
       listAfter: (after, limit) => hub.tokensAfter(principalId, after, limit),
       spent: (operation, key) =>

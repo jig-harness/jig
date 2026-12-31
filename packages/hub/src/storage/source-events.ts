@@ -45,6 +45,7 @@ export type SourceEventFamily =
   | "inventory-deletion"
   | "breaker"
   | "outbound-budget"
+  | "topic-event"
   | typeof PLACE_WAIT
   | typeof ENDED_WAIT
   | typeof REVIEW_ANSWERS;

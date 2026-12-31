@@ -1,5 +1,7 @@
-// Scope: wires the four evidence-backed operation groups (`effect_evidence`,
-// `request_reason`, `inbox_message`, and `topic-person`) onto a recovered Hub.
+// Scope: wires the operation groups that keep evidence (`effect_evidence`,
+// `request_reason`, `inbox_message`, `topic-person` and the texts of a topic)
+// onto a recovered Hub.
+import { randomBytes } from "node:crypto";
 import type { HostedRecoveryLog, RecoveryFence } from "../recovery-log/port.ts";
 import type { Queries } from "./connection.ts";
 import { storedViewerRequest } from "./control.ts";
@@ -12,6 +14,9 @@ import type {
 import { requestReasonOperations } from "./request-reason.ts";
 import { effectEvidenceOperations } from "./sent-text.ts";
 import { topicPersonOperations } from "./topic-people.ts";
+import { topicSessionReads } from "./topic-session-reads.ts";
+import { textReader } from "./topic-texts.ts";
+import { topicWriteOperations } from "./topic-writes.ts";
 
 export interface EvidenceWriterHandles {
   readonly mutate: RecoveryMutation;
@@ -26,7 +31,7 @@ export function recoveredEvidenceOperations(
   log: HostedRecoveryLog,
   fence: RecoveryFence,
   now: () => number,
-  random?: (size: number) => Uint8Array,
+  random: (size: number) => Uint8Array = randomBytes,
 ) {
   return Object.assign(
     effectEvidenceOperations(
@@ -57,14 +62,19 @@ export function recoveredEvidenceOperations(
       writer.purge,
       writer.serving,
     ),
-    topicPersonOperations(
-      read,
-      log,
-      fence,
-      writer.storeEvidence,
-      writer.purge,
-      writer.serving,
-      random,
+    // Object.assign keeps its types up to three sources beside the first.
+    Object.assign(
+      topicPersonOperations(
+        read,
+        log,
+        fence,
+        writer.storeEvidence,
+        writer.purge,
+        writer.serving,
+        random,
+      ),
+      topicWriteOperations(writer.mutate, now, random),
+      topicSessionReads(read, textReader(read, log, fence, writer.serving)),
     ),
   );
 }

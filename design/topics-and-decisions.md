@@ -11,8 +11,9 @@ is asked of them and take the work over.
 This is an active design. The question-kind classifier and its four ordinary
 kinds (`scope`, `next-item`, `design`, `naming`) are on `main` (#5666), and
 schema 14's storage tables, readers and Hub-local random person numbers (#5702)
-are in place without a writer. No operation, route, tool or user-facing topic
-surface is built yet, and the remaining work still needs the
+are in place. An agent's session keeps a topic and asks up to five questions with
+`jig topic` and `jig decision ask` (#5712). Nobody can answer in Jig yet, and the
+remaining work still needs the
 [changes to earlier decisions](#what-this-changes-in-earlier-decisions) first.
 It extends the [orchestration notebook](../GLOSSARY.md) and the
 [notebooks planned for the Hub](post-hub-experience.md)
@@ -132,7 +133,8 @@ before anything is counted, sorted or paged.
   A token that an administrator's command made never reaches a topic. When a
   refresh replaces a token, the new one keeps the right, the named topics and
   those its predecessor created. A token issued separately has only what the
-  person names for it. The person also says whether a token is for an agent or
+  person names for it. To name one, the person picks it by title among their own
+  open topics when they make the token. The person also says whether a token is for an agent or
   for a program. Without an answer it counts as a program's
   ([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#how-the-hub-tells-who-reports)).
 - **An owner cannot leave without a successor.** When an owner's access ends
@@ -675,7 +677,9 @@ agent used it. The trial of step 3 goes on only when, over two weeks:
 | Limit | Value to start with |
 | --- | --- |
 | Questions per topic | 60 an hour, 100 open |
-| Wording of one question | 8 KiB, as today, so 40 KiB for one call |
+| Writes per topic | 240 an hour, because each stays in the permanent log |
+| New topics per person | 20 an hour |
+| Wording of one question | 8 KiB, as today, so 40 KiB for one call. With its effects one question has 12 KiB, and one call 48 KiB |
 | One shelf version | 64 MB (the largest measured was 31 MB) |
 | Shelf versions per person | 200 a day |
 

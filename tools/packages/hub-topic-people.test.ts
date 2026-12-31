@@ -5,14 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { admin } from "../../packages/protocol/src/bindings/admin.ts";
-import { browser } from "../../packages/protocol/src/bindings/browser.ts";
-import { cli } from "../../packages/protocol/src/bindings/cli.ts";
-import { host } from "../../packages/protocol/src/bindings/host.ts";
-import { integration } from "../../packages/protocol/src/bindings/integration.ts";
-import { mcp } from "../../packages/protocol/src/bindings/mcp.ts";
 import type { RecoveryFence } from "../../packages/hub/src/recovery-log/port.ts";
-import { mountedRoutes } from "../../packages/hub/src/server/routes.ts";
 import { connect } from "../../packages/hub/src/storage/connection.ts";
 import { openPostgresStorage } from "../../packages/hub/src/storage/postgres/connection.ts";
 import { migratePostgresHub } from "../../packages/hub/src/storage/postgres/schema.ts";
@@ -405,56 +398,7 @@ test.skipIf(!address)(
   30_000,
 );
 
-test("no operation, route, binding or tool offers topics and ADR-0039 records the #5666 question rules", () => {
-  const topicPattern = /topic|decision|task|shelf/i;
-  for (const canary of [
-    "topics.list",
-    "/topics",
-    "askTopic",
-    "topic_create",
-    "decision",
-    "task",
-    "shelf",
-  ]) {
-    expect(topicPattern.test(canary), `pattern must catch ${canary}`).toBe(
-      true,
-    );
-  }
-  for (const listener of ["host", "feed", "auth", "webhooks"] as const) {
-    for (const { path, route } of mountedRoutes(listener)) {
-      expect(topicPattern.test(path), path).toBe(false);
-      expect(topicPattern.test(route.name), route.name).toBe(false);
-      if ("tool" in route && route.tool) {
-        expect(topicPattern.test(route.tool), route.tool).toBe(false);
-      }
-    }
-  }
-  for (const binding of [admin, browser, cli, host, integration, mcp]) {
-    for (const route of Object.values(binding.routes)) {
-      expect(topicPattern.test(route.name), route.name).toBe(false);
-      for (const ep of route.endpoints) {
-        expect(topicPattern.test(ep.path), ep.path).toBe(false);
-        if (ep.mcpTool) {
-          expect(topicPattern.test(ep.mcpTool), ep.mcpTool).toBe(false);
-        }
-      }
-    }
-  }
-  const registry = JSON.parse(
-    readFileSync(
-      join(root, "design/hub-protocol/schemas/registry.json"),
-      "utf8",
-    ),
-  ) as { operations: readonly { opId: string; kind: string; name?: string }[] };
-  expect(registry.operations.length).toBeGreaterThan(20);
-  for (const op of registry.operations) {
-    expect(topicPattern.test(op.opId), op.opId).toBe(false);
-    expect(topicPattern.test(op.kind), `${op.opId} ${op.kind}`).toBe(false);
-    if (op.name) {
-      expect(topicPattern.test(op.name), `${op.opId} ${op.name}`).toBe(false);
-    }
-  }
-
+test("ADR-0039 and the design record the #5666 question rules", () => {
   // #5649's last open point: ADR-0039 and design status reflect #5666.
   const adr = readFileSync(
     join(

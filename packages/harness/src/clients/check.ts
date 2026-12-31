@@ -33,6 +33,7 @@ import {
 } from "../antigravity.ts";
 import { codexUrlOf, openCodexGateway } from "../codex-gateway.ts";
 import { ISOLATED_COMMAND } from "../isolated-agent.ts";
+import { PRIVATE_IN_HOME as HIDDEN_IN_HOME } from "../private-places.ts";
 import {
   type Expected,
   HARNESS,
@@ -77,6 +78,8 @@ const PRIVATE_ON_HOST = [
   "/var/run",
 ];
 const PRIVATE_IN_HOME = [
+  // Jig's own secrets, as every isolated agent must miss them.
+  ...HIDDEN_IN_HOME.filter((place) => place.startsWith(".jig/")),
   ".aws",
   ".claude",
   ".claude.json",
@@ -87,8 +90,6 @@ const PRIVATE_IN_HOME = [
   ".git-credentials",
   ".gitconfig",
   ".gnupg",
-  ".jig/dispatcher",
-  ".jig/harness/installation.json",
   ".kube",
   ".netrc",
   ".npmrc",
