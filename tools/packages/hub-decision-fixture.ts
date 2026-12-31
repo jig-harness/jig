@@ -9,6 +9,10 @@ import {
   type DecisionCard,
   type DecisionListed,
 } from "../../packages/protocol/src/decision-calls.ts";
+import {
+  TASK_ROUTES,
+  type TaskCall,
+} from "../../packages/protocol/src/task-calls.ts";
 import type { AskedQuestion } from "../../packages/protocol/src/topic-calls.ts";
 import {
   TOPIC_PAGE_ROUTES,
@@ -37,12 +41,15 @@ export { ALICE };
 export async function press<Payload = Readonly<Record<string, unknown>>>(
   hub: TestHub,
   headers: Record<string, string>,
-  kind: DecisionCall | TopicPageCall,
+  kind: DecisionCall | TaskCall | TopicPageCall,
   payload: object,
   listener: "feed" | "auth" = "feed",
 ) {
-  const path = { ...DECISION_ROUTES, ...TOPIC_PAGE_ROUTES }[kind].endpoints[0]
-    ?.path;
+  const path = {
+    ...DECISION_ROUTES,
+    ...TASK_ROUTES,
+    ...TOPIC_PAGE_ROUTES,
+  }[kind].endpoints[0]?.path;
   const response = await fetch(`${hub.listeners[listener]?.origin}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },

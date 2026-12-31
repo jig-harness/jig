@@ -125,9 +125,23 @@ import {
   type WorkingSetReply,
   type WorkingSetRequest,
 } from "@jig/protocol/working-set";
+import {
+  type DoneReceipt,
+  TASK_ROUTES,
+  type TaskCall,
+  type TaskDone,
+  type TaskList,
+  type TasksListed,
+  type TaskTell,
+  type TaskTellReceipt,
+} from "@jig/protocol/task-calls";
 
-/** One call of a page about topics or their questions. */
-type PageCall<N extends DecisionCall | TopicPageCall, Asked, Told> = {
+/** One call of a page about topics, their questions or their tasks. */
+type PageCall<
+  N extends DecisionCall | TaskCall | TopicPageCall,
+  Asked,
+  Told,
+> = {
   request: { kind: N; v: 1; id: string; payload: Asked };
   reply:
     | { kind: N; v: 1; id: string; replyTo: string; payload: Told }
@@ -140,6 +154,9 @@ export type ViewerCalls = BrowserCalls & {
   "decision.answer": PageCall<"decision.answer", DecisionAnswer, AnswerReceipt>;
   "decision.tell": PageCall<"decision.tell", DecisionTell, TellReceipt>;
   "decision.later": PageCall<"decision.later", DecisionLater, LaterReceipt>;
+  "task.list": PageCall<"task.list", TaskList, TasksListed>;
+  "task.done": PageCall<"task.done", TaskDone, DoneReceipt>;
+  "task.tell": PageCall<"task.tell", TaskTell, TaskTellReceipt>;
   "topic.list": PageCall<"topic.list", TopicList, TopicsListed>;
   "topic.page": PageCall<"topic.page", TopicPageAsked, TopicPaged>;
   "topic.question": PageCall<
@@ -273,9 +290,10 @@ type Route =
   | Mutation;
 
 /** Calls that carry the session's synchronizer token: each that changes Hub
- * state, and every one about a topic or an agent's question. */
+ * state, and every one about a topic, a question or a task of it. */
 export type Mutation =
   | DecisionCall
+  | TaskCall
   | TopicPageCall
   | "work.dispatch"
   | "merge.wish"
@@ -326,6 +344,9 @@ const limits: Record<
   "decision.answer": [5_000, 16_384],
   "decision.tell": [5_000, 16_384],
   "decision.later": [5_000, 16_384],
+  "task.list": [5_000, MAX_DECISION_LIST_BYTES],
+  "task.done": [5_000, 16_384],
+  "task.tell": [5_000, 16_384],
   "topic.list": [5_000, MAX_TOPIC_PAGE_BYTES],
   "topic.page": [5_000, MAX_TOPIC_PAGE_BYTES],
   "topic.question": [5_000, MAX_TOPIC_PAGE_BYTES],
@@ -532,6 +553,9 @@ function withExtensions({
       "decision.answer": extend(DECISION_ROUTES["decision.answer"]),
       "decision.tell": extend(DECISION_ROUTES["decision.tell"]),
       "decision.later": extend(DECISION_ROUTES["decision.later"]),
+      "task.list": extend(TASK_ROUTES["task.list"]),
+      "task.done": extend(TASK_ROUTES["task.done"]),
+      "task.tell": extend(TASK_ROUTES["task.tell"]),
       "topic.list": extend(TOPIC_PAGE_ROUTES["topic.list"]),
       "topic.page": extend(TOPIC_PAGE_ROUTES["topic.page"]),
       "topic.question": extend(TOPIC_PAGE_ROUTES["topic.question"]),

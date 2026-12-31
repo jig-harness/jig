@@ -1,5 +1,5 @@
-// Scope: `topic.write`, `decision.ask`, `topic.read` and `topic.wait` with a
-// token that a person made for an agent. The route already refused every other caller. What a
+// Scope: `topic.write`, `decision.ask`, `task.write`, `topic.read` and
+// `topic.wait` with a token that a person made for an agent. The route already refused every other caller. What a
 // caller does not reach is answered like what does not exist.
 import { createHmac } from "node:crypto";
 import type { ParkedDecision } from "@jig/protocol/contract";
@@ -9,12 +9,15 @@ import {
   MAX_ASK_TEXT_BYTES,
   MAX_OPEN_QUESTIONS,
   MAX_QUESTION_TEXT_BYTES,
+  MAX_OPEN_TASKS,
   MAX_QUESTIONS_PER_HOUR,
+  MAX_TASKS_PER_HOUR,
   MAX_TOPIC_WRITES_PER_HOUR,
   MAX_TOPICS_PER_HOUR,
   TOPIC_ARCHIVED,
   TOPIC_NOT_HERE,
   type ReportLeft,
+  type TaskWrite,
   type TopicCalls,
   type TopicRead,
   type TopicShown,
@@ -44,6 +47,7 @@ import { derivedKey, type IdentityContext } from "./context.ts";
 import { decidesInRepositories } from "./decides-in.ts";
 import { reply } from "./joins.ts";
 import { viewerValue } from "./refusals.ts";
+import { taskFaults, taskRefusal } from "./task-rules.ts";
 import { topicMark } from "./topic-mark.ts";
 import { heldTopicWait } from "./topic-wait.ts";
 import { sessionOf } from "./viewer-handlers.ts";
@@ -73,7 +77,7 @@ function topicRefusal({ code }: Extract<Decision, { ok: false }>) {
     case "rate-limited":
       return told(
         code,
-        `Nothing was written. A topic takes ${MAX_QUESTIONS_PER_HOUR} questions and ${MAX_TOPIC_WRITES_PER_HOUR} writes an hour, and holds ${MAX_OPEN_QUESTIONS} open questions. A person's agents create ${MAX_TOPICS_PER_HOUR} topics an hour.`,
+        `Nothing was written. A topic takes ${MAX_QUESTIONS_PER_HOUR} questions, ${MAX_TASKS_PER_HOUR} tasks and ${MAX_TOPIC_WRITES_PER_HOUR} writes an hour, and holds ${MAX_OPEN_QUESTIONS} open questions and ${MAX_OPEN_TASKS} open tasks. A person's agents create ${MAX_TOPICS_PER_HOUR} topics an hour.`,
         60_000,
       );
     case "busy":
@@ -101,7 +105,7 @@ const NOT_COUNTED: Readonly<
     "stale-revision",
     "it was asked in another version. Your person answers the one that stands now",
   ],
-  waits: ["exclusivity-held", "it waits for the answer to another question"],
+  waits: ["exclusivity-held", "it waits for another question or a task"],
   erased: ["attempt-closed", "its words were erased"],
   repository: [
     "outside-scope",
@@ -311,7 +315,7 @@ export function topicHandlers(
   function marksOf(
     { access, reaches }: Admitted,
     operation: TopicAuthor["operation"],
-    { idempotencyKey, ...asked }: TopicWrite | DecisionAsk,
+    { idempotencyKey, ...asked }: TopicWrite | DecisionAsk | TaskWrite,
   ) {
     const keyMark = mark(
       "key",
@@ -441,6 +445,35 @@ export function topicHandlers(
       : refusedAt(caller, asked.topicId, written);
   }
 
+  /** Hands over a task, or takes a step with one. No act here ends one: that is
+   * the person's, on a page that no token opens. */
+  async function writeTask(request: HubRequest, asked: TaskWrite) {
+    const faults = taskFaults(asked);
+    if (faults.length) throw invalid(faults);
+    const caller = await admitted(request);
+    if (caller.person === undefined) throw notHere();
+    const { author } = marksOf(caller, "task.write", asked);
+    const by = { ...author, person: caller.person };
+    const step = () => {
+      switch (asked.act) {
+        case "add":
+          return hub.addTopicTask(by, asked, asked);
+        case "revise":
+          return hub.reviseTopicTask(by, asked, asked.task);
+        case "reopen":
+          return hub.reopenTopicTask(by, asked, asked.reason);
+        default:
+          return hub.withdrawTopicTask(by, asked);
+      }
+    };
+    const written = await step();
+    if (written.ok) return written.receipt;
+    const refusal = taskRefusal(written.code, asked);
+    return refusal
+      ? refused(caller.access, refusal)
+      : refusedAt(caller, asked.topicId, written);
+  }
+
   async function read(
     request: HubRequest,
     asked: TopicRead,
@@ -457,9 +490,19 @@ export function topicHandlers(
         case "find":
           return hub.findTopics(reader, asked);
         case "resume":
-          return hub.resumeTopic(reader, asked.topicId, asked.since);
+          return hub.resumeTopic(
+            reader,
+            asked.topicId,
+            asked.since,
+            request.tasks,
+          );
         case "answers":
-          return hub.readTopicAnswers(reader, asked.topicId, asked.after);
+          return hub.readTopicAnswers(
+            reader,
+            asked.topicId,
+            asked.after,
+            request.tasks,
+          );
         case "brief":
           return hub.readTopicBrief(reader, asked.topicId);
         case "history":
@@ -468,7 +511,10 @@ export function topicHandlers(
             asked.topicId,
             asked.after ?? 0,
             asked.limit ?? 20,
+            request.tasks,
           );
+        case "task":
+          return hub.readTopicTask(reader, asked.topicId, asked.number);
         default:
           return hub.readTopicQuestion(reader, asked.topicId, asked.number);
       }
@@ -498,6 +544,11 @@ export function topicHandlers(
           "invalid-request",
           "The topic has no question with one of these numbers. Read the topic to see what is open.",
         );
+      if (code === "unknown-task")
+        throw told(
+          "invalid-request",
+          "The topic has no task with one of these numbers. Read the topic to see what is open.",
+        );
       return refusedAt(
         caller,
         asked.topicId,
@@ -511,7 +562,9 @@ export function topicHandlers(
       {
         async look() {
           const read = await hub.readTopicWait(reader, asked);
-          return read.ok ? read.value : refuse(read.code);
+          if (!read.ok) return refuse(read.code);
+          const { openTasks, ...known } = read.value;
+          return request.tasks ? { ...known, openTasks } : known;
         },
         stands() {
           const code = hub.topicWaitRefusal(reader, asked);
@@ -548,6 +601,15 @@ export function topicHandlers(
         message,
         message.kind,
         await ask(request, message.payload),
+      );
+    },
+    async "task.write"(request) {
+      const message = request.message as TopicCalls["task.write"]["request"];
+      return reply(
+        context,
+        message,
+        message.kind,
+        await writeTask(request, message.payload),
       );
     },
     async "topic.read"(request) {

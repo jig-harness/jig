@@ -56,11 +56,18 @@ import { stable } from "./stable.ts";
 import { answerable, IN_WORDS, orderedOptions } from "./structured-answer.ts";
 import { behindBaseLine, decisionsLine } from "./unasked-lines.ts";
 import { unaskedWork } from "./unasked-work.ts";
-import { isTopicQuestion, type TopicQuestions } from "./topic-questions.ts";
+import {
+  firstFromTopic,
+  holds,
+  isFromTopic,
+  isUnread,
+  TaskPanel,
+  taskRows,
+} from "./task-panel.ts";
+import type { TopicQuestions } from "./topic-questions.ts";
+import { taskAt, type TopicTasks } from "./topic-tasks.ts";
 import { deviceNow } from "./wall-time.ts";
 import { hostText } from "./work-detail.ts";
-
-const topicTab = (tab: InboxTab) => tab === "all" || tab === "decisions";
 
 const NOTE_LABEL = "Note (optional, public)";
 const WORDS_LABEL = "Your answer (public)";
@@ -134,6 +141,8 @@ export class InboxView {
   readonly #question: QuestionPanel | undefined;
   readonly #messages: InboxMessages | undefined;
   readonly #topics: TopicQuestions | undefined;
+  readonly #tasks: TopicTasks | undefined;
+  readonly #task: TaskPanel | undefined;
   readonly #questionOffer: QuestionOffer | undefined;
   readonly #decision: DecisionPanel | undefined;
   readonly #unsubscribe: (() => void) | undefined;
@@ -153,7 +162,7 @@ export class InboxView {
   /** The item that stands open without a choice, kept while it is here so
    * that an answer's receipt is not replaced by the next item. */
   #first: string | undefined;
-  /** The same for a question from a topic. */
+  /** The same for a question or a task from a topic. */
   #firstAsk: string | undefined;
   /** The Hub has sent a framed question in the current scope epoch. One that
    * sends none at all does not cover structured questions yet. */
@@ -185,6 +194,7 @@ export class InboxView {
     viewer?: LiveViewer,
     answers = viewer && new SentAnswers(viewer),
     topics?: TopicQuestions,
+    tasks?: TopicTasks,
     asked = new MergesAsked(),
   ) {
     this.#asked = asked;
@@ -200,6 +210,8 @@ export class InboxView {
         this.#listCoverage.computerQuestions(questions),
       );
     this.#topics = topics;
+    this.#tasks = tasks;
+    this.#task = tasks && new TaskPanel(tasks);
     this.#questionOffer =
       viewer &&
       topics &&
@@ -290,7 +302,7 @@ export class InboxView {
       entries.find(({ item }) => item.inboxId === inboxId) ??
       this.#otherPull(inboxId, waiting, kept);
     this.#turnTo(
-      isTopicQuestion(selected) && !topicTab(tab) ? "all" : tab,
+      isFromTopic(selected) && !holds(tab, selected) ? "all" : tab,
       selected,
       find(selected)?.item,
       waiting,
@@ -327,9 +339,11 @@ export class InboxView {
     );
     if (this.#tab === "merges") {
       this.#decision?.update(state, undefined);
+      this.#task?.update(state, undefined);
       this.#restCard();
     } else if (ask === undefined) {
       this.#decision?.update(state, undefined);
+      this.#task?.update(state, undefined);
       this.#renderCard(card, shown, selected !== undefined, kept);
     } else this.#renderQuestion(ask, selected !== undefined);
   }
@@ -385,7 +399,11 @@ export class InboxView {
 
   #hasTopics(): boolean {
     const topics = this.#topics;
-    return Boolean(topics?.waiting().length || topics?.settled().length);
+    return Boolean(
+      topics?.waiting().length ||
+        topics?.settled().length ||
+        this.#tasks?.waiting.length,
+    );
   }
 
   /** The tabs with their counts. The open card stays open under each tab that
@@ -400,29 +418,31 @@ export class InboxView {
       countWaiting(
         waitingItems(state, this.#isSettled),
         state.kept ? 0 : this.#topics?.count,
+        state.kept ? 0 : this.#tasks?.count,
       ),
       (one) =>
         !state.kept &&
-        (isPartial(state) || (topicTab(one) && this.#topics?.unread === true)),
+        (isPartial(state) || isUnread(one, this.#topics, this.#tasks)),
       (one) => {
-        if (isTopicQuestion(selected) && topicTab(one)) return selected;
+        if (isFromTopic(selected) && holds(one, selected)) return selected;
         if (!named || !isIn(one, named)) return undefined;
         return one === "merges" ? named.workId : named.inboxId;
       },
     );
   }
 
-  /** The question from a topic whose card is open: the one in the address, or
-   * the first beside the list. It takes no place of an item that is open. */
+  /** The question or task from a topic whose card is open: the one in the
+   * address, or the first beside the list. It takes no place of an item that is open. */
   #askShown(
     selected: string | undefined,
     opensFirst: boolean,
   ): string | undefined {
-    if (!this.#topics || !topicTab(this.#tab)) return undefined;
+    if (!this.#topics || this.#tab === "merges") return undefined;
     if (selected !== undefined)
-      return isTopicQuestion(selected) ? selected : undefined;
+      return isFromTopic(selected) ? selected : undefined;
     if (!opensFirst) return undefined;
-    if (!this.#item) this.#firstAsk ??= this.#topics.waiting()[0]?.askId;
+    if (!this.#item)
+      this.#firstAsk ??= firstFromTopic(this.#tab, this.#topics, this.#tasks);
     return this.#firstAsk;
   }
 
@@ -434,21 +454,24 @@ export class InboxView {
     this.root.style.minHeight = isSame && height ? `${height}px` : "";
   }
 
-  #renderQuestion(askId: string, chosen: boolean): void {
-    if (!this.#decision) return;
-    const key = `question ${askId}`;
+  #renderQuestion(address: string, chosen: boolean): void {
+    const taskId = taskAt(address);
+    const panel = taskId ? this.#task : this.#decision;
+    if (!panel) return;
+    const key = `question ${address}`;
     if (key !== this.#cardKey) {
       this.#cardKey = key;
       this.#touched = false;
       this.#item = undefined;
       this.detail.hidden = false;
-      replaceWithFocus(this.detail, this.#top, this.#decision.root);
+      replaceWithFocus(this.detail, this.#top, panel.root);
     }
     paint(this.#top, chosen ? [this.#back] : []);
     this.#question?.update(this.#state, undefined);
     this.#settlement?.update(this.#state, undefined);
     this.#send.update(undefined);
-    this.#decision.update(this.#state, askId);
+    this.#task?.update(this.#state, taskId);
+    this.#decision?.update(this.#state, taskId ? undefined : address);
   }
 
   /** The rows of the questions from topics under the tab that is shown. */
@@ -490,7 +513,8 @@ export class InboxView {
     this.#tab = tab;
     this.#back.href = inboxHref(tab);
     if (selected !== undefined) return;
-    if (!topicTab(tab)) this.#firstAsk = undefined;
+    if (this.#firstAsk && !holds(tab, this.#firstAsk))
+      this.#firstAsk = undefined;
     const waits = (inboxId: string | undefined) =>
       waiting.find((entry) => entry.item.inboxId === inboxId)?.item;
     const begun = this.#touched ? waits(open?.inboxId) : undefined;
@@ -627,6 +651,7 @@ export class InboxView {
       return;
     }
     const topics = this.#questionRows(shown);
+    const tasks = taskRows(this.#tasks, this.#state, { shown, tab });
     const work = unaskedWork(view, this.#state.authority);
     const unasked = [
       ...(tab === "tasks" ? [] : decisionsLine(work)),
@@ -636,7 +661,7 @@ export class InboxView {
       ...paused,
       this.#tabs.root,
       ...(this.#messages ? [this.#messages.root] : []),
-      ...groupSections({ ...listed, tab, unasked, topics }, (entry) =>
+      ...groupSections({ ...listed, tab, unasked, topics, tasks }, (entry) =>
         entryRow(entry, this.#originOf(entry.item), {
           opened: entry.item.inboxId === shown,
           now,

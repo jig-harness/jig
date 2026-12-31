@@ -61,6 +61,7 @@
     "./bindings/admin": "./src/bindings/admin.ts",
     "./binding-runtime": "./src/contract/binding-runtime.ts",
     "./decision-calls": "./src/decision-calls.ts",
+    "./task-calls": "./src/task-calls.ts",
     "./topic-calls": "./src/topic-calls.ts",
     "./topic-own": "./src/topic-own.ts",
     "./topic-page": "./src/topic-page.ts",

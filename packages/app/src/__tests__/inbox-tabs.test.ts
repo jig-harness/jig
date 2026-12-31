@@ -735,3 +735,45 @@ test("questions that could not be read are never called absent", () => {
   expect(empty).toContain("Not covered yet: questions about dispatched work.");
   expect(drawn("tasks", false)).toStartWith("Waits for you · 0");
 });
+
+test("a task from a topic counts once, under All and Tasks, and never as a decision", () => {
+  const none = countWaiting(everything);
+  expect(countWaiting(everything, 2, 3)).toEqual({
+    ...none,
+    all: none.all + 5,
+    decisions: none.decisions + 2,
+    tasks: none.tasks + 3,
+  });
+});
+
+test("tasks that need a computer have a group of their own, and unread ones are said", () => {
+  const drawn = (tab: "all" | "tasks", unread: boolean) =>
+    groupSections(
+      {
+        tab,
+        waiting: [],
+        outcomes: [],
+        degraded: false,
+        truncated: false,
+        asks: true,
+        tasks: {
+          waiting: [h("li", "", "Phone")],
+          computer: [h("li", "", "Desk")],
+          settled: [h("li", "", "Before")],
+          unread,
+        },
+        kept: false,
+        unasked: [],
+      },
+      () => h("li", ""),
+    )
+      .map(({ textContent }) => textContent)
+      .join(" | ");
+  const groups =
+    "Waits for you · 1Phone | Needs a computer · 1Desk | Recent outcomes · 1Before";
+  for (const tab of ["all", "tasks"] as const)
+    expect(drawn(tab, false)).toBe(groups);
+  expect(drawn("tasks", true)).toContain(
+    "Jig could not read your tasks just now",
+  );
+});

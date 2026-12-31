@@ -119,6 +119,7 @@ describe("the demo's hub", () => {
       "topic.own",
       "topic.list",
       "decision.list",
+      "task.list",
     ] as const)
       await demo.read(kind, {});
   });

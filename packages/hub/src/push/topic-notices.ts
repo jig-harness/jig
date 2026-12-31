@@ -3,11 +3,15 @@
 // at each pass and once more right before the send, so only the receipts are
 // kept. A topic has no repository, so none of this asks for one. An answer that an
 // agent reported from its chat is told too, so that its person can change it.
-import { QUESTIONS_PATH, type QuestionsTold } from "@jig/protocol/web-push";
+import {
+  QUESTIONS_PATH,
+  type QuestionsTold,
+  TASKS_PATH,
+} from "@jig/protocol/web-push";
 import { repositoriesWith } from "../core/viewer/access.ts";
 import type { LiveViewerGrant } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
-import type { AskTimes, ToldReport } from "../storage/topic-asks.ts";
+import type { AskTimes, TaskTimes, ToldReport } from "../storage/topic-asks.ts";
 import type { PushCandidateEvent } from "./events.ts";
 import type { PushStore, StoredPushSubscription } from "./store.ts";
 import { TOPIC_NEWS_MS } from "./store-schema.ts";
@@ -221,10 +225,36 @@ export const reportNews = (
     }),
   );
 
+/** One notice for each time that a task began to wait for its person, added or
+ * opened again, and one reminder once its time ran out. */
+function taskNews(
+  tasks: readonly TaskTimes[],
+  fromMs: number,
+  nowMs: number,
+): PushCandidateEvent[] {
+  const aTask = (dedupKey: string, late: boolean): PushCandidateEvent => ({
+    ...told(dedupKey, { count: 1, late }),
+    path: TASKS_PATH,
+    areTasks: true,
+  });
+  return tasks.flatMap(({ askId, doneNo, openSinceMs, askedAtMs, dueAtMs }) => [
+    ...(openSinceMs >= fromMs
+      ? [aTask(`topic-task:${askId}:${doneNo}`, false)]
+      : []),
+    // One whose time was already past when it was added is no reminder.
+    ...(dueAtMs !== null &&
+    dueAtMs > askedAtMs &&
+    dueAtMs >= fromMs &&
+    dueAtMs <= nowMs
+      ? [aTask(`topic-task-due:${askId}:${dueAtMs}`, true)]
+      : []),
+  ]);
+}
+
 export interface TopicNoticeReads {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "questionsToTell" | "reportsToTell"
+    "questionsToTell" | "reportsToTell" | "tasksToTell"
   >;
   /** Until when this person put questions aside, undefined when that cannot be
    * read now. Then nothing is told of any, and the next pass looks again. */
@@ -246,17 +276,20 @@ export function topicNews(
     return [];
   const fromMs = Math.max(sub.topicsFromMs, nowMs - TOPIC_NEWS_MS);
   const asks = storage.questionsToTell(person, fromMs, nowMs);
-  const reports = reportNews(storage.reportsToTell(person, fromMs));
-  if (asks.length === 0) return reports;
+  const others = [
+    ...reportNews(storage.reportsToTell(person, fromMs)),
+    ...taskNews(storage.tasksToTell(person, fromMs, nowMs), fromMs, nowMs),
+  ];
+  if (asks.length === 0) return others;
   const aside = putAside(person, nowMs);
-  if (!aside) return reports;
+  if (!aside) return others;
   return [
     ...questionNews(
       asks.filter(({ askId }) => !aside.has(askId)),
       fromMs,
       nowMs,
     ),
-    ...reports,
+    ...others,
   ];
 }
 
@@ -275,6 +308,7 @@ export const newsBefore = (
           nowMs,
         ),
         ...reportNews(storage.reportsToTell(person, nowMs)),
+        ...taskNews(storage.tasksToTell(person, nowMs, nowMs), nowMs, nowMs),
       ].map(({ dedupKey }) => dedupKey)
     : [];
 
@@ -312,15 +346,21 @@ export function stillNews(
   );
 }
 
-/** What was asked, what is late and what was reported are told apart from each
- * other and from all other notices, so that a press leads to the questions. */
+/** What was asked, what is late, what was reported and what is to be done are
+ * told apart from each other and from all other notices, so that a press leads to the questions. */
 export const topicBatches = (
   events: readonly PushCandidateEvent[],
 ): PushCandidateEvent[][] =>
   [
-    events.filter(
-      ({ questions }) => questions && !questions.late && !questions.reported,
-    ),
-    events.filter(({ questions }) => questions?.late),
-    events.filter(({ questions }) => questions?.reported),
+    ...[false, true].flatMap((tasks) => {
+      const some = events.filter(({ areTasks = false }) => areTasks === tasks);
+      return [
+        some.filter(
+          ({ questions }) =>
+            questions && !questions.late && !questions.reported,
+        ),
+        some.filter(({ questions }) => questions?.late),
+        some.filter(({ questions }) => questions?.reported),
+      ];
+    }),
   ].filter((batch) => batch.length > 0);

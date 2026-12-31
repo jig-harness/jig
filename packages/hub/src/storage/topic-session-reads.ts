@@ -11,6 +11,7 @@ import {
   MAX_TOPIC_MS,
   NO_CHANGES,
   type OneQuestion,
+  TASK_EVENTS,
   type TopicHistory,
   type TopicHistoryKind,
 } from "@jig/protocol/topic-calls";
@@ -26,6 +27,7 @@ import {
 } from "./connection.ts";
 import { eventBody } from "./source-events.ts";
 import { countUnheard } from "./topic-answer-reads.ts";
+import { type AskKind, WAITS } from "./topic-asks.ts";
 import { type Shown, topicLook, type TopicReader } from "./topic-look.ts";
 import {
   ownsTopic,
@@ -118,30 +120,41 @@ function placeAfter(mark: string): TopicPlace {
   return { changedAtMs: safeInteger(Number(changed), "mark"), topicId };
 }
 
+/** What a caller that knows no tasks does not hear of in the history. */
+const TASK_KINDS = sql.join(
+  TASK_EVENTS.map((what) => sql`${what}`),
+  sql`,`,
+);
+
 export function topicSessionReads(read: Queries, readText: ReadText) {
   const { isErased, ofTopic } = topicLook(read);
 
   /** What waits for the person, in the order in which they see it. */
-  const waitingOf = (topicId: string) =>
+  const waitingOf = (topicId: string, kind: AskKind) =>
     read.all<AskRow>(sql`${ASKS}
-      WHERE a.p='work' AND a.topic_id=${topicId} AND a.kind='decision' AND a.closed_ms IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM ask_link l JOIN ask b ON b.p=l.p AND b.ask_id=l.ask_id
-          WHERE l.p=a.p AND l.peer_id=a.ask_id AND l.relation='blocks'
-            AND b.state NOT IN ('answered','done','withdrawn'))
+      WHERE a.p='work' AND a.topic_id=${topicId} AND a.kind=${kind} AND a.closed_ms IS NULL
+        AND NOT ${WAITS}
       ORDER BY a.stopped DESC,a.due_ms NULLS LAST,a.asked_ms,a.number LIMIT 3`);
 
-  const countsOf = (topicId: string) => {
+  const countsOf = (topicId: string, kind: AskKind = "decision") => {
     const row = first<{ open: bigint; stopping: bigint | null }>(
       read,
       sql`SELECT count(*) AS open,SUM(stopped) AS stopping FROM ask
-        WHERE p='work' AND topic_id=${topicId} AND kind='decision' AND closed_ms IS NULL`,
+        WHERE p='work' AND topic_id=${topicId} AND kind=${kind} AND closed_ms IS NULL`,
     );
     return {
       open: storedInteger(Number(row?.open ?? 0), "open questions"),
       stopping: storedInteger(Number(row?.stopping ?? 0), "stopping questions"),
     };
   };
+
+  /** The tasks that nobody did yet, and the first of those that wait. */
+  const tasksOf = (topicId: string) => ({
+    open: countsOf(topicId, "task").open,
+    waiting: waitingOf(topicId, "task").map(({ number }) =>
+      storedInteger(number, "ask.number", 1),
+    ),
+  });
 
   /** One look at the caller's topics. With `more` it gives no `next` when every
    * topic that it looked at closed meanwhile: a mark names none of those. */
@@ -200,7 +213,12 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
       readQuery(() => ownsTopic(read, person, topicId)),
 
     /** The state of a topic in at most `MAX_RESUME_BYTES`. */
-    resumeTopic: (reader: TopicReader, topicId: string, since?: number) =>
+    resumeTopic: (
+      reader: TopicReader,
+      topicId: string,
+      since?: number,
+      knowsTasks = false,
+    ) =>
       ofTopic<"resume" | "unchanged">(reader, topicId, async (topic) => {
         const { revision, term } = topic;
         const unread = readQuery(() => countUnheard(read, topic));
@@ -212,8 +230,9 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
             say: unread ? ANSWERS_UNREAD : NO_CHANGES,
             unread,
           });
-        const rows = readQuery(() => waitingOf(topicId));
+        const rows = readQuery(() => waitingOf(topicId, "decision"));
         const counts = readQuery(() => ({ ...countsOf(topicId), unread }));
+        const tasks = readQuery(() => tasksOf(topicId));
         const [head, ...asked] = await Promise.all([
           readText<HeadText>(headOf(topic)),
           ...rows.map((row) => readText<QuestionText>(textOf(row))),
@@ -240,6 +259,7 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
           cut: false,
           ...counts,
           waiting,
+          ...(knowsTasks ? { tasks } : {}),
         };
         if (!brief) return success(shown);
         const room = Math.min(
@@ -265,6 +285,7 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
       topicId: string,
       after: number,
       limit: number,
+      knowsTasks = false,
     ) =>
       ofTopic<"history">(reader, topicId, async (topic) => {
         const most = safeInteger(limit, "limit", 1);
@@ -272,7 +293,9 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
           read.all<{ revision: bigint; occurred_ms: bigint; body: string }>(
             sql`SELECT revision,occurred_ms,body FROM event_record
             WHERE p='work' AND family='topic-event' AND entity=${topicId} AND revision>${after}
-              AND json_extract(body,'$.what') NOT IN ('archived','taken-back')
+              AND json_extract(body,'$.what') NOT IN ('archived','taken-back'${
+                knowsTasks ? sql`` : sql`,${TASK_KINDS}`
+              })
             ORDER BY revision LIMIT ${most + 1}`,
           ),
         );

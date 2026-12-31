@@ -45,6 +45,8 @@ export type PushEventKind = (typeof PUSH_EVENT_KINDS)[number];
 export const QUESTION_NOTICES_HEADER = "x-jig-question-notices";
 /** The Inbox at the questions, where a press on such a notice leads. */
 export const QUESTIONS_PATH = "/#inbox?tab=decisions";
+/** The Inbox at the tasks, where a press on a notice about one leads. */
+export const TASKS_PATH = "/#inbox?tab=tasks";
 
 export const PUSH_ALERT_STATES = ["alarm", "clear"] as const;
 export type PushAlertState = (typeof PUSH_ALERT_STATES)[number];
@@ -182,6 +184,24 @@ export function questionNotice({ count, late, reported }: QuestionsTold): {
         title: `${waits} past ${one ? "its" : "their"} time`,
         body: `Nothing was chosen for you. ${read}`,
       }
+    : { title: waits, body: read };
+}
+
+/** The words of a notice about tasks. It has the kind and the number of one
+ * about questions, and leads to the tasks. An installed copy of Jig that is
+ * older than tasks calls them questions, and opens where Jig begins. */
+export function taskNotice({
+  count,
+  late,
+}: Pick<QuestionsTold, "count" | "late">): {
+  readonly title: string;
+  readonly body: string;
+} {
+  const one = count === 1;
+  const waits = one ? "1 task waits for you" : `${count} tasks wait for you`;
+  const read = `Open Jig to read ${one ? "it" : "them"}.`;
+  return late
+    ? { title: `${waits} past ${one ? "its" : "their"} time`, body: read }
     : { title: waits, body: read };
 }
 

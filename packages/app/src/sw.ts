@@ -10,6 +10,8 @@ import {
   type PushEventKind,
   type PushNotificationPayload,
   questionNotice,
+  TASKS_PATH,
+  taskNotice,
 } from "@jig/protocol/web-push";
 import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
@@ -310,7 +312,9 @@ function notificationCopy(
 ): { readonly title: string; readonly body: string } {
   if (payload.kind === "topic-questions")
     return payload.questions
-      ? questionNotice(payload.questions)
+      ? payload.path === TASKS_PATH
+        ? taskNotice(payload.questions)
+        : questionNotice(payload.questions)
       : { title: "Questions wait for you", body: "Open Jig to read them." };
   if (payload.kind === "reviewer-silent")
     return {

@@ -21,6 +21,7 @@ import {
   aboutPartitions,
   answeredAsks,
   countWaitingAsks,
+  eventsAt,
   type PersonAsk,
   personAsk,
   theirAsks,
@@ -41,7 +42,7 @@ import {
 
 const DAY_MS = 24 * 3_600_000;
 /** What the person did. */
-const DONE = sql`json_extract(body,'$.what') IN ('answered','own-words','explain')`;
+const DONE = sql`json_extract(body,'$.what') IN ('answered','own-words','explain','task-done','task-words')`;
 const NOT_REPORTED = sql`json_extract(body,'$.reported') IS NULL`;
 /** Whether the answer still counts. Once its person changed it, only the change
  * says what is so. */
@@ -76,6 +77,21 @@ export function seenByNext(
   return row
     ? storedInteger(row.revision, "event_record.revision", 1) - 1
     : seen;
+}
+
+type Entry = TopicAnswers["entries"][number];
+
+/** What a command that knows no tasks hears of one. Its person said it, so it
+ * may not be lost, and it must not pass for the answer to a question. */
+function withoutTasks(entry: Entry): Entry {
+  const { what, revision, atMs, number } = entry;
+  if (what !== "task-done" && what !== "task-words") return entry;
+  const said =
+    what === "task-done"
+      ? "your person said that it is done."
+      : `your person wrote: ${entry.text ?? "(erased)"}`;
+  const text = `About task T${number}, which is no question: ${said}`;
+  return { what: "own-words", revision, atMs, number, text };
 }
 
 /** A card with the numbers of people in place of names. */
@@ -136,14 +152,10 @@ export function topicAnswerReads(
 
   /** The event of the answer that counts, which was written at the same moment. */
   function eventOf(ask: PersonAsk, recordedAtMs: number) {
-    const events = read.all<{ revision: bigint; body: string }>(
-      sql`SELECT revision,body FROM event_record WHERE p='work' AND family='topic-event'
-        AND binding=${ask.topicId} AND occurred_ms=${recordedAtMs}`,
-    );
-    return events
+    return eventsAt(read, ask.topicId, recordedAtMs)
       .map(({ revision, body }) => ({
-        revision: Number(revision),
-        body: eventBody(body) as unknown as AnswerEvent,
+        revision,
+        body: body as unknown as AnswerEvent,
       }))
       .find(
         ({ body: { what, number, answerNo } }) =>
@@ -355,8 +367,14 @@ export function topicAnswerReads(
     /** What the person did, in the order in which they did it. Without `after`
      * it is what the leading session has not received, and nothing that this
      * session reported itself. An `after` beyond what it received is the next
-     * page of that, and any other one reads everything from there again. */
-    readTopicAnswers: (reader: TopicReader, topicId: string, after?: number) =>
+     * page of that, and any other one reads everything from there again. A
+     * caller that knows no tasks hears of them in words. */
+    readTopicAnswers: (
+      reader: TopicReader,
+      topicId: string,
+      after?: number,
+      knowsTasks = false,
+    ) =>
       ofTopic<"answers">(reader, topicId, async (topic) => {
         const from = after ?? topic.seen;
         const rows = readQuery(() =>
@@ -370,37 +388,51 @@ export function topicAnswerReads(
             ORDER BY revision LIMIT ${MAX_ANSWERS_READ + 1}`,
           ),
         );
-        const entries: TopicAnswers["entries"][number][] = [];
+        const entries: Entry[] = [];
         let through = from;
         for (const row of rows.slice(0, MAX_ANSWERS_READ)) {
           const body = eventBody(row.body) as unknown as AnswerEvent;
           through = storedInteger(row.revision, "event_record.revision", 1);
-          const { what, number } = body;
-          const at = {
+          const entry = await entryOf(topicId, body, {
             revision: through,
             atMs: storedInteger(row.occurred_ms, "event_record.occurred_ms"),
-            number,
-          };
-          if (what === "answered") {
-            const { answerNo, changes } = body;
-            const option = await optionOf(topicId, body);
-            if (!option.ok) return option;
-            entries.push({ what, ...at, answerNo, changes, ...option.value });
-          } else if (what === "own-words") {
-            const { text: objectId, digest } = body;
-            const text = await readText<JournalText>({
-              objectId,
-              revision: 1,
-              digest,
-            });
-            if (!text.ok) return text;
-            entries.push({ what, ...at, text: text.value?.text ?? null });
-          } else entries.push({ what: "explain", ...at });
+            number: body.number,
+          });
+          if (!entry.ok) return entry;
+          entries.push(entry.value);
         }
         const more = rows.length > MAX_ANSWERS_READ;
-        return success({ view: "answers", topicId, entries, through, more });
+        return success({
+          view: "answers",
+          topicId,
+          entries: knowsTasks ? entries : entries.map(withoutTasks),
+          through,
+          more,
+        });
       }),
   };
+
+  /** One thing that the person did, with their words or their choice. */
+  async function entryOf(
+    topicId: string,
+    body: AnswerEvent,
+    at: Pick<Entry, "revision" | "atMs" | "number">,
+  ): Promise<RecoveryResult<Entry>> {
+    const { what, answerNo, changes, text: objectId, digest } = body;
+    if (what === "answered") {
+      const option = await optionOf(topicId, body);
+      return option.ok
+        ? success({ what, ...at, answerNo, changes, ...option.value })
+        : option;
+    }
+    if (what === "task-done") return success({ what, ...at, doneNo: answerNo });
+    if (what !== "own-words" && what !== "task-words")
+      return success({ what: "explain", ...at });
+    const text = await readText<JournalText>({ objectId, revision: 1, digest });
+    return text.ok
+      ? success({ what, ...at, text: text.value?.text ?? null })
+      : text;
+  }
 
   /** The chosen option as the agent named it, in the wording answered. */
   async function optionOf(

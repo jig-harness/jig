@@ -103,7 +103,8 @@ const viewer = {
   },
   change: async (kind) => {
     // A Hub without topics.
-    if (kind === "decision.list") throw new ViewerRefusal("not-found");
+    if (kind === "decision.list" || kind === "task.list")
+      throw new ViewerRefusal("not-found");
     const fate = await answer;
     if (fate === "refused") throw new ViewerRefusal("hub-busy");
     if (fate === "lost") throw new Error("reply lost");

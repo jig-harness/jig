@@ -95,9 +95,9 @@ on `work hold` and `work release`.
 
 ## Topics and questions
 
-`jig topic` keeps the work of an agent's session in the Hub as a topic, and
-`jig decision ask` asks the person whose agent it is up to five questions there.
-Both need a [token that this person made for an
+`jig topic` keeps the work of an agent's session in the Hub as a topic.
+`jig decision ask` asks the person whose agent it is up to five questions there,
+and `jig task` hands them what only a person can do. All three need a [token that this person made for an
 agent](../hub/README.md#a-token-for-an-agent) in `JIG_HUB_TOKEN`. Every other
 token is refused, and only the topic's owner sees the topic.
 
@@ -105,6 +105,7 @@ token is refused, and only the topic's owner sees the topic.
 jig topic write create --title "Where the shelf goes"
 jig topic write brief --lead lead-0123456789abcdef --revision 1 --file brief.json
 jig decision ask --lead lead-0123456789abcdef --revision 2 --file questions.json
+jig task add --lead lead-0123456789abcdef --revision 3 --file task.json
 jig topic wait --lead lead-0123456789abcdef
 jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
 ```
@@ -152,9 +153,37 @@ jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
   it done. The Hub also says which question needs a signed-in person, whatever
   the agent states.
 
-`jig topic --help` and `jig decision --help` list the options and limits, each
+`jig topic --help`, `jig decision --help` and `jig task --help` list the options and limits, each
 with an example that works as it stands.
 `jig hub call` makes none of these calls, because it would print a lead's key.
+
+### Tasks for a person
+
+`jig task add` hands your person something that only a person can do. It stands
+under *Tasks* in their Inbox, and ends when they press *Done* there.
+
+- **Say what you know.** `title` and `steps` are needed. The place, the minutes,
+  whether a phone is enough, how one sees that it worked and what stands still
+  until then are shown as "not stated" when you leave them out.
+- **Done is the person's word.** Jig checks nothing, and no command says it for
+  them. Look for yourself. If it is not so, `jig task reopen 2 --reason "…"` opens
+  the task again and shows your reason. Both words of the person and the reason
+  stay in the history.
+- **What waits.** `--blocks D4,T3` names the open questions and tasks that wait
+  for this task, and `--after D1` what this task waits for. A question that waits
+  can be answered once the task is done or withdrawn. When you open the task
+  again, an open question waits again, and an answer already given stays.
+- **Waiting.** `jig topic wait T2 --lead <name>` ends when the task is done, once.
+  A finished task is no answer to a question, and `say` names it as a task. A Hub
+  from before tasks says that it does not know them.
+  `jig topic read answers` prints it like an answer.
+- **Never ask for a secret.** Say where the person puts it. A step, a reason and
+  the person's words are refused when they hold something in the form of a known
+  token.
+- **A hundred are open at most.** At that limit the Hub takes no further task
+  and opens none again.
+- **Numbers go on.** `jig topic write create --first-task 41` begins above the
+  numbers that an older list gave out. A number is never used twice.
 
 ### How a wait ends
 
@@ -164,8 +193,8 @@ code tells the ends apart.
 
 | `end` | Exit code | When |
 | --- | --- | --- |
-| `answered` | 0 | Three minutes after the last answer, so that several in a row come back together. A wait for named questions (`jig topic wait 3 4 --lead <name>`) ends at once when none of them is open any more and one was answered. |
-| `questions-ended` | 20 | No question is open any more, and there is no new answer to one: it was withdrawn, has expired or was closed. What your person said to other questions is not printed and stays unread, and `say` tells how to read it. |
+| `answered` | 0 | Three minutes after the last answer, so that several in a row come back together. A wait for named questions and tasks (`jig topic wait 3 T4 --lead <name>`) ends at once when none of them is open any more and one was answered or done. |
+| `questions-ended` | 20 | No question or task is open any more, and there is no new answer to one: it was withdrawn, has expired or was closed. What your person said to other questions is not printed and stays unread, and `say` tells how to read it. |
 | `time-limit` | 21 | 30 seconds before the token ends, after 24 hours, or after `--for <minutes>`. Act on the `entries` first. The same command goes on where this one stopped. |
 | `lead-lost` | 22 | Another session leads the topic. |
 | `access-lost` | 23 | The token was revoked, or the person lost the access. Nothing of the topic is shown. |

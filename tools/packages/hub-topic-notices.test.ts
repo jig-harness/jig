@@ -12,6 +12,8 @@ import {
   type PushNotificationPayload,
   QUESTION_NOTICES_HEADER,
   questionNotice,
+  TASKS_PATH,
+  taskNotice,
 } from "../../packages/protocol/src/web-push.ts";
 import { HubStorageError } from "../../packages/hub/src/storage/connection.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
@@ -28,6 +30,7 @@ import {
   principalOfAlice,
   principalOfBob,
 } from "./hub-decision-fixture.ts";
+import { finish } from "./hub-task-fixture.ts";
 import { enrollmentScratch, type Scratch } from "./hub-enrollment-fixture.ts";
 import {
   knowing,
@@ -36,9 +39,11 @@ import {
   SAID_WORDS,
 } from "./hub-topic-report-fixture.ts";
 import {
+  added,
   AGENT,
   asBob,
   asked,
+  aTask,
   ENGINES,
   led,
   newTopic,
@@ -119,7 +124,11 @@ async function openPhones(
     /** Title and first line of all that a device was shown so far. */
     said: () =>
       sent.map(({ payload }) =>
-        payload.questions ? questionNotice(payload.questions).title : undefined,
+        payload.questions
+          ? (payload.path === TASKS_PATH ? taskNotice : questionNotice)(
+              payload.questions,
+            ).title
+          : undefined,
       ),
     pass: () => pushOf(hub).flush(),
     devices: (who = principalOfAlice) => pushOf(hub).store.countForViewer(who),
@@ -410,6 +419,64 @@ describe.each(ENGINES)("on %s", (engine) => {
     writeFileSync(file, "no database ".repeat(400));
     await pass();
     expect(said()).toEqual(["1 question waits"]);
+  });
+
+  test("a task is told once when it is handed over, at its time and when it opens again", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openPhones(engine, scratch);
+    const { hub, sent, said, pass } = opened;
+    const agent = await tokenOf(hub, AGENT);
+    await wish(hub, agent.page);
+    const topic = await newTopic(hub, agent.headers);
+    scratch.advance(1_000);
+    const dueAtMs = scratch.clock.now() + HOUR / 2;
+    const lead = await added(hub, agent.headers, topic, aTask({ dueAtMs }));
+    await pass();
+    await hub.restart();
+    await pass();
+    expect(said()).toEqual(["1 task waits for you"]);
+    expect(sent[0]?.payload).toMatchObject({
+      kind: "topic-questions",
+      path: "/#inbox?tab=tasks",
+      questions: { count: 1, late: false },
+    });
+    // No word of the task leaves the Hub.
+    expect(JSON.stringify(sent)).not.toMatch(/vault|paste/i);
+    scratch.advance(HOUR / 2 + 1_000);
+    await pass();
+    await pass();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.payload.questions).toEqual({ count: 1, late: true });
+
+    const { askId } = lead;
+    await finish(hub, await browser(hub), askId);
+    await pass();
+    expect(sent).toHaveLength(2);
+    const { payload } = await send<{ revision: number }>(
+      hub,
+      agent.headers,
+      "topic.read",
+      { view: "resume", topicId: topic.topicId },
+    );
+    const again = await send(hub, agent.headers, "task.write", {
+      ...led({ ...lead, revision: payload.revision }),
+      act: "reopen",
+      number: 1,
+      reason: "It is not done.",
+      idempotencyKey: "again",
+    });
+    expect(again.status).toBe(200);
+    await pass();
+    await pass();
+    expect(sent).toHaveLength(3);
+    // One that is done before the notice goes out is told to nobody.
+    const other = await added(hub, agent.headers, {
+      ...lead,
+      revision: payload.revision + 1,
+    });
+    await finish(hub, await browser(hub), other.askId);
+    await pass();
+    expect(sent).toHaveLength(3);
   });
 
   test("a question whose time passes is told once more, unless it is answered", async () => {

@@ -92,7 +92,7 @@ const REFUSED: Readonly<Record<string, string>> = {
   "already-consumed": "Another answer came first.",
   "stale-revision": "This question has changed.",
   "attempt-closed": "This question is closed.",
-  "exclusivity-held": "This question waits for the answer to another one.",
+  "exclusivity-held": "This question waits for another question or a task.",
   "rate-limited": "You sent very much in the last hour. Try again later.",
   "hub-busy": "Jig is busy. Send it again in a moment.",
   "recovery-paused": "Jig is paused.",
@@ -146,7 +146,7 @@ const CLOSED: Readonly<
     "Jig takes no answer here: it cannot be undone, or needs rights that no answer gives.",
   repository:
     "You cannot answer this here. It is about a repository where your access does not allow it.",
-  waits: "This question waits for the answer to another one.",
+  waits: "This question waits for another question or a task.",
   erased: "The words of this question are not shown any more.",
 };
 

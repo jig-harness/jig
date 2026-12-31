@@ -29,6 +29,7 @@ import { teamAdministration, teamChanges } from "./team-administration.ts";
 import { decisionHandlers } from "./decision-handlers.ts";
 import { teamHandlers } from "./team-handlers.ts";
 import { ownTopicsHandler } from "./own-topics.ts";
+import { taskPageHandlers } from "./task-page-handlers.ts";
 import { topicPageHandlers } from "./topic-page-handlers.ts";
 import { topicHandlers } from "./topic-handlers.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
@@ -101,6 +102,11 @@ export async function createHubIdentity({
     context,
     viewers,
   );
+  const taskPages: Readonly<Record<string, HubHandler>> = taskPageHandlers(
+    context,
+    viewers,
+    mergeOptions.repositories,
+  );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
     handlers: {
@@ -125,6 +131,7 @@ export async function createHubIdentity({
         ...ownTopics,
         ...decisions,
         ...topicPages,
+        ...taskPages,
         ...signInHandlers(context, viewers, signIn),
       },
       feed: {
@@ -136,6 +143,7 @@ export async function createHubIdentity({
         ...topicHandlers(context, viewers, mergeOptions.repositories),
         ...ownTopics,
         ...topicPages,
+        ...taskPages,
       },
     },
     administration: {

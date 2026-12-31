@@ -4171,7 +4171,7 @@ the present one:
 | `409 stale-revision` | The wording or its evidence changed |
 | `409 already-consumed` | Another answer was recorded since |
 | `409 attempt-closed` | The question is not open any more, or its words were erased |
-| `409 exclusivity-held` | For an answer alone: the question waits for the answer to another one |
+| `409 exclusivity-held` | For an answer alone: the question waits for another question or a task |
 | `429 rate-limited` | The hourly limit of 240 counts a person's answers and messages in all topics. None of them uses up what agents may write |
 
 A changed answer is a new one that names the one it changes, and the old one
@@ -4202,6 +4202,45 @@ If the Hub cannot read it, they are back too, and the list says so
 `later-questions`. Delete the file: it holds nothing
 else. Putting a question aside decides nothing. So it needs no right in the question's
 repository, and whoever lost that right can still clear their Inbox.
+
+### Do a task that an agent hands over
+
+A task that an agent handed over in a [topic](../harness/README.md#tasks-for-a-person)
+ends on the word of the topic's owner, in their signed-in browser. Three calls on
+`feed` and `auth` do it, and no token, host or tool has them, so no agent can say
+that a task is done. `task.done` and `task.tell` always need the page's exact
+`Origin` and its `X-Jig-Csrf` header. `task.list` only reads, and needs the two on
+`auth` alone.
+
+| Call | Does |
+| --- | --- |
+| `task.list` (`POST /feed/tasks/list`) | Shows the tasks that wait for the person, up to 50 at a time, and what was done in the last day; or one task by its `askId`. While more wait, the reply holds `next`: send it as `after` to go on |
+| `task.done` (`POST /feed/tasks/done`) | Records the person's word that the task is done. Jig checks nothing |
+| `task.tell` (`POST /feed/tasks/tell`) | Tells the agent something, such as why the task is not done. It closes nothing |
+
+*Done* and words name the wording that the page showed (`revision` and `digest`)
+and the last *Done* that stood there (`doneSeen`, or 0). A refusal records nothing:
+
+| Refusal | Why |
+| --- | --- |
+| `404 not-found` | The task does not exist, or is not this person's |
+| `400 invalid-request` | The words hold something in the form of a known token, or a character that hides or reorders text |
+| `403 outside-scope` | The task is about a repository in which the person may not decide now |
+| `409 stale-revision` | The words changed, or the task was opened again since |
+| `409 already-consumed` | For *Done* alone: the task is done already |
+| `409 attempt-closed` | The agent withdrew the task, or its words were erased |
+| `409 exclusivity-held` | For *Done* alone: the task waits for a question or another task |
+| `429 rate-limited` | The hourly limit of 240 that also counts answers |
+
+The leading session hands tasks over with `task.write` (`POST /feed/tasks/write`),
+revises and withdraws an open one, and opens one that is done again with a reason
+([`jig task`](../harness/README.md#tasks-for-a-person)). A topic holds 100 open
+tasks at most, so at the limit it takes none more and opens none again
+(`429 rate-limited`). Each *Done* stays in the
+history beside the reason that opened the task again. A command that sends
+`X-Jig-Tasks: 1` hears of tasks in its answers, its history and its waits. An older
+one gets a finished task and the words about it as own words that begin with
+"About task T3, which is no question".
 
 ### Post a message to the Inbox
 

@@ -50,6 +50,7 @@ import {
 } from "./routes.ts";
 import { SentAnswers } from "./sent-answers.ts";
 import { TopicQuestions } from "./topic-questions.ts";
+import { TopicTasks } from "./topic-tasks.ts";
 import { TopicsView } from "./topics-view.ts";
 import { ViewStore } from "./view-store.ts";
 import { indexedRecords } from "./view-store-idb.ts";
@@ -186,11 +187,13 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const writes = new PersonalWrites(viewer, vault);
   const answers = new SentAnswers(viewer);
   const topics = new TopicQuestions(viewer);
+  const tasks = new TopicTasks(viewer);
   const visits = new PushVisits(viewer);
   let push: PushSettings | undefined;
   const endDevice = async () => {
     // Signing out leaves no list of this person's work on the device.
     endKeeping(storage);
+    tasks.leave();
     await viewer.forgetDevice(true).catch(() => undefined);
     const ended = await endDevicePush(viewer);
     await push?.recheck();
@@ -332,7 +335,15 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     asked.settles(item) || itemIsSettled(item, writes, answers);
 
   function mountInbox() {
-    const view = new InboxView(state, writes, viewer, answers, topics, asked);
+    const view = new InboxView(
+      state,
+      writes,
+      viewer,
+      answers,
+      topics,
+      tasks,
+      asked,
+    );
     refresh = () => {
       view.update(state, route.workId, opensFirst(), route.tab);
       if (route.workId && view.tab !== (route.tab ?? "all")) {
@@ -489,7 +500,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   function decisions() {
     if (state.kept) return { open: 0, total: 0, at: relayHref("inbox") };
     const waiting = waitingItems(state, inboxSettled);
-    const open = waiting.length + topics.count;
+    const open = waiting.length + topics.count + tasks.count;
     // A review is counted already, with all that its pull request waits for.
     const told = new Set(
       waiting
@@ -552,7 +563,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       listed,
       ready,
       decisions: waiting.open,
-      decisionsPartial: !state.kept && (isPartial(state) || topics.unread),
+      decisionsPartial:
+        !state.kept && (isPartial(state) || topics.unread || tasks.unread),
       capacityWaiting:
         phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
       hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
@@ -562,7 +574,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       ready,
       waiting.total,
       waiting.at,
-      isPartial(state) || topics.unread,
+      isPartial(state) || topics.unread || tasks.unread,
     );
     epics.hidden = section !== "work" || listed;
     picker.update(state);
@@ -579,7 +591,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   function headingCount(section: Section, ready: number, inbox: number) {
     if (section === "merge") return String(ready);
     if (section !== "inbox" || state.kept) return "";
-    const partial = isPartial(state) || topics.unread;
+    const partial = isPartial(state) || topics.unread || tasks.unread;
     if (inbox) return countText(inbox, partial);
     return partial ? "?" : "";
   }
@@ -748,11 +760,13 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const unsubscribeWrites = writes.subscribe(() => paint());
   const unsubscribeAnswers = answers.subscribe(() => paint());
   topics.subscribe(() => paint());
+  tasks.subscribe(() => paint());
   const unsubscribe = viewer.subscribe((next) => {
     const prior = state;
     state = next;
     workingSet.sync(next);
     topics.sync(next);
+    tasks.sync(next);
     bindCredentials();
     const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
     if (scopeChanged) {
@@ -936,6 +950,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeWrites();
     unsubscribeAnswers();
     topics.dispose();
+    tasks.dispose();
     workingSet.dispose();
     vault.close();
     badge.dispose();
