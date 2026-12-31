@@ -39,6 +39,7 @@ import {
   SHARDS_FOR_UNNAMED,
   type ShardPhase,
   shardOfUnnamed,
+  unnamedShardOverrides,
 } from "./ci-shards-manifest.ts";
 import { showPostgresServers } from "./hub-postgres-logs.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
@@ -125,6 +126,29 @@ function validateOneShard(
   }
 }
 
+function validateUnnamedShardOverrides(
+  root: string,
+  named: ReadonlySet<string>,
+  discovered: ReadonlySet<string>,
+): string[] {
+  const postgres = new Set(
+    PACKAGE_SHARDS.filter((shard) => shard.postgres).map((shard) => shard.name),
+  );
+  const problems: string[] = [];
+  for (const [file, shard] of Object.entries(unnamedShardOverrides)) {
+    const label = `unnamed shard override '${file}'`;
+    if (!existsSync(join(root, file)))
+      problems.push(`${label}: file is missing`);
+    else if (named.has(file))
+      problems.push(`${label}: file is explicitly placed`);
+    else if (!discovered.has(file))
+      problems.push(`${label}: file was not discovered as a PostgreSQL test`);
+    if (!postgres.has(shard))
+      problems.push(`${label}: '${shard}' is not a declared PostgreSQL shard`);
+  }
+  return problems;
+}
+
 /** Validate that `shards` partitions every PostgreSQL test file under `root` exactly once. */
 export function validateShardPartition(
   root: string,
@@ -142,6 +166,10 @@ export function validateShardPartition(
     validateOneShard(root, shard, discovered, seen, problems);
   }
 
+  if (!shards)
+    problems.push(
+      ...validateUnnamedShardOverrides(root, new Set(seen.keys()), discovered),
+    );
   const planned = shards ?? withDiscoveredPackageTests(PACKAGE_SHARDS, found);
   const assigned = new Set(shardTestFiles(planned));
   for (const shard of planned) {
@@ -797,13 +825,24 @@ export async function runShard(
     return 1;
   }
   const named = new Set(shardTestFiles(PACKAGE_SHARDS));
-  const discovered = SHARDS_FOR_UNNAMED.has(shard.name)
-    ? discoverPostgresPackageTests(
-        root,
-        (file) => !named.has(file) && shardOfUnnamed(file) === shard.name,
-      )
-    : [];
-  const planned = withDiscoveredPackageTests(PACKAGE_SHARDS, discovered);
+  const { files, parseErrors } = scanPostgresPackageTests(
+    root,
+    (file) =>
+      !named.has(file) &&
+      (Object.hasOwn(unnamedShardOverrides, file) ||
+        (SHARDS_FOR_UNNAMED.has(shard.name) &&
+          shardOfUnnamed(file) === shard.name)),
+  );
+  const discoveryProblems = [
+    ...parseErrors,
+    ...validateUnnamedShardOverrides(root, named, new Set(files)),
+  ];
+  if (discoveryProblems.length > 0) {
+    for (const problem of discoveryProblems)
+      console.error(`${shardName}: ${problem}`);
+    return 1;
+  }
+  const planned = withDiscoveredPackageTests(PACKAGE_SHARDS, files);
   const allPhases =
     planned.find((candidate) => candidate.name === shardName)?.phases ??
     shard.phases;
