@@ -522,23 +522,9 @@ function storedPostgresState(rec: RecoveryDb): Promise<StoredState> {
   });
 }
 
-export async function runPostgresMultiEvidenceSuite(postgresAddress: string) {
-  await using rec = await recoveryDatabase(hubInstance, [...PARTITIONS]);
-  const writerUrl = rec.login("writer");
-  const operatorUrl = rec.login("operator");
-  const log = rec.use(openPostgresRecoveryLog(writerUrl));
-  const coord = rec.use(openPostgresRecoveryCoordinator(operatorUrl));
-  const smallLog = rec.use(
-    openPostgresRecoveryLog(writerUrl, { maxTailBytes: 1024 }),
-  );
-  let fence: RecoveryFence = {
-    instanceId: hubInstance,
-    coordinatorFenceToken: 1,
-    recoveryEpoch: 0,
-  };
-
-  await assertPostgresRefusals(rec, log, smallLog, fence);
-
+/** On databases of its own that end with it: each log and coordinator is a pool
+ * of up to 10 sessions, and the test server has 100 for all files at once. */
+async function assertHubWriterOnPostgres(postgresAddress: string) {
   // Hub coordinatorWriter hand-over (`evidenceList` in recovered.ts) + polite refusals on PG 18.
   await using hubWriterRec = await recoveryDatabase(hubInstance, [
     ...PARTITIONS,
@@ -623,6 +609,28 @@ export async function runPostgresMultiEvidenceSuite(postgresAddress: string) {
       }),
     )?.bytes,
   ).toEqual(originalCopy);
+}
+
+export async function runPostgresMultiEvidenceSuite(postgresAddress: string) {
+  await assertHubWriterOnPostgres(postgresAddress);
+
+  await using rec = await recoveryDatabase(hubInstance, [...PARTITIONS]);
+  const writerUrl = rec.login("writer");
+  const operatorUrl = rec.login("operator");
+  const log = rec.use(openPostgresRecoveryLog(writerUrl));
+  const coord = rec.use(openPostgresRecoveryCoordinator(operatorUrl));
+  let fence: RecoveryFence = {
+    instanceId: hubInstance,
+    coordinatorFenceToken: 1,
+    recoveryEpoch: 0,
+  };
+
+  const smallLog = openPostgresRecoveryLog(writerUrl, { maxTailBytes: 1024 });
+  try {
+    await assertPostgresRefusals(rec, log, smallLog, fence);
+  } finally {
+    await smallLog.close();
+  }
 
   const five = makeBatch("pg1", 5);
   const dir = mkdtempSync(join(tmpdir(), "jig-multi-ev-pg-"));

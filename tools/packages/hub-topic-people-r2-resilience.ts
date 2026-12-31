@@ -313,15 +313,17 @@ async function runOneDamagedEntryIsolationPostgres(
 export async function runDamagedEntryIsolationPostgres(
   address: string,
 ): Promise<void> {
+  // Two at a time: each holds a log and a coordinator, 20 sessions together,
+  // and the test server has 100 for the files that run beside this one too.
   await Promise.all([
     runOneDamagedEntryIsolationPostgres(address, "bytes"),
     runOneDamagedEntryIsolationPostgres(address, "json"),
-    runOneDamagedEntryIsolationPostgres(address, "doubled"),
   ]);
   await Promise.all([
+    runOneDamagedEntryIsolationPostgres(address, "doubled"),
     runOneDamagedEntryIsolationPostgres(address, "malformed-key"),
-    runOneDamagedEntryIsolationPostgres(address, "gone"),
   ]);
+  await runOneDamagedEntryIsolationPostgres(address, "gone");
 }
 
 // ── Point 5: single-pass hydrate read counting ──────────────────────────────

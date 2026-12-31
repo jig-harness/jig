@@ -780,9 +780,11 @@ async function runKeyAndMixedDoubledPostgres(address: string): Promise<void> {
 export async function runDamagedEntryRecoveryPostgres(
   address: string,
 ): Promise<void> {
-  await Promise.all([
-    runPostgresDamageKind(address, "bytes"),
-    runPostgresDamageKind(address, "json"),
-    runKeyAndMixedDoubledPostgres(address),
-  ]);
+  // Two at a time: each holds a log and a coordinator, 20 sessions together,
+  // and the test server has 100 for the files that run beside this one too.
+  const bytesThenJson = async () => {
+    await runPostgresDamageKind(address, "bytes");
+    await runPostgresDamageKind(address, "json");
+  };
+  await Promise.all([bytesThenJson(), runKeyAndMixedDoubledPostgres(address)]);
 }
