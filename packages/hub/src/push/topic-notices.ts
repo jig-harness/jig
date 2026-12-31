@@ -1,13 +1,13 @@
 // Scope: notices that an agent's questions wait for a person. The stored
 // questions are the record: which of them are news for a device is worked out
 // at each pass and once more right before the send, so only the receipts are
-// kept. A topic has no repository, so none of this asks for one. What an agent
-// reports as answered from its chat (#5719) becomes a further key here.
+// kept. A topic has no repository, so none of this asks for one. An answer that an
+// agent reported from its chat is told too, so that its person can change it.
 import { QUESTIONS_PATH, type QuestionsTold } from "@jig/protocol/web-push";
 import { repositoriesWith } from "../core/viewer/access.ts";
 import type { LiveViewerGrant } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
-import type { AskTimes } from "../storage/topic-asks.ts";
+import type { AskTimes, ToldReport } from "../storage/topic-asks.ts";
 import type { PushCandidateEvent } from "./events.ts";
 import type { PushStore, StoredPushSubscription } from "./store.ts";
 import { TOPIC_NEWS_MS } from "./store-schema.ts";
@@ -207,8 +207,25 @@ export function questionNews(
   ];
 }
 
+/** What was reported, each answer by its own number: two reports can have one
+ * time. An answer that its person changed since then is no part of it any more.
+ * All that one pass finds goes into one notice. */
+export const reportNews = (
+  reports: readonly ToldReport[],
+): PushCandidateEvent[] =>
+  reports.map(({ askId, answerNo }) =>
+    told(`topic-reported:${askId}:${answerNo}`, {
+      count: 1,
+      late: false,
+      reported: true,
+    }),
+  );
+
 export interface TopicNoticeReads {
-  readonly storage: Pick<RecoveredHubStorage, "questionsToTell">;
+  readonly storage: Pick<
+    RecoveredHubStorage,
+    "questionsToTell" | "reportsToTell"
+  >;
   /** Until when this person put questions aside, undefined when that cannot be
    * read now. Then nothing is told of any, and the next pass looks again. */
   readonly putAside: (
@@ -217,8 +234,8 @@ export interface TopicNoticeReads {
   ) => ReadonlyMap<string, number> | undefined;
 }
 
-/** What waits for the person asked and was not there before this device wanted
- * to hear of it. */
+/** What waits for the person asked, and what was reported as their answer, that
+ * was not there before this device wanted to hear of it. */
 export function topicNews(
   { storage, putAside }: TopicNoticeReads,
   sub: StoredPushSubscription,
@@ -229,14 +246,18 @@ export function topicNews(
     return [];
   const fromMs = Math.max(sub.topicsFromMs, nowMs - TOPIC_NEWS_MS);
   const asks = storage.questionsToTell(person, fromMs, nowMs);
-  if (asks.length === 0) return [];
+  const reports = reportNews(storage.reportsToTell(person, fromMs));
+  if (asks.length === 0) return reports;
   const aside = putAside(person, nowMs);
-  if (!aside) return [];
-  return questionNews(
-    asks.filter(({ askId }) => !aside.has(askId)),
-    fromMs,
-    nowMs,
-  );
+  if (!aside) return reports;
+  return [
+    ...questionNews(
+      asks.filter(({ askId }) => !aside.has(askId)),
+      fromMs,
+      nowMs,
+    ),
+    ...reports,
+  ];
 }
 
 /** What is there at the moment in which a device begins to hear of questions.
@@ -247,11 +268,14 @@ export const newsBefore = (
   nowMs: number,
 ): readonly string[] =>
   person
-    ? questionNews(
-        storage.questionsToTell(person, nowMs, nowMs),
-        nowMs,
-        nowMs,
-      ).map(({ dedupKey }) => dedupKey)
+    ? [
+        ...questionNews(
+          storage.questionsToTell(person, nowMs, nowMs),
+          nowMs,
+          nowMs,
+        ),
+        ...reportNews(storage.reportsToTell(person, nowMs)),
+      ].map(({ dedupKey }) => dedupKey)
     : [];
 
 export function untoldNews(
@@ -288,11 +312,15 @@ export function stillNews(
   );
 }
 
-/** What was asked and what is late are told apart from each other and from all
- * other notices, so that a press leads to the questions. */
+/** What was asked, what is late and what was reported are told apart from each
+ * other and from all other notices, so that a press leads to the questions. */
 export const topicBatches = (
   events: readonly PushCandidateEvent[],
 ): PushCandidateEvent[][] =>
-  [false, true]
-    .map((late) => events.filter(({ questions }) => questions?.late === late))
-    .filter((batch) => batch.length > 0);
+  [
+    events.filter(
+      ({ questions }) => questions && !questions.late && !questions.reported,
+    ),
+    events.filter(({ questions }) => questions?.late),
+    events.filter(({ questions }) => questions?.reported),
+  ].filter((batch) => batch.length > 0);

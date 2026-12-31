@@ -122,6 +122,7 @@ export interface PushDeliveryStorage
       | "findTopicPerson"
       | "belongsToTopic"
       | "questionsToTell"
+      | "reportsToTell"
     >,
     Partial<Pick<RecoveredHubStorage, "reviewerHealth">> {}
 

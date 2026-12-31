@@ -91,7 +91,11 @@ export function pushCleanupHooks(
 export function optionalPushHandlers(input: {
   readonly hub: Pick<
     PushDeliveryStorage,
-    "feedPosition" | "findTopicPerson" | "belongsToTopic" | "questionsToTell"
+    | "feedPosition"
+    | "findTopicPerson"
+    | "belongsToTopic"
+    | "questionsToTell"
+    | "reportsToTell"
   > & {
     ready(): Promise<boolean>;
   };

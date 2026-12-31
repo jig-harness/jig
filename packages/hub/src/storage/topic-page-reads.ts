@@ -255,7 +255,11 @@ export function topicPageReads(read: Queries, readText: ReadText) {
         number: storedInteger(row.number, "ask.number", 1),
         question: cutQuestion(text),
         state: row.state,
-        answer: given && { ...given, option: optionName(text, row.option_id) },
+        answer: given && {
+          ...given,
+          option: optionName(text, row.option_id),
+          reported: row.how === "reported",
+        },
       };
     });
     return success({ entries, more: rows.length > listed.length });

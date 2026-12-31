@@ -132,6 +132,7 @@ export const everyCall = (lead: Lead, key = "any") =>
         idempotencyKey: `${key}-journal`,
       },
     ],
+    ["topic.write", reportOf(lead, {}, `${key}-report`)],
     [
       "decision.ask",
       {
@@ -148,6 +149,22 @@ export const led = ({ topicId, revision, term, leadKey }: Lead) => ({
   revision,
   term,
   leadKey,
+});
+
+/** What a session reports that was told "D1 right", unless a test changes that. */
+export const reportOf = (
+  lead: Lead,
+  changed: object = {},
+  idempotencyKey = `report-${++made}`,
+) => ({
+  act: "report" as const,
+  ...led(lead),
+  report: {
+    quote: "D1 right, as you say.",
+    answers: [{ number: 1, version: 1, option: "b" }],
+    ...changed,
+  },
+  idempotencyKey,
 });
 
 export async function newTopic(

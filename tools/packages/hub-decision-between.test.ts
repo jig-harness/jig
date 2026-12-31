@@ -29,6 +29,7 @@ import {
   settled,
   standing,
 } from "./hub-topic-between-fixture.ts";
+import { report } from "./hub-topic-report-fixture.ts";
 import {
   ENGINES,
   type Lead,
@@ -195,56 +196,63 @@ describe.each(ENGINES)("on %s", (engine) => {
     expect((await cardOf(hub, page, one.askId)).answer?.received).toBe(true);
   }, 60_000);
 
-  test("a question that is erased while an answer or words wait for the writer takes neither", async () => {
-    using scratch = enrollmentScratch();
-    const log = standing();
-    const erasure = {
-      reached: Promise.withResolvers<void>(),
-      go: Promise.withResolvers<void>(),
-      objectId: "",
-    };
-    await using opened = await openTopicHub(engine, scratch, {
-      wrapLog: (inner) => ({
-        ...log.wrap(inner),
-        // No operation erases a text yet. This one lets the Hub's own erasure
-        // of another entry, which holds the writer, erase the text instead.
-        async purgeEvidence(fence, marker) {
-          erasure.reached.resolve();
-          await erasure.go.promise;
-          const { objectId } = erasure;
-          Object.assign(marker, { objectId });
-          return await inner.purgeEvidence(fence, marker);
-        },
-      }),
-    });
-    const { hub, rows } = opened;
-    const { page, cards } = await askedAlice(opened);
-    const [card] = cards;
-    if (!card) throw new Error("no card");
-    await bobsPage(opened);
-    const bob = await numberOf(opened, principalOfBob);
-    const [row] = await rows("ask_revision", `ask_id='${card.askId}'`);
-    erasure.objectId = String(row?.text_object);
-    const reading = log.arm("topic-text");
-    const pressing = pressAnswer(hub, page, answerTo(card));
-    await reading.reached;
-    const erasing = hub.hub.removeTopicPerson(bob);
-    await erasure.reached.promise;
-    // Own words take the same way: a look at the question, then the writer.
-    const telling = press(hub, page, "decision.tell", wordsTo(card));
-    // It reads the words, which still stand, and then waits for the writer.
-    reading.open();
-    await settled();
-    erasure.go.resolve();
-    expect(await erasing).toMatchObject({ ok: true });
-    for (const pressed of [pressing, telling])
-      expect(await pressed).toMatchObject({
-        status: 409,
-        payload: { code: "attempt-closed" },
+  test.each(["press", "report"] as const)(
+    "a question that is erased while an answer, by a %s, or words wait for the writer takes neither",
+    async (way) => {
+      using scratch = enrollmentScratch();
+      const log = standing();
+      const erasure = {
+        reached: Promise.withResolvers<void>(),
+        go: Promise.withResolvers<void>(),
+        objectId: "",
+      };
+      await using opened = await openTopicHub(engine, scratch, {
+        wrapLog: (inner) => ({
+          ...log.wrap(inner),
+          // No operation erases a text yet. This one lets the Hub's own erasure
+          // of another entry, which holds the writer, erase the text instead.
+          async purgeEvidence(fence, marker) {
+            erasure.reached.resolve();
+            await erasure.go.promise;
+            const { objectId } = erasure;
+            Object.assign(marker, { objectId });
+            return await inner.purgeEvidence(fence, marker);
+          },
+        }),
       });
-    expect(await rows("ask_answer")).toEqual([]);
-    expect(await rows("entry_comment")).toEqual([]);
-  }, 60_000);
+      const { hub, rows } = opened;
+      const { page, agent, lead, cards } = await askedAlice(opened);
+      const [card] = cards;
+      if (!card) throw new Error("no card");
+      await bobsPage(opened);
+      const bob = await numberOf(opened, principalOfBob);
+      const [row] = await rows("ask_revision", `ask_id='${card.askId}'`);
+      erasure.objectId = String(row?.text_object);
+      const reading = log.arm("topic-text");
+      const answering =
+        way === "press"
+          ? pressAnswer(hub, page, answerTo(card))
+          : report(hub, agent, lead);
+      await reading.reached;
+      const erasing = hub.hub.removeTopicPerson(bob);
+      await erasure.reached.promise;
+      // Own words take the same way: a look at the question, then the writer.
+      const telling = press(hub, page, "decision.tell", wordsTo(card));
+      // It reads the words, which still stand, and then waits for the writer.
+      reading.open();
+      await settled();
+      erasure.go.resolve();
+      expect(await erasing).toMatchObject({ ok: true });
+      for (const pressed of [answering, telling])
+        expect(await pressed).toMatchObject({
+          status: 409,
+          payload: { code: "attempt-closed" },
+        });
+      expect(await rows("ask_answer")).toEqual([]);
+      expect(await rows("entry_comment")).toEqual([]);
+    },
+    60_000,
+  );
 
   test("a session that ended while the person's number was read puts nothing aside", async () => {
     using scratch = enrollmentScratch();

@@ -14,6 +14,7 @@ import {
   inTopics,
   keepsDevice,
   questionNews,
+  reportNews,
   stillNews,
   topicBatches,
 } from "../topic-notices.ts";
@@ -126,4 +127,26 @@ test("a receipt stays as long as its question is news, however many others come"
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("each reported answer is news by its own number, and one changed since stops the notice", () => {
+  const news = reportNews([
+    { askId: "a", answerNo: 1 },
+    { askId: "b", answerNo: 1 },
+  ]);
+  expect(news.map(({ dedupKey, questions }) => [dedupKey, questions])).toEqual([
+    ["topic-reported:a:1", { count: 1, late: false, reported: true }],
+    ["topic-reported:b:1", { count: 1, late: false, reported: true }],
+  ]);
+  const asked = questionNews(
+    [{ askId: "a", batchId: "b", askedAtMs: 120, dueAtMs: null }],
+    100,
+    200,
+  );
+  expect(
+    topicBatches([...news, ...asked]).map((batch) => batch.length),
+  ).toEqual([1, 2]);
+  expect(stillNews(news, reportNews([{ askId: "a", answerNo: 1 }]))).toBe(
+    false,
+  );
 });

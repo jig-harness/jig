@@ -1,6 +1,7 @@
 // Scope: the trusted front for one person's private network. Tailscale names
 // the person, this program proves itself to the Hub, and the browser can do
 // neither for itself. Only what is listed here passes in either direction.
+import { REPORTED_ANSWERS_HEADER } from "@jig/protocol/decision-calls";
 import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
 import {
   FOLLOWUP_WRITES_HEADER,
@@ -121,6 +122,7 @@ const PASSED = [
   TOKEN_AGENT_HEADER,
   QUESTION_NOTICES_HEADER,
   WRITE_TEXT_HEADER,
+  REPORTED_ANSWERS_HEADER,
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 /** Read for the front's own answer and never passed on. */

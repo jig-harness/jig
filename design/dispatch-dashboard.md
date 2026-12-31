@@ -267,6 +267,8 @@ as a comment is still confirmed first, and a topic question that cannot be undon
 or needs rights has no button that answers. After the press the card, its button
 and the focus stay where they are, and only words change: the status line under
 the question and the line at the button, which is in sight when it is pressed.
+An answer that the person gave in the agent's chat reads *Reported by the agent*, with
+the message as the agent quoted it, and one press changes it.
 What this person puts aside with *Later* moves to a group of its own, which the counts
 leave out.
 
