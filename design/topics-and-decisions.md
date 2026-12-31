@@ -264,9 +264,11 @@ An answer on a phone must not wait until somebody types in the agent's chat.
 #### How a person hears of a question
 
 Questions asked in one call send one push notice to the person asked: "3
-questions wait". So does a reported answer. A notice names no topic and quotes
-nothing. The Hub's [notices](hub-mobile.md) belong to a repository today, so a
-topic needs its own kind.
+questions wait". A question whose time passes sends one more. A notice names no
+topic and quotes nothing, and a press opens the questions. It is a
+[kind of its own](hub-mobile.md#notices-that-an-agents-questions-wait), which a
+person switches on for each device, and it needs no repository. A reported answer
+will send one too, once reports are built.
 
 #### Reported answers
 

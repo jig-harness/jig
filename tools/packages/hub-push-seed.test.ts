@@ -73,6 +73,7 @@ interface InterruptedSeed {
 
 function start(hub: RecoveredHubStorage, store: PushStore, scratch: Scratch) {
   const delivery = startOptionalPushDelivery({
+    databasePath: join(scratch.directory, "hub.sqlite"),
     instanceId: hub.fence.instanceId,
     dashboardOrigin: ORIGIN,
     recoveryEpoch: hub.fence.recoveryEpoch,

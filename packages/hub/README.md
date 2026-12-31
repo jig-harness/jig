@@ -7041,6 +7041,11 @@ Hub's request path through `governedCall` with
 private/loopback/link-local/metadata IP blocking, no redirects, and live
 grant/repository/host re-verification immediately before encryption.
 
+Devices can also be told that an agent's questions from a topic wait. Each person
+switches this on in Account, for each device. Such a notice needs no repository:
+somebody who reads none keeps their devices as long as they belong to a topic.
+Revoking them still ends all notices at once.
+
 On a clean shutdown the Hub stops new sends and lets dispatched requests
 settle within their existing deadlines, but for no longer than half of the
 listeners' share of `shutdownMs`. A request still running then is aborted and

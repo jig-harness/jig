@@ -15,7 +15,11 @@ import {
   type PushEventKind,
 } from "@jig/protocol/web-push";
 import { clearReadyPullBatch, pushSeedStore } from "./seed-store.ts";
-import { PUSH_STORE_SCHEMA } from "./store-schema.ts";
+import {
+  DELIVERED_RETENTION_MS,
+  PUSH_STORE_SCHEMA,
+  pruneReceipts,
+} from "./store-schema.ts";
 import {
   commitTokenAlarmTransitions,
   initTokenAlarmStore,
@@ -24,8 +28,6 @@ import {
 } from "./token-alarms.ts";
 
 const MAX_CONSECUTIVE_FAILURES = 5;
-const DELIVERED_RETENTION_MS = 30 * 24 * 3_600_000;
-const MAX_DELIVERED_ROWS = 50_000;
 const MAX_TRANSITION_ROWS = 100_000;
 const PENDING_TTL_MS = 60 * 60_000;
 const MAX_PENDING_PER_SUB = 256;
@@ -48,6 +50,9 @@ export interface StoredPushSubscription {
   /** When the person last asked from this device, to within an hour. */
   readonly renewedAtMs: number;
   readonly subscribedSerial: number;
+  /** Since when this device wants to hear of questions from topics. What was
+   * asked before stays silent. */
+  readonly topicsFromMs: number | null;
   readonly lastDeliveredAtMs: number | null;
   readonly failureCount: number;
   readonly nextRetryAtMs: number | null;
@@ -76,6 +81,8 @@ export interface UpsertSubscriptionInput {
   readonly eventKinds: readonly PushEventKind[];
   readonly nowMs: number;
   readonly currentSerial: number;
+  /** What a device that begins to hear of questions now is not told. */
+  readonly topicsBefore?: readonly string[];
 }
 
 export type UpsertSubscriptionResult =
@@ -101,6 +108,7 @@ interface RawSubscriptionRow {
   created_at_ms: number;
   renewed_at_ms: number | null;
   subscribed_serial: number;
+  topics_from_ms: number | null;
   last_delivered_at_ms: number | null;
   failure_count: number;
   next_retry_at_ms: number | null;
@@ -155,6 +163,8 @@ function toSubscription(row: RawSubscriptionRow): StoredPushSubscription {
     createdAtMs: Number(row.created_at_ms),
     renewedAtMs: Number(row.renewed_at_ms ?? row.created_at_ms),
     subscribedSerial: Number(row.subscribed_serial),
+    topicsFromMs:
+      row.topics_from_ms === null ? null : Number(row.topics_from_ms),
     lastDeliveredAtMs:
       row.last_delivered_at_ms === null
         ? null
@@ -201,6 +211,16 @@ export function subscriptionLapsed(
   );
 }
 
+/** Since when the device wants questions: from now, unless it did already. */
+const topicsFrom = (
+  { eventKinds, nowMs }: UpsertSubscriptionInput,
+  before: readonly PushEventKind[] = [],
+  sinceMs: number | null = null,
+): number | null => {
+  if (!eventKinds.includes("topic-questions")) return null;
+  return before.includes("topic-questions") ? (sinceMs ?? nowMs) : nowMs;
+};
+
 /** Companion local SQLite path beside the Hub database, never in backups. */
 export const pushStorePath = (databasePath: string): string =>
   `${databasePath}.push`;
@@ -229,19 +249,20 @@ export class PushStore implements Disposable {
     if (path !== ":memory:") this.#db.exec("PRAGMA journal_mode = WAL");
     this.#db.exec(PUSH_STORE_SCHEMA);
     this.seed = pushSeedStore(this.#db, instanceId);
-    this.#addRenewal();
+    for (const column of ["renewed_at_ms", "topics_from_ms"])
+      this.#addTime(column);
     initTokenAlarmStore(this.#db);
   }
 
   /** An earlier Hub made the table without this column. It names the columns
    * it writes, so it also runs on the table with it. */
-  #addRenewal(): void {
+  #addTime(column: string): void {
     const columns = this.#db
       .query<{ name: string }, []>("PRAGMA table_info(push_subscription)")
       .all();
-    if (!columns.some(({ name }) => name === "renewed_at_ms"))
+    if (!columns.some(({ name }) => name === column))
       this.#db.exec(
-        "ALTER TABLE push_subscription ADD COLUMN renewed_at_ms INTEGER",
+        `ALTER TABLE push_subscription ADD COLUMN ${column} INTEGER`,
       );
   }
 
@@ -333,6 +354,19 @@ export class PushStore implements Disposable {
     );
   }
 
+  #keepReceipts(
+    subscriptionId: string,
+    dedupKeys: readonly string[] = [],
+    nowMs: number,
+  ): void {
+    for (const key of dedupKeys)
+      this.#db.run(
+        `INSERT OR IGNORE INTO push_delivered(instance_id, subscription_id, dedup_key, delivered_at_ms)
+         VALUES (?, ?, ?, ?)`,
+        [this.#instanceId, subscriptionId, key, nowMs],
+      );
+  }
+
   #updateExistingSubscription(
     existing: RawSubscriptionRow,
     input: UpsertSubscriptionInput,
@@ -364,6 +398,7 @@ export class PushStore implements Disposable {
       };
     }
     const nextVersion = Number(existing.version) + 1;
+    const wantedBefore = sameIdentity && prevKinds.includes("topic-questions");
     if (!sameIdentity) {
       // Replaced session or keys: advance cursor and clear old receipts & pending queue.
       this.#db.run(
@@ -377,7 +412,7 @@ export class PushStore implements Disposable {
       this.#db.run(
         `UPDATE push_subscription
          SET version=?, session_hash=?, grant_revision=?, p256dh=?, auth_secret=?,
-             event_kinds=?, subscribed_serial=?, renewed_at_ms=?,
+             event_kinds=?, subscribed_serial=?, renewed_at_ms=?, topics_from_ms=?,
              failure_count=0, next_retry_at_ms=NULL
          WHERE instance_id=? AND viewer=? AND subscription_id=?`,
         [
@@ -389,6 +424,7 @@ export class PushStore implements Disposable {
           kindsJson,
           input.currentSerial,
           input.nowMs,
+          topicsFrom(input),
           this.#instanceId,
           input.viewer,
           existing.subscription_id,
@@ -406,7 +442,7 @@ export class PushStore implements Disposable {
       this.#db.run(
         `UPDATE push_subscription
          SET version=?, grant_revision=?, event_kinds=?, subscribed_serial=?,
-             renewed_at_ms=?
+             renewed_at_ms=?, topics_from_ms=?
          WHERE instance_id=? AND viewer=? AND subscription_id=?`,
         [
           nextVersion,
@@ -414,12 +450,19 @@ export class PushStore implements Disposable {
           kindsJson,
           input.currentSerial,
           input.nowMs,
+          topicsFrom(input, prevKinds, existing.topics_from_ms),
           this.#instanceId,
           input.viewer,
           existing.subscription_id,
         ],
       );
     }
+    if (!wantedBefore)
+      this.#keepReceipts(
+        existing.subscription_id,
+        input.topicsBefore,
+        input.nowMs,
+      );
     return {
       ok: true,
       subscriptionId: existing.subscription_id,
@@ -449,8 +492,8 @@ export class PushStore implements Disposable {
           `INSERT INTO push_subscription(
              instance_id, viewer, subscription_id, version, session_hash, grant_revision,
              endpoint, p256dh, auth_secret, event_kinds, created_at_ms,
-             renewed_at_ms, subscribed_serial, last_delivered_at_ms, failure_count, next_retry_at_ms
-           ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL)`,
+             renewed_at_ms, subscribed_serial, topics_from_ms, last_delivered_at_ms, failure_count, next_retry_at_ms
+           ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL)`,
           [
             this.#instanceId,
             input.viewer,
@@ -464,8 +507,10 @@ export class PushStore implements Disposable {
             input.nowMs,
             input.nowMs,
             input.currentSerial,
+            topicsFrom(input),
           ],
         );
+        this.#keepReceipts(subscriptionId, input.topicsBefore, input.nowMs);
         return {
           ok: true,
           subscriptionId,
@@ -804,13 +849,7 @@ export class PushStore implements Disposable {
           .get(this.#instanceId, subscriptionId);
         if (!current || Number(current.version) !== expectedVersion)
           return false;
-        for (const key of dedupKeys) {
-          this.#db.run(
-            `INSERT OR IGNORE INTO push_delivered(instance_id, subscription_id, dedup_key, delivered_at_ms)
-             VALUES (?, ?, ?, ?)`,
-            [this.#instanceId, subscriptionId, key, nowMs],
-          );
-        }
+        this.#keepReceipts(subscriptionId, dedupKeys, nowMs);
         if (dedupKeys.length > 0) {
           this.#db.run(
             `DELETE FROM push_pending
@@ -838,17 +877,7 @@ export class PushStore implements Disposable {
           "DELETE FROM push_pending WHERE instance_id=? AND enqueued_at_ms<?",
           [this.#instanceId, nowMs - PENDING_TTL_MS],
         );
-        this.#db.run(
-          "DELETE FROM push_delivered WHERE instance_id=? AND delivered_at_ms<?",
-          [this.#instanceId, nowMs - DELIVERED_RETENTION_MS],
-        );
-        this.#db.run(
-          `DELETE FROM push_delivered WHERE rowid IN (
-             SELECT rowid FROM push_delivered WHERE instance_id=?
-             ORDER BY delivered_at_ms DESC LIMIT -1 OFFSET ?
-           )`,
-          [this.#instanceId, MAX_DELIVERED_ROWS],
-        );
+        pruneReceipts(this.#db, this.#instanceId, nowMs);
         this.#db.run(
           "DELETE FROM push_transition WHERE instance_id=? AND seen_at_ms<?",
           [this.#instanceId, nowMs - DELIVERED_RETENTION_MS],

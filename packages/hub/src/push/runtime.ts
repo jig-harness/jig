@@ -5,9 +5,11 @@ import { DEFAULT_PUSH_TERM_DAYS } from "@jig/protocol/web-push";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { GroupAccess } from "../core/viewer/group-access.ts";
+import { laterQuestions } from "../identity/later-questions.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import type { SourceRefusals } from "../program/credential-refusals.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
+import { unreadable } from "../storage/alone.ts";
 import { pushHandlers } from "../viewer/push-handlers.ts";
 import {
   startPushDelivery,
@@ -26,7 +28,7 @@ export interface PushCleanupHooks {
   readonly onViewerGrantNarrowed?: (
     principalId: string,
     repos: readonly string[],
-  ) => void;
+  ) => Promise<void> | void;
   readonly onSessionsEnded?: (
     principalId: string,
     sessionHash: string,
@@ -74,11 +76,10 @@ export function pushCleanupHooks(
       store.deleteViewer(principalId);
       getDelivery?.()?.cancelViewer(principalId);
     },
-    onViewerGrantNarrowed(principalId, repos) {
-      if (repos.length === 0) {
-        store.deleteViewer(principalId);
-        getDelivery?.()?.cancelViewer(principalId);
-      }
+    async onViewerGrantNarrowed(principalId, repos) {
+      // Before the worker runs nothing is sent, and its first pass decides.
+      if (repos.length === 0)
+        await getDelivery?.()?.endWithoutTopic(principalId);
     },
     onSessionsEnded(principalId, sessionHash, all) {
       store.deleteSessions(principalId, sessionHash, all);
@@ -88,7 +89,10 @@ export function pushCleanupHooks(
 }
 
 export function optionalPushHandlers(input: {
-  readonly hub: Pick<PushDeliveryStorage, "feedPosition"> & {
+  readonly hub: Pick<
+    PushDeliveryStorage,
+    "feedPosition" | "findTopicPerson" | "belongsToTopic" | "questionsToTell"
+  > & {
     ready(): Promise<boolean>;
   };
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
@@ -128,6 +132,8 @@ export function optionalPushHandlers(input: {
 }
 
 export function startOptionalPushDelivery(input: {
+  /** Beside this file lies the one with the questions that people put aside. */
+  readonly databasePath: string;
   readonly instanceId: string;
   readonly dashboardOrigin: string;
   readonly recoveryEpoch: number;
@@ -162,7 +168,17 @@ export function startOptionalPushDelivery(input: {
       : {}),
     ...(config.tlsCaForTest ? { tlsCaForTest: config.tlsCaForTest } : {}),
   });
+  const later = laterQuestions(input.databasePath);
   return startPushDelivery({
+    putAside(person, nowMs) {
+      try {
+        return later.list(person, nowMs);
+      } catch (error) {
+        // In a damaged file nothing is put aside any more, as in the Inbox. One
+        // that cannot be read now is read again at the next pass.
+        return unreadable(error) ? new Map() : undefined;
+      }
+    },
     instanceId: input.instanceId,
     dashboardOrigin: input.dashboardOrigin,
     vapid: config.vapid,

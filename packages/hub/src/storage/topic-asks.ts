@@ -199,6 +199,46 @@ export const countWaitingAsks = (db: Queries, person: string): number =>
     "waiting questions",
   );
 
+/** One question as a notice needs it: which call asked it and its times. */
+export interface AskTimes {
+  readonly askId: string;
+  readonly batchId: string;
+  readonly askedAtMs: number;
+  readonly dueAtMs: number | null;
+}
+
+/** Of what waits for this person, by the same rule as the Inbox, what was asked
+ * since `sinceMs` or whose time ran out between then and `nowMs`. */
+export const newlyWaiting = (
+  db: Queries,
+  person: string,
+  sinceMs: number,
+  nowMs: number,
+): readonly AskTimes[] =>
+  db
+    .all<Pick<Raw, "ask_id" | "asked_ms" | "due_ms"> & { batch_id: string }>(
+      sql`SELECT a.ask_id,a.batch_id,a.asked_ms,a.due_ms ${OPEN(person)}
+        AND (a.asked_ms>=${sinceMs} OR (a.due_ms>=${sinceMs} AND a.due_ms<=${nowMs}))
+        ORDER BY a.asked_ms,a.number,a.ask_id`,
+    )
+    .map((row) => ({
+      askId: row.ask_id,
+      batchId: row.batch_id,
+      askedAtMs: storedInteger(row.asked_ms, "ask.asked_ms"),
+      dueAtMs:
+        row.due_ms === null ? null : storedInteger(row.due_ms, "ask.due_ms"),
+    }));
+
+/** Whether this person has any role in a topic. An archived topic can come back
+ * and a frozen one can thaw, so both count. */
+export const inAnyTopic = (db: Queries, person: string): boolean =>
+  first(
+    db,
+    sql`SELECT 1 AS one FROM topic_member m
+      JOIN topic t ON t.p=m.p AND t.topic_id=m.topic_id AND t.state<>'deleted'
+      WHERE m.p='work' AND m.principal=${person} LIMIT 1`,
+  ) !== undefined;
+
 /** What was answered since `sinceMs`, the last one first. */
 export const answeredAsks = (
   db: Queries,

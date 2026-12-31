@@ -195,16 +195,67 @@ human browser viewer, exact `Origin` match, and valid `X-Jig-Csrf` token:
 
 | Operation | Route | Behavior |
 | --- | --- | --- |
-| `push.config` | `POST /feed/push/config` | Returns `{ enabled, vapidPublicKey, maxDevices, activeCount, subscription }` for the bound Hub instance (returning only the caller's own matching `endpoint` summary, never another viewer's), and `termDays` to a viewer behind a trusted front. From such a viewer it is also the visit that renews the device ([below](#when-a-devices-notices-end)). |
-| `push.subscribe` | `POST /feed/push/subscribe` | Validates HTTPS-only port-443 endpoint URL, `p256dh` (65-byte P-256 point) / `auth` (16-byte) keys, allowed `eventKinds` (`need-parked`, `pr-ready`, `followup-failed`, `publication-waiting`), and egress policy with [DNS pinning](../GLOSSARY.md#dns-pinning) before upserting the device subscription bound to `(instanceId, viewer, grantRevision)`. |
+| `push.config` | `POST /feed/push/config` | Returns `{ enabled, vapidPublicKey, maxDevices, activeCount, subscription }` for the bound Hub instance (returning only the caller's own matching `endpoint` summary, never another viewer's), and `termDays` to a viewer behind a trusted front. From such a viewer it is also the visit that renews the device ([below](#when-a-devices-notices-end)). To a page that sends `x-jig-question-notices` it adds `questionNotices: true` and names the kind `topic-questions`; an older page never sees that kind. |
+| `push.subscribe` | `POST /feed/push/subscribe` | Validates HTTPS-only port-443 endpoint URL, `p256dh` (65-byte P-256 point) / `auth` (16-byte) keys, allowed `eventKinds` (`need-parked`, `pr-ready`, `followup-failed`, `publication-waiting`, `token-renewal`, `reviewer-silent`, `topic-questions`), and egress policy with [DNS pinning](../GLOSSARY.md#dns-pinning) before upserting the device subscription bound to `(instanceId, viewer, grantRevision)`. |
 | `push.unsubscribe` | `POST /feed/push/unsubscribe` | Deletes the caller's own matching subscription (by `endpoint` or `subscriptionId`) immediately and idempotently. |
 
 Viewer revocation (`revoke hub.json viewer <viewer>`), logout
-(`/auth/logout`, `/auth/logout-all`), and grant narrowing that removes all
-accessible repositories delete the affected subscriptions synchronously before
-acknowledging.
+(`/auth/logout`, `/auth/logout-all`) delete the affected subscriptions
+synchronously before acknowledging. So does a grant narrowing that removes all
+accessible repositories, except for somebody who belongs to a topic: they keep
+their devices.
+
+#### Notices that an agent's questions wait
+
+An agent's questions belong to a [topic](../GLOSSARY.md) and not to a repository,
+so they have a kind of their own, `topic-questions`:
+
+- **The stored question is the record.** At each pass, and at the latest every 30
+  seconds, the Hub works out which open questions of the person are news for this
+  device, by the same rule as the Inbox and without those they put aside. Only
+  the receipt is kept, one for each call that asked (`topic-asked:<batch>`). A
+  repeated call or a restart before the notice is sent therefore gives no second one.
+- **One call, one notice.** It says how many of its questions still wait, as in "3
+  questions wait". Calls that fall into one pass are added up. The Hub counts
+  again right before it starts the request to the push service, and waits for
+  nothing in between: when all are answered nothing goes out, and when some are,
+  the number is the smaller one.
+- **One reminder.** A question whose time passes while it waits is told once more
+  (`topic-due:<question>`), and nothing is chosen for the person.
+- **Only the person asked** is told, on the devices that chose this kind. Questions
+  from before a device chose it, also in the same millisecond, or older than a
+  day, are no news. When the time of such a question passes later, the reminder
+  still comes.
+- **Nobody gets the kind unasked.** A device that had notices before gets it only
+  after its person switches it on in Account. The Inbox says so once on such a
+  device, when a question waits.
+- **Only a number leaves the Hub**, with whether the time has passed. The worker makes
+  the words from them, and a press opens `/#inbox?tab=decisions`. An older worker
+  shows nothing.
+
+`<databasePath>.push` holds since when a device wants these notices
+(`topics_from_ms`). A release before this one ignores that column and the kind. It
+ends the devices of people without a repository, as it always did, and cannot
+read back the settings of a device that chose only questions.
+Whoever changes a device's kinds there switches its questions off, and devices
+that ended there have to be turned on again.
 
 #### When a device's notices end
+
+A device keeps its subscription while its person's access stands and they can read
+a repository **or belong to a topic**, in whatever role
+([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#before-sharing-is-built)).
+An archived or frozen topic counts, a deleted one does not. Whoever leaves their last
+topic and reads no repository loses their devices at the next pass, and nothing is
+sent before that. A revoked person loses them at once, whatever topics they are in.
+When the Hub cannot read who belongs to a topic, it sends nothing to a device that
+depends on it, deletes nothing, and asks again at the next pass.
+Each pass first sends what waits about repositories, without a read of topics, to the
+devices that want questions too. A read of topics that fails then costs a device only
+its notices about questions in that pass, and the failure is reported once for the
+pass. After a read that failed only after half a second or more, the pass asks for no
+more topics, so many devices are not many waits. Whoever it failed for comes last in
+the next pass.
 
 A trusted front ends a person's access without telling the Hub, and a
 subscription made through it carries no browser session. Nothing but the
@@ -259,13 +310,15 @@ access, so such a subscription has a term:
   notification (`aes128gcm` Web Push encryption + ES256 VAPID JWT), re-verify
   the viewer's active grant, browser session or term, repository access, and host
   visibility (for `publication-waiting`). Never emit a notification for a
-  repository the viewer can no longer read.
+  repository the viewer can no longer read. A topic gives no right to one: it
+  only keeps the device, and the notice about questions names no repository.
 - **Audience-safe minimal payloads only.** Send only an opaque event kind, a
   fixed plain-English title and status line, an opaque hashed deduplication
   tag, a relative target path (for example `/#merge/<id>` or `/#work/<id>`),
   and an optional ready-to-merge count. Never place repository names, issue or
   PR titles, tokens, code diffs, secret values, or comment bodies on the lock
-  screen. The worker renders its own fixed text from the event kind.
+  screen. The worker renders its own fixed text from the event kind, and
+  for questions from their number.
 - **Safe click routing.** `isSafePushTargetPath` (in `@jig/protocol/web-push`)
   validates that click target paths are strictly same-origin relative paths
   starting with `/` (rejecting `//`, `/\`, backslashes, control characters,
@@ -298,14 +351,10 @@ title. Merge will be a tab of the Inbox, and `/#merge/<id>` will open that pull
 request there. The act, its words and its checks stay. Today the icon and the page
 title count only pull requests that are ready to merge.
 
-Notices follow repositories today: their kinds, the check before each send, and
-the rule that a device's subscriptions are deleted when its person can read no
-repository any more. A topic needs its own kind of notice. What holds for a
-person who has topics and no repository is
-[open](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#before-sharing-is-built).
-It can already touch the first release: an owner who can read no repository any
-more. It is settled before the first notice about a topic is sent. What a device
-keeps of a topic is open too, and is settled before sharing is built.
+A [notice about questions](#notices-that-an-agents-questions-wait) does not change
+that number yet. What a device keeps of a topic is
+[open](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#before-sharing-is-built),
+and is settled before sharing is built.
 
 #### Seed boundary and transition positions
 

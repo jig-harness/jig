@@ -810,6 +810,7 @@ async function serve(
   pushDelivery = await startup.step("startup.push", () =>
     observeLoopPass("startup.push", () =>
       startOptionalPushDelivery({
+        databasePath: storage.databasePath,
         instanceId: storage.instance.instanceId,
         dashboardOrigin: server.dashboardOrigin,
         recoveryEpoch: anchor.recovery.recoveryEpoch,
