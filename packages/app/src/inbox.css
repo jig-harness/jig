@@ -173,3 +173,117 @@
     min-height: 44px;
   }
 }
+
+/* The tabs keep their place and width whatever they count, and also when
+ * nothing stands open beside the list. */
+.inbox-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-block-end: 1px solid var(--line);
+}
+.inbox-tabs a {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 6px 2px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 620;
+}
+/* Keep the label and its link still as the badge changes or clears. */
+.inbox-tab-count {
+  display: grid;
+  place-items: center;
+  inline-size: calc(4ch + 0.64em);
+  min-block-size: 1.65em;
+  font: 600 0.75rem/1.2 var(--mono);
+}
+/* On a phone the menu lifts its counts above its signs. These stay beside. */
+.inbox-tabs .count.count {
+  position: static;
+  translate: none;
+  min-inline-size: 1.65em;
+  min-block-size: 1.65em;
+  font-size: 0.75rem;
+}
+.inbox-tabs a:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+.inbox-tabs a[aria-current] {
+  color: var(--accent);
+}
+.inbox-tabs a[aria-current]::after {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+  content: "";
+}
+.inbox-says {
+  margin: 0;
+  padding-block: 14px;
+  font-size: 13px;
+}
+.inbox-group + .inbox-says {
+  border-block-start: 1px solid var(--line);
+}
+.inbox-says + .inbox-unasked {
+  font-size: 13px;
+}
+.inbox-count-scope {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.inbox-draft {
+  margin-inline-end: 8px;
+}
+/* Notices scroll inside this space. Its size, including while empty, is
+ * independent of the number and length of the messages. */
+.inbox-coverage {
+  block-size: 4.5rem;
+  margin-block-start: 8px;
+  overflow: auto;
+  overflow-anchor: none;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.inbox-coverage:not(:empty) {
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+}
+.inbox-coverage p {
+  margin: 0;
+}
+.inbox-coverage p + p {
+  margin-block-start: 4px;
+}
+.inbox-card-coverage {
+  margin-block-start: 16px;
+}
+@media (min-width: 761px) {
+  .inbox-card-coverage {
+    display: none;
+  }
+  .view-grid:has(> .work-detail[hidden]) .inbox-tab-bar {
+    inline-size: 37%;
+  }
+}
+
+/* Keep the menu in place when the Inbox count gains a sign or disappears. */
+@media (min-width: 921px) {
+  .relay-nav a:has(> .count.inbox) {
+    padding-inline-end: calc(8px + 2.5rem);
+  }
+  .relay-nav a > .count.inbox {
+    position: absolute;
+    inset-inline-start: calc(100% - 2.5rem);
+  }
+}

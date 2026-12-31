@@ -8,12 +8,16 @@ const SECTIONS = [
   "account",
 ] as const;
 export type Section = (typeof SECTIONS)[number];
+/** The tabs of the Inbox. An address without one means all. */
+export type InboxTab = "all" | "decisions" | "tasks";
 export type Route = {
   section: Section;
   epicId?: string;
   /** The selected record: a `workId`, or an `inboxId` in the Inbox. */
   workId?: string;
   hostId?: string;
+  /** The chosen tab of the Inbox, unless it is the one that holds all. */
+  tab?: InboxTab;
 };
 
 function subject(value: string | undefined): string | undefined {
@@ -25,7 +29,7 @@ function subject(value: string | undefined): string | undefined {
 }
 
 export function relayRoute(hash: string): Route {
-  const [path = ""] = hash.replace(/^#/, "").split("?");
+  const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
   const [view, second, third] = path.split("/");
   if (view === "health") {
     const hostId = subject(second);
@@ -34,10 +38,16 @@ export function relayRoute(hash: string): Route {
   const section = SECTIONS.find((name) => name === view) ?? "work";
   const epicId = view === "epic" ? subject(second) : undefined;
   const workId = view === "epic" ? subject(third) : subject(second);
+  const named = new URLSearchParams(query).get("tab");
+  const tab =
+    section === "inbox" && (named === "decisions" || named === "tasks")
+      ? named
+      : undefined;
   return {
     section,
     ...(epicId ? { epicId } : {}),
     ...(workId ? { workId } : {}),
+    ...(tab ? { tab } : {}),
   };
 }
 
@@ -55,4 +65,10 @@ export function relayHref(
   if (workId && (section !== "epic" || epicId))
     parts.push(encodeURIComponent(workId));
   return `#${parts.join("/")}`;
+}
+
+/** A tab of the Inbox, or an item opened under it. */
+export function inboxHref(tab: InboxTab = "all", inboxId?: string): string {
+  const href = relayHref("inbox", inboxId);
+  return tab === "all" ? href : `${href}?tab=${tab}`;
 }
