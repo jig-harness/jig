@@ -189,12 +189,15 @@ const pulls = (count: number) =>
 /** What the tab leaves to Work, and the way there. */
 export function elsewhereLine({ tab }: MergeListState): HTMLElement[] {
   if (!tab) return [];
-  const { notReady, forOthers, automatic, ofTeams } = tab.elsewhere;
+  const { notReady, forOthers, automatic, ofTeams, unknownLogin } =
+    tab.elsewhere;
   const said = [
     notReady && `${pulls(notReady)} not ready to merge.`,
     forOthers && `${pulls(forOthers)} ready for somebody who may merge.`,
     automatic && `${pulls(automatic)} with auto-merge on.`,
     ofTeams && "Reviews asked of a team are not listed here.",
+    unknownLogin &&
+      "Jig cannot tell which login is yours for some repositories. Review requests there are only in Work, under Everyone.",
   ].filter(Boolean);
   if (!said.length) return [];
   const work = link("See them in Work", "#work?work=pulls");

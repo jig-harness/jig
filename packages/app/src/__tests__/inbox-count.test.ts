@@ -316,3 +316,163 @@ test("a review asked by name with a conflict is no second line about a decision"
     ),
   ).toEqual([row.workId]);
 });
+
+const FORGE = "github.com";
+const asked = (
+  prNumber: number,
+  repoId: string,
+  name: string,
+  forge = FORGE,
+): ViewerRowUpdate => ({
+  ...pull(prNumber, {
+    review: "name",
+    conflict: false,
+    draft: false,
+    byJig: false,
+    answered: false,
+    automatic: false,
+  }),
+  workId: `pull:${forge}:${repoId.length}:${prNumber}`,
+  repoId,
+  requestedReviewers: [name],
+});
+/** Two owners at one forge and a second forge, each asked for both logins, for
+ * a stranger and for a team that is named like a login. */
+const ofOwners = [
+  asked(1, "acme/app", "OCTO"),
+  asked(2, "acme/app", "octo-labs"),
+  asked(3, "acme/app", "stranger"),
+  asked(4, "acme/app", "acme/octo"),
+  asked(11, "labs/site", "octo"),
+  asked(12, "labs/site", "Octo-Labs"),
+  asked(13, "labs/site", "stranger"),
+  asked(21, "acme/mirror", "octo", "forge.example"),
+  asked(22, "acme/mirror", "octo-labs", "forge.example"),
+];
+type Logins = NonNullable<NonNullable<LiveState["authority"]>["reviewLogins"]>;
+const login = (id: string, owners: string[], source = FORGE) => ({
+  source,
+  id,
+  owners,
+});
+const owners: readonly (readonly [
+  string,
+  Logins,
+  readonly number[],
+  boolean,
+])[] = [
+  [
+    "one login at both owners",
+    [login("octo", ["acme", "labs"])],
+    [1, 11],
+    true,
+  ],
+  [
+    "a login at each owner",
+    [login("octo", ["acme"]), login("octo-labs", ["labs"])],
+    [1, 12],
+    true,
+  ],
+  [
+    "the logins the other way round",
+    [login("octo-labs", ["acme"]), login("octo", ["labs"])],
+    [2, 11],
+    true,
+  ],
+  ["no login at the second owner", [login("octo", ["acme"])], [1], true],
+  [
+    "a login at the other forge only",
+    [login("octo", ["acme"], "forge.example")],
+    [21],
+    true,
+  ],
+  [
+    "a login everywhere",
+    [
+      login("octo", ["acme", "labs"]),
+      login("octo-labs", ["acme"], "forge.example"),
+    ],
+    [1, 11, 22],
+    false,
+  ],
+  ["no login at all", [], [], true],
+];
+const personWith = (reviewLogins?: Logins): Partial<LiveState> => ({
+  authority: {
+    ...hello,
+    capabilities: ["work.read"],
+    repositories: [...new Set(ofOwners.map(({ repoId }) => repoId))],
+    // What a page from before `reviewLogins` goes by.
+    workIdentities: [
+      { source: FORGE, id: "octo" },
+      { source: FORGE, id: "octo-labs" },
+    ],
+    ...(reviewLogins ? { reviewLogins } : {}),
+  },
+});
+const CANNOT_TELL = "Jig cannot tell which login is yours";
+
+test.each(owners)(
+  "somebody with several owners has one number on every page: %s",
+  (_, reviewLogins, mine, unknown) =>
+    withStorage(async () => {
+      const number = mine.length ? String(mine.length) : "";
+      using page = open(ofOwners, { over: personWith(reviewLogins) });
+      await until(() => page.numbers().menu === number);
+      expect(page.numbers()).toEqual(everywhere(number));
+      expect(await page.go(relayHref("work"))).toEqual(inWork(number));
+      expect(await page.go(inboxHref("merges"))).toEqual(everywhere(number));
+      await until(() => page.titles().length === mine.length);
+      expect(page.titles().toSorted()).toEqual(
+        mine.map((prNumber) => `Change ${prNumber}`).toSorted(),
+      );
+      const line = page.root.querySelector(".inbox-merges .merge-elsewhere");
+      expect(line?.textContent?.includes(CANNOT_TELL)).toBe(unknown);
+      expect(line?.querySelector("a")?.getAttribute("href")).toBe(
+        "#work?work=pulls",
+      );
+      expect(await page.go(inboxHref())).toEqual(everywhere(number));
+      expect(await page.go(relayHref("work"))).toEqual(inWork(number));
+    }),
+);
+
+test("another login or another right changes the number and the list of an open page", () =>
+  withStorage(async () => {
+    const [both, each, , first] = owners.map(([, logins]) => logins);
+    using page = open(ofOwners, { over: personWith(both) });
+    await page.go(inboxHref("merges"));
+    let version = 2;
+    for (const [logins, feed, mine] of [
+      [each, ofOwners, [1, 12]],
+      [first, ofOwners, [1]],
+      // The right to read the second owner's repositories is gone, and back.
+      [first, ofOwners.slice(0, 4), [1]],
+      [each, ofOwners.slice(4), [12]],
+      [both, ofOwners, [1, 11]],
+    ] as const) {
+      page.set(
+        stateOf(feed, {
+          ...personWith(logins),
+          dataVersion: version,
+          scopeEpoch: version,
+        }),
+      );
+      version += 1;
+      await until(() => page.titles().length === mine.length);
+      expect(page.titles().toSorted()).toEqual(
+        mine.map((prNumber) => `Change ${prNumber}`).toSorted(),
+      );
+      expect(page.numbers()).toEqual(everywhere(String(mine.length)));
+      expect(await page.go(inboxHref())).toEqual(
+        everywhere(String(mine.length)),
+      );
+      await page.go(inboxHref("merges"));
+    }
+  }));
+
+test("an older Hub that names no owners says nothing about several of them", () =>
+  withStorage(async () => {
+    using page = open(ofOwners, { over: personWith() });
+    expect(await page.go(inboxHref("merges"))).toEqual(everywhere(""));
+    expect(page.root.textContent).not.toContain(CANNOT_TELL);
+  }));

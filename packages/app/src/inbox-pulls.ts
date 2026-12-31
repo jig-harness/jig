@@ -8,7 +8,7 @@ import type { LiveState } from "./live-viewer.ts";
 import { mergeStatus } from "./merge-evidence.ts";
 import { readyRowOccurrence } from "./merges-asked.ts";
 import type { PersonalWrites } from "./personal-write.ts";
-import { reviewAsked } from "./review-asked.ts";
+import { mayBeAsked, reviewAsked } from "./review-asked.ts";
 import type { SentAnswers } from "./sent-answers.ts";
 
 export type Reader = Pick<LiveState, "authority" | "now"> & {
@@ -166,12 +166,14 @@ export interface Elsewhere {
   readonly automatic: number;
   /** The review of one of them was asked of a team. */
   readonly ofTeams: boolean;
+  /** Somebody is asked by name where the Hub knows no login of the person. */
+  readonly unknownLogin: boolean;
 }
 
 /** The open pull requests that the tab leaves to Work. `kept` are those that
  * stopped being ready and still have their place on the tab. */
 export function elsewhereCounts(
-  { view, now }: Reader,
+  { authority, view, now }: Reader,
   pulls: TheirPulls,
   kept: readonly { readonly row: ViewerRowUpdate }[],
 ): Elsewhere {
@@ -197,6 +199,9 @@ export function elsewhereCounts(
     ofTeams: states.some(
       ({ row, status }) =>
         status && row.requestedReviewers?.some((name) => name.includes("/")),
+    ),
+    unknownLogin: states.some(
+      ({ row, status }) => status && mayBeAsked(row, authority),
     ),
   };
 }

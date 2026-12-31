@@ -252,9 +252,13 @@ checks and the suggested order are those of
 
 *Merges* holds what waits for the person who looks: the pull requests that they
 may merge and are ready, and those whose review was asked of them by name.
-The dashboard can confirm a named review when the Hub reports one login at
-the forge and all readable repositories belong to the pull request's owner.
-Reviews with an ambiguous login and reviews asked of a team belong in Work. One
+A named review is theirs when it names the login they have for the owner of the
+repository, at the forge of the pull request. The Hub tells the page which login
+that is: the one recorded for the owner, or, for somebody with no recorded login
+whose readable repositories have one owner, the only account stated at the forge.
+A login that is theirs at another owner is a stranger's there. Where the Hub
+cannot tell, the review is not counted, and the line under the list says that
+such requests are only in Work. Reviews asked of a team belong in Work too. One
 with auto-merge on waits for nobody, unless its review was asked of the person by
 name, and neither does one that the person has just asked to merge. The other
 open pull requests are a number under the list, with a link to Work, and where one of them waits for a team the line says that

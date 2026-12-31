@@ -3569,6 +3569,12 @@ names one for each owner in `forgeLogins` instead, in lower case:
 "forgeLogins": { "acme": "alice", "acme-labs": "alice-labs" }
 ```
 
+Each `forgeLogins` value must be 1–39 characters long and use ASCII letters or digits, with single hyphens allowed between them, so a login such as `alice_acme` is refused.
+
+The login for an owner also says which review requests in that owner's
+repositories are the person's, and so stand in their Inbox. With several owners
+and no login here, those requests are only in Work.
+
 A merge is asked for, checked and recorded under the login for the owner of its
 repository, and that login needs write access there. With `work.merge`, an
 owner of the scope's repositories without a login is refused. Another login for

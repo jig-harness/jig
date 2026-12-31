@@ -538,6 +538,7 @@ async function authenticateRequest(
     workOutside: headers.get("x-jig-work-outside") === "1",
     activeWork: headers.get(ACTIVE_WORK_HEADER) === "1",
     operateRepositories: headers.get("x-jig-operate-repositories") === "1",
+    reviewLogins: headers.get("x-jig-review-logins") === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
