@@ -15,14 +15,42 @@ import type {
 } from "./analysis.ts";
 import { OUTCOMES } from "./analysis.ts";
 import type { Audit, Precision } from "./audit.ts";
-import { ATTRIBUTE_KEYS, type MergeMapping } from "./model.ts";
+import {
+  ATTRIBUTE_KEYS,
+  type MergeMapping,
+  type RepairOriginConflict,
+} from "./model.ts";
 import type { Protocol } from "./protocol.ts";
 
 export type Source =
   | { kind: "demonstration"; label: string }
   | { kind: "observation"; label: string };
 
-export interface StudyResult {
+/** Origin disclosure among fix commits in the report's scored date range. */
+export interface RepairOriginCoverage {
+  total: number;
+  change: number;
+  none: number;
+  unknown: number;
+  missing: number;
+  malformed: number;
+  namedShare: number | null;
+  unknownShare: number | null;
+  missingShare: number | null;
+}
+
+export interface RepairOriginSummary {
+  repairOrigins: RepairOriginCoverage;
+  repairOriginConflicts: Array<RepairOriginConflict & { commit: string }>;
+  repairOriginIssues: Array<{ commit: string; detail: string }>;
+  repairOriginGaps: Array<{
+    commit: string;
+    subject: string;
+    status: "missing" | "malformed";
+  }>;
+}
+
+export interface StudyResult extends RepairOriginSummary {
   source: Source;
   repository: string;
   branch: string;
@@ -98,28 +126,103 @@ function protocolLines(p: Protocol, digestValue: string): string[] {
   ];
 }
 
-function rateText(rates: BandRates["rates"], id: OutcomeId): string {
-  const r = rates[id];
-  if (r.den === 0) return "0 of 0 over (no changes)";
-  const known = r.den - r.open - r.unknown;
-  return `${r.over} of ${r.den} over; bounds ${pct(r.low)} to ${pct(r.high)} (open ${r.open}, unknown ${r.unknown}); coverage ${pct(r.coverage)} (${known}/${r.den} known)`;
+function originCoverageText(coverage: RepairOriginCoverage): string {
+  const {
+    total,
+    change,
+    unknown,
+    missing,
+    namedShare,
+    unknownShare,
+    missingShare,
+  } = coverage;
+  const share = (count: number, value: number | null) =>
+    `${count}/${total}${value === null ? "" : ` (${pct(value)})`}`;
+  return `fix origins in study: unknown ${share(unknown, unknownShare)}, missing ${share(missing, missingShare)}, named ${share(change, namedShare)}${total === 0 ? " (no fixes)" : ""}`;
 }
 
-function bandLines(band: BandRates): string[] {
+function originLines({
+  repairOrigins,
+  repairOriginGaps,
+  repairOriginIssues,
+  repairOriginConflicts,
+}: RepairOriginSummary): string[] {
+  const { change, none, malformed } = repairOrigins;
+  const lines = [
+    `Fix origin statements: ${change} named, ${none} none, ${malformed} malformed; ${originCoverageText(repairOrigins)}.`,
+  ];
+  if (repairOriginIssues.length > 0)
+    lines.push(
+      "",
+      "Unusable repair statements:",
+      ...repairOriginIssues.map(
+        ({ commit, detail }) => `  ${commit} ${sanitizeText(detail)}`,
+      ),
+    );
+  if (repairOriginConflicts.length > 0)
+    lines.push(
+      "",
+      "Conflicting repair statements:",
+      ...repairOriginConflicts.map(
+        ({ commit, kept, passedOver }) =>
+          `  ${commit} Kept ${sanitizeText(kept)} over ${sanitizeText(passedOver)}.`,
+      ),
+    );
+  if (repairOriginGaps.length === 0) return lines;
+  lines.push(
+    "",
+    "Landed fixes that need a statement:",
+    ...repairOriginGaps.map(
+      ({ commit, subject, status }) =>
+        `  ${commit} ${sanitizeText(subject)} (${status === "missing" ? "missing" : "unusable"})`,
+    ),
+    "",
+    "Open a follow-up pull request to the same branch with a chore: title and a tracked change.",
+    "Choose Squash and merge. Put these lines in a separate paragraph at the end of the final commit message before confirming.",
+    "  Repair-Origin-For: <full commit ID above>",
+    "  Repair-Origin: unknown",
+    "Use `none` if no change caused the defect, or name the change and how you found it, for example `#123 (base probe)`.",
+  );
+  return lines;
+}
+
+export function repairOriginReport(
+  result: RepairOriginSummary &
+    Pick<StudyResult, "repository" | "branch" | "cut">,
+): string {
+  return [
+    `Landed repair origins for ${sanitizeText(result.repository)} on ${sanitizeText(result.branch)} through ${sanitizeText(result.cut)}.`,
+    ...originLines(result),
+  ].join("\n");
+}
+
+function rateText(
+  rates: BandRates["rates"],
+  id: OutcomeId,
+  origins: string,
+): string {
+  const r = rates[id];
+  if (r.den === 0) return "0 of 0 over (no changes); " + origins;
+  const known = r.den - r.open - r.unknown;
+  return `${r.over} of ${r.den} over; bounds ${pct(r.low)} to ${pct(r.high)} (open ${r.open}, unknown ${r.unknown}); coverage ${pct(r.coverage)} (${known}/${r.den} known); ${origins}`;
+}
+
+function bandLines(band: BandRates, origins: string): string[] {
   const name = band.band === "all" ? "all bands" : band.band;
-  if (band.den === 0) return [`  ${name}: no changes`];
-  const lines = [`  ${name}: ${plural(band.den, "change")}`];
+  const count = band.den === 0 ? "no changes" : plural(band.den, "change");
+  const lines = [`  ${name}: ${count}`];
+  if (band.den === 0 && band.band !== "all") return lines;
   for (const outcome of OUTCOMES) {
     const tag = outcome.candidate ? " [unadjudicated]" : "";
     lines.push(
-      `    ${outcome.label}${tag}: ${rateText(band.rates, outcome.id)}`,
+      `    ${outcome.label}${tag}: ${rateText(band.rates, outcome.id, origins)}`,
     );
   }
   if (band.revisionSharesEligible > 0) {
     const med =
       band.revisionMedianShare === null ? "-" : pct(band.revisionMedianShare);
     lines.push(
-      `    share of a change's lines touched by any later revision: median ${med} over ${band.revisionSharesCollected} of ${band.revisionSharesEligible} eligible closed changes with added lines (coverage ${pct(band.revisionShareCoverage)})`,
+      `    share of a change's lines touched by any later revision: median ${med} over ${band.revisionSharesCollected} of ${band.revisionSharesEligible} eligible closed changes with added lines (coverage ${pct(band.revisionShareCoverage)}); ${origins}`,
     );
   }
   return lines;
@@ -131,7 +234,10 @@ function attributeRowLabel(row: AttributeComparison): string {
   return sanitizeText(row.value);
 }
 
-function attributeLines(rows: readonly AttributeComparison[]): string[] {
+function attributeLines(
+  rows: readonly AttributeComparison[],
+  origins: string,
+): string[] {
   const knownAttrs = new Set(
     rows.filter((row) => !row.missing).map((row) => row.attribute),
   );
@@ -146,7 +252,7 @@ function attributeLines(rows: readonly AttributeComparison[]): string[] {
     lines.push(`  ${attr}:`);
     for (const row of rows.filter((r) => r.attribute === attr)) {
       lines.push(
-        `    ${row.band} / ${attributeRowLabel(row)}: ${rateText(row.rates, "candidate-type")}; fallback: ${rateText(row.rates, "candidate-fallback")}`,
+        `    ${row.band} / ${attributeRowLabel(row)}: ${rateText(row.rates, "candidate-type", origins)}; fallback: ${rateText(row.rates, "candidate-fallback", origins)}`,
       );
     }
   }
@@ -188,7 +294,7 @@ function unmatchedLines(
   ];
 }
 
-function auditLines(audit: Audit): string[] {
+function auditLines(audit: Audit, origins: string): string[] {
   const { sheet, precision } = audit;
   const lines = [
     `Audit sheet ${sanitizeText(sheet.sheetId)} (seeded with ${sheet.seed}; the group each row belongs to is hidden):`,
@@ -199,16 +305,16 @@ function auditLines(audit: Audit): string[] {
       `  ${sanitizeText(row.row)}  pair ${sanitizeText(row.pairId)}  base ${sanitizeText(row.baseId)} (${sanitizeText(row.baseCommit.slice(0, 12))})  later ${sanitizeText(row.laterId)} (${sanitizeText(row.laterCommit.slice(0, 12))})  grade: __`,
     );
   if (sheet.rows.length === 0) lines.push("  no rows selected");
-  lines.push(precisionLine(precision));
+  lines.push(precisionLine(precision, origins));
   return lines;
 }
 
-function precisionLine(p: Precision): string {
+function precisionLine(p: Precision, origins: string): string {
   if (p.flaggedGraded === 0)
     return `  Precision: not yet graded (${plural(p.flaggedSelected, "flagged row")} ${p.flaggedSelected === 1 ? "awaits" : "await"} grading).`;
   const share = p.share === null ? "-" : pct(p.share);
   const left = p.flaggedSelected - p.flaggedGraded;
-  return `  Flagged precision: ${p.flaggedRealDefects} of ${p.flaggedGraded} graded rows were real defects (${share}); ${plural(left, "flagged row")} still ungraded.`;
+  return `  Flagged precision: ${p.flaggedRealDefects} of ${p.flaggedGraded} graded rows were real defects (${share}); ${plural(left, "flagged row")} still ungraded; ${origins}.`;
 }
 
 function reportHeader(result: StudyResult): string {
@@ -218,19 +324,27 @@ function reportHeader(result: StudyResult): string {
 }
 
 export function report(result: StudyResult): string {
-  const { source, protocol, digest: digestValue, mappings } = result;
+  const {
+    source,
+    protocol,
+    digest: digestValue,
+    mappings,
+    repairOrigins,
+  } = result;
+  const origins = originCoverageText(repairOrigins);
   const lines = [
     reportHeader(result),
     "Candidate rates are unadjudicated: a candidate repair is a lead to check, not a verdict.",
     `Changes: ${result.changes} (all first-parent branch units); merge mappings: squash ${mappings.squash}, merge commit ${mappings.merge}, rebase ${mappings.rebase}, direct ${mappings.direct}.`,
+    ...originLines(result),
   ];
   for (const reading of result.readings) {
     lines.push(
       "",
       `Follow-up window ${reading.windowDays} days:`,
-      ...reading.bands.flatMap((band) => bandLines(band)),
-      ...bandLines(reading.overall),
-      ...attributeLines(reading.attributes),
+      ...reading.bands.flatMap((band) => bandLines(band, origins)),
+      ...bandLines(reading.overall, origins),
+      ...attributeLines(reading.attributes, origins),
     );
   }
   const extra = unmatchedLines(
@@ -239,7 +353,7 @@ export function report(result: StudyResult): string {
     result.evidenceAmbiguous,
   );
   if (extra.length > 0) lines.push("", "Unmatched statements:", ...extra);
-  lines.push("", ...auditLines(result.audit));
+  lines.push("", ...auditLines(result.audit, origins));
   lines.push("", ...protocolLines(protocol, digestValue));
   lines.push(
     "",
