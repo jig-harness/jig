@@ -47,13 +47,20 @@ import {
 
 const HOUR_MS = 3_600_000;
 
-/** Who writes. The Hub keeps marks of the key and of the request, which only
- * its own secret can make, and never what the agent sent. */
-export interface TopicAuthor {
+/** Who sent a write. The Hub keeps marks of the key and of the request, which
+ * only its own secret can make, and never what was sent. */
+export interface TopicSender {
   readonly person: string;
-  readonly operation: "topic.write" | "decision.ask";
+  readonly operation:
+    | "topic.write"
+    | "decision.ask"
+    | "decision.answer"
+    | "decision.tell";
   readonly keyMark: string;
   readonly requestMark: string;
+}
+/** An agent that writes, with the topics that its token uses. */
+export interface TopicAuthor extends TopicSender {
   readonly reaches: TokenReaches;
 }
 /** Whoever holds the lead writes, with the revision that they read. */
@@ -99,11 +106,11 @@ export interface QuestionsAsked extends TopicWritten {
 
 const keyDigest = (key: string) => digestBytes(new TextEncoder().encode(key));
 
-const countOf = (db: Queries, query: ReturnType<typeof sql>) =>
+export const countOf = (db: Queries, query: ReturnType<typeof sql>) =>
   storedInteger(first<{ n: bigint }>(db, query)?.n ?? 0, "count");
 
 /** The rows of a new event, and the revision that the topic has with it. */
-function advance(
+export function advance(
   tx: Queries,
   topic: Pick<TopicRow, "topicId" | "revision">,
   nowMs: number,
@@ -146,17 +153,14 @@ function useTopics(tx: Queries, nowMs: number): void {
     tx.run(sql`INSERT INTO topics_used VALUES (1,${nowMs})`);
 }
 
-export function topicWriteOperations(
-  mutate: RecoveryMutation,
-  now: () => number,
-  random: Random,
-) {
+/** Writes of a topic with their receipts. */
+export function topicReceipts(mutate: RecoveryMutation, now: () => number) {
   const clock = () => safeInteger(now(), "Hub clock");
 
   /** One write with its receipt, which the same request gets again. `decide`
    * runs once the request is new, and what it makes is kept with the texts. */
-  function written<Receipt extends TopicWritten>(
-    author: TopicAuthor,
+  return function written<Receipt extends object>(
+    author: TopicSender,
     refusal: (tx: Queries) => ReturnType<typeof refuse> | undefined,
     reachesReceipt: (tx: Queries, receipt: Receipt) => boolean,
     decide: (
@@ -204,7 +208,19 @@ export function topicWriteOperations(
       },
       { evidenceList: () => (texts.length ? texts : undefined) },
     );
-  }
+  };
+}
+
+/** What a person did on their page. It has limits of its own, so it never uses
+ * up what agents may write. */
+const BY_PERSON = sql`COALESCE(json_extract(body,'$.what'),'') IN ('answered','own-words','explain')`;
+
+export function topicWriteOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  random: Random,
+) {
+  const written = topicReceipts(mutate, now);
 
   /** A write to a topic that exists. */
   function writtenTo<Receipt extends TopicWritten>(
@@ -237,7 +253,8 @@ export function topicWriteOperations(
         const recent = countOf(
           tx,
           sql`SELECT count(*) AS n FROM event_record WHERE p='work' AND family='topic-event'
-            AND binding=${topic.topicId} AND occurred_ms>${nowMs - HOUR_MS}`,
+            AND binding=${topic.topicId} AND occurred_ms>${nowMs - HOUR_MS}
+            AND NOT ${BY_PERSON}`,
         );
         if (recent >= MAX_TOPIC_WRITES_PER_HOUR) return refuse("rate-limited");
         const receipt = decide(tx, topic, nowMs, keep);
@@ -427,6 +444,33 @@ export function topicWriteOperations(
           return { topicId, revision, term };
         },
       );
+    },
+
+    /** The leading session received the answers up to `through`. This adds no
+     * event, so that hearing of an answer is no news of the topic. */
+    async hearTopicAnswers(
+      author: Pick<TopicAuthor, "person" | "reaches">,
+      at: Pick<LedWrite, "topicId" | "term" | "leadKey"> & {
+        readonly through: number;
+      },
+    ) {
+      const { topicId, term } = at;
+      let revision = 0;
+      const heard = await mutate("work", [], (tx) => {
+        const topic = reachedTopic(tx, author.person, topicId, author.reaches);
+        if (!topic) return refuse("not-found");
+        if (term !== topic.term || topic.keyDigest !== keyDigest(at.leadKey))
+          return refuse("lease-lost");
+        if (at.through > topic.revision) return refuse("stale-revision");
+        ({ revision } = topic);
+        if (at.through <= topic.seen) return unchanged;
+        tx.run(sql`UPDATE topic_lead SET seen_seq=${at.through}
+          WHERE p='work' AND topic_id=${topicId} AND term=${term}`);
+        return changed;
+      });
+      return heard.ok
+        ? ({ ...heard, receipt: { topicId, revision, term } } as const)
+        : heard;
     },
 
     /** Ask the owner all of these, or none of them. */

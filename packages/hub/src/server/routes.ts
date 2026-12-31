@@ -62,6 +62,14 @@ import {
   TOPIC_WRITE_PATH,
 } from "@jig/protocol/topic-calls";
 import { TOPIC_OWN_PATH, TOPIC_OWN_ROUTE } from "@jig/protocol/topic-own";
+import {
+  DECISION_ANSWER_PATH,
+  DECISION_LATER_PATH,
+  DECISION_LIST_PATH,
+  DECISION_ROUTES,
+  DECISION_TELL_PATH,
+  MAX_TELL_BYTES,
+} from "@jig/protocol/decision-calls";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import {
   MAX_WORKING_SET_BYTES,
@@ -260,6 +268,11 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     mountBinding(tables, audience, { name: "beside", routes: BESIDE_ROUTES });
   }
   mountBinding(tables, "cli", { name: "token", routes: TOKEN_ONLY_ROUTES });
+  // An answer is a person's: no token, host or tool has a binding with it.
+  mountBinding(tables, "browser", {
+    name: "decisions",
+    routes: DECISION_ROUTES,
+  });
   mountBinding(tables, "browser", {
     name: "own-topics",
     routes: { [TOPIC_OWN_ROUTE.name]: TOPIC_OWN_ROUTE },
@@ -390,6 +403,9 @@ const SHORT_FEED_PATHS: ReadonlySet<string> = new Set([
   "/feed/push/unsubscribe",
   EXPORT_PAGE_PATH,
   EXPORT_START_PATH,
+  DECISION_LIST_PATH,
+  DECISION_ANSWER_PATH,
+  DECISION_LATER_PATH,
 ]);
 
 export function bodyLimit(listener: HubListener, path: string): number {
@@ -404,6 +420,8 @@ export function bodyLimit(listener: HubListener, path: string): number {
       return MAX_WORKING_SET_BYTES;
     case DECISION_ASK_PATH:
       return MAX_ASK_BYTES;
+    case DECISION_TELL_PATH:
+      return MAX_TELL_BYTES;
     case TOPIC_WRITE_PATH:
       return MAX_TOPIC_WRITE_BYTES;
     case TEAMS_PATH:

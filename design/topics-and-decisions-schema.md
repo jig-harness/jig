@@ -414,7 +414,9 @@ them takes time. In that time a topic can get another owner, be frozen or lose
 its person, and the token can end. So each read asks again once it has the
 words: whether the person still has a number, owns the topic, and reaches it
 with this token, and then whether the token or session is live. One topic is then
-answered like one that does not exist, and a list leaves it out.
+answered like one that does not exist, and a list leaves it out. A person's
+answers and own words are read by an agent in the same way, and so are the cards
+on the person's own page.
 
 A list reads only as many rows as it needs. *Find* reads at most 100 titles at
 one look and shows at most 20 topics. When there is more, it gives a mark, the

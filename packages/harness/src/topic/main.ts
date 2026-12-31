@@ -11,13 +11,19 @@ import {
   topicPayloadProblem,
 } from "@jig/protocol/topic-calls";
 import { cliRequest } from "../hub/arguments.ts";
-import { connectHub } from "../hub/client.ts";
+import { connectHub, type HubClient } from "../hub/client.ts";
 import { jigHome } from "../record.ts";
 import { errorName } from "../refusal.ts";
 import { parseTopicArgs, type TopicInvocation } from "./arguments.ts";
-import { keepLead, keptLead, prepareLeads } from "./lead-file.ts";
+import {
+  type KeptLead,
+  keepLead,
+  keptLead,
+  prepareLeads,
+} from "./lead-file.ts";
 
 type Call = Extract<TopicInvocation, { kind: "call" }>;
+type Held = Pick<KeptLead, "topicId" | "term" | "leadKey">;
 type Code = ErrorEnvelope["payload"]["code"];
 
 /** What helps after a refusal of the token itself. The Hub refuses it before it
@@ -83,11 +89,14 @@ function payloadOf({ route, payload, lead, file }: Call, home: string) {
   const whole = { ...payload };
   if (file) whole[file.field] = fileValue(file);
   let instanceId: string | undefined;
+  let held: Held | undefined;
   if (lead !== undefined) {
     const kept = keptLead(home, lead);
     if (typeof kept === "string") throw new Told("invalid-request", kept);
     const { topicId, term, leadKey } = kept;
-    Object.assign(whole, { topicId, term, leadKey });
+    // Reading takes no lead. Saying what was read does.
+    held = { topicId, term, leadKey };
+    Object.assign(whole, route === "topic.read" ? { topicId } : held);
     ({ instanceId } = kept);
   }
   const problem = topicPayloadProblem(route, whole);
@@ -96,7 +105,7 @@ function payloadOf({ route, payload, lead, file }: Call, home: string) {
       "invalid-request",
       `Nothing was sent. The value at ${problem} is missing, too long or not of its kind.`,
     );
-  return { whole, instanceId };
+  return { whole, instanceId, held };
 }
 
 /** Refusals that say the Hub wrote nothing. After any other the outcome is open. */
@@ -113,9 +122,36 @@ const DECIDED: ReadonlySet<Code> = new Set<Code>([
   "instance-mismatch",
 ]);
 
-async function send(call: Call, env: NodeJS.ProcessEnv): Promise<string> {
-  const home = jigHome(env.JIG_HOME);
-  const { whole, instanceId: ownHub } = payloadOf(call, home);
+interface Sent {
+  readonly line: string;
+  /** What is left to do once the line was printed. */
+  readonly printed?: () => Promise<void>;
+}
+
+/** Tells the Hub, once the answers were printed, that this session has them. */
+const receivedBy =
+  (client: HubClient, held: Held, through: number) =>
+  async (): Promise<void> => {
+    const heard = {
+      act: "heard",
+      ...held,
+      through,
+      idempotencyKey: crypto.randomUUID(),
+    };
+    const said = await client.call(
+      "topic.write",
+      cliRequest("topic.write", heard),
+    );
+    if (said.ok) return;
+    const { code, reason } = said.error.payload;
+    throw new Told(
+      code,
+      `${reason} The answers stand above, but the Hub does not know that you have them. The next read shows them again.`,
+    );
+  };
+
+/** The Hub of this machine, which is the one that gave the lead. */
+async function reachedHub(env: NodeJS.ProcessEnv, ownHub: string | undefined) {
   const connection = connectHub(env, new AbortController().signal);
   if ("error" in connection)
     throw new Told(
@@ -134,6 +170,13 @@ async function send(call: Call, env: NodeJS.ProcessEnv): Promise<string> {
       "instance-mismatch",
       "Another Hub gave this lead. Nothing was sent.",
     );
+  return { client: connection.client, instanceId };
+}
+
+async function send(call: Call, env: NodeJS.ProcessEnv): Promise<Sent> {
+  const home = jigHome(env.JIG_HOME);
+  const { whole, instanceId: ownHub, held } = payloadOf(call, home);
+  const { client, instanceId } = await reachedHub(env, ownHub);
   const takesLead = whole.act === "create" || whole.act === "lead";
   const again = `Run the same command again with --key ${String(whole.idempotencyKey)}, and it is written once.`;
   if (takesLead)
@@ -147,7 +190,7 @@ async function send(call: Call, env: NodeJS.ProcessEnv): Promise<string> {
     }
 
   const { route } = call;
-  const result = await connection.client.call(route, cliRequest(route, whole));
+  const result = await client.call(route, cliRequest(route, whole));
   if (!result.ok) {
     const { code, reason: said } = result.error.payload;
     const reason = hubSaid(code, said);
@@ -158,14 +201,28 @@ async function send(call: Call, env: NodeJS.ProcessEnv): Promise<string> {
     );
   }
   const { payload } = result.reply;
-  if (route !== "topic.write") return JSON.stringify(payload);
+  const line = JSON.stringify(payload);
+  if (route !== "topic.write") {
+    const shown = payload as TopicCalls["topic.read"]["reply"]["payload"];
+    if (
+      shown.view !== "answers" ||
+      !shown.entries.length ||
+      !held ||
+      whole.after !== undefined
+    )
+      return { line };
+    return {
+      line,
+      printed: receivedBy(client, held, shown.through),
+    };
+  }
   const { leadKey, ...receipt } =
     payload as TopicCalls["topic.write"]["reply"]["payload"];
-  if (leadKey === undefined) return JSON.stringify(receipt);
+  if (leadKey === undefined) return { line };
   const { topicId, term } = receipt;
   try {
     const lead = keepLead(home, { instanceId, topicId, term, leadKey });
-    return JSON.stringify({ ...receipt, lead });
+    return { line: JSON.stringify({ ...receipt, lead }) };
   } catch (error) {
     throw new Told(
       "dependency-unavailable",
@@ -196,7 +253,9 @@ export async function runTopic(
       throw new Told("invalid-request", parsed.reason);
     if (parsed.kind === "person")
       throw new Told("outside-scope", PERSON_REQUIRED);
-    await say(`${await send(parsed, env)}\n`);
+    const { line, printed } = await send(parsed, env);
+    await say(`${line}\n`);
+    await printed?.();
     return 0;
   } catch (error) {
     if (error instanceof Told) ({ code, message: reason } = error);

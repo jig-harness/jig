@@ -490,8 +490,9 @@ other kind and proves the copy. It works the same in both directions.
    with only the [database's fields](#the-database-in-postgresql) changed. The
    recovery log stays the same one.
    Give `statePath` the first one's `databasePath`: the devices of
-   [Web Push](#web-push-notifications) are in a file beside it, `<databasePath>.push`, which
-   `transfer` doesn't copy. On the way back to a new file, copy that file to
+   [Web Push](#web-push-notifications) and the questions that people put aside are
+   in files beside it, `<databasePath>.push` and `<databasePath>.topics`, which
+   `transfer` doesn't copy. On the way back to a new file, copy them to
    the new name while the Hub is stopped.
 2. Stop the Hub with SIGTERM, wait until it has ended by itself, and keep it
    from starting again. After a crash, start it once more and stop it.
@@ -4073,6 +4074,52 @@ configuration. An item of another repository, one bound to none and one that
 does not exist all give the same `not-found`. An item has a work ID, and is
 shown, only if each part has nothing but letters, digits, `.`, `_` and `-` and
 the whole ID has at most 128 characters.
+
+### Answer an agent's question
+
+A question that an agent asked in a [topic](../harness/README.md#topics-and-questions)
+is answered by a person in their signed-in browser: the one who was asked, or
+the topic's owner. Four calls on `feed` and `auth` do it, each with the page's
+exact `Origin` and `X-Jig-Csrf`. No token, host or tool has them, so an agent
+cannot answer.
+
+| Call | Does |
+| --- | --- |
+| `decision.list` (`POST /feed/decisions/list`) | Shows what waits for the person, up to 50 questions at a time, and what was answered in the last day; or one question by its `askId`. While more waits, the reply holds `next`: send it as `after` to go on. The time of a question is exact for the person whose agent asked it, and only its day for everybody else |
+| `decision.answer` (`POST /feed/decisions/answer`) | Answers, or changes an answer |
+| `decision.tell` (`POST /feed/decisions/tell`) | Tells the agent something in the person's own words, or asks it to explain. It closes and frees nothing |
+| `decision.later` (`POST /feed/decisions/later`) | Puts a question aside for this person alone, for a day or until it is due |
+
+An answer, own words and *explain* name the wording that the page showed
+(`revision` and `digest`) and the answer that stood there (`answerSeen`, or 0).
+The Hub compares them in the write itself and records nothing when one is not
+the present one:
+
+| Refusal | Why |
+| --- | --- |
+| `404 not-found` | The question does not exist, or is not this person's to answer |
+| `403 outside-scope` | The question is about a repository in which the person may not decide now |
+| `403 effect-forbidden` | The question is protected. Nobody answers it here |
+| `409 stale-revision` | The wording or its evidence changed |
+| `409 already-consumed` | Another answer was recorded since |
+| `409 attempt-closed` | The question is not open any more, or its words were erased |
+| `409 exclusivity-held` | For an answer alone: the question waits for the answer to another one |
+| `429 rate-limited` | The hourly limit of 240 counts a person's answers and messages in all topics. None of them uses up what agents may write |
+
+A changed answer is a new one that names the one it changes, and the old one
+stays as it was. The same `idempotencyKey` gets the same receipt. The recovery
+log keeps the chosen option, the time and the person's random number for as
+long as the topic lives. Own words are a text beside the log that can be erased.
+Own words and *explain* close and free nothing, so an answered question and one
+that waits for another take them too.
+
+Questions put aside are in a file of their own, `<databasePath>.topics` (mode
+`0600`), and in no log and no backup. If it is lost, those questions are back.
+If the Hub cannot read it, they are back too, and the list says so
+(`asideUnknown`). The operator's log then has `hub.defect` with the phase
+`later-questions`. Delete the file: it holds nothing
+else. Putting a question aside decides nothing. So it needs no right in the question's
+repository, and whoever lost that right can still clear their Inbox.
 
 ### Post a message or a question to the Inbox
 

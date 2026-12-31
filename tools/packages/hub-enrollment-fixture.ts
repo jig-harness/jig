@@ -205,6 +205,8 @@ export async function openHub(
     /** Wraps each handler for hosts, to see what a host asks. */
     readonly watched?: (kind: string, handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    /** Hears which part of the identity operations failed. */
+    readonly onDefect?: (phase: string) => void;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
       Pick<ConnectorIntakeOptions, "config" | "sources" | "clock">
@@ -514,6 +516,8 @@ export async function openHub(
         hub,
         instance: config.instance,
         signingKey,
+        databasePath: config.databasePath,
+        onDefect: options.onDefect ?? (() => undefined),
         dashboardOrigin,
         now: scratch.clock.now,
         frontSecret: FRONT_SECRET,

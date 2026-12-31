@@ -2,6 +2,13 @@
 // against a whole Hub on SQLite and on PostgreSQL. A lead's key is in no
 // output, no refusal and no log, and only the machine's account can read it.
 import { describe, expect, test } from "bun:test";
+import type { DecisionCard } from "../../packages/protocol/src/decision-calls.ts";
+import {
+  answerTo,
+  cardOf,
+  cardsOf,
+  pressAnswer,
+} from "./hub-decision-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import {
   chmodSync,
@@ -349,6 +356,103 @@ describe.each(ENGINES)("what a session needs next on %s", (engine) => {
     });
   }, 60_000);
 });
+
+test.each(ENGINES)(
+  "reading answers with --after leaves both answers unread on %s",
+  async (engine) => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopicHub(engine, scratch);
+    const { hub } = opened;
+    const { token, page } = await tokenOf(hub, AGENT);
+    const { json } = machine(
+      scratch.directory,
+      hub.listeners.feed.origin,
+      token,
+    );
+    const { topicId, lead } = await json([
+      "topic",
+      "write",
+      "create",
+      "--title",
+      "Where the shelf goes",
+    ]);
+    await json(
+      `decision ask --lead ${lead} --revision 1 --file -`.split(" "),
+      JSON.stringify(questions(2)),
+    );
+    const { waiting } = await cardsOf(hub, page);
+    const [first, second] = waiting as [DecisionCard, DecisionCard];
+    const resume = ["topic", "read", "resume", topicId];
+    const answers = ["topic", "read", "answers", "--lead", lead];
+
+    await pressAnswer(hub, page, answerTo(first));
+    const last = await json(resume);
+    expect(last).toMatchObject({ revision: 3, unread: 1 });
+    await pressAnswer(hub, page, answerTo(second));
+    expect(
+      await json([...answers, "--after", String(last.revision)]),
+    ).toMatchObject({
+      entries: [{ what: "answered", number: 2 }],
+    });
+    expect((await cardOf(hub, page, first.askId)).answer?.received).toBe(false);
+    expect((await cardOf(hub, page, second.askId)).answer?.received).toBe(
+      false,
+    );
+    expect(await json(resume)).toMatchObject({ unread: 2 });
+    expect(await json(answers)).toMatchObject({
+      entries: [
+        { what: "answered", number: 1 },
+        { what: "answered", number: 2 },
+      ],
+    });
+    expect((await cardOf(hub, page, first.askId)).answer?.received).toBe(true);
+    expect((await cardOf(hub, page, second.askId)).answer?.received).toBe(true);
+    expect(await json(resume)).toMatchObject({ unread: 0 });
+  },
+  60_000,
+);
+
+test("a session reads the answers once, and says that it has them only once they are printed", async () => {
+  using scratch = enrollmentScratch();
+  await using opened = await openTopicHub("SQLite", scratch);
+  const { hub } = opened;
+  const { token, page } = await tokenOf(hub, AGENT);
+  const { run, json } = machine(
+    scratch.directory,
+    hub.listeners.feed.origin,
+    token,
+  );
+  const { topicId, lead } = await json([
+    ..."topic write create --title".split(" "),
+    "Where the shelf goes",
+  ]);
+  const ask = `decision ask --lead ${lead} --revision 1 --file -`.split(" ");
+  await json(ask, JSON.stringify(questions(2)));
+  const answers = ["topic", "read", "answers", "--lead", lead];
+  expect(await json(answers)).toMatchObject({ entries: [] });
+  const { waiting } = await cardsOf(hub, page);
+  const [first, second] = waiting as [DecisionCard, DecisionCard];
+  await pressAnswer(hub, page, answerTo(first));
+  expect(await json(["topic", "read", "resume", topicId])).toMatchObject({
+    unread: 1,
+  });
+  const one = { what: "answered", number: 1, option: "b", name: "Right" };
+  expect(await json(answers)).toMatchObject({ entries: [one], more: false });
+  expect((await cardOf(hub, page, first.askId)).answer?.received).toBe(true);
+  expect(await json(answers)).toMatchObject({ entries: [] });
+  expect(await json([...answers, "--after", "0"])).toMatchObject({
+    entries: [one],
+  });
+
+  // Another session took the lead, so this one shows the answer and says that
+  // the Hub does not count it as received.
+  await pressAnswer(hub, page, answerTo(second));
+  await json(["topic", "write", "lead", topicId, "--revision", "4"]);
+  const { stdout, stderr } = await run(answers, { exit: 5 });
+  expect(JSON.parse(stdout)).toMatchObject({ entries: [{ number: 2 }] });
+  expect(stderr).toStartWith("lease-lost: ");
+  expect((await cardOf(hub, page, second.askId)).answer?.received).toBe(false);
+}, 60_000);
 
 test("a person's own acts are refused before the Hub is asked", async () => {
   using scratch = enrollmentScratch();

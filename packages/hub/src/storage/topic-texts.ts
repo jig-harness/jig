@@ -2,6 +2,7 @@
 // text is named and written, and the one way to read it. Each text holds random
 // bytes, so its digest, which stays in the log, cannot be guessed from words.
 import type { AskedQuestion, TopicBrief } from "@jig/protocol/topic-calls";
+import { orderTopicOptions } from "../topics/questions.ts";
 import { digestBytes, success } from "../recovery-log/integrity.ts";
 import type {
   HostedRecoveryLog,
@@ -28,6 +29,22 @@ export interface QuestionText {
 }
 export interface JournalText {
   readonly text: string;
+}
+
+/** The words of a question with its options in the order in which people see
+ * them, whatever the order in which the agent named them. */
+export function shownWords({ question, optionKeys }: QuestionText) {
+  const { wording, combinedOptions = {}, act = null } = question;
+  const { options, recommended } = wording.call;
+  const ordered = orderTopicOptions(options, recommended, combinedOptions);
+  return {
+    wording: { ...wording, call: { ...wording.call, options: ordered } },
+    holdsUp: question.holdsUp,
+    effects: question.effects,
+    combinedOptions,
+    act,
+    optionKeys,
+  };
 }
 
 export interface TextReference {

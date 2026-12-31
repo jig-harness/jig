@@ -391,7 +391,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "each topic reader uses its index on SQLite without ANALYZE and enforces membership and roles",
           "topic readers return the exact same rows and order on PostgreSQL as on SQLite",
           "a recovery log served by schema 14 without topic writes replays onto schema 13, and a topic write is refused",
-          "only the calls of an agent and a person's own list offer topics, and none offers the shelf",
+          "only an agent's calls and a person's own page offer topics, and none offers the shelf",
           "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on SQLite",
           "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on PostgreSQL",
         ],
@@ -493,6 +493,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
 
 /** Named placements for files that only need the runner's all-cases check. */
 export const unnamedShardOverrides: Readonly<Record<string, string>> = {
+  "tools/packages/hub-decision-answers.test.ts": "hub-topics",
+  "tools/packages/hub-decision-between.test.ts": "hub-topics",
+  "tools/packages/hub-decision-list.test.ts": "hub-topics",
   "tools/packages/hub-postgres-redo.test.ts": "repair-base",
   "tools/packages/hub-postgres-request-reason.test.ts": "hub-storage",
   "tools/packages/hub-postgres-transfer.test.ts": "hub-outages",

@@ -626,7 +626,7 @@ export const EVENT_FAMILIES = {
     entity:
       "Topic ID, in the work partition, with one revision for each write to the topic",
     binding: "The topic ID",
-    body: "One write by a session that leads the topic: what it was (created, lead-taken, brief-written, journal or asked) and the term of the lead. by, in the first revision alone, is a mark of the token that created the topic: a digest of the topic and the token under a key of the Hub, so that the permanent log leads from no topic to a person. textRevision and digest name the brief, text and digest the words of a journal entry, and batchId and numbers the questions of one call. Every word stands only in a text of its own that can be erased. The revision is the cursor with which a session goes on",
+    body: "One write to the topic: what it was and the term of the lead. A session that leads writes created, lead-taken, brief-written, journal and asked. A person on their own page writes answered, own-words and explain, and the body never says who, because the answer's own row does. by, in the first revision alone, is a mark of the token that created the topic: a digest of the topic and the token under a key of the Hub, so that the permanent log leads from no topic to a person. textRevision and digest name the brief, text and digest the words of a journal entry, and batchId and numbers the questions of one call. An answer has the number of its question, its answerNo, the one it changes and the Hub's key of the option. Own words and a request to explain have the number, tellId, text and digest. Every word stands only in a text of its own that can be erased. The revision is the cursor with which a session goes on",
     bodyFields: [
       "what",
       "term",
@@ -636,6 +636,11 @@ export const EVENT_FAMILIES = {
       "text",
       "batchId",
       "numbers",
+      "number",
+      "answerNo",
+      "changes",
+      "option",
+      "tellId",
     ],
     writers: [],
     readers: [],

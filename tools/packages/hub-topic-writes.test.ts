@@ -800,6 +800,7 @@ describe.each(ENGINES)("on %s", (engine) => {
       topicId,
       revision: lead.revision,
       say: NO_CHANGES,
+      unread: 0,
     });
   }, 120_000);
 

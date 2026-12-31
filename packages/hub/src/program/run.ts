@@ -31,6 +31,7 @@ import {
   nativeViewerRepositories,
   viewerRepositories,
 } from "./connectors-config.ts";
+import { DEFECT_LOG_EVENTS, type DefectPhase } from "./defect-log.ts";
 import { createDispatch } from "./dispatch.ts";
 import { atStep, checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
@@ -424,6 +425,9 @@ async function serve(
       generation: anchor.authorityGeneration,
     },
     signingKey: config.signingKey,
+    databasePath: storage.databasePath,
+    onDefect: (phase: DefectPhase) =>
+      logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,
     oidc: provider?.access,
@@ -902,24 +906,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         ...SIGN_IN_LOG_EVENTS,
         ...RUN_OUT_LOG_EVENTS,
         ...EXPORT_LOG_EVENTS,
-        "hub.defect": {
-          phase: {
-            codes: [
-              "request",
-              "clock",
-              "startup",
-              "administration",
-              "pickups",
-              "rounds",
-              "followups",
-              "adoptions",
-              "lapses",
-              "unknown-writes",
-              "push",
-            ],
-          },
-          listener: { labels: ["host", "webhooks", "feed", "auth"] },
-        },
+        ...DEFECT_LOG_EVENTS,
         ...ADOPTION_LOG_EVENTS,
         "hub.unknown-write-found": { reservationId: "identifier" },
         "hub.attempt-lapsed": {

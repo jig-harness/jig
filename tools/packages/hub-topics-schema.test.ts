@@ -721,7 +721,7 @@ test("a recovery log served by schema 14 without topic writes replays onto schem
   }
 });
 
-test("only the calls of an agent and a person's own list offer topics, and none offers the shelf", () => {
+test("only an agent's calls and a person's own page offer topics, and none offers the shelf", () => {
   const forbidden = /topic|decision|task|shelf/i;
   for (const canary of [
     "topics.list",
@@ -785,17 +785,25 @@ test("only the calls of an agent and a person's own list offer topics, and none 
       v ?? "",
     ]),
   ];
-  // hub-topic-access.test.ts holds who may make them, and hub-topic-own.test.ts
-  // who may list.
+  // hub-topic-access.test.ts and hub-decision-answers.test.ts hold who may
+  // make them, and hub-topic-own.test.ts who may list.
   const offered = new Set(
     entries.flatMap(([, value]) => (forbidden.test(value) ? [value] : [])),
   );
   expect([...offered].sort()).toEqual([
+    "/feed/decisions/answer",
     "/feed/decisions/ask",
+    "/feed/decisions/later",
+    "/feed/decisions/list",
+    "/feed/decisions/tell",
     "/feed/topics/own",
     "/feed/topics/read",
     "/feed/topics/write",
+    "decision.answer",
     "decision.ask",
+    "decision.later",
+    "decision.list",
+    "decision.tell",
     "topic.own",
     "topic.read",
     "topic.write",

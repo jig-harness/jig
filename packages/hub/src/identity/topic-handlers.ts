@@ -82,7 +82,7 @@ function topicRefusal({ code }: Extract<Decision, { ok: false }>) {
 }
 
 /** A store that cannot be read is no "not here". */
-function readValue<T>(result: RecoveryResult<T>): T {
+export function readValue<T>(result: RecoveryResult<T>): T {
   if (!result.ok) throw new RequestRefusal("recovery-paused", 2_000);
   return result.value;
 }
@@ -147,7 +147,7 @@ function questionFaults({ questions }: DecisionAsk): string[] {
 /** Every text of a write, for the check of its characters. */
 function textsOf(asked: TopicWrite): string[] {
   if (asked.act === "journal") return [asked.text];
-  if (asked.act === "lead") return [];
+  if (asked.act === "lead" || asked.act === "heard") return [];
   const brief = Object.values(asked.brief ?? {});
   return asked.act === "create" ? [asked.title, ...brief] : brief;
 }
@@ -284,6 +284,10 @@ export function topicHandlers(
     const { author, leadKeyOf } = marksOf(caller, "topic.write", asked);
     if (caller.person === undefined) throw notHere();
     const by = { ...author, person: caller.person };
+    if (asked.act === "heard") {
+      const heard = await hub.hearTopicAnswers(by, asked);
+      return heard.ok ? heard.receipt : refused(access, topicRefusal(heard));
+    }
     if (asked.act === "lead") {
       const taken = await hub.takeTopicLead(by, asked, leadKeyOf);
       if (!taken.ok) return refused(access, topicRefusal(taken));
@@ -341,6 +345,8 @@ export function topicHandlers(
           return hub.findTopics(reader, asked);
         case "resume":
           return hub.resumeTopic(reader, asked.topicId, asked.since);
+        case "answers":
+          return hub.readTopicAnswers(reader, asked.topicId, asked.after);
         case "brief":
           return hub.readTopicBrief(reader, asked.topicId);
         case "history":

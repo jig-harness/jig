@@ -51,6 +51,7 @@ export const MAX_TOPICS_PER_HOUR = 20;
 export const MAX_RESUME_BYTES = 1_000;
 export const MAX_FOUND_TOPICS = 20;
 export const MAX_HISTORY = 50;
+export const MAX_ANSWERS_READ = 20;
 /** The highest first number that a topic goes on from. */
 const MAX_FIRST_NUMBER = 1_000_000;
 
@@ -61,6 +62,8 @@ export const TOPIC_NOT_HERE =
 export const AGENT_TOKEN_NEEDED =
   "Only a token that a person made for an agent works with topics. That person makes one in Jig, signed in.";
 export const NO_CHANGES = "No changes. Stop here.";
+export const ANSWERS_UNREAD =
+  "No changes, but your person's answers are unread. Read them with jig topic read answers.";
 export const PERSON_REQUIRED = "Person required. Open Jig and sign in.";
 
 const id = text(IDENTIFIER_PATTERN);
@@ -84,8 +87,8 @@ const positive = safeInt(1);
 const count = safeInt(0);
 const epochMs = safeInt(0, MAX_TOPIC_MS);
 
-/** Words of a person's agent: not blank, and whole characters. */
-const words = (max: number): ShapeReader<string> =>
+/** Somebody's words: not blank, and whole characters. */
+export const words = (max: number): ShapeReader<string> =>
   described(
     (value, at) =>
       typeof value === "string" &&
@@ -157,8 +160,24 @@ const WRITES = {
     ...LED,
     ...KEYED,
   }),
+  /** The session received every answer up to this revision. It adds no event,
+   * and saying it again, or less than before, changes nothing. */
+  heard: closed({
+    act: literal("heard"),
+    topicId,
+    term: positive,
+    leadKey,
+    through: positive,
+    ...KEYED,
+  }),
 };
-const WRITE = either(WRITES.create, WRITES.lead, WRITES.brief, WRITES.journal);
+const WRITE = either(
+  WRITES.create,
+  WRITES.lead,
+  WRITES.brief,
+  WRITES.journal,
+  WRITES.heard,
+);
 export type TopicWrite = ReadShape<typeof WRITE>;
 
 const RECEIPT = { topicId, revision: positive, term: positive };
@@ -262,6 +281,8 @@ const READ = either(
     { after: count, limit: safeInt(1, MAX_HISTORY) },
   ),
   closed({ view: literal("question"), topicId, number: positive }),
+  /** Left out, `after` is what the leading session said that it received. */
+  closed({ view: literal("answers"), topicId }, { after: count }),
 );
 export type TopicRead = ReadShape<typeof READ>;
 
@@ -286,6 +307,8 @@ const RESUMED = closed({
   cut: bool,
   open: count,
   stopping: count,
+  /** How many answers and words of the person no session received yet. */
+  unread: count,
   waiting: listOf(waiting, 0, 3),
 });
 export type ResumedTopic = ReadShape<typeof RESUMED>;
@@ -293,7 +316,9 @@ const UNCHANGED = closed({
   view: literal("unchanged"),
   topicId,
   revision: positive,
-  say: literal(NO_CHANGES),
+  say: oneOf([NO_CHANGES, ANSWERS_UNREAD]),
+  /** As in `resume`. Receiving answers lowers it without a new revision. */
+  unread: count,
 });
 const FOUND = closed(
   {
@@ -329,6 +354,9 @@ const WHAT = [
   "brief-written",
   "journal",
   "asked",
+  "answered",
+  "own-words",
+  "explain",
 ] as const;
 export type TopicEventKind = (typeof WHAT)[number];
 const HISTORY = closed({
@@ -351,6 +379,19 @@ const HISTORY = closed({
   more: bool,
 });
 export type TopicHistory = ReadShape<typeof HISTORY>;
+/** The words of a question with the options in the order in which a person sees
+ * them, and the Hub's key for each option. Null once they were erased. */
+export const questionWords = nullable(
+  closed({
+    wording,
+    holdsUp: QUESTION.holdsUp,
+    effects: QUESTION.effects,
+    combinedOptions: STATED.combinedOptions,
+    act: nullable(STATED.act),
+    optionKeys: recordOf(/^o[1-9][0-9]?$/, optionId, 64),
+  }),
+);
+export type QuestionWords = NonNullable<ReadShape<typeof questionWords>>;
 const ONE = closed({
   view: literal("question"),
   topicId,
@@ -363,21 +404,42 @@ const ONE = closed({
   stopped: bool,
   dueAtMs: nullable(epochMs),
   device: oneOf(TOPIC_VALUES.devices),
-  /** Its words with the options in the order in which a person sees them, and
-   * the Hub's key for each option. Null once they were erased. */
-  words: nullable(
-    closed({
-      wording,
-      holdsUp: QUESTION.holdsUp,
-      effects: QUESTION.effects,
-      combinedOptions: STATED.combinedOptions,
-      act: nullable(STATED.act),
-      optionKeys: recordOf(/^o[1-9][0-9]?$/, optionId, 64),
-    }),
-  ),
+  words: questionWords,
 });
 export type OneQuestion = ReadShape<typeof ONE>;
-const SHOWN = either(RESUMED, UNCHANGED, FOUND, BRIEF, HISTORY, ONE);
+const HEARD = {
+  revision: positive,
+  atMs: epochMs,
+  number: positive,
+};
+const ANSWERS = closed({
+  view: literal("answers"),
+  topicId,
+  /** What the person did after `after`, the first first. An answer that
+   * `changes` another one takes its place. */
+  entries: listOf(
+    either(
+      closed({
+        what: literal("answered"),
+        ...HEARD,
+        answerNo: positive,
+        changes: nullable(positive),
+        /** The option as the agent named it. Null once its words were erased. */
+        option: nullable(optionId),
+        name: nullable(maybeWords(MAX_QUESTION_BYTES)),
+      }),
+      closed({ what: literal("own-words"), ...HEARD, text: kept }),
+      closed({ what: literal("explain"), ...HEARD }),
+    ),
+    0,
+    MAX_ANSWERS_READ,
+  ),
+  /** Say `heard` with this revision once the entries arrived. */
+  through: count,
+  more: bool,
+});
+export type TopicAnswers = ReadShape<typeof ANSWERS>;
+const SHOWN = either(RESUMED, UNCHANGED, FOUND, BRIEF, HISTORY, ONE, ANSWERS);
 export type TopicShown = ReadShape<typeof SHOWN>;
 
 export const TOPIC_ROUTES = {
