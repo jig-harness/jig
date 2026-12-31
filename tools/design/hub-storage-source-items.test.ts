@@ -7,6 +7,7 @@ import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { openHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { sourceItemOperations } from "../../packages/hub/src/storage/source-items.ts";
+import { completeWorkRead } from "../../packages/hub/src/storage/work-read-rows.ts";
 import { accepted, fixture, onPostgres } from "./hub-storage-fixture.ts";
 import {
   approvedBy,
@@ -19,9 +20,11 @@ import {
   pull,
   pullHint,
   pullRead,
+  readCommit,
   readNow,
   sha,
 } from "./hub-storage-read-fixture.ts";
+import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 test("keeps absent, null and empty facts apart and leaves the binding unset", () => {
   using f = fixture();
@@ -103,6 +106,56 @@ test("labels and reviewers are replaced as whole sets", () => {
     pullLabels: "empty",
     requestedReviewers: "empty",
   });
+});
+
+test("the feed keeps a conflicting pull request only for the person whose review is asked by name", async () => {
+  using f = recoveryFixture();
+  let nowMs = 1000;
+  using hub = await open(f, { now: () => nowMs });
+  const octo = [{ source: "forge", id: "Octo" }];
+  const inFeed = async (
+    facts: NonNullable<Parameters<typeof pullRead>[0]>,
+    identities: readonly { source: string; id: string }[] = octo,
+    repositories = ["repository"],
+  ) => {
+    nowMs += 1000;
+    const read = pullRead({
+      observedAtMs: nowMs,
+      state: "open",
+      isDraft: false,
+      mergeableState: "dirty",
+      requestedReviewers: [],
+      ...facts,
+    });
+    expect(
+      await hub.recordTrustedRead(
+        readCommit(hub.captureSourceTarget(pull), [read]),
+      ),
+    ).toEqual(accepted);
+    const { mergePulls } = completeWorkRead(
+      hub.dashboardGroups(repositories, repositories, {
+        principalId: "human:octo",
+        identities,
+        everyone: false,
+        repositoryNames: new Map([["repository", "owner/repository"]]),
+      }),
+    );
+    return mergePulls.length === 1;
+  };
+  const asked = { requestedReviewers: ["someone", "OCTO"] };
+  expect(await inFeed(asked)).toBe(true);
+  expect(await inFeed({ mergeableState: "clean" })).toBe(true);
+  expect(await inFeed({})).toBe(false);
+  expect(await inFeed({ requestedReviewers: ["someone", "octo/octo"] })).toBe(
+    false,
+  );
+  expect(await inFeed({ ...asked, isDraft: true })).toBe(false);
+  expect(await inFeed(asked, [{ source: "github.com", id: "octo" }])).toBe(
+    false,
+  );
+  expect(await inFeed(asked, [])).toBe(false);
+  expect(await inFeed(asked, octo, ["another"])).toBe(false);
+  expect(await inFeed({ ...asked, state: "closed" })).toBe(false);
 });
 
 test("a connector value never replaces a trusted one", () => {

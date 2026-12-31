@@ -3,6 +3,9 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { h, sourceLink, svg } from "./dom.ts";
 import { icon } from "./icons.ts";
+import { isTheirs, mergesItself } from "./inbox-pulls.ts";
+import type { LiveState } from "./live-viewer.ts";
+import { mergeStatus } from "./merge-evidence.ts";
 import { othersReady } from "./merge-order.ts";
 import { ciOf, recordLinks } from "./record-presentation.ts";
 import { clock } from "./work-time.ts";
@@ -45,6 +48,24 @@ export function mergeStanding(
     openedOutside && wait && " ",
     wait && h("span", "", "Ready to merge for ", clock(readySinceMs, now), "."),
   );
+}
+
+/** Why a pull request that is open here does not wait for the person, or
+ * nothing where it does. */
+export function whyNotYours(
+  row: ViewerRowUpdate,
+  state: Pick<LiveState, "authority" | "now">,
+): string | undefined {
+  const status = mergeStatus(row, state.now);
+  if (row.state === "merged") return "This pull request is merged.";
+  if (row.state === "closed" || row.closedAtMs != null)
+    return "This pull request is closed.";
+  if (isTheirs(row, state)) return undefined;
+  if (status !== "ready")
+    return "This pull request is not ready to merge. Work lists it until it is.";
+  if (mergesItself(row, state.now))
+    return "Auto-merge is on, so this pull request waits for nobody.";
+  return "This pull request is ready for somebody who may merge.";
 }
 
 /** The evidence that lets a ready pull request merge, as far as it is known. */

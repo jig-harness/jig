@@ -443,8 +443,8 @@ small { font-size: 11.5px; font-weight: 500; }
 .merge-reason summary { padding-block: 9px; font-size: 13px; }
 .merge-pick { letter-spacing: 0.065em; }
 .merge-pick > :first-child { color: var(--accent); }
-[data-section="merge"] .detail-body { gap: 0; }
-[data-section="merge"] .detail-body > h2 { margin-block: 12px 6px; font-size: 25px; }
+.merge-pane.work-detail .detail-body { gap: 0; }
+.merge-pane.work-detail .detail-body > h2 { margin-block: 12px 6px; font-size: 25px; }
 .merge-id, .merge-origin { color: var(--muted); }
 .merge-id .source-link, .merge-id .source-id { font-family: var(--mono); font-size: 0.92em; }
 .merge-standing { display: grid; gap: 4px; margin-block: 14px; padding-block-start: 14px; border-block-start: 1px solid var(--line); color: var(--muted); font-size: 14px; }
@@ -453,8 +453,8 @@ small { font-size: 11.5px; font-weight: 500; }
 .merge-proof { display: flex; flex-wrap: wrap; gap: 5px 9px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 12px; }
 .merge-proof li { display: flex; align-items: center; gap: 5px; }
 .merge-proof .icon { color: var(--accent); }
-[data-section="merge"] .detail-body > .approval { margin-block-end: 14px; }
-[data-section="merge"] .detail-links { padding-block: 12px; border-block-start: 1px solid var(--line); }
+.merge-pane.work-detail .detail-body > .approval { margin-block-end: 14px; }
+.merge-pane.work-detail .detail-links { padding-block: 12px; border-block-start: 1px solid var(--line); }
 .merge-map {
   position: relative;
   margin: 6px -21px 0;
@@ -907,7 +907,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .merge-state small { display: inline; margin-inline-start: 6px; }
   .merge-lines { grid-area: lines; font-size: 12px; }
   .merge-map { margin-inline: -14px; }
-  [data-section="merge"] .detail-body > h2 { font-size: 22px; }
+  .merge-pane.work-detail .detail-body > h2 { font-size: 22px; }
   .quick-link { flex-wrap: wrap; padding: 11px 8px; }
   .quick-link .icon:last-child { display: none; }
   .button { padding-inline: 8px; }

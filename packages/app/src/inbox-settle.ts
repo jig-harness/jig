@@ -3,9 +3,10 @@
 // outcome nobody saw. Each is bound to what the item showed.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { HubActions, mayOperate } from "./hub-actions.ts";
-import { kindOf } from "./inbox-words.ts";
+import { kindOf, READY_FROM_WORK } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { MergeActions, type Withheld } from "./merge-actions.ts";
+import type { MergesAsked } from "./merges-asked.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { oneMoreRoundOf } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
@@ -42,7 +43,7 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
     case "round":
       return "Round";
     case "merge-ready":
-      return "Merge";
+      return item?.inboxId.startsWith(READY_FROM_WORK) ? undefined : "Merge";
     case "unknown-write":
       return "Answer";
     default:
@@ -107,6 +108,7 @@ export class InboxSettlement {
     viewer: LiveViewer,
     recorded: (workId: string, press: Press, said?: string) => void,
     answered: () => void,
+    asked?: MergesAsked,
   ) {
     this.#viewer = viewer;
     this.#publication = new PublicationReview(viewer, (workId) =>
@@ -121,6 +123,7 @@ export class InboxSettlement {
       viewer,
       (workId) => recorded(workId, "Merge"),
       answered,
+      asked,
     );
     this.#write = new UnknownWrite(viewer, (workId, said) =>
       recorded(workId, "Answer", said),

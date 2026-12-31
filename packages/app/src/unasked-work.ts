@@ -3,6 +3,7 @@
 // card of a check that is red on their base branch.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import type { LiveState } from "./live-viewer.ts";
+import { reviewAsked } from "./review-asked.ts";
 import { isSharedWait, waitsOnlyForBase } from "./standing-wait-card.ts";
 
 /** The kinds of item that cover a wait for a person. */
@@ -22,8 +23,12 @@ export interface UnaskedWork {
 
 /** Work that waits for a person and has no Inbox item that covers the wait. The
  * card of a red base covers that wait only, not a second one of its pull
- * request. */
-export function unaskedWork(view: LiveState["view"]): UnaskedWork {
+ * request. A review that was asked of the person stands in their Inbox, and
+ * while its pull request has a conflict there is nothing else to decide. */
+export function unaskedWork(
+  view: LiveState["view"],
+  authority?: LiveState["authority"],
+): UnaskedWork {
   const items = [...(view?.inbox.values() ?? [])].filter(({ category }) =>
     COVERS.has(category),
   );
@@ -34,8 +39,10 @@ export function unaskedWork(view: LiveState["view"]): UnaskedWork {
   const onCard = new Set(shared.map(({ workId }) => workId));
   const redRepos = new Set(shared.map(({ repoId }) => repoId));
   const waiting = [...(view?.rows.values() ?? [])].filter(
-    ({ workId, blockerKinds }) =>
-      blockerKinds?.includes("human-decision") && !covered.has(workId),
+    (row) =>
+      row.blockerKinds?.includes("human-decision") &&
+      !covered.has(row.workId) &&
+      !(row.blockerKinds.includes("conflict") && reviewAsked(row, authority)),
   );
   const isBehind = (row: ViewerRowUpdate) =>
     redRepos.has(row.repoId) && waitsOnlyForBase(row);

@@ -3,12 +3,10 @@
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { type Kind, kindOf } from "./inbox-words.ts";
 import type { LiveState } from "./live-viewer.ts";
-import type { PersonalWrites } from "./personal-write.ts";
 import type { InboxTab } from "./routes.ts";
-import type { SentAnswers } from "./sent-answers.ts";
 
 /** A decision is settled on its card. A task is an act only a person can do,
- * elsewhere. Pull requests stand under All alone until Merge is a tab. */
+ * elsewhere. A pull request is merged or reviewed. */
 export type Place = "decision" | "task" | "pull";
 
 export const PLACES: Readonly<Record<Kind, Place>> = {
@@ -31,6 +29,7 @@ export const PLACES: Readonly<Record<Kind, Place>> = {
   "changes-requested": "pull",
   approval: "pull",
   "merge-decision": "pull",
+  "review-asked": "pull",
 };
 
 export function placeOf(item: ViewerInboxItem): Place {
@@ -38,26 +37,25 @@ export function placeOf(item: ViewerInboxItem): Place {
   return kind === undefined ? "decision" : PLACES[kind];
 }
 
-const HOLDS = { decisions: "decision", tasks: "task" } as const;
+const HOLDS = { decisions: "decision", tasks: "task", merges: "pull" } as const;
 
 export const isIn = (tab: InboxTab, item: ViewerInboxItem): boolean =>
   tab === "all" || placeOf(item) === HOLDS[tab];
 
-/** What the Hub confirmed as waiting, without what this page has settled. */
-export const waitingItems = (
-  { kept, view }: LiveState,
-  writes: PersonalWrites,
-  answers: SentAnswers | undefined,
-): readonly ViewerInboxItem[] =>
-  kept
-    ? []
-    : [...(view?.inbox.values() ?? [])].filter(
-        (item) => !writes.answered(item) && !answers?.settled(item),
-      );
+/** Whether the rows shown are the first of a list that is still being read. A
+ * list from before stays whole until the next one is. */
+export const isLoading = ({
+  progress,
+  confirmedAtMs,
+  kept,
+}: Pick<LiveState, "progress" | "confirmedAtMs" | "kept">): boolean =>
+  progress !== undefined && confirmedAtMs === undefined && !kept;
 
-/** Whether more may wait than the Hub could say. */
-export const isPartial = (view: LiveState["view"]): boolean =>
-  Boolean(view?.health.degradedSources.length);
+/** Whether more may wait than the Hub could say, or has said so far. */
+export const isPartial = (
+  state: Pick<LiveState, "view" | "progress" | "confirmedAtMs" | "kept">,
+): boolean =>
+  isLoading(state) || Boolean(state.view?.health.degradedSources.length);
 
 export type TabCounts = Readonly<Record<InboxTab, number>>;
 
@@ -71,5 +69,6 @@ export function countWaiting(
     all: items.length + questions,
     decisions: held("decisions").length + questions,
     tasks: held("tasks").length,
+    merges: held("merges").length,
   };
 }

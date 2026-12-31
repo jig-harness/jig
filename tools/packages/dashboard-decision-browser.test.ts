@@ -185,6 +185,7 @@ test("one key sends it beside the list, where focus and card stay", async () => 
     "All 7 items waiting",
     "Decisions 7 decisions waiting",
     "Tasks ",
+    "Merges ",
   ]);
   // The first question stands open beside the list.
   await says(page, /^Waits for your answer\.$/);

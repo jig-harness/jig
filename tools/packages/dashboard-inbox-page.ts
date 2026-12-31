@@ -4,7 +4,10 @@ import { strict as assert } from "node:assert";
 import { basename, join } from "node:path";
 import type { Window } from "happy-dom";
 import type { Browser, BrowserContextOptions, Page } from "playwright-core";
-import type { ViewerInboxItem } from "../../packages/protocol/src/contract/entry.ts";
+import type {
+  ViewerInboxItem,
+  ViewerRowUpdate,
+} from "../../packages/protocol/src/contract/entry.ts";
 import type { InboxMessage } from "../../packages/protocol/src/inbox-post.ts";
 
 const ORIGIN = "https://inbox.example";
@@ -13,11 +16,20 @@ const SOURCE = join(import.meta.dirname, "../../packages/app/src");
 /** What the Hub sends. The clock of the page stands at `NOW`. */
 export interface Shown {
   readonly items: readonly ViewerInboxItem[];
+  /** The live rows, which are also what the Hub lists. */
+  readonly rows?: readonly ViewerRowUpdate[];
+  /** What the person may do, unless it is to read, operate and merge. */
+  readonly capabilities?: readonly string[];
+  /** The logins of the person at GitHub. */
+  readonly logins?: readonly string[];
+  /** The readable scope from hello, including repositories with no live rows. */
+  readonly repositories?: readonly string[];
   readonly degraded?: readonly string[];
   readonly messages?: readonly InboxMessage[];
   /** How many messages and questions the Hub left out of `messages`. */
   readonly more?: number;
   readonly now?: number;
+  readonly pageLimit?: number;
 }
 export const NOW = Date.UTC(2026, 11, 28, 9);
 
@@ -37,7 +49,7 @@ let state = {
   kept: false, current: true, confirmedAtMs: ${NOW}, phase: "live",
   now: ${NOW}, scopeEpoch: 1, dataVersion: 1,
 };
-let answer;
+let answer, pageLimit;
 const viewer = {
   get state() { return state; },
   capacityFrom: 0,
@@ -50,8 +62,34 @@ const viewer = {
   dispose() { listeners.clear(); },
   forgetDevice: async () => undefined,
   openWork: { confirmed: () => false, set() {} },
-  show: () => new Promise(() => {}),
-  merge: () => new Promise(() => {}),
+  list: async ({ pageCursor }) => {
+    const rows = [...state.view.rows.values()];
+    const start = pageCursor ? Number(pageCursor) : 0;
+    const items = rows.slice(start, pageLimit ? start + pageLimit : rows.length);
+    const end = start + items.length;
+    return {
+      ...state.authority, items,
+      page: { hasMore: end < rows.length, nextCursor: end < rows.length ? String(end) : null,
+        limit: pageLimit ?? 200, watermarkRevision: 1, totalEstimate: rows.length },
+    };
+  },
+  show: async (workId) => {
+    const row = state.view.rows.get(workId);
+    return row ? { row } : new Promise(() => {});
+  },
+  merge: async (workId) => {
+    const row = state.view.rows.get(workId);
+    if (!row) return new Promise(() => {});
+    const isReady = row.mergeReadiness === "ready";
+    const item = {
+      workId, repoId: row.repoId, prNumber: row.prNumber, title: row.title,
+      evidenceRevision: row.evidenceRevision, headSha: "a".repeat(40),
+      baseRef: "main", whenReady: "unavailable",
+      comparison: { baseSha: "b".repeat(40), files: [], checks: [] },
+      button: isReady ? "merge" : "none", waitsFor: isReady ? [] : ["checks"],
+    };
+    return { ...state.authority, items: [item] };
+  },
   publication: () => new Promise(() => {}),
   status: async (kind) => {
     if (kind !== "inbox.list") return new Promise(() => {});
@@ -72,8 +110,17 @@ window.holdAnswer = () => { answer = new Promise((resolve) => {
 window.showInbox = (shown) => {
   messages = shown.messages ?? messages;
   more = shown.more ?? more;
+  pageLimit = shown.pageLimit;
   state = {
     ...state,
+    authority: {
+      ...state.authority,
+      capabilities: shown.capabilities ?? state.authority.capabilities,
+      repositories: shown.repositories ?? [...new Set((shown.rows ?? []).map(({ repoId }) => repoId))],
+      workIdentities: (shown.logins ?? []).map((id) => ({
+        source: "github.com", id,
+      })),
+    },
     dataVersion: state.dataVersion + 1,
     now: shown.now ?? state.now,
     confirmedAtMs: shown.now ?? state.confirmedAtMs,
@@ -83,7 +130,7 @@ window.showInbox = (shown) => {
         quarantineActive: false, activeHosts: 0, escalatedEffects: 0,
         degradedSources: shown.degraded ?? [],
       },
-      rows: new Map(),
+      rows: new Map((shown.rows ?? []).map((row) => [row.workId, row])),
       inbox: new Map(shown.items.map((item) => [item.inboxId, item])),
     },
   };
