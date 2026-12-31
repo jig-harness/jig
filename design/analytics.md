@@ -185,8 +185,7 @@ from them one for each change when it ends.
   same purge and way back. The release before deletes a wait when it ends and
   keeps no outcome, so what falls into its time stays unknown.
 
-A first version of the row of a run is in Jig and does this. It removes nothing
-by age yet.
+These kinds of record are in Jig and do this, with the removal by age below.
 
 **The row of a change** holds:
 
@@ -228,6 +227,22 @@ figure alone. The group that a defect rate is computed from is thereby fixed,
 but for a purge: it takes the change out of both sides of the rate, and the
 answer says that it was corrected, with a number only where that tells nothing of
 hidden work.
+
+The row of a merged change is in Jig, without these parts:
+
+- Review findings and their latest answers, which have rows of their own that
+  live as long. Those of a comment deliberately don't lead to their pull request,
+  and a copy below the change would. Step 13 decides how to join them.
+- The names of checks, time in parts and other ends than a merge: steps 9 and 13.
+- What is *found later*: the row takes a late report without saying that it came
+  after day 28. Whoever computes a rate from a fixed group, steps 13 and 14, adds
+  that mark.
+- A merge whose time the forge doesn't state gets no row.
+
+An attempt counts for the pull request that it led to and, if that one is closed
+without a merge, for the next one of the same item. The qualifying epic is the
+parent in what was in force at the first start of each item, so a change with
+several items keeps each of them, and a reader forms “several”.
 
 **After 180 days the rows go, whole.** The row of a run, the facts of its claim,
 its ended waits and its answers to review comments are removed 180 days after
@@ -830,9 +845,11 @@ held it for seconds. So:
   can wait behind it as behind any report. Step 1 measured what it adds to a
   report, not how long a renewal waits. The limit for both isn't set yet.
 - The row of a change is written by the upkeep that runs every ten minutes,
-  **before** it removes old facts, one change in each step. To settle before
-  step 8: how short such a step must be. Today's upkeep lets a writer pass between
-  two steps, not within one.
+  **before** it removes old facts, one change in each step. Today's upkeep lets a
+  writer pass between two steps, not within one. Measured on
+  SQLite, with 200 reads of one pull request that name 300 files each and 3,000
+  other merges: the longest step took 7 ms, half of them under 1 ms. The purge
+  of a repository with 3,000 changes of ten runs took up to 31 ms in one step.
 - A read gives way after each part. No part may hold the thread for more than
   10 ms on the load test, and the whole answer for four weeks stays under 300 ms,
   the limit for other pages. What was measured doesn't meet the first limit yet.

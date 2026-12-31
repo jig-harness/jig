@@ -48,6 +48,7 @@ export async function settleLaunch(
     workflow,
     startedAtMs,
     exitedAtMs,
+    beforeExit,
   }: {
     workId: string;
     attempt: number;
@@ -57,6 +58,8 @@ export async function settleLaunch(
     workflow: "pickup" | "ci.repair" | "review.respond" | "followup.execute";
     startedAtMs: number;
     exitedAtMs: number;
+    /** What the attempt does while it runs, such as its report. */
+    beforeExit?: () => Promise<void>;
   },
 ) {
   const base = {
@@ -117,6 +120,7 @@ export async function settleLaunch(
     },
   );
   expect(started.ok).toBe(true);
+  await beforeExit?.();
   const exited = await m.hub.settleEffect(
     {
       ...base,

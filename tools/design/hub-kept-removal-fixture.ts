@@ -74,7 +74,7 @@ export const opened = (
     `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
       VALUES ('work',?,?,?,?,'forge.write',?,'digest',200,'confirmed-applied',?,150)`,
     [
-      `opened-${workId}-${attempt}`,
+      `opened-${workId}-${attempt}-${number}`,
       workId,
       attempt,
       `${attempt}${number}`.padStart(32, workId.at(-1) === "1" ? "1" : "2"),

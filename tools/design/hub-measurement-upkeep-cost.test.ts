@@ -153,7 +153,8 @@ test("upkeep bounds settled merge reads and skips the finished scans on the next
   });
   expect(mergeRows).toBe(0);
   expect(approvalReads).toBe(0);
-  expect(rows).toBeLessThan(30);
+  // Two for each step, which counts its writes, and the progress of some.
+  expect(rows).toBeLessThan(32);
 
   const newPull = '["pull",900]';
   merge.run(partition, JSON.stringify([newPull, "merge"]), newPull, now, now);
