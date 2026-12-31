@@ -1,0 +1,318 @@
+// Scope: how many pull requests wait for the person, for every kind of them:
+// one number in All, Merges, Work, the menu and the title, whichever lists the
+// page has read, and none that is too small while the live list still comes.
+import { expect, test } from "bun:test";
+import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import { theirItems } from "../inbox-pulls.ts";
+import type { LiveState, LiveViewer } from "../live-viewer.ts";
+import { mountRelay } from "../relay.ts";
+import { inboxHref, relayHref } from "../routes.ts";
+import { unaskedWork } from "../unasked-work.ts";
+import { until, useDocument } from "./dom.ts";
+import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
+import { withStorage } from "./storage.ts";
+
+useDocument();
+
+const flags = [false, true];
+const table = (["name", "team", "none"] as const).flatMap((review) =>
+  flags.flatMap((conflict) =>
+    flags.flatMap((draft) =>
+      flags.flatMap((byJig) =>
+        flags.flatMap((answered) =>
+          flags.map((automatic) => ({
+            review,
+            conflict,
+            draft,
+            byJig,
+            answered,
+            automatic,
+          })),
+        ),
+      ),
+    ),
+  ),
+);
+type Kind = (typeof table)[number];
+
+const { mergeTarget } = ready;
+if (!mergeTarget) throw new Error("The fixture has no merge target");
+
+/** The forge takes an answered review back, and then only a conflict or a
+ * draft keeps the pull request from being ready. */
+function pull(prNumber: number, kind: Kind): ViewerRowUpdate {
+  const { review, conflict, draft, byJig, answered, automatic } = kind;
+  const asked = { name: ["octo"], team: ["example/people"], none: [] };
+  const isReady = answered && !conflict && !draft;
+  const blockers = [
+    ...(conflict ? ["conflict" as const] : []),
+    ...(answered ? [] : ["review-needed" as const]),
+  ];
+  return {
+    ...ready,
+    workId: `pull:github.com:1001:${prNumber}`,
+    prNumber,
+    title: `Change ${prNumber}`,
+    isDraft: draft,
+    ...(byJig ? {} : { openedOutside: true as const }),
+    requestedReviewers: answered ? [] : asked[review],
+    mergeTarget: { ...mergeTarget, prNumber } as NonNullable<
+      ViewerRowUpdate["mergeTarget"]
+    >,
+    ...(isReady
+      ? {}
+      : {
+          state: "blocked",
+          mergeReadiness: "blocked",
+          ...(blockers.length ? { blockerKinds: blockers } : {}),
+        }),
+    ...(automatic ? { autoMergeUntilMs: NOW + 60_000 } : {}),
+  };
+}
+
+const waits = ({ review, conflict, draft, answered, automatic }: Kind) =>
+  !draft && (answered ? !conflict && !automatic : review === "name");
+const kinds = table.map((kind, i) => ({ kind, row: pull(100 + i, kind) }));
+const rows = kinds.map(({ row }) => row);
+const titles = kinds
+  .filter(({ kind }) => waits(kind))
+  .map(({ row }) => row.title ?? "");
+
+const stateOf = (
+  feed: readonly ViewerRowUpdate[],
+  over: Partial<LiveState> = {},
+) =>
+  ({
+    authority: {
+      ...hello,
+      capabilities: ["work.read", "work.merge"],
+      workIdentities: [{ source: "github.com", id: "octo" }],
+      repositories: [ready.repoId],
+    },
+    view: {
+      cursor: snapshot.cursor,
+      streamSeq: snapshot.streamSeq,
+      health: snapshot.health,
+      rows: new Map(feed.map((row) => [row.workId, row])),
+      inbox: new Map(),
+      readPosition: { serial: 1, atMs: NOW },
+    },
+    phase: "live",
+    confirmedAtMs: NOW,
+    current: true,
+    dataVersion: 1,
+    scopeEpoch: 1,
+    now: NOW,
+    ...over,
+  }) as unknown as LiveState;
+
+/** The dashboard over this live feed. The list of Merges has pages of its own. */
+function open(
+  feed: readonly ViewerRowUpdate[],
+  { listed = feed, limit = 50, over = {} as Partial<LiveState> } = {},
+) {
+  let state = stateOf(feed, over);
+  const listeners = new Set<(next: LiveState) => void>();
+  let reads = 0;
+  const viewer = {
+    get state() {
+      return state;
+    },
+    capacityFrom: 0,
+    subscribe(listener: (next: LiveState) => void) {
+      listeners.add(listener);
+      listener(state);
+      return () => listeners.delete(listener);
+    },
+    setActive: () => undefined,
+    dispose: () => listeners.clear(),
+    forgetDevice: async () => undefined,
+    openWork: { confirmed: () => false, set: () => undefined },
+    status: async () => ({ serverTimeMs: NOW, messages: [], more: 0 }),
+    list: async ({ pageCursor }: { pageCursor?: string }) => {
+      const from = Number(pageCursor ?? 0);
+      const hasMore = from + limit < listed.length;
+      reads += 1;
+      return {
+        ...scope,
+        items: listed.slice(from, from + limit),
+        page: {
+          ...snapshot.page,
+          limit,
+          hasMore,
+          nextCursor: hasMore ? String(from + limit) : null,
+          totalEstimate: listed.length,
+        },
+      };
+    },
+    show: async (workId: string) => ({
+      row: listed.find((row) => row.workId === workId),
+    }),
+    merge: async () => ({ ...scope, items: [] }),
+    change: async (kind: string) =>
+      kind === "decision.list"
+        ? { waiting: [], settled: [], waitingInAll: 0 }
+        : { repositories: null, revision: 1 },
+  } as unknown as LiveViewer;
+  const root = document.createElement("div");
+  document.body.append(root);
+  location.hash = inboxHref();
+  const unmount = mountRelay(root, viewer);
+  const text = (selector: string) => {
+    const node = root.querySelector<HTMLElement>(selector);
+    return !node || node.closest("[hidden]")
+      ? ""
+      : (node.firstChild?.textContent ?? "");
+  };
+  const numbers = () => ({
+    menu: text(".relay-nav .count.inbox"),
+    all: text(".inbox-tabs a:nth-child(1) .count"),
+    merges: text(".inbox-tabs a:nth-child(4) .count"),
+    title: text(".heading-count"),
+  });
+  return {
+    root,
+    numbers,
+    titles: () =>
+      [...root.querySelectorAll(".inbox-merges .record-title")].map(
+        (node) => node.textContent ?? "",
+      ),
+    set(next: LiveState) {
+      state = next;
+      for (const listener of listeners) listener(state);
+    },
+    async go(hash: string) {
+      const before = reads;
+      location.hash = hash;
+      if (hash === inboxHref("merges")) await until(() => reads > before);
+      await Bun.sleep(5);
+      return numbers();
+    },
+    async next() {
+      const before = reads;
+      const button = [
+        ...root.querySelectorAll<HTMLButtonElement>(".inbox-merges button"),
+      ].find(({ textContent }) => textContent === "Next");
+      if (!button || button.disabled) throw new Error("There is no next page");
+      button.click();
+      await until(() => reads > before);
+      await Bun.sleep(5);
+      return numbers();
+    },
+    [Symbol.dispose]() {
+      unmount();
+      root.remove();
+      location.hash = "";
+    },
+  };
+}
+const everywhere = (number: string) => ({
+  menu: number,
+  all: number,
+  merges: number,
+  title: number,
+});
+const inWork = (number: string) => ({
+  menu: number,
+  all: "",
+  merges: "",
+  title: "",
+});
+
+test.each(kinds)("counts once, or not at all: $kind", ({ kind, row }) => {
+  expect(theirItems(stateOf([row]))).toHaveLength(Number(waits(kind)));
+});
+
+test("All, Merges, Work, the menu and the title give one number over several pages of merges", () =>
+  withStorage(async () => {
+    const number = String(titles.length);
+    expect(titles).toHaveLength(14);
+    using page = open(rows, { limit: 20 });
+    // Merges was never opened.
+    await until(() => page.numbers().menu !== "");
+    expect(page.numbers()).toEqual(everywhere(number));
+    expect(await page.go(relayHref("work"))).toEqual(inWork(number));
+    expect(await page.go(inboxHref())).toEqual(everywhere(number));
+    // It is open, on each of its pages.
+    expect(await page.go(inboxHref("merges"))).toEqual(everywhere(number));
+    await until(() => page.titles().length > 0);
+    expect(page.titles().toSorted()).toEqual(titles.toSorted());
+    for (let i = 1; i < Math.ceil(rows.length / 20); i += 1)
+      expect(await page.next()).toEqual(everywhere(number));
+    // It was left again.
+    expect(await page.go(inboxHref())).toEqual(everywhere(number));
+    expect(await page.go(relayHref("work"))).toEqual(inWork(number));
+  }));
+
+test("a page of merges that knows more than the live feed changes no number", () =>
+  withStorage(async () => {
+    const [first, second] = kinds.filter(({ kind }) => waits(kind));
+    if (!first || !second) throw new Error("The table has no two that wait");
+    using page = open([first.row], { listed: [first.row, second.row] });
+    expect(await page.go(inboxHref("merges"))).toEqual(everywhere("1"));
+    expect(await page.go(relayHref("work"))).toEqual(inWork("1"));
+    expect(await page.go(inboxHref("merges"))).toEqual(everywhere("1"));
+    page.set(stateOf([first.row, second.row], { dataVersion: 2 }));
+    await until(() => page.titles().length === 2);
+    expect(page.numbers()).toEqual(everywhere("2"));
+    expect(await page.go(relayHref("work"))).toEqual(inWork("2"));
+  }));
+
+test("while the first live list still comes, each number says that there may be more", () =>
+  withStorage(async () => {
+    const waiting = kinds.filter(({ kind }) => waits(kind));
+    const [first] = waiting;
+    if (!first) throw new Error("The table has none that waits");
+    const loading: Partial<LiveState> = {
+      phase: "catching-up",
+      current: false,
+      confirmedAtMs: undefined,
+      parallelWork: true,
+      progress: { received: 1, total: rows.length },
+    };
+    using page = open([first.row], { listed: rows, limit: 96, over: loading });
+    const title = document.title;
+    expect(page.numbers()).toEqual(everywhere("1+"));
+    expect(await page.go(relayHref("work"))).toEqual(inWork("1+"));
+    expect(await page.go(inboxHref("merges"))).toEqual(everywhere("1+"));
+    // The list shows what its own page has read.
+    await until(() => page.titles().length > 1);
+    expect(page.titles().toSorted()).toEqual(titles.toSorted());
+    // The window and the app's icon keep the number they had.
+    expect(document.title).toBe(title);
+    // Nothing has come yet that waits: that is no zero.
+    page.set(stateOf([], { ...loading, dataVersion: 2 }));
+    expect(page.numbers()).toMatchObject({ menu: "?", title: "?" });
+    page.set(stateOf(rows, { dataVersion: 3 }));
+    await until(() => page.numbers().menu === "14");
+    expect(page.numbers()).toEqual(everywhere("14"));
+    expect(document.title).not.toBe(title);
+    // A newer list is read behind one that is whole.
+    page.set(
+      stateOf(rows, {
+        ...loading,
+        confirmedAtMs: NOW,
+        dataVersion: 4,
+      }),
+    );
+    expect(page.numbers()).toEqual(everywhere("14"));
+  }));
+
+test("a review asked by name with a conflict is no second line about a decision", () => {
+  const [asked] = kinds.filter(
+    ({ kind }) => waits(kind) && kind.conflict && !kind.byJig,
+  );
+  if (!asked) throw new Error("The table has no review in a conflict");
+  const row: ViewerRowUpdate = {
+    ...asked.row,
+    blockerKinds: ["conflict", "human-decision"],
+  };
+  const { authority, view } = stateOf([row]);
+  expect(unaskedWork(view, authority).decisions).toEqual([]);
+  const other = { ...row, requestedReviewers: [] };
+  expect(
+    unaskedWork(stateOf([other]).view, authority).decisions.map(
+      ({ workId }) => workId,
+    ),
+  ).toEqual([row.workId]);
+});

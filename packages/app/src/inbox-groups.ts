@@ -1,11 +1,11 @@
 // Scope: the groups of the Inbox's list under each tab, in their order, and
 // what a group says when it has nothing.
-import { h } from "./dom.ts";
+import { h, link } from "./dom.ts";
 import { countText } from "./frame.ts";
 import { icon, type IconName } from "./icons.ts";
 import type { Entry } from "./inbox-card.ts";
 import { isIn, placeOf } from "./inbox-kinds.ts";
-import type { InboxTab } from "./routes.ts";
+import { inboxHref, type InboxTab } from "./routes.ts";
 
 const UNCOVERED_QUESTIONS =
   "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.";
@@ -14,12 +14,24 @@ const NOUNS: Readonly<Record<InboxTab, string>> = {
   all: "decision or task",
   decisions: "decision",
   tasks: "task",
+  merges: "pull request",
 };
+
+/** The most pull requests that All shows, so a busy day buries no question. */
+const PULLS_ON_ALL = 3;
+
+function toMerges(count: string): HTMLElement {
+  const all = link(`See all ${count} in Merges`, inboxHref("merges"));
+  all.dataset.focus = "all-merges";
+  return h("p", "inbox-unasked", all);
+}
 
 type Group = {
   readonly title: string;
   readonly sign: IconName;
   readonly entries: readonly Entry[];
+  /** How many there are, where not all are listed. */
+  readonly total?: number;
   /** The rows of topic questions, which stand first. */
   readonly questions?: readonly HTMLElement[];
   /** Whether more may wait than is listed. */
@@ -145,6 +157,7 @@ function withUnread(groups: Group[]): Group[] {
 
 function groupsOf(listed: Listed): Group[] {
   const { tab, waiting, outcomes, kept, topics } = listed;
+  const partial = isCutShort(listed);
   const { aside = [], settled: answered = [] } = topics ?? {};
   const isPull = ({ item }: Entry) => placeOf(item) === "pull";
   const here = waiting.filter(({ item }) => isIn(tab, item));
@@ -158,9 +171,14 @@ function groupsOf(listed: Listed): Group[] {
           {
             title: "Pull requests",
             sign: "merge",
-            entries: pulls,
-            partial: isCutShort(listed),
+            entries: pulls.slice(0, PULLS_ON_ALL),
+            total: pulls.length,
+            partial,
             counted: !kept,
+            notes:
+              pulls.length > PULLS_ON_ALL
+                ? [toMerges(countText(pulls.length, partial))]
+                : [],
           } as const,
         ]
       : []),
@@ -189,6 +207,7 @@ export const groupSections = (
       title,
       sign,
       entries,
+      total = entries.length,
       questions = [],
       partial,
       counted = true,
@@ -202,7 +221,9 @@ export const groupSections = (
           "h2",
           "eyebrow inbox-group",
           icon(sign, 15),
-          counted ? `${title} · ${countText(rows.length, partial)}` : title,
+          counted
+            ? `${title} · ${countText(total + questions.length, partial)}`
+            : title,
         ),
         rows.length > 0 && h("ul", "inbox-rows", ...rows),
         ...notes,

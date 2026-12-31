@@ -5,6 +5,7 @@ import {
   type ForgeLogins,
   forgeLoginFor,
   type WorkIdentities,
+  workAccountsOf,
 } from "../core/viewer/ports.ts";
 import { HubStorageError, type Queries } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
@@ -442,6 +443,38 @@ function namedIssues(
   ];
 }
 
+/** Those of these pull requests whose review was asked of the person by name.
+ * They are the accounts that hello names, as the dashboard goes by those. */
+function reviewsAsked(
+  db: Queries,
+  pulls: readonly Ref[],
+  { identities, forgeLogins }: WorkGroupScope,
+): ReadonlySet<string> {
+  const accounts = new Set(
+    workAccountsOf({ ...forgeLogins, workIdentities: identities }).map(
+      ({ source, id }) => JSON.stringify([source, id.toLowerCase()]),
+    ),
+  );
+  if (!pulls.length || !accounts.size) return new Set();
+  const asked = db.all<SourceItemRef & { readonly login: string }>(sql`
+    SELECT i.p AS partition,i.item,f.value_text AS login FROM ${workFromRefs(pulls)}
+      CROSS JOIN item_facet AS f
+        ON f.p=i.p AND f.item=i.item AND f.facet='requested-reviewer'
+    WHERE coalesce(i.draft,0)=0`);
+  return new Set(
+    asked.flatMap(({ login, ...ref }) => {
+      const workId = workIdOf(ref);
+      const source = workId?.split(":")[1];
+      // A team has the name of its organization before its own.
+      return workId &&
+        !login.includes("/") &&
+        accounts.has(JSON.stringify([source, login.toLowerCase()]))
+        ? [workId]
+        : [];
+    }),
+  );
+}
+
 /** The list and the scoped feed share the same ownership and grouping rules.
  * The complement is only enumerated for a search. */
 export function* readWorkGroups(
@@ -594,13 +627,16 @@ export function* readWorkGroups(
       scope.outsideProgress ? outside : undefined,
     );
   }
+  const readable = pullRefs.filter(({ partition, repo }) =>
+    workRepositoryContains(repositories, partition, repo),
+  );
+  const isConflict = ({ mergeable_state }: Ref) => mergeable_state === "dirty";
+  // A conflict takes a pull request out of Merge, but a review that was asked
+  // of the person still waits for them.
+  const asked = reviewsAsked(db, readable.filter(isConflict), scope);
   return result(
-    pullRefs
-      .filter(
-        ({ partition, repo, mergeable_state }) =>
-          workRepositoryContains(repositories, partition, repo) &&
-          mergeable_state !== "dirty",
-      )
+    readable
+      .filter((ref) => !isConflict(ref) || asked.has(ref.workId))
       .map(({ workId }) => workId),
   );
 }

@@ -11,7 +11,7 @@ import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { InboxView } from "../inbox-view.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { until } from "./dom.ts";
-import { hello, NOW } from "./fixtures.ts";
+import { hello, NOW, ready as readyRow } from "./fixtures.ts";
 import { REPO, writesFixture } from "./personal-fixtures.ts";
 
 const WORK = "issue:github.com:1001:22";
@@ -63,6 +63,8 @@ export const heldRow: ViewerRowUpdate = {
   holds: [refusal],
   reason: "On hold. The approved branch is missing.",
 };
+const { mergeTarget } = readyRow;
+if (!mergeTarget) throw new Error("The ready fixture has no merge target");
 export const pull: ViewerRowUpdate = {
   workId: "pull:github.com:1001:7",
   repoId: REPO,
@@ -71,6 +73,10 @@ export const pull: ViewerRowUpdate = {
   state: "ready-to-merge",
   evidenceRevision: 1,
   updatedAtMs: NOW,
+  checking: false,
+  mergeReadiness: "ready",
+  readinessExpiresAtMs: NOW + 600_000,
+  mergeTarget: { ...mergeTarget, repoId: REPO, evidenceRevision: 1 },
 };
 export const ready: ViewerInboxItem = {
   ...publication,

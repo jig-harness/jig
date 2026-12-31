@@ -2,7 +2,7 @@
 // the tabs beside the menu's, and what stays open while a person chooses.
 import { expect, test } from "bun:test";
 import type { InboxMessage } from "@jig/protocol/inbox-post";
-import type { ViewerInboxItem } from "@jig/protocol/contract";
+import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { h } from "../dom.ts";
 import { groupSections } from "../inbox-groups.ts";
 import { countWaiting, isIn, placeOf, PLACES } from "../inbox-kinds.ts";
@@ -18,7 +18,15 @@ import { question, REPO, writesFixture } from "./personal-fixtures.ts";
 
 useDocument();
 
-const TABS = ["all", "decisions", "tasks"] as const satisfies InboxTab[];
+const TABS = [
+  "all",
+  "decisions",
+  "tasks",
+  "merges",
+] as const satisfies InboxTab[];
+
+type LiveCapabilities = NonNullable<LiveState["authority"]>["capabilities"];
+const MERGES: LiveCapabilities = ["work.read", "work.operate", "work.merge"];
 
 type Case = readonly [
   category: ViewerInboxItem["category"],
@@ -124,12 +132,17 @@ const cases: Readonly<
       "pull-review:pull:github.com:1:19:abc:human-gate",
       "Merge needs a decision: PR #19 · S",
     ],
+    "review-asked": [
+      "review-ready",
+      "review-asked:pull:github.com:1:21",
+      "Review requested: PR #21 · U",
+    ],
   },
 };
 
 const itemOf = ([category, inboxId, summary]: Case): ViewerInboxItem => ({
   inboxId,
-  workId: `work-${inboxId}`,
+  workId: /pull:github\.com:1:\d+/.exec(inboxId)?.[0] ?? `work-${inboxId}`,
   repoId: REPO,
   category,
   summary,
@@ -156,8 +169,33 @@ test("every kind of item the Inbox can name has the place the design gives it", 
   expect(Object.keys(PLACES).toSorted()).toEqual([...KINDS].toSorted());
 });
 
+const authority = {
+  ...hello,
+  capabilities: MERGES,
+  repositories: [REPO],
+  workIdentities: [{ source: "github.com", id: "octo" }],
+};
+const reviewsIn = (list: readonly ViewerInboxItem[]) =>
+  list
+    .filter(
+      (item) => item.category === "review-ready" && placeOf(item) === "pull",
+    )
+    .map(
+      ({ workId, repoId }): ViewerRowUpdate => ({
+        workId,
+        repoId,
+        prNumber: Number(workId.split(":").at(-1)),
+        evidenceRevision: 1,
+        state: "blocked",
+        mergeReadiness: "blocked",
+        updatedAtMs: NOW,
+        requestedReviewers: ["octo"],
+      }),
+    );
+
 async function open(items: readonly ViewerInboxItem[] = everything) {
   const fixture = await writesFixture();
+  fixture.set({ authority });
   const view = new InboxView(fixture.state, fixture.writes);
   let tab: InboxTab = "all";
   let selected: string | undefined;
@@ -178,6 +216,7 @@ async function open(items: readonly ViewerInboxItem[] = everything) {
     fixture.set({
       view: {
         ...seen,
+        rows: new Map(reviewsIn(list).map((row) => [row.workId, row])),
         inbox: new Map(list.map((item) => [item.inboxId, item])),
         health: { ...seen.health, degradedSources },
       },
@@ -209,13 +248,27 @@ async function open(items: readonly ViewerInboxItem[] = everything) {
   return { fixture, view, show, set, rows, headings, tabs, current };
 }
 
-test("each item is under exactly one kind, and All holds every item", async () => {
+test("each item is under exactly one kind, and All holds every one but later pull requests", async () => {
   const { view, show, rows, headings } = await open();
+  const isPull = (id: string | undefined) =>
+    kinds.some(({ item, place }) => item.inboxId === id && place === "pull");
   const ids = everything.map(({ inboxId }) => inboxId);
-  expect(rows().toSorted()).toEqual(ids.toSorted());
+  expect(
+    rows()
+      .filter((id) => !isPull(id))
+      .toSorted(),
+  ).toEqual(ids.filter((id) => !isPull(id)).toSorted());
+  expect(rows().filter(isPull)).toHaveLength(3);
+  expect(
+    [
+      ...view.root.querySelectorAll(
+        '.inbox-unasked a[href="#inbox?tab=merges"]',
+      ),
+    ].map(({ textContent }) => textContent),
+  ).toEqual(["See all 5 in Merges"]);
   expect(headings()).toEqual([
     "Waits for you · 15",
-    "Pull requests · 4",
+    "Pull requests · 5",
     "Recent outcomes · 0",
   ]);
   const listed = Object.fromEntries(
@@ -224,14 +277,19 @@ test("each item is under exactly one kind, and All holds every item", async () =
       return [tab, rows()];
     }),
   );
+  const names: Record<string, InboxTab[]> = {
+    decision: ["decisions"],
+    task: ["tasks"],
+    pull: ["merges"],
+  };
   for (const { item, place } of kinds) {
-    const under = TABS.filter(
-      (tab) => tab !== "all" && listed[tab]?.includes(item.inboxId),
-    );
-    expect([item.inboxId, under]).toEqual([
-      item.inboxId,
-      place === "decision" ? ["decisions"] : place === "task" ? ["tasks"] : [],
-    ]);
+    // The list under Merges is Merge's own: inbox-merges.test.ts.
+    const isListed = (tab: InboxTab) =>
+      tab === "merges"
+        ? isIn(tab, item)
+        : listed[tab]?.includes(item.inboxId) === true;
+    const under = TABS.filter((tab) => tab !== "all" && isListed(tab));
+    expect([item.inboxId, under]).toEqual([item.inboxId, names[place] ?? []]);
   }
   view.dispose();
 });
@@ -261,23 +319,38 @@ test("an unrecognized item still has its original text under Decisions and All",
 
 test("the tabs count what they hold, and a list that is cut short says so", async () => {
   const { view, set, tabs, headings } = await open();
-  expect(tabs()).toEqual({ All: "19", Decisions: "10", Tasks: "5" });
+  expect(tabs()).toEqual({
+    All: "20",
+    Decisions: "10",
+    Tasks: "5",
+    Merges: "5",
+  });
   for (const source of ["inbox:truncated", "example/app"]) {
     set(everything, {}, [source]);
-    expect(tabs()).toEqual({ All: "19+", Decisions: "10+", Tasks: "5+" });
+    expect(tabs()).toEqual({
+      All: "20+",
+      Decisions: "10+",
+      Tasks: "5+",
+      Merges: "5+",
+    });
     expect(headings().slice(0, 2)).toEqual([
       "Waits for you · 15+",
-      "Pull requests · 4+",
+      "Pull requests · 5+",
     ]);
     // None among those that came is not none.
     set([itemOf(cases.decision.hold as Case)], {}, [source]);
-    expect(tabs()).toEqual({ All: "1+", Decisions: "1+", Tasks: "0+" });
+    expect(tabs()).toEqual({
+      All: "1+",
+      Decisions: "1+",
+      Tasks: "0+",
+      Merges: "0+",
+    });
   }
   set([]);
-  expect(tabs()).toEqual({ All: "", Decisions: "", Tasks: "" });
+  expect(tabs()).toEqual({ All: "", Decisions: "", Tasks: "", Merges: "" });
   // What a device kept is no count, as in the menu.
   set(everything, { kept: true });
-  expect(tabs()).toEqual({ All: "", Decisions: "", Tasks: "" });
+  expect(tabs()).toEqual({ All: "", Decisions: "", Tasks: "", Merges: "" });
   view.dispose();
 });
 
@@ -292,7 +365,12 @@ test("a screen reader hears what each count is of", async () => {
         .map(({ textContent }) => textContent)
         .join(" "),
     ),
-  ).toEqual(["All 1 item waiting", "Decisions 1 decision waiting", "Tasks"]);
+  ).toEqual([
+    "All 1 item waiting",
+    "Decisions 1 decision waiting",
+    "Tasks",
+    "Merges",
+  ]);
   view.dispose();
 });
 
@@ -337,8 +415,18 @@ test("the address names the tab, and older addresses keep their meaning", () => 
     section: "inbox",
     workId: "tasks",
   });
-  for (const hash of ["#inbox?tab=merges", "#inbox?tab=all", "#inbox?tab="])
+  for (const hash of ["#inbox?tab=pulls", "#inbox?tab=all", "#inbox?tab="])
     expect(relayRoute(hash)).toEqual({ section: "inbox" });
+  // A pull request stands under Merges, however its address came about.
+  for (const hash of [
+    inboxHref("merges", "pull:github.com:1:7"),
+    "#inbox/pull%3Agithub.com%3A1%3A7",
+  ])
+    expect(relayRoute(hash)).toEqual({
+      section: "inbox",
+      workId: "pull:github.com:1:7",
+      tab: "merges",
+    });
   expect(relayRoute("#work?tab=tasks")).toEqual({ section: "work" });
 });
 
@@ -416,7 +504,7 @@ test("what was settled here stays under its own tab", async () => {
     on.set([]);
     return countOf("all") === 1;
   });
-  expect(TABS.map(countOf)).toEqual([1, 1, 0]);
+  expect(TABS.map(countOf)).toEqual([1, 1, 0, 0]);
   on.view.dispose();
 });
 
@@ -510,11 +598,11 @@ test("the number on All is the menu's, also after an answer, with a list cut sho
     cursor: snapshot.cursor,
     streamSeq: snapshot.streamSeq,
     health: snapshot.health,
-    rows: new Map(),
+    rows: new Map(reviewsIn(items).map((row) => [row.workId, row])),
     inbox: new Map(items.map((item) => [item.inboxId, item])),
   };
   let state = {
-    authority: { ...hello, capabilities: ["work.read", "work.operate"] },
+    authority,
     view: seen,
     kept: false,
     current: true,
@@ -577,17 +665,17 @@ test("the number on All is the menu's, also after an answer, with a list cut sho
   };
   try {
     await until(() => root.querySelector(".inbox-message") !== null);
-    expect(numbers()).toEqual(["19", "19"]);
+    expect(numbers()).toEqual(["20", "20"]);
     degraded("inbox:truncated");
-    expect(numbers()).toEqual(["19+", "19+"]);
+    expect(numbers()).toEqual(["20+", "20+"]);
     degraded("example/app");
-    expect(numbers()).toEqual(["19+", "19+"]);
+    expect(numbers()).toEqual(["20+", "20+"]);
     degraded();
     root.querySelector<HTMLInputElement>('input[value="no"]')?.click();
     await press("Preview answer");
     await press("Send answer");
     await until(() => !!root.textContent?.includes("Decision receipt"));
-    expect(numbers()).toEqual(["18", "18"]);
+    expect(numbers()).toEqual(["19", "19"]);
     set({ kept: true });
     expect(numbers()).toEqual([undefined, undefined]);
   } finally {

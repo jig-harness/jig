@@ -436,7 +436,7 @@ export class DemoHub {
       ],
       csrfToken: "sample-viewer".repeat(3),
       repositories: repos.map(({ slug }) => slug),
-      workIdentities: [{ source: "github", id: viewer }],
+      workIdentities: [{ source: "github.com", id: viewer }],
       githubPickupLabel: pickupLabel,
     }),
     "viewer.snapshot": ({ views, repoFilter, limit }) => {

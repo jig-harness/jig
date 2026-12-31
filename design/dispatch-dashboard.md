@@ -243,15 +243,31 @@ delegated auto-merge remain gated on that proof and item 9. Any future GitHub Ap
 approval flow requires separate authorization, revision binding, refresh,
 confirmation and auditing.
 
-<a id="merge-on-the-hub"></a>**Merge on the Hub.** Decided on 2026-12-29 and not
-built yet: on the Hub, Merge will be a tab of the Inbox instead of a view of its
-own
+<a id="merge-on-the-hub"></a>**Merge on the Hub.** On the Hub, Merge is a tab of
+the Inbox
 ([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md),
-[design](topics-and-decisions.md#in-the-dashboard)). The act, its words and its
-checks stay, and so does the suggested order. Until the tab is built, the Hub
-keeps [its Merge page](merge-from-dashboard.md).
+[design](topics-and-decisions.md#in-the-dashboard)). The act, its words, its
+checks and the suggested order are those of
+[its Merge page](merge-from-dashboard.md), which still stands beside the tab.
 
-The Hub's Inbox already has the tabs *All*, *Decisions* and *Tasks*. In place of
+*Merges* holds what waits for the person who looks: the pull requests that they
+may merge and are ready, and those whose review was asked of them by name.
+The dashboard can confirm a named review when the Hub reports one login at
+the forge and all readable repositories belong to the pull request's owner.
+Reviews with an ambiguous login and reviews asked of a team belong in Work. One
+with auto-merge on waits for nobody, unless its review was asked of the person by
+name, and neither does one that the person has just asked to merge. The other
+open pull requests are a number under the list, with a link to Work, and where one of them waits for a team the line says that
+those are not listed. Every number of the Inbox comes from the live list of open
+work, never from a page of *Merges*, so it is the same whichever page is open. For
+that, the live list also holds a pull request with a conflict if its review was
+asked of the person by name and it is no draft; other pull requests with a
+conflict stay out of it, unless Jig works on them. The tab covers all repositories of the person, whichever the other pages
+show, and says so where those are fewer. *All* shows up to three pull requests,
+with a link to the tab when there are more. An opened pull request that does
+not wait for the person says why.
+
+The Hub's Inbox has the tabs *All*, *Decisions*, *Tasks* and *Merges*. In place of
 the groups **Needs your answer** and **Needs your action** below, it has *Waits
 for you* and *Pull requests*, and under *Recent outcomes* only what was settled
 from that page.

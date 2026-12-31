@@ -21,7 +21,15 @@ import { dist, launch, serve } from "./built-site.ts";
 
 const CONTROLS = "button, a[href], summary, select, input, textarea";
 /** Places that between them hold every kind of control the dashboard has. */
-const SECTIONS = ["work", "merge", "inbox", "queue", "health", "account"];
+const SECTIONS = [
+  "work",
+  "merge",
+  "inbox",
+  "inbox?tab=merges",
+  "queue",
+  "health",
+  "account",
+];
 /** Each is one visitor, who also presses all of one frame's controls. */
 const VISITS = [
   { path: "/dashboard/", width: 1440, height: 900, frames: 2, uses: 0 },

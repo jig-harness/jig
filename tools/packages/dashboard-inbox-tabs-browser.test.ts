@@ -88,9 +88,9 @@ const away = item(
   "Machine away with an unpublished result: #13 · Export report",
 );
 const pull = item(
-  "review-ready",
-  "pull-review:pull:github.com:1:18:abc:approval",
-  "Approval needed: PR #18 · Add a theme",
+  "merge-ready",
+  "merge-ready:pull:github.com:1:18:abc",
+  "Ready to merge: PR #18 · Add a theme",
 );
 /** In the order of the list. */
 const ITEMS = [question, away, hold, pull];
@@ -277,16 +277,18 @@ test("on a phone, what needs a computer comes last, and one that does not say ke
   for (const box of await page.locator(".inbox-tabs a").all()) {
     const place = await box.boundingBox();
     expect(place?.height).toBeGreaterThanOrEqual(44);
-    // Its number stands beside its name, not over it, in one layout.
+    // Its number stands below its name, not over it, in one layout.
     const [name, count] = await box
       .locator(".tab-label, .count")
       .evaluateAll((nodes) =>
         nodes.map((node) => {
-          const { left, right } = node.getBoundingClientRect();
-          return { left, right };
+          const { top, bottom } = node.getBoundingClientRect();
+          return { top, bottom };
         }),
       );
-    expect(count?.left).toBeGreaterThanOrEqual(name?.right ?? 999);
+    // A hidden number has no place.
+    if (count?.bottom)
+      expect(count.top).toBeGreaterThanOrEqual(name?.bottom ?? 999);
     expect((place?.x ?? 0) + (place?.width ?? 999)).toBeLessThanOrEqual(390);
   }
   await tab(page, "Decisions").tap();
@@ -858,12 +860,8 @@ for (const size of [PHONE, DESKTOP]) {
                     : count?.firstChild?.textContent;
                 }),
               );
-            expect(counts).toEqual([
-              badge,
-              badge,
-              badge === "200+" ? "0+" : badge === "?" ? "?" : "",
-              badge,
-            ]);
+            const none = badge === "200+" ? "0+" : badge === "?" ? "?" : "";
+            expect(counts).toEqual([badge, badge, none, badge, none]);
             expect(await geometry(page), `count=${badge || "zero"}`).toEqual(
               baseline,
             );

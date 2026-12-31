@@ -10,12 +10,13 @@ const SECTIONS = [
 ] as const;
 export type Section = (typeof SECTIONS)[number];
 /** The tabs of the Inbox. An address without one means all. */
-export type InboxTab = "all" | "decisions" | "tasks";
+const TABS = ["decisions", "tasks", "merges"] as const;
+export type InboxTab = "all" | (typeof TABS)[number];
 export type Route = {
   section: Section;
   epicId?: string;
-  /** The selected record: a `workId`, an `inboxId` in the Inbox, or a
-   * `topicId`. */
+  /** The selected work, Inbox item or topic. Merges uses the pull request's
+   * work ID so the address holds while Inbox items come and go. */
   workId?: string;
   /** The number of the question that stands open in its topic. 0 is an address
    * that names none, for example one that was cut short. */
@@ -33,6 +34,13 @@ function subject(value: string | undefined): string | undefined {
     String.fromCharCode(Number.parseInt(hex, 16)),
   );
   return /^[A-Za-z0-9._:/-]{1,128}$/.test(decoded) ? decoded : undefined;
+}
+
+function tabOf(query: string, id: string | undefined): InboxTab | undefined {
+  // No item of the Inbox has the ID of a pull request.
+  if (id?.startsWith("pull:")) return "merges";
+  const named = new URLSearchParams(query).get("tab");
+  return TABS.find((tab) => tab === named);
 }
 
 function topicsRoute(
@@ -64,11 +72,7 @@ export function relayRoute(hash: string): Route {
   if (section === "topics") return topicsRoute(second, third, query);
   const epicId = view === "epic" ? subject(second) : undefined;
   const workId = view === "epic" ? subject(third) : subject(second);
-  const named = new URLSearchParams(query).get("tab");
-  const tab =
-    section === "inbox" && (named === "decisions" || named === "tasks")
-      ? named
-      : undefined;
+  const tab = section === "inbox" ? tabOf(query, workId) : undefined;
   return {
     section,
     ...(epicId ? { epicId } : {}),
@@ -93,7 +97,8 @@ export function relayHref(
   return `#${parts.join("/")}`;
 }
 
-/** A tab of the Inbox, or an item opened under it. */
+/** A tab of the Inbox, or an item opened under it. Under Merges that is the
+ * work of the pull request. */
 export function inboxHref(tab: InboxTab = "all", inboxId?: string): string {
   const href = relayHref("inbox", inboxId);
   return tab === "all" ? href : `${href}?tab=${tab}`;

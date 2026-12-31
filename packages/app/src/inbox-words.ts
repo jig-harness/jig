@@ -18,6 +18,7 @@ export const KINDS = [
   "approval",
   "merge-decision",
   "merge-ready",
+  "review-asked",
   "refused",
   "hold",
   "hold-result",
@@ -30,6 +31,17 @@ export const KINDS = [
   "exhausted",
 ] as const;
 export type Kind = (typeof KINDS)[number];
+
+/** Begins the ID of an item that this page makes of a review asked of the
+ * person: inbox-pulls.ts. */
+export const REVIEW_ASKED = "review-asked:";
+
+/** A ready work row whose Inbox item was absent from the feed. */
+export const READY_FROM_WORK = "merge-ready-row:";
+
+/** Whether this page drew the item from the row of its pull request. */
+export const isFromRow = (inboxId: string): boolean =>
+  inboxId.startsWith(REVIEW_ASKED) || inboxId.startsWith(READY_FROM_WORK);
 
 const reviewKind = (summary: string): Kind =>
   summary.startsWith("Changes requested")
@@ -73,6 +85,7 @@ export function kindOf({
         ? "unknown-launch"
         : "unknown-write";
     case "review-ready":
+      if (inboxId.startsWith(REVIEW_ASKED)) return "review-asked";
       return inboxId.startsWith("pull-review:")
         ? reviewKind(summary)
         : "publication";
@@ -153,6 +166,12 @@ const texts: Readonly<
     ask: (name) => `Merge ${name}?`,
     why: "Its checks and review requirements are met for this commit.",
     next: "If this commit can be merged now, a Merge button stands below. It shows the commit and asks you to confirm. Jig then asks a machine to merge it on GitHub.",
+  },
+  "review-asked": {
+    label: "Review requested",
+    ask: (name) => `Review ${name}?`,
+    why: "Your review was asked for on this pull request.",
+    next: "Open it on GitHub to review it. Once GitHub no longer waits for your review, it leaves this list.",
   },
   refused: {
     label: "Publication refused",
@@ -314,6 +333,8 @@ export function whyOf(item: ViewerInboxItem): string | undefined {
 
 /** Plain-language next step for an item that is not a structured question. */
 export function nextOf(item: ViewerInboxItem): string {
+  if (item.inboxId.startsWith(READY_FROM_WORK))
+    return "Open it in Merges to review the exact commit and merge it.";
   const kind = kindOf(item);
   if (kind === undefined || kind === "question")
     return "Open the source to settle this one.";

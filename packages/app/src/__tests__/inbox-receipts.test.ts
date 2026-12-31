@@ -96,6 +96,18 @@ test("a ready pull request can be merged on its card, by those who may", async (
   may.view.dispose();
 
   const reads = await inbox(["work.read"], ready, pull);
+  reads.set(
+    [ready],
+    { ...pull, requestedReviewers: ["octo"] },
+    {
+      authority: {
+        ...hello,
+        capabilities: ["work.read"],
+        repositories: [pull.repoId],
+        workIdentities: [{ source: "github.com", id: "octo" }],
+      },
+    },
+  );
   expect(
     reads.view.detail.querySelector(".merge-standing:not([hidden])"),
   ).toBeNull();
@@ -287,6 +299,20 @@ test("Retry and Merge end in receipts too, the newest first", async () => {
       ),
     ).toEqual([true, false]);
     expect(kept.size).toBe(0);
+    // The request holds while its base branch moves on. The next commit waits
+    // again, also without a card of the Hub.
+    const { mergeTarget } = pull;
+    if (!mergeTarget) throw new Error("The fixture has no merge target");
+    for (const [headSha, evidenceRevision] of [
+      [mergeTarget.headSha, 2],
+      ["e".repeat(40), 3],
+    ] as const) {
+      const target = { ...mergeTarget, headSha, evidenceRevision };
+      set([], { ...pull, evidenceRevision, mergeTarget: target });
+      expect(!!view.root.textContent?.includes("Pull requests · 1")).toBe(
+        headSha !== mergeTarget.headSha,
+      );
+    }
     view.dispose();
   } finally {
     if (original) Object.defineProperty(globalThis, "localStorage", original);

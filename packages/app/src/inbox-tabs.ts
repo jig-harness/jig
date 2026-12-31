@@ -9,6 +9,7 @@ const TABS = [
   ["all", "All", "item"],
   ["decisions", "Decisions", "decision"],
   ["tasks", "Tasks", "task"],
+  ["merges", "Merges", "pull request"],
 ] as const satisfies readonly (readonly [InboxTab, string, string])[];
 
 export class InboxTabs {

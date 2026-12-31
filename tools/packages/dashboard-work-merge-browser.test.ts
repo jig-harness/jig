@@ -1,7 +1,9 @@
-// Scope: "Merge when ready" in Work's details, in Chromium against a real Hub,
-// at phone and at desktop width.
+// Scope: "Merge when ready" in Work's details, and the number of pull requests
+// that wait for the person on every page, in Chromium against a real Hub, at
+// phone and at desktop width.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import type { HTMLElement, Window } from "happy-dom";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
@@ -12,13 +14,15 @@ import {
   ORIGIN,
 } from "./hub-enrollment-fixture.ts";
 import {
+  BASE,
   DESKTOP,
+  EVIDENCE,
   firstControl,
   keep,
   mergeTerms,
 } from "./hub-merge-fixture.ts";
 import { browser as signedIn } from "./hub-viewer-requests.ts";
-import { openWork, PULL } from "./hub-work-fixture.ts";
+import { keepPull, openWork, PULL } from "./hub-work-fixture.ts";
 
 const WAIT = { timeout: 8_000 };
 const DAY_MS = 86_400_000;
@@ -53,6 +57,7 @@ async function openHubWithPull() {
   const headers = { ...(await signedIn(hub)), ...DESKTOP };
   return {
     hub,
+    now: scratch.clock.now,
     behind,
     wish: async () => (await firstControl(hub, headers)).wish,
     async [Symbol.asyncDispose]() {
@@ -213,3 +218,156 @@ test("the Hub refuses the switch for an older commit, and Work shows the new one
     await browser.close();
   }
 }, 55_000);
+
+/** Pull requests that Jig did not open, each with a review asked of Alice. */
+const REVIEWS: readonly {
+  readonly conflict?: true;
+  readonly check?: "pending" | "failed";
+  readonly approval?: true;
+  /** The Hub has no judgment of it. */
+  readonly unread?: true;
+}[] = [
+  { conflict: true },
+  { check: "pending", approval: true },
+  { check: "failed", approval: true },
+  { approval: true },
+  { conflict: true, unread: true },
+  { unread: true },
+  { conflict: true, approval: true, unread: true },
+];
+
+async function keepReviews(
+  hub: Awaited<ReturnType<typeof openWork>>,
+  at: number,
+) {
+  for (const [i, one] of REVIEWS.entries()) {
+    const { conflict, check, approval, unread } = one;
+    const prNumber = 41 + i;
+    const readiness: Parameters<typeof keepPull>[3] = {
+      readiness: {
+        policy: {
+          revision: BASE,
+          requiredChecks: [],
+          reviewerApp: null,
+          reviewerPattern: null,
+          reviewWitness: null,
+          holdLabels: ["jig:hold"],
+        },
+        fingerprint: EVIDENCE,
+        points: [],
+        checks: check
+          ? [
+              {
+                id: "1",
+                kind: "CheckRun",
+                name: "test",
+                app: "ci",
+                required: true,
+                status: check,
+                startedAtMs: at,
+                reviewSkipped: false,
+              },
+            ]
+          : [],
+        mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
+        mergeState: conflict ? "DIRTY" : "CLEAN",
+        threadsComplete: true,
+        reviewedHead: true,
+      },
+    };
+    await keepPull(
+      hub,
+      at,
+      { coverage: "complete", events: [] },
+      {
+        ...(unread ? {} : readiness),
+        facts: {
+          title: `Change ${prNumber}`,
+          prNumber,
+          headSha: String(prNumber).padStart(40, "0"),
+          baseSha: BASE,
+          isDraft: false,
+          mergeableState: conflict ? "dirty" : "clean",
+          unresolvedThreadCount: 0,
+          pullLabels: [],
+          requestedReviewers: ["alice-github"],
+          approvalEvidence: {
+            baseRef: "main",
+            coverage: "complete",
+            events: [],
+            forgeDecision: approval ? "review-required" : "none",
+          },
+        },
+      },
+    );
+  }
+}
+
+for (const width of [390, 1280])
+  test(`every page counts the same reviews asked of the person at ${width} px`, async () => {
+    await using shown = await openHubWithPull();
+    await keepReviews(shown.hub, shown.now());
+    const browser = await chromium.launch(launchOptions());
+    try {
+      const page = await browser.newPage({
+        viewport: { width, height: 844 },
+        serviceWorkers: "block",
+      });
+      await routeAsAlice(page, shown.hub);
+      const live = () =>
+        page
+          .locator('.connection[data-phase="live"]')
+          .waitFor({ ...WAIT, state: "attached" });
+      const numbers = () =>
+        page.evaluate(() => {
+          const { document } = globalThis as unknown as Window;
+          const text = (selector: string) => {
+            const node = document.querySelector(selector) as HTMLElement | null;
+            return node?.checkVisibility()
+              ? (node.firstChild?.textContent ?? "")
+              : "";
+          };
+          return {
+            menu: text(".relay-nav .count.inbox"),
+            all: text(".inbox-tabs a:nth-child(1) .count"),
+            merges: text(".inbox-tabs a:nth-child(4) .count"),
+            title: text(".heading-count"),
+          };
+        });
+      const seven = String(REVIEWS.length);
+      const inbox = { menu: seven, all: seven, merges: seven, title: seven };
+      const inWork = { menu: seven, all: "", merges: "", title: "" };
+      const visit = async (hash: string) => {
+        await page.evaluate((to) => {
+          (globalThis as unknown as Window).location.hash = to;
+        }, hash);
+        if (hash === "#inbox?tab=merges")
+          await page
+            .locator(".inbox-merges .record-title")
+            .first()
+            .waitFor(WAIT);
+        // What the page reads after it is drawn must not change a number.
+        await page.waitForTimeout(700);
+        return await numbers();
+      };
+      await page.goto(`${ORIGIN}/#inbox`);
+      await live();
+      expect(await visit("#inbox")).toEqual(inbox);
+      expect(await visit("#inbox?tab=merges")).toEqual(inbox);
+      expect(
+        (
+          await page.locator(".inbox-merges .record-title").allTextContents()
+        ).toSorted(),
+      ).toEqual(REVIEWS.map((_, i) => `Change ${41 + i}`));
+      expect(await visit("#inbox")).toEqual(inbox);
+      expect(await visit("#work")).toEqual(inWork);
+      expect(await visit("#inbox")).toEqual(inbox);
+      await page.goto(`${ORIGIN}/#work`);
+      await page.reload();
+      await live();
+      expect(await visit("#work")).toEqual(inWork);
+      expect(await visit("#inbox?tab=merges")).toEqual(inbox);
+    } finally {
+      await browser.close();
+    }
+  }, 55_000);

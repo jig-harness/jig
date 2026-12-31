@@ -63,7 +63,14 @@ async function open(
   fixture.set({
     view: { ...seen, inbox },
     ...(capabilities && authority
-      ? { authority: { ...authority, capabilities: [...capabilities] } }
+      ? {
+          authority: {
+            ...authority,
+            capabilities: [...capabilities],
+            repositories: [REPO],
+            workIdentities: [{ source: "github.com", id: "octo" }],
+          },
+        }
       : {}),
   });
   const view = new InboxView(fixture.state, fixture.writes);
@@ -664,7 +671,7 @@ test("kept unconfirmed Inbox cards show Unconfirmed stage and offer no action li
   view.dispose();
 });
 
-test("human-blocked pull review item renders plain-language kind and links to Merge", async () => {
+test("a personally requested review of a blocked pull renders its reason and links to Merge", async () => {
   const item: ViewerInboxItem = {
     inboxId: "pull-review:pull:github.com:1:8:head:changes-requested",
     workId: "pull:github.com:1:8",
@@ -673,7 +680,14 @@ test("human-blocked pull review item renders plain-language kind and links to Me
     summary: "Changes requested: PR #8 · Fix parser",
     createdAtMs: NOW - 20 * 60_000,
   };
-  const { view } = await open([item]);
+  const waiting: ViewerRowUpdate = {
+    ...pull,
+    workId: item.workId,
+    state: "blocked",
+    mergeReadiness: "blocked",
+    requestedReviewers: ["octo"],
+  };
+  const { view } = await open([item], [waiting], undefined, MERGES);
   expect(view.root.querySelector(".inbox-row")?.textContent).toContain(
     "Changes requested",
   );
