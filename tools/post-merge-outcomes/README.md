@@ -49,6 +49,8 @@ Scenarios: `stated-revert`, `stated-repair`, `candidate-repair`,
 | `--branch <name>` | local `origin/HEAD`, else local `main` or `master`, else the sole local branch | Verified integration branch or commit |
 | `--until <instant>` | now | The cut where evidence ends |
 | `--since <instant>` | | Score units whose merge completed on or after this instant |
+| `--cohort <file>` | all changes within the dates | Score the landed change IDs in this file |
+| `--origins-only` | off | Report missing and invalid statements without computing rates |
 | `--attributes <file>` | | `post-merge-outcomes-evidence/v1` JSON (optional attributes) |
 | `--grades <file>` | | `post-merge-outcomes-grades/v1` JSON bound to the audit sheet's `sheetId` and `pairId`s |
 | `--protocol <file>` | `DEFAULT_PROTOCOL` | Replace the default protocol as a whole |
@@ -58,6 +60,65 @@ Scenarios: `stated-revert`, `stated-repair`, `candidate-repair`,
 It exits 0 with the report and 2 for a usage error, a file it cannot read,
 a shallow or unreadable repository, a mismatched grade sheet, or invalid
 protocol, evidence or grades input.
+
+## Checking landed repairs
+
+Run this during the post-merge pass. Use the actual integration ref and the
+start of the period you are checking.
+
+```sh
+git fetch origin
+bun tools/post-merge-outcomes/study.ts --repo . --branch origin/main \
+  --repository jig-harness/jig --since 2026-12-30T00:00:00Z --origins-only
+```
+
+The report counts each landed change with a `fix:` type, including a merge
+or rebase group with a fix commit alongside other types. It names each
+landed commit with a missing or unusable origin statement. The
+study reads the whole message and shortens long titles for display. Findings
+leave the report's exit status at zero.
+
+To supply a forgotten statement, open a follow-up pull request to the same
+integration branch with a `chore:` title and a tracked change, such as a
+short note explaining how you found the origin. On GitHub choose **Squash
+and merge**, then edit the final commit message before confirming. Keep the
+`chore:` subject and the follow-up pull request number. Put the pair below
+together in its own paragraph at the end of the message. Replace the sample
+commit ID with the full landed fix commit ID from the report. Use one pair
+per correction commit.
+
+```text
+chore: record a repair origin (#125)
+
+Repair-Origin-For: 0123456789abcdef0123456789abcdef01234567
+Repair-Origin: #123 (reproduced on the earlier base)
+```
+
+Confirm the squash, fetch the integration branch, and rerun the report.
+
+```sh
+git fetch origin
+bun tools/post-merge-outcomes/study.ts --repo . --branch origin/main \
+  --repository jig-harness/jig --since 2026-12-30T00:00:00Z --origins-only
+```
+
+A usable statement naming an earlier landed change takes precedence over
+`unknown` and `none`. Among statements that name changes, the fix's own
+`Repair-Origin:` comes first, then its historical `Repairs:` or `Repair-For:`,
+then corrections in branch order. When no statement names a change, the
+fix's own `unknown` or `none` comes first, then the earliest usable correction.
+The report shows each disagreement and each
+malformed, repeated or unresolved statement it passes over, including
+corrections before `--since` or outside `--cohort`. Identical historical
+repair lines count as one. A bare target of seven or more digits is a
+matching commit ID first and a pull request number second. Equivalent local
+numbers, links and commit IDs agree. A corrected fix keeps its identity,
+landing time and line-based candidate evidence.
+
+For a specific sample, pass `--cohort file.txt` with one full landed commit
+ID per line. The study keeps the other history for tracing and follow-up
+but scores only the listed units. This also works for a hand-written
+squash whose subject omitted the pull request number.
 
 ## The protocol
 
@@ -110,9 +171,26 @@ at 0). An uncollected edit invalidates earlier line ownership for subsequent
 edits. Matches observed before the gap stay valid, and known additions rebuild
 ownership from that point. A stated revert is read from `This reverts commit <sha>` or
 `Reverts: #N` in the commit message. A named `Repair-Origin: <change> (evidence)`
-trailer states a repair of that change. `none` and `unknown` name no change.
-Without a `Repair-Origin` statement, the tool checks historical `Repairs: <change>`
-and `Repair-For: <change>` lines.
+line states a repair of that change. `none` and `unknown` name no change. Jig
+reads each trailer paragraph outside fenced code blocks, including paragraphs
+before a later co-author line. Git's own `interpret-trailers --parse` may
+only see the final block. Indent a wrapped reason to keep its lines together.
+A full GitHub-style pull request link in landed history counts as named.
+The study matches it to a local pull request number when its host and
+repository path match the checkout's `origin` remote and the earlier
+squash subject carries the number. If the origin remote is absent, points
+at a different host or repository, or the squash subject omitted the
+number, use the introducing commit ID.
+Historical `Reverts:`, `Repairs:` and `Repair-For:` statements also accept
+a target on an indented following line.
+
+Every rate prints the shares of named, `unknown` and missing origin statements
+among landed changes with a `fix:` type in the study's dates. The denominator is all
+such fixes in the observation, including malformed or repeated statements
+(counted separately in the coverage summary). With no fixes the shares are
+undefined. The same counts and shares are in `repairOrigins` in JSON. A
+statement supplied in an evidence file can support an outcome without changing
+the coverage of trailers in history.
 
 **Optional evidence file.** `post-merge-outcomes-evidence/v1` supplies optional
 attributes and statements keyed by change id or full commit SHA. Each change
@@ -220,6 +298,7 @@ as `row-01`) exits 2 instead of silently attaching grades to another pair.
 | `protocol.ts` | The declared thresholds, validation and digest |
 | `evidence.ts` | The optional evidence file and its boundary check |
 | `patch-parser.ts` | Lossless Git path unquoting, hunk parsing and `--raw -z` pairing |
+| `git-fields.ts`, `commit-message.ts` | Git record framing and commit-message metadata |
 | `git-history.ts` | Offline first-parent history, merge mappings, snapshot attributes and unit diffs |
 | `provenance.ts` | Branch-level line provenance, hunk alignment and rename transitions |
 | `analysis.ts` | Outcomes, size bands, bounds, medians and attribute comparisons |
@@ -233,9 +312,5 @@ repositories only.
 
 ## Why the audit criteria stay as they are
 
-The audit scores observable repository facts on the enforcement ladder.
-Although M11 describes declaring a scoring protocol and pairing cost or speed
-claims with a post-merge figure or `unmeasured`, maturity scoring remains
-unchanged while this practice and study are experimental: no collector writes
-the evidence in production yet, and no validated, graded results exist to
-justify gating maturity on it.
+The standalone study prints the landed repair report for manual inspection.
+The `repair-origin-stated` criterion and its audit score remain unchanged.
