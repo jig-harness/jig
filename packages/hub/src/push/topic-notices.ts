@@ -18,6 +18,116 @@ export type TopicPeople = Pick<
   "findTopicPerson" | "belongsToTopic"
 >;
 
+/** How long a read of topics may fail before its pass asks for no more. */
+const SLOW_FAILURE_MS = 500;
+/** The failures of such reads, with how long each took. */
+const failedReads = new WeakMap<object, number>();
+
+/** The failure stays what it was. `TopicLooks` only knows it again. */
+export function readTopics<Found>(read: () => Found): Found {
+  const fromMs = performance.now();
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof Error)
+      failedReads.set(error, performance.now() - fromMs);
+    throw error;
+  }
+}
+
+/** How the passes look into topics, so that a read that fails for one device
+ * keeps no other from its notices. */
+export class TopicLooks {
+  /** The devices left out with their persons, the last one at the end. */
+  readonly #leftOut = new Map<string, string>();
+  readonly #failedNow = new Set<string>();
+  readonly #isAbandoned: () => boolean;
+  #isOver = false;
+
+  constructor(isAbandoned: () => boolean) {
+    this.#isAbandoned = isAbandoned;
+  }
+
+  /** Whether a read of this pass failed. */
+  get hasFailed(): boolean {
+    return this.#failedNow.size > 0;
+  }
+
+  /** The devices of a new pass in the order in which they get their notices.
+   * After a read without an answer the Hub's store can refuse all others for a
+   * while. So devices that want questions first get what else waits for them,
+   * without a read of topics, and are looked at again after all others. A person
+   * for whom it failed before comes last, and of those the one asked longest ago
+   * begins. */
+  *begin(
+    subs: readonly StoredPushSubscription[],
+  ): Generator<readonly StoredPushSubscription[], void> {
+    this.#failedNow.clear();
+    const present = new Set(subs.map(({ subscriptionId }) => subscriptionId));
+    const late = new Map<string, StoredPushSubscription[]>();
+    for (const [id, viewer] of this.#leftOut) {
+      if (!present.has(id)) this.#leftOut.delete(id);
+      late.delete(viewer);
+      late.set(viewer, []);
+    }
+    const others: StoredPushSubscription[] = [];
+    const asking: StoredPushSubscription[] = [];
+    for (const sub of subs) {
+      const isAsking =
+        sub.eventKinds.includes(KIND) || this.#leftOut.has(sub.subscriptionId);
+      const group = isAsking ? (late.get(sub.viewer) ?? asking) : others;
+      group.push(sub);
+    }
+    const last = [...late.values()].flat();
+    this.#isOver = true;
+    yield [...asking, ...last];
+    this.#isOver = false;
+    yield others;
+    yield asking;
+    yield last;
+  }
+
+  /** The person's number, or undefined while the pass asks for no topics: at its
+   * beginning, and once a read kept it waiting for nothing. Many devices must not
+   * wait one after the other. */
+  async person(ask: () => Promise<InTopics>): Promise<InTopics> {
+    if (this.#isOver) return undefined;
+    const fromMs = performance.now();
+    const person = await ask();
+    if (person === undefined) this.#endAfter(performance.now() - fromMs);
+    return person;
+  }
+
+  /** Looks at one device. When a read of topics fails for it, it hears nothing
+   * more in this pass, and this gives undefined. Any other failure is not for
+   * here. */
+  async at<Found>(
+    { subscriptionId, viewer }: StoredPushSubscription,
+    look: () => Promise<Found>,
+  ): Promise<Found | undefined> {
+    try {
+      const found = await look();
+      // A failed read right before a send ends only that send.
+      if (!this.#isOver && !this.#failedNow.has(subscriptionId))
+        this.#leftOut.delete(subscriptionId);
+      return found;
+    } catch (error) {
+      const tookMs =
+        error instanceof Error ? failedReads.get(error) : undefined;
+      if (tookMs === undefined || this.#isAbandoned()) throw error;
+      this.#endAfter(tookMs);
+      this.#failedNow.add(subscriptionId);
+      this.#leftOut.delete(subscriptionId);
+      this.#leftOut.set(subscriptionId, viewer);
+      return undefined;
+    }
+  }
+
+  #endAfter(tookMs: number): void {
+    if (tookMs >= SLOW_FAILURE_MS) this.#isOver = true;
+  }
+}
+
 /** The person's number in topics, null for somebody in no topic, and undefined
  * when the Hub cannot say. */
 export type InTopics = string | null | undefined;
@@ -28,8 +138,10 @@ export async function inTopics(
 ): Promise<InTopics> {
   const found = await storage.findTopicPerson(viewer);
   if (!found.ok) return undefined;
-  return found.value !== undefined && storage.belongsToTopic(found.value)
-    ? found.value
+  const number = found.value;
+  return number !== undefined &&
+    readTopics(() => storage.belongsToTopic(number))
+    ? number
     : null;
 }
 
@@ -43,7 +155,7 @@ export function keepsDevice(
 ): boolean | undefined {
   if (repositoriesWith(grant, "work.read").length > 0) return true;
   if (person === undefined) return undefined;
-  return person !== null && storage.belongsToTopic(person);
+  return person !== null && readTopics(() => storage.belongsToTopic(person));
 }
 
 /** Whether the number in topics decides anything for this device. */
@@ -150,7 +262,7 @@ export function untoldNews(
   person: InTopics,
   nowMs: number,
 ): PushCandidateEvent[] {
-  const news = topicNews(reads, sub, person, nowMs);
+  const news = readTopics(() => topicNews(reads, sub, person, nowMs));
   if (news.length === 0) return news;
   const untold = new Set(
     reads.store.filterUndelivered(

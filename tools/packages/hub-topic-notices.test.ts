@@ -13,6 +13,8 @@ import {
   QUESTION_NOTICES_HEADER,
   questionNotice,
 } from "../../packages/protocol/src/web-push.ts";
+import { HubStorageError } from "../../packages/hub/src/storage/connection.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { pushStorePath } from "../../packages/hub/src/push/store.ts";
 import {
   answerTo,
@@ -52,12 +54,14 @@ import {
 import {
   BOB,
   decryptPush,
+  keepReadyPull,
   makeDevice,
   makeVapid,
   PUBLIC_DNS,
   pushOf,
   sendWaits,
 } from "./hub-web-push-fixture.ts";
+import { FORGE, WIDGETS } from "./hub-work-fixture.ts";
 
 const MINUTE = 60_000;
 const NEW_PAGE = { [QUESTION_NOTICES_HEADER]: "1" };
@@ -65,7 +69,14 @@ const device = makeDevice();
 
 /** A Hub whose push service keeps what it is given. Nothing goes out by itself
  * within a test: each pass is a `flush`. */
-async function openPhones(engine: string, scratch: Scratch) {
+async function openPhones(
+  engine: string,
+  scratch: Scratch,
+  options: Pick<
+    NonNullable<Parameters<typeof openTopicHub>[2]>,
+    "onDefect" | "repositories"
+  > = {},
+) {
   const sent: {
     readonly to: string;
     readonly payload: PushNotificationPayload;
@@ -75,6 +86,7 @@ async function openPhones(engine: string, scratch: Scratch) {
     whileSending: () => Promise.resolve(),
   };
   const opened = await openTopicHub(engine, scratch, {
+    ...options,
     push: {
       vapid: makeVapid(scratch.directory),
       lookup: async () => {
@@ -558,6 +570,170 @@ describe.each(ENGINES)("on %s", (engine) => {
     expect(devices(principalOfBob)).toBe(1);
     await pass();
     expect(sent).toEqual([]);
+  });
+
+  /** Alice's phone hears of questions, at this place among three devices that
+   * hear of pull requests only. */
+  async function openFour(
+    scratch: Scratch,
+    place: number,
+    phone: string[] = ["pr-ready", "topic-questions"],
+    isAsked = true,
+  ) {
+    const defects: string[] = [];
+    const phones = await openPhones(engine, scratch, {
+      onDefect: (phase) => defects.push(phase),
+      repositories: [WIDGETS],
+    });
+    const { opened, hub, sent, pass } = phones;
+    await hub.hub.addPartition(repoPartition(FORGE, WIDGETS.repositoryId));
+    const { page, agent, lead } = await askedAlice(opened, questions(1));
+    const bob = await bobsPage(opened);
+    const devices: [Record<string, string>, string, string[]][] = [
+      [bob, "bob-1", ["pr-ready"]],
+      [page, "alice-laptop", ["pr-ready"]],
+      [bob, "bob-2", ["pr-ready"]],
+    ];
+    devices.splice(place, 0, [page, "phone", phone]);
+    for (const [who, name, kinds] of devices) {
+      scratch.advance(1);
+      expect((await wish(hub, who, name, kinds)).status).toBe(200);
+    }
+    await pass();
+    expect(sent).toEqual([]);
+    scratch.advance(1_000);
+    if (isAsked) await asked(hub, agent, lead, questions(1, 2));
+    await keepReadyPull(hub, scratch.clock.now());
+    const alice = await numberOf(opened, principalOfAlice);
+    defects.length = 0;
+    return {
+      ...phones,
+      page,
+      bob,
+      alice,
+      defects,
+      /** Which device got what in the passes since the last look. */
+      got: () =>
+        sent
+          .splice(0)
+          .map(({ to, payload }) => `${to} ${payload.kind}`)
+          .sort(),
+    };
+  }
+  const ready = (...names: string[]) =>
+    names.map((name) => `/${name} pr-ready`);
+  const OTHERS = ready("alice-laptop", "bob-1", "bob-2");
+  const failing = () => {
+    throw new HubStorageError("storage-error", "the store gave no answer");
+  };
+
+  test.each([
+    ["both", "once", "first", 0, "belongsToTopic"],
+    ["both", "always", "last", 3, "questionsToTell"],
+    ["a pull request", "always", "in the middle", 1, "belongsToTopic"],
+    ["a question", "once", "last", 3, "questionsToTell"],
+    ["nothing", "always", "first", 0, "belongsToTopic"],
+  ] as const)(
+    "with %s due, a read of topics that fails %s for the device looked at %s costs only its notice of questions",
+    async (due, times, _place, place, read) => {
+      using scratch = enrollmentScratch();
+      const hasPull = due === "both" || due === "a pull request";
+      const isAsked = due === "both" || due === "a question";
+      const kinds = [...(hasPull ? ["pr-ready"] : []), "topic-questions"];
+      await using four = await openFour(scratch, place, kinds, isAsked);
+      const { hub, pass, got, defects, devices } = four;
+      const broken = spyOn(hub.hub, read);
+      if (times === "once") broken.mockImplementationOnce(failing);
+      else broken.mockImplementation(failing);
+      await pass();
+      expect(got()).toEqual([...OTHERS, ...(hasPull ? ready("phone") : [])]);
+      const reports = ["push"];
+      expect(defects).toEqual(reports);
+      if (times === "always") {
+        // Nobody is told anything twice.
+        await pass();
+        expect(got()).toEqual([]);
+        reports.push("push");
+        expect(defects).toEqual(reports);
+        broken.mockRestore();
+      }
+      expect(devices()).toBe(2);
+      await pass();
+      expect(got()).toEqual(isAsked ? ["/phone topic-questions"] : []);
+      await pass();
+      expect(got()).toEqual([]);
+      expect(defects).toEqual(reports);
+      broken.mockRestore();
+    },
+  );
+
+  test("a read of topics without an answer costs a pass one wait, and the next pass begins with the others", async () => {
+    using scratch = enrollmentScratch();
+    await using four = await openFour(scratch, 0);
+    const { opened, hub, page, bob, alice, pass, got, defects } = four;
+    for (const name of ["a", "b", "c"]) await wish(hub, page, `alice-${name}`);
+    const both = ["pr-ready", "topic-questions"];
+    for (const name of ["bob-3", "bob-4"]) await wish(hub, bob, name, both);
+    scratch.advance(1_000);
+    const agent = await tokenOf(hub, AGENT, asBob);
+    const topic = await newTopic(hub, agent.headers);
+    await asked(hub, agent.headers, topic, questions(1));
+    const next = { prNumber: 8, headSha: "c".repeat(40) };
+    await keepReadyPull(hub, scratch.clock.now(), next);
+    expect(await numberOf(opened, principalOfBob)).not.toBe(alice);
+
+    let waits = 0;
+    // As on PostgreSQL, where the store refuses every read for a while then.
+    let isRefusing = false;
+    const isReady = hub.hub.ready;
+    const refusing = spyOn(hub.hub, "ready").mockImplementation(async () =>
+      isRefusing ? false : await isReady(),
+    );
+    const belongs = hub.hub.belongsToTopic;
+    const slow = spyOn(hub.hub, "belongsToTopic").mockImplementation(
+      (person) => {
+        if (person !== alice) return belongs(person);
+        waits += 1;
+        Bun.sleepSync(600);
+        isRefusing = true;
+        return failing();
+      },
+    );
+    await pass();
+    expect(waits).toBe(1);
+    // Everybody still hears of their pull requests.
+    expect(got()).toEqual(
+      ready("alice-laptop", "bob-1", "bob-2", "bob-3", "bob-4", "phone"),
+    );
+    isRefusing = false;
+    // Now Bob's devices come before all of hers.
+    await pass();
+    expect(waits).toBe(2);
+    expect(got()).toEqual(["/bob-3 topic-questions", "/bob-4 topic-questions"]);
+    expect(defects).toEqual(["push", "push"]);
+    slow.mockRestore();
+    refusing.mockRestore();
+    await pass();
+    expect(got()).toEqual(["/phone topic-questions"]);
+  });
+
+  test("a read of topics that fails right before the send stops that notice alone", async () => {
+    using scratch = enrollmentScratch();
+    await using four = await openFour(scratch, 0);
+    const { hub, pass, got, defects, service, sent } = four;
+    let broken: { mockRestore(): void } | undefined;
+    service.whileSending = async () => {
+      // Her question goes out after the four notices of the pull request.
+      if (sent.length < 4) return;
+      broken ??= spyOn(hub.hub, "questionsToTell").mockImplementation(failing);
+    };
+    await pass();
+    expect(broken).toBeDefined();
+    expect(got()).toEqual([...OTHERS, ...ready("phone")]);
+    expect(defects).toEqual(["push"]);
+    broken?.mockRestore();
+    await pass();
+    expect(got()).toEqual(["/phone topic-questions"]);
   });
 });
 

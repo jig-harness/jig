@@ -250,6 +250,12 @@ topic and reads no repository loses their devices at the next pass, and nothing 
 sent before that. A revoked person loses them at once, whatever topics they are in.
 When the Hub cannot read who belongs to a topic, it sends nothing to a device that
 depends on it, deletes nothing, and asks again at the next pass.
+Each pass first sends what waits about repositories, without a read of topics, to the
+devices that want questions too. A read of topics that fails then costs a device only
+its notices about questions in that pass, and the failure is reported once for the
+pass. After a read that failed only after half a second or more, the pass asks for no
+more topics, so many devices are not many waits. Whoever it failed for comes last in
+the next pass.
 
 A trusted front ends a person's access without telling the Hub, and a
 subscription made through it carries no browser session. Nothing but the
