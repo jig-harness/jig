@@ -6,7 +6,6 @@ import { repositoriesWith } from "../core/viewer/access.ts";
 import {
   MAX_PUSH_DEVICES_PER_VIEWER,
   type PushConfigRequest,
-  type PushEventKind,
   type PushSubscribeRequest,
   type PushUnsubscribeRequest,
 } from "@jig/protocol/web-push";
@@ -16,12 +15,6 @@ import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { validatePushKeys } from "../push/crypto.ts";
 import { type DnsLookup, resolveAndPinPushEndpoint } from "../push/egress.ts";
 import type { PushStore } from "../push/store.ts";
-import {
-  inTopics,
-  newsBefore,
-  type TopicNoticeReads,
-  type TopicPeople,
-} from "../push/topic-notices.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
@@ -30,9 +23,7 @@ import { checkAuthority } from "./recovery-authority.ts";
 const DAY_MS = 24 * 3_600_000;
 
 export interface PushHandlerOptions {
-  readonly hub: Pick<RecoveredHubStorage, "ready" | "feedPosition"> &
-    TopicPeople &
-    TopicNoticeReads["storage"];
+  readonly hub: Pick<RecoveredHubStorage, "ready" | "feedPosition">;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly now: () => number;
   /** Present only when the Hub has a VAPID key beside its signing key. */
@@ -58,47 +49,6 @@ function requireHumanBrowser(
     throw new RequestRefusal("outside-scope");
   }
   return access;
-}
-
-type Summary = {
-  readonly subscriptionId: string;
-  readonly eventKinds: readonly PushEventKind[];
-};
-
-/** What an older page can read of a device. It drops a subscription that the
- * Hub does not name, and reads none without a kind, so one with questions alone
- * shows as the nearest kind that the page knows. */
-function forOlderPage({ subscriptionId, eventKinds }: Summary): Summary {
-  const known = eventKinds.filter((kind) => kind !== "topic-questions");
-  return {
-    subscriptionId,
-    eventKinds: known.length ? known : ["need-parked"],
-  };
-}
-
-/** Which kinds a device has from now on. An older page can't say that it wants
- * questions too, so what was chosen before stays. */
-function kindsToKeep(
-  { questionNotices }: Parameters<HubHandler>[0],
-  asked: readonly PushEventKind[],
-  before: readonly PushEventKind[] = [],
-): readonly PushEventKind[] {
-  const isKept =
-    !questionNotices &&
-    before.includes("topic-questions") &&
-    !asked.includes("topic-questions");
-  return isKept ? [...asked, "topic-questions"] : asked;
-}
-
-/** A device is of use to whoever reads a repository or belongs to a topic. */
-async function requireReach(
-  hub: TopicPeople,
-  access: ReturnType<typeof requireHumanBrowser>,
-): Promise<void> {
-  if (repositoriesWith(access, "work.read").length > 0) return;
-  const person = await inTopics(hub, access.principalId);
-  if (person === undefined) throw new RequestRefusal("recovery-paused", 2_000);
-  if (person === null) throw new RequestRefusal("outside-scope");
 }
 
 export function pushHandlers({
@@ -155,12 +105,8 @@ export function pushHandlers({
             vapidPublicKey: push.vapidPublicKey,
             maxDevices: MAX_PUSH_DEVICES_PER_VIEWER,
             activeCount: push.store.countForViewer(access.principalId),
-            subscription:
-              subscription && !request.questionNotices
-                ? forOlderPage(subscription)
-                : subscription,
+            subscription,
             ...(throughFront ? { termDays: push.frontTermDays } : {}),
-            ...(request.questionNotices ? { questionNotices: true } : {}),
           },
         },
       };
@@ -178,8 +124,10 @@ export function pushHandlers({
           "Web Push notifications are not enabled on this Hub",
         );
       }
-      await requireReach(hub, access);
-      const { endpoint, keys, eventKinds: asked } = message.payload;
+      if (repositoriesWith(access, "work.read").length === 0) {
+        throw new RequestRefusal("outside-scope");
+      }
+      const { endpoint, keys, eventKinds } = message.payload;
       if (!validatePushKeys(keys)) {
         throw new RequestRefusal(
           "invalid-request",
@@ -204,7 +152,6 @@ export function pushHandlers({
           "The push endpoint is not allowed",
         );
       }
-      const person = await inTopics(hub, access.principalId);
       // Re-verify cancellation, recovery authority, and grant after async DNS lookup.
       await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(access));
@@ -222,19 +169,6 @@ export function pushHandlers({
           "The Hub is still preparing Web Push notifications",
         );
       }
-      const before = push.store.findForViewerEndpoint(
-        access.principalId,
-        endpoint,
-      )?.eventKinds;
-      const eventKinds = kindsToKeep(request, asked, before);
-      const hearsOfQuestions = eventKinds.includes("topic-questions");
-      // What waits already would be told as new.
-      if (
-        person === undefined &&
-        hearsOfQuestions &&
-        !before?.includes("topic-questions")
-      )
-        throw new RequestRefusal("recovery-paused", 2_000);
       const nowMs = now();
       const stored = push.store.upsertSubscription({
         viewer: access.principalId,
@@ -246,7 +180,6 @@ export function pushHandlers({
         eventKinds,
         nowMs,
         currentSerial: hub.feedPosition(nowMs).serial,
-        topicsBefore: hearsOfQuestions ? newsBefore(hub, person, nowMs) : [],
       });
       if (!stored.ok) {
         throw new RequestRefusal(
@@ -265,7 +198,7 @@ export function pushHandlers({
           replyTo: message.id,
           payload: {
             subscriptionId: stored.subscriptionId,
-            eventKinds: asked,
+            eventKinds: stored.eventKinds,
             activeCount: stored.activeCount,
             maxDevices: MAX_PUSH_DEVICES_PER_VIEWER,
           },

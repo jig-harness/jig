@@ -37,9 +37,6 @@ export const MAX_PERSON_WRITES_PER_HOUR = 240;
 /** *Later* puts a question aside for this long, or until it is due. */
 export const LATER_MS = 24 * 3_600_000;
 
-/** A page that understands `reported` in an answer asks with this header. */
-export const REPORTED_ANSWERS_HEADER = "x-jig-reported-answers";
-
 const id = text(IDENTIFIER_PATTERN);
 const askId = text(/^ask_[0-9a-f]{32}$/);
 const optionKey = text(/^o[1-9][0-9]?$/);
@@ -67,32 +64,20 @@ export const CLOSED_BY = [
   "waits",
   "erased",
 ] as const;
-/** An answer that the person gave in the agent's chat, as the agent reported
- * it: with a message, or pressed in the agent's own dialog. Only its author and
- * the topic's owner learn which, and read the message. */
-const reported = closed({
-  from: oneOf(["message", "dialog", "hidden"] as const),
-  /** The message as the agent quoted it. Null where there is none to show. */
-  quote: shown,
+const answer = closed({
+  answerNo: positive,
+  /** The Hub's key of the chosen option, in the wording that was answered. */
+  option: optionKey,
+  /** The wording that was answered. */
+  revision: positive,
+  you: bool,
+  /** Whose answer it is. Null for one's own and once the person was erased. */
+  name: shown,
+  /** The exact time of one's own answer, and the day of somebody else's. */
+  atMs: epochMs,
+  /** Whether the agent that leads the topic said that it received this one. */
+  received: bool,
 });
-export type ShownReport = ReadShape<typeof reported>;
-const answer = closed(
-  {
-    answerNo: positive,
-    /** The Hub's key of the chosen option, in the wording that was answered. */
-    option: optionKey,
-    /** The wording that was answered. */
-    revision: positive,
-    you: bool,
-    /** Whose answer it is. Null for one's own and once the person was erased. */
-    name: shown,
-    /** The exact time of one's own answer, and the day of somebody else's. */
-    atMs: epochMs,
-    /** Whether the agent that leads the topic said that it received this one. */
-    received: bool,
-  },
-  { reported },
-);
 export type ShownAnswer = ReadShape<typeof answer>;
 const CARD = closed({
   ...READ,

@@ -264,11 +264,9 @@ An answer on a phone must not wait until somebody types in the agent's chat.
 #### How a person hears of a question
 
 Questions asked in one call send one push notice to the person asked: "3
-questions wait". A question whose time passes sends one more. A notice names no
-topic and quotes nothing, and a press opens the questions. It is a
-[kind of its own](hub-mobile.md#notices-that-an-agents-questions-wait), which a
-person switches on for each device, and it needs no repository. A reported answer
-sends one too, to the person whose answer it is.
+questions wait". So does a reported answer. A notice names no topic and quotes
+nothing. The Hub's [notices](hub-mobile.md) belong to a repository today, so a
+topic needs its own kind.
 
 #### Reported answers
 
@@ -288,24 +286,10 @@ session may report them, when all of this holds:
    questions that they may not see.
 4. Where the agent program can hand typed messages to Jig before the agent
    reads them, Jig keeps the message itself, and the report has to point at it.
-   *This is not built yet.* Until then the card says: "The quote comes from the
-   agent. Jig did not see the message itself."
 5. The report names one option for each question. When the message does not say
    which, Jig asks the person instead of recording an answer.
-6. The card says "Reported by the agent". The person is told and can change it
-   at once.
-7. The question has no answer yet. A report changes none, also not one that was
-   reported before. Only the person does.
-
-One report holds one message. An answer that may not count is left out, the
-others are recorded, and the reply names what was left out and why. If none may
-count, nothing is written. The message is a text beside the log that can be
-erased. The session does not hear its own report as news, but the next one does,
-also when the first one has confirmed later answers. It stays unread until a
-session after the one that reported it confirms it, or until the person changes
-the answer: then only the change is news.
-A page or front that is older than reported answers is told "somebody answered
-this", and never that the person did.
+6. The card says "Reported by the agent on pine". The person is told and can
+   change it at once.
 
 This prevents mistakes. It is no proof against a hostile agent on the same
 machine, which is why the second row of the table above has no such way.
@@ -506,9 +490,6 @@ like the one in the menu, so it does not read as part of the name.
 | --- | --- |
 | Evidence changed while reading | "This question now cites version 3. You read version 2." Both stand side by side. |
 | Somebody was first | "Sam answered this today. Your answer was not recorded." |
-| Reported by the agent | "Reported by the agent today at 16:05, from your chat with it." The message stands below it, as the agent quoted it. |
-| Reported by the agent, for somebody else | "Reported by the agent today, as the answer of Sam." No word of the message. |
-| The agent's report was first | "“One page” was reported by the agent today at 16:05, from your chat with it. Your answer was not recorded. Press again to change it." |
 | No connection | "No connection to Jig. Your answer was not sent." |
 | No connection, after a reply that was lost | "No connection to Jig. Your earlier answer may be recorded or not. Sending it again is safe." |
 | Its basis changed | "D41 was answered differently after this. Please check that your answer still holds." |

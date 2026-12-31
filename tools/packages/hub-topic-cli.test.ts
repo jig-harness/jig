@@ -302,65 +302,6 @@ describe.each(ENGINES)("what a session needs next on %s", (engine) => {
 });
 
 test.each(ENGINES)(
-  "a session reports what its person said in the chat on %s",
-  async (engine) => {
-    using scratch = enrollmentScratch();
-    await using opened = await openTopicHub(engine, scratch);
-    const { hub } = opened;
-    const { token, page } = await tokenOf(hub, AGENT);
-    const { json, run, printed } = machine(
-      scratch.directory,
-      hub.listeners.feed.origin,
-      token,
-    );
-    const { lead } = await json(
-      "topic write create --title Shelf --first-decision 3".split(" "),
-    );
-    await json(
-      `decision ask --lead ${lead} --revision 1 --file -`.split(" "),
-      JSON.stringify([...questions(2), question("Q3", { act: "Merge" })]),
-    );
-    const report = (revision: number) =>
-      `topic write report --lead ${lead} --revision ${revision} --file -`.split(
-        " ",
-      );
-    const about = (number: number) => ({ number, version: 1, option: "b" });
-    // The help names questions 3 and 4, so its own report runs as it stands.
-    const help = (await run(["topic", "--help"])).stdout;
-    const whole = example(help, /^ {2}\{"quote"/, /\}\]\}$/);
-    expect(await json(report(2), whole)).toMatchObject({
-      revision: 4,
-      reported: [{ number: 3 }, { number: 4 }],
-      left: [],
-    });
-    const { settled } = await cardsOf(hub, page);
-    expect(
-      settled.map(({ number, answer }) => [number, answer?.option]).sort(),
-    ).toEqual([
-      [3, "o2"],
-      [4, "o1"],
-    ]);
-    const quote = "Merge it, says Zebulon.";
-    for (const [answers, exit, code] of [
-      [[about(5)], 6, "effect-forbidden"],
-      [[about(3)], 6, "already-consumed"],
-      [[about(9)], 2, "invalid-request"],
-    ] as const) {
-      const { stderr, stdout } = await run(report(4), {
-        exit,
-        input: JSON.stringify({ quote, answers }),
-      });
-      expect(stdout).toBe("");
-      expect(stderr).toStartWith(`${code}: `);
-      // Nothing was written, so the session has no request to send again.
-      expect(stderr).not.toContain("is not known");
-    }
-    expect(printed.join("")).not.toContain("Zebulon");
-  },
-  60_000,
-);
-
-test.each(ENGINES)(
   "reading answers with --after leaves both answers unread on %s",
   async (engine) => {
     using scratch = enrollmentScratch();

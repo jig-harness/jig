@@ -5,7 +5,7 @@ status: approved
 description: "On the hosted hub, membership of a topic is a second source of access beside repository rights and enough to sign in; the person asked and the topic's owner answer its questions, the hub decides which questions are protected, and an agent may only report what a person typed"
 lifecycle: permanent
 version: "1.0"
-last_updated: 2026-12-31
+last_updated: 2026-12-30
 owner: maintainers
 decision_date: 2026-12-29
 supersedes: ~
@@ -264,11 +264,11 @@ Each of these has a dated entry that links back here.
 
 ### Before sharing is built
 
-**Sharing is not built before each of these points is settled.** The point on
-notices can already touch the first release, through an owner who can read no
-repository any more, and is settled. The first storage and the first release do
-not need the other points: there each topic has one owner and is private. The
-recommendations are not decisions.
+**Sharing is not built before each of these points is settled.** Only the point on
+notices can already touch the first release: an owner who can read no repository
+any more. It is settled before the first notice about a topic is sent. The first
+storage and the first release do not need the other points: there each topic has
+one owner and is private. The recommendations are not decisions.
 
 - **Whether an invited person is a second tenant.**
   [ADR-0016 v1.14](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--one-persons-several-github-owners-are-one-hubs-scope-v114)
@@ -291,15 +291,12 @@ recommendations are not decisions.
   repository which that person may not read. Recommended: when a question cites a
   page that the person asked could not see before, the owner confirms once, with
   the page in view, before the question is sent.
-- **Notices for somebody who has only topics.** A device keeps its subscription
-  while its person's access stands and they can read a repository or belong to a
-  topic, in whatever role. It ends when both are gone, and at once when the
-  administrator revokes the person, whatever topics there are. When the hub cannot read who belongs to a topic, it sends nothing and
-  deletes nothing. A topic gives no notice about a repository: each of those
-  still needs the right to that repository when it is sent
-  ([when a device's notices end](../../design/hub-mobile.md#when-a-devices-notices-end)).
-  Whoever the hub gives no terms at all cannot open Jig today, so their devices
-  end too. When membership alone lets somebody sign in, this rule moves with it.
+- **Notices for somebody who has only topics.** Today [the hub ends a device's
+  notices](../../design/hub-mobile.md#one-number-on-the-icon) when its person
+  can read no repository any more. A person who has topics and no repository
+  would get none. Recommended: a subscription stays while the person can read a
+  repository or belongs to a topic. It ends when both are gone, and at once when
+  the administrator revokes the person.
 - **How an owner names somebody whom the hub has never seen,** and how the hub
   knows that person again at sign-in.
 - **Two points that this record answers, but on which the maintainer has not

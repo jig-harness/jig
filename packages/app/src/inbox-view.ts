@@ -51,7 +51,6 @@ import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, revealProse } from "./prose.ts";
 import { type HubPause, pauseText } from "./pause-words.ts";
-import { QuestionOffer } from "./question-offer.ts";
 import { QuestionPanel } from "./question-panel.ts";
 import { inboxHref, type InboxTab } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
@@ -166,7 +165,6 @@ export class InboxView {
   readonly #question: QuestionPanel | undefined;
   readonly #messages: InboxMessages | undefined;
   readonly #topics: TopicQuestions | undefined;
-  readonly #questionOffer: QuestionOffer | undefined;
   readonly #decision: DecisionPanel | undefined;
   readonly #unsubscribe: (() => void) | undefined;
   readonly #pressed = new Map<string, Pressed>();
@@ -226,10 +224,6 @@ export class InboxView {
         this.#listCoverage.computerQuestions(questions),
       );
     this.#topics = topics;
-    this.#questionOffer =
-      viewer &&
-      topics &&
-      new QuestionOffer(viewer, (line) => this.#listCoverage.offer(line));
     this.#decision = topics && new DecisionPanel(topics);
     this.#unsubscribe = answers?.subscribe(() => this.#again());
     this.#settlement =
@@ -328,7 +322,6 @@ export class InboxView {
     const ask = kept ? undefined : this.#askShown(selected, opensFirst);
     const shown = ask ?? chosen();
     this.#messages?.update(state, this.#tab);
-    this.#questionOffer?.update(state, Boolean(this.#topics?.waiting().length));
     this.#showTabs(state, selected, find(selected)?.item);
     this.#holdHeight(ask);
     this.#renderList(

@@ -9,7 +9,6 @@ import type {
   StoredPendingPush,
   StoredPushSubscription,
 } from "./store.ts";
-import { topicBatches } from "./topic-notices.ts";
 
 interface ReviewerAlarmReads {
   readonly storage: Partial<Pick<RecoveredHubStorage, "reviewerHealth">>;
@@ -86,19 +85,15 @@ export function ingestReviewerAlarms(
   }
 }
 
-/** Keep Health notifications and questions out of mixed work summaries. */
+/** Keep Health notifications out of mixed work summaries. */
 export function notificationBatches(events: readonly PushCandidateEvent[]) {
   return [
-    ...topicBatches(events),
     events.filter(({ kind }) => kind === "token-renewal"),
     ...events
       .filter(({ kind }) => kind === "reviewer-silent")
       .map((event) => [event]),
     events.filter(
-      ({ kind }) =>
-        kind !== "token-renewal" &&
-        kind !== "reviewer-silent" &&
-        kind !== "topic-questions",
+      ({ kind }) => kind !== "token-renewal" && kind !== "reviewer-silent",
     ),
   ];
 }

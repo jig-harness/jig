@@ -11,7 +11,6 @@ import {
   keyedOptions,
   listed,
   optionBody,
-  quoted,
   questionOf,
   versions,
 } from "./decision-parts.ts";
@@ -287,7 +286,7 @@ export class DecisionPanel {
     const label = !name
       ? "Choose an answer"
       : stands
-        ? `${answered?.reported ? "Reported" : "Answered"} “${name}”`
+        ? `Answered “${name}”`
         : draft.seen > 0
           ? `Change to “${name}”`
           : sentName(name);
@@ -305,15 +304,12 @@ export class DecisionPanel {
         ...(latest.words && read.words ? [versions(read, latest)] : []),
       ];
     if (latest.answerNo > draft.seen)
-      return [this.#look("See the answer that counts"), ...quoted(latest)];
+      return [this.#look("See the answer that counts")];
     if (read.closedBy !== null && latest.closedBy === null)
       return [this.#look("Answer it now")];
-    return [
-      ...quoted(latest),
-      ...(latest.answer && latest.closedBy === null
-        ? [h("p", "muted", effectWords(latest))]
-        : []),
-    ];
+    return latest.answer && latest.closedBy === null
+      ? [h("p", "muted", effectWords(latest))]
+      : [];
   }
 
   #look(text: string): HTMLElement {

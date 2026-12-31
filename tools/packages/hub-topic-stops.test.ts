@@ -14,7 +14,6 @@ import {
   led,
   openTopicHub,
   questions,
-  reportOf,
   send,
   tokenOf,
 } from "./hub-topic-write-fixture.ts";
@@ -56,14 +55,7 @@ describe.each(ENGINES)("on %s", (engine) => {
     let revision = 0;
     const given: number[] = [];
     for (const moment of ["before the log", "after the log"] as const)
-      for (const act of [
-        "create",
-        "lead",
-        "brief",
-        "journal",
-        "ask",
-        "report",
-      ]) {
+      for (const act of ["create", "lead", "brief", "journal", "ask"]) {
         const key = `${moment.replaceAll(" ", "-")}`;
         const [kind, payload] =
           act === "create" || !lead
@@ -80,24 +72,9 @@ describe.each(ENGINES)("on %s", (engine) => {
                     idempotencyKey: key,
                   },
                 ] as const)
-              : act === "report"
-                ? ([
-                    "topic.write",
-                    reportOf(
-                      lead,
-                      {
-                        answers: [1, 2, 3].map((number) => ({
-                          number,
-                          version: 1,
-                          option: "a",
-                        })),
-                      },
-                      `${key}-report`,
-                    ),
-                  ] as const)
-                : (everyCall(lead, key).find(
-                    ([, one]) => "act" in one && one.act === act,
-                  ) ?? expect.unreachable());
+              : (everyCall(lead, key).find(
+                  ([, one]) => "act" in one && one.act === act,
+                ) ?? expect.unreachable());
         const entries = opened.log().entries.length;
         ending.endAt(moment);
         expect((await send(hub, headers, kind, payload)).status).toBe(503);
@@ -119,9 +96,7 @@ describe.each(ENGINES)("on %s", (engine) => {
           act,
           status: 200,
         });
-        // Each reported answer is one step of the topic.
-        const steps = act === "report" ? 3 : 1;
-        revision = act === "create" ? 1 : revision + steps;
+        revision = act === "create" ? 1 : revision + 1;
         expect(answer.payload.revision).toBe(revision);
         expect(opened.log().entries).toHaveLength(entries + 1);
         expect(
@@ -134,11 +109,6 @@ describe.each(ENGINES)("on %s", (engine) => {
       }
     // Two topics, and in each the numbers from 1 to 5, once.
     expect(given).toEqual([1, 2, 3, 4, 5, 1, 2, 3, 4, 5]);
-    // Of a report every answer is there, once, or none.
-    const answers = await opened.rows("ask_answer");
-    expect(answers.map(({ answer_no }) => Number(answer_no))).toEqual(
-      Array.from({ length: 6 }, () => 1),
-    );
     const names = (await opened.rows("ask_revision")).map(
       ({ text_object }) => text_object,
     );

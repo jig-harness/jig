@@ -84,13 +84,13 @@ export interface HubIdentityOptions {
   readonly personReachesTopic?: PersonReachesTopic | undefined;
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
-  /** Cleanup hooks that finish before the Hub acknowledges a revocation, a
-   * grant without any repository left, or a sign-out. */
+  /** Synchronous cleanup hooks invoked before acknowledging revocation,
+   * grant narrowing removing all repositories, or session logout. */
   readonly onViewerRevoked?: (principalId: string) => void;
   readonly onViewerGrantNarrowed?: (
     principalId: string,
     repositories: readonly string[],
-  ) => Promise<void> | void;
+  ) => void;
   readonly onSessionsEnded?: (
     principalId: string,
     sessionHash: string,

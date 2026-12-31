@@ -67,8 +67,7 @@ export function topicPageHandlers(
    * own, and only the day of anybody else's. */
   function readBy(person: string) {
     const names = new Map<string, Promise<string | null>>();
-    // An answer that was not pressed in Jig is nobody's here, as on its card,
-    // unless the page can say that an agent reported it.
+    // An answer that was not pressed in Jig is nobody's here, as on its card.
     return async ({
       actor,
       pressed = true,
@@ -85,22 +84,14 @@ export function topicPageHandlers(
   }
   type Reader = ReturnType<typeof readBy>;
 
-  /** What was settled. A page that cannot say that an agent reported an answer
-   * hears of somebody's, and never that the person gave it here. */
-  const settledFor = async (
-    who: Reader,
-    { entries, more }: StoredSettled,
-    asksReported: boolean,
-  ) => ({
+  const settledFor = async (who: Reader, { entries, more }: StoredSettled) => ({
     entries: await Promise.all(
       entries.map(async ({ answer, ...entry }) => {
         if (!answer) return { ...entry, answer };
-        const { actor, pressed, atMs, option, reported } = answer;
-        const isSaid = reported === true && asksReported;
-        const by = await who({ actor, pressed: pressed || isSaid });
+        const { actor, pressed, atMs, option } = answer;
+        const by = await who({ actor, pressed });
         const at = shownTime(atMs, by.you);
-        const said = isSaid ? { reported } : {};
-        return { ...entry, answer: { option, ...by, atMs: at, ...said } };
+        return { ...entry, answer: { option, ...by, atMs: at } };
       }),
     ),
     more,
@@ -122,7 +113,6 @@ export function topicPageHandlers(
   async function pageFor(
     person: string,
     { topic, lead, reported, settled, journal, ...page }: StoredPage,
-    asksReported: boolean,
   ): Promise<TopicPaged> {
     const who = readBy(person);
     const led = lead && (await who(lead));
@@ -141,7 +131,7 @@ export function topicPageHandlers(
         ...asked,
         askedAtMs: shownTime(asked.askedAtMs, asker === person),
       })),
-      settled: await settledFor(who, settled, asksReported),
+      settled: await settledFor(who, settled),
       ...(journal ? { journal: journalFor(person, journal) } : {}),
     };
   }
@@ -214,7 +204,6 @@ export function topicPageHandlers(
     { topicId, more }: TopicPageAsked,
   ): Promise<TopicPaged> =>
     answered<TopicPaged>(request, topicId, async (person) => {
-      const asksReported = request.reportedAnswers === true;
       if (more?.part === "journal") {
         const found = readValue(
           await hub.readTopicJournal(person, topicId, more.after),
@@ -235,16 +224,12 @@ export function topicPageHandlers(
           found && {
             view: "settled",
             ...roofOf(found.topic),
-            settled: await settledFor(
-              readBy(person),
-              found.settled,
-              asksReported,
-            ),
+            settled: await settledFor(readBy(person), found.settled),
           }
         );
       }
       const found = readValue(await hub.readTopicPage(person, topicId));
-      return found && (await pageFor(person, found, asksReported));
+      return found && (await pageFor(person, found));
     });
 
   const question = (
@@ -265,9 +250,7 @@ export function topicPageHandlers(
       };
       if (!answer) return { ...shown, answer };
       const { actor, pressed, atMs, ...given } = answer;
-      const isSaid =
-        given.how === "reported" && request.reportedAnswers === true;
-      const by = await readBy(person)({ actor, pressed: pressed || isSaid });
+      const by = await readBy(person)({ actor, pressed });
       const at = shownTime(atMs, by.you);
       return { ...shown, answer: { ...given, ...by, atMs: at } };
     });

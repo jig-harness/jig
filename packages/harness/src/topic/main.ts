@@ -139,10 +139,6 @@ const DECIDED: ReadonlySet<Code> = new Set<Code>([
   "rate-limited",
   "payload-too-large",
   "instance-mismatch",
-  "attempt-closed",
-  "effect-forbidden",
-  "already-consumed",
-  "exclusivity-held",
 ]);
 
 interface Sent {

@@ -13,7 +13,6 @@ import {
   firstWords,
   momentWords,
   refusedWords,
-  reportedWords,
   sentName,
   NOT_RECEIVED,
 } from "../decision-words.ts";
@@ -42,16 +41,6 @@ test("the card says each state in the words of the design", () => {
   expect(refusedWords("offline", "answer")).toBe(wordsOf("No connection"));
   expect(refusedWords("offline", "answer", ["answer"])).toBe(
     wordsOf("No connection, after a reply that was lost"),
-  );
-  const at = Date.UTC(2026, 11, 31, 9);
-  expect(
-    reportedWords({ you: true, name: null, atMs: at }, at).replace(
-      /\d\d:\d\d/,
-      "16:05",
-    ),
-  ).toBe(wordsOf("Reported by the agent"));
-  expect(reportedWords({ you: false, name: "Sam", atMs: at }, at)).toBe(
-    wordsOf("Reported by the agent, for somebody else"),
   );
   expect(ABSENT).toBe(wordsOf("No access, or absent"));
   expect(design).toContain(`Recorded. ${NOT_RECEIVED.slice(0, -1)}`);

@@ -133,7 +133,7 @@ export async function createHubIdentity({
         ...merges,
         ...decisions,
         ...teamHandlers(context, viewers, changeTeam),
-        ...topicHandlers(context, viewers, mergeOptions.repositories),
+        ...topicHandlers(context, viewers),
         ...ownTopics,
         ...topicPages,
       },

@@ -57,89 +57,39 @@ test("somebody else's answer names the day, and one's own the time", () => {
   expect(whenWords(today, NOW)).toBe("today");
 });
 
-test("an answer from the agent's chat is the agent's report, never a press in Jig", () => {
-  const today = NOW - (NOW % 86_400_000);
-  const by = (you: boolean, name: string | null, atMs: number) =>
-    settledWords(
-      {
-        number: 1,
-        question: "Which?",
-        state: "answered",
-        answer: { option: "One page", you, name, atMs, reported: true },
-      },
-      NOW,
-    );
-  expect(by(true, null, NOW - 60_000)).toMatch(
-    /^The agent reported “One page” (today|Dec \d+) at \d\d:\d\d, as your answer\.$/,
-  );
-  expect(by(false, "Sam", today)).toBe(
-    "The agent reported “One page” today, as the answer of Sam.",
-  );
-  expect(by(false, null, today)).toBe(
-    "The agent reported “One page” today, as the answer of somebody.",
-  );
-});
-
-/** A question of Sam in the version that was answered, and what came later. */
-const RECORD: Parameters<typeof recordWords>[0] = {
-  serverTimeMs: NOW,
-  topicId: `topic_${"1".repeat(32)}`,
-  revision: 9,
-  role: "member",
-  topicTitle: "The report",
-  archived: false,
-  askId: `ask_${"1".repeat(32)}`,
-  number: 4,
-  state: "replaced",
-  policy: "ordinary",
-  askedAtMs: NOW,
-  wording: 1,
-  newest: 3,
-  words: null,
-  answer: {
-    answerNo: 1,
-    option: "o1",
-    you: false,
-    name: "Sam",
-    atMs: Date.UTC(2026, 11, 31),
-    how: "chat",
-  },
-  replacedBy: [7],
-  yours: false,
-};
-
 test("an answered question says which wording was answered", () => {
-  const words = recordWords(RECORD, "One page", NOW);
+  const words = recordWords(
+    {
+      serverTimeMs: NOW,
+      topicId: `topic_${"1".repeat(32)}`,
+      revision: 9,
+      role: "member",
+      topicTitle: "The report",
+      archived: false,
+      askId: `ask_${"1".repeat(32)}`,
+      number: 4,
+      state: "replaced",
+      policy: "ordinary",
+      askedAtMs: NOW,
+      wording: 1,
+      newest: 3,
+      words: null,
+      answer: {
+        answerNo: 1,
+        option: "o1",
+        you: false,
+        name: "Sam",
+        atMs: Date.UTC(2026, 11, 31),
+        how: "chat",
+      },
+      replacedBy: [7],
+      yours: false,
+    },
+    "One page",
+    NOW,
+  );
   expect(words).toBe(
     "Sam answered “One page” today, in the chat. These are the words of version 1, which was answered. Version 3 came later. Another question took its place.",
-  );
-});
-
-test("the page of a question says that the agent reported its answer", () => {
-  const by = (you: boolean, name: string | null, atMs: number) =>
-    recordWords(
-      {
-        ...RECORD,
-        state: "answered",
-        newest: 1,
-        answer: {
-          answerNo: 1,
-          option: "o1",
-          you,
-          name,
-          atMs,
-          how: "reported",
-        },
-      },
-      "One page",
-      NOW,
-    );
-  const today = NOW - (NOW % 86_400_000);
-  expect(by(true, null, NOW - 60_000)).toMatch(
-    /^The agent reported “One page” (today|Dec \d+) at \d\d:\d\d, as your answer\.$/,
-  );
-  expect(by(false, "Sam", today)).toBe(
-    "The agent reported “One page” today, as the answer of Sam.",
   );
 });
 

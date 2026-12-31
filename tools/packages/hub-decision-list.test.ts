@@ -34,7 +34,6 @@ import {
   pageOf,
   press,
   pressAnswer,
-  principalOfAlice,
   principalOfBob,
   wordsTo,
 } from "./hub-decision-fixture.ts";
@@ -229,11 +228,6 @@ describe.each(ENGINES)("on %s", (engine) => {
     await using opened = await openTopicHub(engine, scratch);
     const { hub } = opened;
     const { page, cards } = await askedAlice(opened);
-    // With a name, one that should not be told would show.
-    await hub.viewers.openSession(principalOfAlice, {
-      groups: [],
-      profile: { displayName: "Ada" },
-    });
     const [pressed, reported] = cards as [DecisionCard, DecisionCard];
     for (const card of [pressed, reported])
       await pressAnswer(hub, page, answerTo(card));

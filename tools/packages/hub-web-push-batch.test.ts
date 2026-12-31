@@ -1,7 +1,6 @@
 // Scope: Hub Web Push batching and subscription ordering: share pull-opening
 // reads within a batch of changed pull requests, and deliver a transition that
-// lands during a drain to a device subscribed before it at the later serial. A
-// right that ends in the last wait before a send stops it.
+// lands during a drain to a device subscribed before it at the later serial.
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { describe, expect, test } from "bun:test";
@@ -18,15 +17,8 @@ import {
   makeVapid,
   PUBLIC_DNS,
   pushOf,
-  sendWaits,
 } from "./hub-web-push-fixture.ts";
-import {
-  FORGE,
-  openWork,
-  SECRETS,
-  storeWork,
-  WIDGETS,
-} from "./hub-work-fixture.ts";
+import { FORGE, openWork, storeWork } from "./hub-work-fixture.ts";
 
 describe("Hub Web Push batching", () => {
   test("a batch of changed pull requests shares one pull-opening lookup per repository", async () => {
@@ -268,58 +260,4 @@ describe("Hub Web Push batching", () => {
       expect(sent.map(({ kind }) => kind)).toEqual(["pr-ready"]);
     },
   );
-});
-
-test("a right that ends in a wait before the send stops an ordinary notice too", async () => {
-  using scratch = enrollmentScratch();
-  const { found, passWith } = sendWaits();
-  let sent = 0;
-  await using hub = await openWork(scratch, {
-    push: {
-      vapid: makeVapid(scratch.directory),
-      lookup: async () => {
-        found();
-        return await PUBLIC_DNS();
-      },
-      coalesceMs: 3_600_000,
-      sendRaw: async () => {
-        sent += 1;
-        return { status: 201, retryAfterHeader: null };
-      },
-    },
-  });
-  const both = [WIDGETS.repoId, SECRETS.repoId];
-  await hub.admin.allowViewer({ ...terms, repositories: both });
-  const chosen = await ask(
-    hub,
-    "feed",
-    "/feed/push/subscribe",
-    await browser(hub, asAlice),
-    frame("push.subscribe", {
-      endpoint: "https://fcm.googleapis.com/alice/phone",
-      keys: makeDevice().keys,
-      eventKinds: ["pr-ready"],
-    }),
-  );
-  expect(chosen.status).toBe(200);
-  /** A pull gets ready, and the right to its repository ends in this wait. */
-  const readyWhile = async (number: number) => {
-    scratch.advance(1_000);
-    await keepReadyPull(hub, scratch.clock.now(), {
-      prNumber: 20 + number,
-      headSha: String(number).repeat(40),
-      repository: SECRETS,
-    });
-    const waits = await passWith(hub, number, () =>
-      hub.admin.allowViewer({ ...terms, repositories: [WIDGETS.repoId] }),
-    );
-    await hub.admin.allowViewer({ ...terms, repositories: both });
-    return waits;
-  };
-  const waits = await readyWhile(0);
-  expect(sent).toBe(1);
-  expect(waits).toBeGreaterThan(0);
-  for (let number = 1; number <= waits; number += 1)
-    expect(await readyWhile(number)).toBe(number);
-  expect(sent).toBe(1);
 });

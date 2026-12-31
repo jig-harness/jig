@@ -486,11 +486,10 @@ export function createPushTransport(
     if (options.stopping?.aborted || deadline.expired()) {
       return { kind: "success", value: { kind: "aborted" } };
     }
-    if (options.isReady && !(await options.isReady())) {
+    if (authorizeBeforeWrite && !(await authorizeBeforeWrite())) {
       return { kind: "success", value: { kind: "aborted" } };
     }
-    // The caller's last look. What changes in a later wait would still be sent.
-    if (authorizeBeforeWrite && !(await authorizeBeforeWrite())) {
+    if (options.isReady && !(await options.isReady())) {
       return { kind: "success", value: { kind: "aborted" } };
     }
     if (stopBeforeWrite?.aborted || deadline.expired()) {

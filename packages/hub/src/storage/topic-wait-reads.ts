@@ -4,7 +4,7 @@
 import type { TopicWait, TopicWaited } from "@jig/protocol/topic-calls";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
-import { countUnheard, newsFor } from "./topic-answer-reads.ts";
+import { countUnheard, HEARD } from "./topic-answer-reads.ts";
 import { topicLook, type TopicReader } from "./topic-look.ts";
 import type { TopicRow } from "./topic-rows.ts";
 import { holdsLead } from "./topic-writes.ts";
@@ -63,7 +63,8 @@ export function topicWaitReads(read: Queries, now: () => number) {
   /** The last of what the person did that no session received, among what the
    * wait is for. */
   function newestUnread(
-    topic: TopicRow,
+    topicId: string,
+    seen: number,
     numbers: readonly number[] | undefined,
   ) {
     const wanted = numbers
@@ -72,7 +73,8 @@ export function topicWaitReads(read: Queries, now: () => number) {
     const row = first<{ revision: bigint; occurred_ms: bigint }>(
       read,
       sql`SELECT revision,occurred_ms FROM event_record
-        WHERE p='work' AND family='topic-event' AND ${newsFor(topic)} ${wanted}
+        WHERE p='work' AND family='topic-event' AND entity=${topicId}
+          AND revision>${seen} AND ${HEARD} ${wanted}
         ORDER BY revision DESC LIMIT 1`,
     );
     return row
@@ -95,7 +97,7 @@ export function topicWaitReads(read: Queries, now: () => number) {
       readQuery(() => {
         const found = topicOf(reader, asked);
         if (!found.ok) return found;
-        const { topicId, revision } = found.topic;
+        const { topicId, revision, seen } = found.topic;
         const { numbers } = asked;
         if (numbers) {
           const known = new Set(numbersOf(topicId, numbers));
@@ -108,8 +110,8 @@ export function topicWaitReads(read: Queries, now: () => number) {
           value: {
             topicId,
             revision,
-            ...newestUnread(found.topic, numbers),
-            unread: countUnheard(read, found.topic),
+            ...newestUnread(topicId, seen, numbers),
+            unread: countUnheard(read, topicId, seen),
             open: numbers ? open.filter((one) => numbers.includes(one)) : open,
           },
         };

@@ -16,7 +16,6 @@ const TOPIC_USAGE = `Usage: jig topic <read|write|wait> <what> [options]
   write lead <topicId> --revision <revision> [--key <key>]
   write brief --lead <name> --revision <revision> --file <file> [--key <key>]
   write journal --lead <name> --revision <revision> --file <file> [--key <key>]
-  write report --lead <name> --revision <revision> --file <file> [--key <key>]
   wait [<number>...] --lead <name> [--for <minutes>]
 
 A topic holds one piece of work: its brief, its history and its questions. It belongs to the
@@ -66,17 +65,6 @@ A topic with its first brief, as a whole:
   echo '{"nextAct":"Measure the wall","owed":"","running":"","cautions":""}' |
     jig topic write create --title "Where the shelf goes" --file -
 
-write report records what your person answered where you talk with them, so that they need not
-answer again in Jig. They are told that you reported it, and can change it. A report is JSON:
-  {"quote":"D3 left, and your recommendation for D4.",
-   "answers":[{"number":3,"version":1,"option":"a"},{"number":4,"version":1,"option":"b"}]}
-"quote" is their message as they wrote it, up to 4,000 characters. If they pressed an option in your
-own dialog instead, write "pressed":true in its place. "version" is the version you asked, which is 1
-until you revise the question, and "option" its id. If the message does not say which option they
-mean, leave that question out: it goes on waiting for them in Jig. Report only what your person
-said to you, never what you conclude yourself. "left" names the questions that keep waiting, and
-why: one that is protected, or already answered, takes no report.
-
 A topic outlives the token that made it. When that token has ended, your person chooses the topic
 for the next one, in Jig under Jig tokens.
 
@@ -119,8 +107,7 @@ const DECISION_EXAMPLE = `[
 const DECISION_USAGE = `Usage: jig decision ask --lead <name> --revision <revision> --file <file> [--key <key>]
 
 Asks the topic's owner one to five questions. They get their numbers together, or none does.
-The owner answers signed in to Jig, or where they talk with you. Then tell Jig what they said, with
-jig topic write report. Wait for the answer with jig topic wait, or read it with
+Only the owner answers, signed in to Jig. Wait for the answer with jig topic wait, or read it with
 jig topic read answers. The Hub may protect a question, whatever you say.
 
 --file takes a file, or - for standard input, with a JSON list of questions. This is a whole one:
@@ -263,13 +250,6 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     needs: LED,
     may: ["key"],
     file: "text",
-  },
-  "topic write report": {
-    route: "topic.write",
-    fixed: { act: "report" },
-    needs: LED,
-    may: ["key"],
-    file: "report",
   },
   "decision ask": {
     route: "decision.ask",

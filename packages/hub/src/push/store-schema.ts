@@ -1,32 +1,4 @@
-// Scope: SQLite DDL for the companion local Web Push database (`<databasePath>.push`),
-// and how long it keeps the receipts of what a device was told.
-import type { Database } from "bun:sqlite";
-
-export const DELIVERED_RETENTION_MS = 30 * 24 * 3_600_000;
-const MAX_DELIVERED_ROWS = 50_000;
-/** For this long a question, or the end of its time, is news. */
-export const TOPIC_NEWS_MS = 24 * 3_600_000;
-
-/** Drops old receipts, and the oldest of too many. The receipt of a question
- * that is still news always stays, or it would be told a second time. */
-export function pruneReceipts(
-  db: Database,
-  instanceId: string,
-  nowMs: number,
-): void {
-  db.run(
-    "DELETE FROM push_delivered WHERE instance_id=? AND delivered_at_ms<?",
-    [instanceId, nowMs - DELIVERED_RETENTION_MS],
-  );
-  db.run(
-    `DELETE FROM push_delivered WHERE rowid IN (
-       SELECT rowid FROM push_delivered WHERE instance_id=?
-       ORDER BY delivered_at_ms DESC LIMIT -1 OFFSET ?
-     ) AND (dedup_key NOT LIKE 'topic-%' OR delivered_at_ms<?)`,
-    [instanceId, MAX_DELIVERED_ROWS, nowMs - TOPIC_NEWS_MS],
-  );
-}
-
+// Scope: SQLite DDL for the companion local Web Push database (`<databasePath>.push`).
 export const PUSH_STORE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS push_subscription (
   instance_id TEXT NOT NULL,

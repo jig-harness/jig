@@ -132,18 +132,13 @@ const settledLine = closed({
   question: shown,
   state: oneOf(TOPIC_VALUES.askStates),
   answer: nullable(
-    closed(
-      {
-        /** The name of the chosen option. */
-        option: shown,
-        ...who,
-        /** The exact time of one's own answer, and the day of somebody else's. */
-        atMs: epochMs,
-      },
-      /** Whether an agent reported it, for a page that asks with
-       * `REPORTED_ANSWERS_HEADER`. */
-      { reported: bool },
-    ),
+    closed({
+      /** The name of the chosen option. */
+      option: shown,
+      ...who,
+      /** The exact time of one's own answer, and the day of somebody else's. */
+      atMs: epochMs,
+    }),
   ),
 });
 export type SettledLine = ReadShape<typeof settledLine>;

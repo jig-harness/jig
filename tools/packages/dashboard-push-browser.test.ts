@@ -17,10 +17,7 @@ import {
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
-import {
-  PUSH_CONFIG_PATH,
-  type PushNotificationPayload,
-} from "../../packages/protocol/src/web-push.ts";
+import { PUSH_CONFIG_PATH } from "../../packages/protocol/src/web-push.ts";
 import { buildPackage } from "./build-package.ts";
 import {
   enrollmentScratch,
@@ -29,10 +26,7 @@ import {
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
-import { AGENT, asked, newTopic, questions } from "./hub-topic-requests.ts";
-import { bearer, browser, issue, tokens } from "./hub-viewer-requests.ts";
 import {
-  decryptPush,
   keepReadyPull,
   makeDevice,
   makeVapid,
@@ -249,7 +243,6 @@ async function openPushHarness(
   let feedSocket = "";
   let signedIn = true;
   let deliveries = 0;
-  const delivered: PushNotificationPayload[] = [];
   const proxy = await openServeProxy(
     () => assetsSocket,
     () => feedSocket,
@@ -262,9 +255,8 @@ async function openPushHarness(
       vapid,
       lookup: PUBLIC_DNS,
       coalesceMs: 20,
-      sendRaw: async ({ body }) => {
+      sendRaw: async () => {
         deliveries += 1;
-        delivered.push(decryptPush(body, device));
         return { status: 201, retryAfterHeader: null };
       },
     },
@@ -296,7 +288,6 @@ async function openPushHarness(
     page1,
     pageErrors,
     fakeEndpoint,
-    delivered,
     get hub() {
       return hub;
     },
@@ -458,7 +449,6 @@ test.skipIf(skipBrowser)(
 
       for (const label of [
         "A decision waits for you",
-        "An agent has questions for you",
         "Ready to merge",
         "A follow-up failed",
         "A result waits for approval",
@@ -508,7 +498,7 @@ test.skipIf(skipBrowser)(
           { timeout: 5_000 },
         )
         .toBe(
-          "need-parked,followup-failed,publication-waiting,token-renewal,reviewer-silent,topic-questions",
+          "need-parked,followup-failed,publication-waiting,token-renewal,reviewer-silent",
         );
 
       // Flip switch OFF -> Hub PushStore deletes the subscription.
@@ -731,153 +721,6 @@ test.skipIf(skipBrowser)(
       await page1
         .locator(".push-panel")
         .waitFor({ state: "hidden", timeout: 10_000 });
-      expect(pageErrors).toEqual([]);
-    } finally {
-      await harness.close();
-    }
-  },
-  60_000,
-);
-
-/** What the installed worker shows for a notice as the Hub sent it, and the
- * address that a press opens while no window of Jig is there. */
-async function pressInWorker(
-  context: BrowserContext,
-  origin: string,
-  notice: PushNotificationPayload,
-) {
-  const worker = context
-    .serviceWorkers()
-    .find((found) => found.url() === `${origin}/sw.js`);
-  assert(worker, "expected activated /sw.js service worker");
-  return await worker.evaluate(async (payload) => {
-    interface Shown {
-      readonly title: string;
-      readonly body: string;
-      readonly data: unknown;
-    }
-    const scope = globalThis as unknown as {
-      registration: {
-        showNotification(
-          title: string,
-          options: Omit<Shown, "title">,
-        ): Promise<void>;
-      };
-      clients: { openWindow(url: string): Promise<null> };
-      dispatchEvent(event: Event): boolean;
-    };
-    const shown: Shown[] = [];
-    const opened: string[] = [];
-    scope.registration.showNotification = async (title, { body, data }) => {
-      shown.push({ title, body, data });
-    };
-    scope.clients.openWindow = async (url) => {
-      opened.push(url);
-      return null;
-    };
-    const run = async (type: string, fields: object) => {
-      const pending: Promise<unknown>[] = [];
-      const waitUntil = (work: Promise<unknown>) => pending.push(work);
-      scope.dispatchEvent(
-        Object.assign(new Event(type), { ...fields, waitUntil }),
-      );
-      await Promise.all(pending);
-    };
-    await run("push", { data: { json: () => payload } });
-    await run("notificationclick", {
-      notification: { data: shown[0]?.data, close: () => undefined },
-    });
-    return { shown, opened };
-  }, notice);
-}
-
-test.skipIf(skipBrowser)(
-  "the Inbox says once that questions can notify this device, and a press on such a notice opens them with the app closed",
-  async () => {
-    using scratch = enrollmentScratch({ realTime: true });
-    const harness = await openPushHarness(scratch);
-    const { proxy, context, page1, pageErrors, delivered, hub } = harness;
-    const stored = () =>
-      pushOf(hub).store.findForViewerEndpoint(
-        "front:alice:40example.com",
-        harness.fakeEndpoint,
-      )?.eventKinds;
-    const picture = async (page: Page, name: string) => {
-      const folder = process.env.PICS;
-      if (folder) await page.screenshot({ path: join(folder, `${name}.png`) });
-    };
-    try {
-      await openLiveHome(page1, proxy.origin);
-      await waitForServiceWorkerReady(page1, proxy.origin);
-      await page1.goto(`${proxy.origin}/#account`);
-      const panel = page1.locator(".push-panel");
-      const toggle = panel.getByRole("switch", { name: "Notify this device" });
-      const kind = panel.getByLabel("An agent has questions for you");
-      await expect
-        .poll(() => toggle.isEnabled(), { timeout: 5_000 })
-        .toBe(true);
-      // A device from before this kind: it has the others and not this one.
-      await kind.click();
-      await toggle.click();
-      await expect.poll(stored, { timeout: 5_000 }).toHaveLength(6);
-      expect(stored()).not.toContain("topic-questions");
-
-      const page = { ...(await browser(hub)), Origin: proxy.origin };
-      const wish = issue("agent", { forAgent: AGENT });
-      const { payload } = await tokens(hub, page, "issue", wish);
-      const agent = bearer(payload.token);
-      const topic = await newTopic(hub, agent);
-      const lead = await asked(hub, agent, topic, questions(1));
-      await page1.goto(`${proxy.origin}/#inbox`);
-      await page1.reload({ waitUntil: "domcontentloaded" });
-      const line = page1.locator(".question-offer");
-      await line.waitFor({ timeout: 10_000 });
-      await picture(page1, "inbox-line-390");
-      await page1.setViewportSize({ width: 1280, height: 800 });
-      await picture(page1, "inbox-line-1280");
-      await line.getByRole("link").click();
-      await kind.waitFor({ timeout: 5_000 });
-      await picture(page1, "settings-1280");
-      await page1.setViewportSize({ width: 390, height: 844 });
-      await kind.scrollIntoViewIfNeeded();
-      await picture(page1, "settings-390");
-      expect(delivered).toEqual([]);
-      await kind.click();
-      await expect
-        .poll(stored, { timeout: 5_000 })
-        .toContain("topic-questions");
-      await page1.goto(`${proxy.origin}/#inbox`);
-      await page1.reload({ waitUntil: "domcontentloaded" });
-      await page1.getByText("Which way for Q1?").first().waitFor();
-      expect(await line.isVisible()).toBe(false);
-
-      await page1.close();
-      await asked(hub, agent, lead, questions(3, 2));
-      await expect.poll(() => delivered.length, { timeout: 10_000 }).toBe(1);
-      const [notice] = delivered;
-      assert(notice);
-      const { shown, opened } = await pressInWorker(
-        context,
-        proxy.origin,
-        notice,
-      );
-      expect(shown).toMatchObject([
-        { title: "3 questions wait", body: "Open Jig to read them." },
-      ]);
-      expect(opened).toEqual([`${proxy.origin}/#inbox?tab=decisions`]);
-      for (const width of [390, 1280]) {
-        const page = await context.newPage();
-        page.on("pageerror", (err) => pageErrors.push(err.message));
-        await page.setViewportSize({ width, height: 844 });
-        await page.goto(opened[0] ?? "", { waitUntil: "domcontentloaded" });
-        for (const name of ["Q1", "Q2", "Q3", "Q4"])
-          await page
-            .getByText(`Which way for ${name}?`)
-            .first()
-            .waitFor({ timeout: 10_000 });
-        await picture(page, `after-press-${width}`);
-        await page.close();
-      }
       expect(pageErrors).toEqual([]);
     } finally {
       await harness.close();

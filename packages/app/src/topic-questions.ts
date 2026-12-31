@@ -84,25 +84,6 @@ const isSame = (one: Press, other: Press) => {
   return one.act === other.act && but(one) === but(other);
 };
 
-/** Whether the agent's report came before a press of the same person. The card
- * names the reported answer then, so one more press changes it. */
-const isLateForReport = ({ late }: Draft, { answer }: DecisionCard) =>
-  late && answer?.reported !== undefined && answer.you;
-
-/** Whether this press gave the answer that counts. None of this page gave one
- * that the agent reported. */
-function gave(
-  { answerSeen, option, revision }: DecisionAnswer,
-  { answer, answerNo }: DecisionCard,
-): boolean {
-  if (!answer?.you || answer.reported) return false;
-  return (
-    answerNo === answerSeen + 1 &&
-    answer.option === option &&
-    answer.revision === revision
-  );
-}
-
 /** Whether the Hub can still take this answer, as the question stands. */
 const mayLand = (asked: DecisionAnswer, card: DecisionCard) =>
   asked.answerSeen === card.answerNo && asked.revision === card.revision;
@@ -332,9 +313,15 @@ export class TopicQuestions {
     if (isOlder(card, draft.latest)) return;
     draft.latest = card;
     draft.absent = false;
-    const { answerNo } = card;
+    const { answer, answerNo } = card;
     const lost = lostAnswers(draft);
-    const given = lost.find((asked) => gave(asked, card));
+    const given = lost.find(
+      ({ answerSeen, option, revision }) =>
+        answer?.you &&
+        answerNo === answerSeen + 1 &&
+        answer.option === option &&
+        answer.revision === revision,
+    );
     const isFound = given !== undefined;
     // The card says "Recorded" only beside the option that is recorded.
     const isChosen = isFound && given.option === draft.pick;
@@ -345,8 +332,7 @@ export class TopicQuestions {
     if (isFound && !isChosen)
       draft.late = draft.last?.act === "answer" && draft.last.asked !== given;
     // A press refused for this very answer has to be seen first.
-    if ((isChosen && !draft.late) || isLateForReport(draft, card))
-      draft.seen = answerNo;
+    if (isChosen && !draft.late) draft.seen = answerNo;
     const { said } = draft;
     const mayPutAside = () => draft.lost.some(({ act }) => act === "later");
     const was = mayPutAside();

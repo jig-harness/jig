@@ -8,7 +8,6 @@ import { SQL } from "bun";
 import { Database } from "bun:sqlite";
 import type { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import type { ConfiguredRepository } from "../../packages/hub/src/storage/connection.ts";
-import type { PushRuntimeConfig } from "../../packages/hub/src/push/runtime.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { openHub, type Scratch } from "./hub-enrollment-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
@@ -51,8 +50,6 @@ export async function openTopicHub(
     readonly repositories?: readonly ConfiguredRepository[];
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     readonly onDefect?: (phase: string) => void;
-    /** How the Hub sends notices to devices. Without it, it sends none. */
-    readonly push?: PushRuntimeConfig;
     /** The dashboard that the Hub serves. */
     readonly relay?: ReturnType<typeof loadRelay>;
   } = {},

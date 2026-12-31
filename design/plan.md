@@ -967,9 +967,7 @@ ordinary kinds (`scope`, `next-item`, `design`, `naming`) are on `main`
 (#5666), and schema 14's tables, readers and Hub-local random person numbers
 (#5702) are in place. An agent's session keeps a topic and asks up to five
 questions (#5712), a person answers them in the Inbox (#5713) and reads each topic
-on a page of its own (#5717), and a session waits for the answer (#5714) or
-reports one that the person gave in its chat (#5719). Still open there: Jig keeps
-such a message itself, before the agent reads it.
+on a page of its own (#5717), and a session waits for the answer (#5714).
 
 First, and without a new table, the Inbox gets the tabs *All*, *Decisions*,
 *Tasks* and *Merges* and takes the place of the Merge page. Then the design's

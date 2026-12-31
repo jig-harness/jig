@@ -27,7 +27,6 @@ import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
 import { appendEvent, decidingRevision } from "./source-events.ts";
-import { seenByNext } from "./topic-answer-reads.ts";
 import {
   generateTopicSessionId,
   topicPersonId,
@@ -220,25 +219,18 @@ export function topicReceipts(mutate: RecoveryMutation, now: () => number) {
 }
 
 /** What a person did on their page. It has limits of its own, so it never uses
- * up what agents may write. An answer that an agent reports is a write of the
- * agent. */
-const BY_PERSON = sql`(COALESCE(json_extract(body,'$.what'),'') IN ('answered','own-words','explain','archived','taken-back')
-  AND json_extract(body,'$.reported') IS NULL)`;
+ * up what agents may write. */
+const BY_PERSON = sql`COALESCE(json_extract(body,'$.what'),'') IN ('answered','own-words','explain','archived','taken-back')`;
 
-/** How many events agents may still write to the topic in this hour. */
-export const writesLeft = (tx: Queries, topicId: string, nowMs: number) =>
-  MAX_TOPIC_WRITES_PER_HOUR -
-  countOf(
-    tx,
-    sql`SELECT count(*) AS n FROM event_record WHERE p='work' AND family='topic-event'
-      AND binding=${topicId} AND occurred_ms>${nowMs - HOUR_MS} AND NOT ${BY_PERSON}`,
-  );
-
-/** Writes of an agent to a topic that exists. */
-export function topicWriter(mutate: RecoveryMutation, now: () => number) {
+export function topicWriteOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  random: Random,
+) {
   const written = topicReceipts(mutate, now);
 
-  return function writtenTo<Receipt extends TopicWritten>(
+  /** A write to a topic that exists. */
+  function writtenTo<Receipt extends TopicWritten>(
     author: TopicAuthor,
     at: { readonly topicId: string; readonly revision: number },
     lead: Pick<LedWrite, "term" | "leadKey"> | undefined,
@@ -260,22 +252,18 @@ export function topicWriter(mutate: RecoveryMutation, now: () => number) {
         if (!topic) return refuse("not-found");
         if (lead && !holdsLead(topic, lead)) return refuse("lease-lost");
         if (topic.revision !== at.revision) return refuse("stale-revision");
-        if (writesLeft(tx, topic.topicId, nowMs) < 1)
-          return refuse("rate-limited");
+        const recent = countOf(
+          tx,
+          sql`SELECT count(*) AS n FROM event_record WHERE p='work' AND family='topic-event'
+            AND binding=${topic.topicId} AND occurred_ms>${nowMs - HOUR_MS}
+            AND NOT ${BY_PERSON}`,
+        );
+        if (recent >= MAX_TOPIC_WRITES_PER_HOUR) return refuse("rate-limited");
         const receipt = decide(tx, topic, nowMs, keep);
         return "topicId" in receipt ? { ok: true, receipt } : receipt;
       },
     );
-  };
-}
-
-export function topicWriteOperations(
-  mutate: RecoveryMutation,
-  now: () => number,
-  random: Random,
-) {
-  const written = topicReceipts(mutate, now);
-  const writtenTo = topicWriter(mutate, now);
+  }
 
   /** The rows of one question. The Hub names each option itself, because the
    * agent's own name for one could be a word. */
@@ -382,9 +370,12 @@ export function topicWriteOperations(
         (tx, topic, nowMs) => {
           const { topicId } = topic;
           const term = topic.term + 1;
-          // What the session before had not read is still unread, and what it
-          // reported is news to this one.
-          const seen = seenByNext(tx, topic);
+          // What the session before had not read is still unread.
+          const before = first<{ seen: bigint }>(
+            tx,
+            sql`SELECT seen_seq AS seen FROM topic_lead
+              WHERE p='work' AND topic_id=${topicId} AND term=${topic.term}`,
+          );
           tx.run(sql`UPDATE topic_lead SET ended_ms=${nowMs},ended_why='taken-over'
             WHERE p='work' AND topic_id=${topicId} AND ended_ms IS NULL`);
           startTerm(
@@ -392,7 +383,7 @@ export function topicWriteOperations(
             { topicId, term },
             author.person,
             leadKeyOf(topicId, term),
-            seen,
+            storedInteger(before?.seen ?? 0n, "topic_lead.seen_seq"),
             nowMs,
             random,
           );

@@ -8,9 +8,6 @@ import {
   type PushAlertState,
   type PushEventKind,
   type PushNotificationPayload,
-  questionNotice,
-  QUESTIONS_PATH,
-  type QuestionsTold,
 } from "@jig/protocol/web-push";
 import { awaitsApproval } from "../adapters/viewer/attempt-facts.ts";
 import { readinessOf } from "../adapters/viewer/merge-facts.ts";
@@ -33,9 +30,6 @@ export interface PushCandidateEvent {
   readonly requiresHostId?: string;
   /** Alarm or recovery state for `token-renewal` notices. */
   readonly alert?: PushAlertState;
-  /** What a `topic-questions` notice says: a number, and nothing that was
-   * asked. Such an event belongs to no repository, so its `repoId` is empty. */
-  readonly questions?: QuestionsTold;
 }
 
 export interface PullReadyUpdate {
@@ -199,11 +193,8 @@ export function inspectChangedWork(input: {
   return pr.readyPull ? { events, readyPull: pr.readyPull } : { events };
 }
 
-/** Every kind but the questions, whose words depend on their number. */
-type WorkEventKind = Exclude<PushEventKind, "topic-questions">;
-
 const SINGLE_COPY: Record<
-  WorkEventKind,
+  PushEventKind,
   { readonly title: string; readonly body: string }
 > = {
   "need-parked": {
@@ -232,7 +223,7 @@ const SINGLE_COPY: Record<
   },
 };
 
-const BURST_PATH: Record<WorkEventKind, string> = {
+const BURST_PATH: Record<PushEventKind, string> = {
   "need-parked": "/#inbox",
   "pr-ready": "/#merge",
   "followup-failed": "/#work",
@@ -241,7 +232,7 @@ const BURST_PATH: Record<WorkEventKind, string> = {
   "reviewer-silent": "/#health",
 };
 
-function burstTitle(kind: WorkEventKind, count: number): string {
+function burstTitle(kind: PushEventKind, count: number): string {
   switch (kind) {
     case "need-parked":
       return `${count} decisions wait for you`;
@@ -267,44 +258,9 @@ function opaqueTag(instanceId: string, key: string): string {
     .slice(0, 32);
 }
 
-type WorkEvent = PushCandidateEvent & { readonly kind: WorkEventKind };
-const isWorkEvent = (event: PushCandidateEvent): event is WorkEvent =>
-  event.kind !== "topic-questions";
-
-function questionsPayload(
-  instanceId: string,
-  events: readonly PushCandidateEvent[],
-  badge: { readonly readyCount?: number },
-): PushNotificationPayload | undefined {
-  const told = events.flatMap(({ questions }) => questions ?? []);
-  const [first] = told;
-  if (!first || told.length !== events.length) return undefined;
-  const questions = {
-    count: Math.min(
-      told.reduce((sum, { count }) => sum + count, 0),
-      MAX_PUSH_READY_COUNT,
-    ),
-    late: first.late,
-    ...(first.reported ? { reported: first.reported } : {}),
-  };
-  const keys = events
-    .map(({ dedupKey }) => dedupKey)
-    .sort((a, b) => a.localeCompare(b))
-    .join("\n");
-  return {
-    v: 1,
-    kind: "topic-questions",
-    ...questionNotice(questions),
-    tag: opaqueTag(instanceId, keys),
-    path: QUESTIONS_PATH,
-    questions,
-    ...badge,
-  };
-}
-
 function singlePushPayload(
   instanceId: string,
-  first: WorkEvent,
+  first: PushCandidateEvent,
   badge: { readonly readyCount?: number },
 ): PushNotificationPayload {
   const clear = first.kind === "token-renewal" && first.alert === "clear";
@@ -328,8 +284,8 @@ function singlePushPayload(
 
 function burstPushPayload(
   instanceId: string,
-  events: readonly WorkEvent[],
-  first: WorkEvent,
+  events: readonly PushCandidateEvent[],
+  first: PushCandidateEvent,
   badge: { readonly readyCount?: number },
 ): PushNotificationPayload {
   const sameKind = events.every((event) => event.kind === first.kind);
@@ -374,9 +330,7 @@ export function buildPushPayload(
     readyCount <= MAX_PUSH_READY_COUNT
       ? { readyCount }
       : {};
-  if (!isWorkEvent(first)) return questionsPayload(instanceId, events, badge);
-  const work = events.filter(isWorkEvent);
-  return work.length === 1
+  return events.length === 1
     ? singlePushPayload(instanceId, first, badge)
-    : burstPushPayload(instanceId, work, first, badge);
+    : burstPushPayload(instanceId, events, first, badge);
 }

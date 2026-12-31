@@ -7,7 +7,6 @@ export class InboxCoverage {
   #shown = "";
   #warnings: readonly string[] = [];
   #computerQuestions = 0;
-  #offer: Node | undefined;
 
   constructor() {
     this.root.setAttribute("role", "status");
@@ -35,14 +34,7 @@ export class InboxCoverage {
     this.#render();
   }
 
-  /** A line that is no warning, and so stands below them. */
-  offer(line: Node | undefined): void {
-    if (line === this.#offer) return;
-    this.#offer = line;
-    this.#render(true);
-  }
-
-  #render(isNewOffer = false): void {
+  #render(): void {
     const count = this.#computerQuestions;
     const cue =
       count === 1
@@ -50,13 +42,10 @@ export class InboxCoverage {
         : `${count} posted questions are under Needs a computer.`;
     const lines = count ? [cue, ...this.#warnings] : this.#warnings;
     const shown = lines.join("\n");
-    if (shown === this.#shown && !isNewOffer) return;
+    if (shown === this.#shown) return;
     this.#shown = shown;
-    this.root.replaceChildren(
-      ...lines.map((text) => h("p", "", text)),
-      ...(this.#offer ? [this.#offer] : []),
-    );
-    if (shown || this.#offer) this.root.tabIndex = 0;
+    this.root.replaceChildren(...lines.map((text) => h("p", "", text)));
+    if (shown) this.root.tabIndex = 0;
     else this.root.removeAttribute("tabindex");
   }
 }
