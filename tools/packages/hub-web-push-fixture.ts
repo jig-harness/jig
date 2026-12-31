@@ -1,7 +1,7 @@
 // Scope: shared fixtures for Hub Web Push end-to-end tests: device key
 // generation, RFC 8291 decryption, VAPID key initialization, ready-PR seeding,
 // and escalated-effect setup through real Hub storage mutations.
-import { expect } from "bun:test";
+import { expect, spyOn } from "bun:test";
 import { strict as assert } from "node:assert";
 import {
   createDecipheriv,
@@ -130,6 +130,47 @@ export function makeVapid(dir: string) {
 export function pushOf(hub: TestHub) {
   assert(hub.push);
   return hub.push;
+}
+
+/** Holds a send in the waits for the Hub's store that come after the name of the
+ * push service is found, where only the sender's last look can stop it. */
+export function sendWaits() {
+  let isCounting = false;
+  return {
+    /** To be called when the name is found. */
+    found() {
+      isCounting = true;
+    },
+    /** One pass, with `during` in the wait of this number. It says how many
+     * waits there were. */
+    async passWith(
+      hub: TestHub,
+      number: number,
+      during: () => Promise<unknown> = () => Promise.resolve(),
+    ): Promise<number> {
+      let waits = 0;
+      let acting: Promise<unknown> | undefined;
+      isCounting = false;
+      const ready = hub.hub.ready.bind(hub.hub);
+      const held = spyOn(hub.hub, "ready").mockImplementation(async () => {
+        if (isCounting && ++waits === number) {
+          isCounting = false;
+          acting = during();
+          await acting;
+        }
+        return await ready();
+      });
+      try {
+        await pushOf(hub).flush();
+        // A right that ends can end the pass first.
+        await acting;
+      } finally {
+        held.mockRestore();
+        isCounting = false;
+      }
+      return waits;
+    },
+  };
 }
 
 const approvalHistory = new Map<

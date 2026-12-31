@@ -136,6 +136,45 @@ describe("service worker push handler", () => {
     expect(sw.badgeCalls).toEqual([4, "clear"]);
   });
 
+  test("says how many questions wait in its own words, and nothing that the notice brings", async () => {
+    for (const [questions, title, body] of [
+      [{ count: 3, late: false }, "3 questions wait", "Open Jig to read them."],
+      [{ count: 1, late: false }, "1 question waits", "Open Jig to read it."],
+      [
+        { count: 1, late: true },
+        "1 question waits past its time",
+        "Nothing was chosen for you. Open Jig to read it.",
+      ],
+      [undefined, "Questions wait for you", "Open Jig to read them."],
+    ] as const) {
+      const sw = makePushWorker();
+      await sw.dispatch("push", {
+        data: {
+          json: () => ({
+            v: 1,
+            kind: "topic-questions",
+            title: "A topic's secret title",
+            body: "Which way?",
+            tag: "questions:1",
+            path: "/#inbox?tab=decisions",
+            ...(questions ? { questions } : {}),
+          }),
+        },
+      });
+      expect(sw.shown).toMatchObject([
+        { title, options: { body, data: { path: "/#inbox?tab=decisions" } } },
+      ]);
+      await sw.dispatch("notificationclick", {
+        notification: {
+          data: { path: "/#inbox?tab=decisions" },
+          close: () => undefined,
+        },
+      });
+      expect(sw.openedUrls).toEqual([`${ORIGIN}/#inbox?tab=decisions`]);
+      expect(sw.fetchCalls).toEqual([]);
+    }
+  });
+
   test("passes the same replacement tag to the browser on a replay", async () => {
     const sw = makePushWorker();
     const payload = {
@@ -318,6 +357,8 @@ describe("service worker notificationclick handler", () => {
       "/./#work",
       "/?token=untrusted",
       "/feed/work",
+      "/#inbox?tab=decisions&then=other",
+      "/#inbox?tab=other",
       {},
       "http://127.0.0.1/admin",
       "//evil.example/steal",

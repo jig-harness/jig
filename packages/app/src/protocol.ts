@@ -107,6 +107,7 @@ import {
 } from "@jig/protocol/topic-page";
 import {
   PUSH_ROUTES,
+  QUESTION_NOTICES_HEADER,
   type PushConfigReply,
   type PushConfigRequest,
   type PushSubscribeReply,
@@ -661,6 +662,7 @@ export class ViewerProtocol {
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
       [TOKEN_AGENT_HEADER]: "1",
+      [QUESTION_NOTICES_HEADER]: "1",
       "x-jig-webhook-refusals": "1",
       "x-jig-reviewer-health": "1",
       "x-jig-source-reads": "1",

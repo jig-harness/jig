@@ -9,6 +9,7 @@ import {
   TOKEN_AGENT_HEADER,
   WORK_PARENT_REF_HEADER,
 } from "@jig/protocol/contract";
+import { QUESTION_NOTICES_HEADER } from "@jig/protocol/web-push";
 import {
   createServer,
   type IncomingMessage,
@@ -118,6 +119,7 @@ const PASSED = [
   "x-jig-partial-machine-metrics",
   "x-jig-work-run-facts",
   TOKEN_AGENT_HEADER,
+  QUESTION_NOTICES_HEADER,
   WRITE_TEXT_HEADER,
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];

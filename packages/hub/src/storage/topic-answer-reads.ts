@@ -24,6 +24,8 @@ import {
   personAsk,
   theirAsks,
   waitingAsks,
+  inAnyTopic,
+  newlyWaiting,
 } from "./topic-asks.ts";
 import { topicLook, type TopicReader } from "./topic-look.ts";
 import {
@@ -242,6 +244,16 @@ export function topicAnswerReads(
               waitingInAll: countWaitingAsks(read, person),
             },
       ),
+
+    /** What a notice may tell this person now, without any words. */
+    questionsToTell: (person: string, sinceMs: number, nowMs: number) =>
+      readQuery(() =>
+        isErased(person) ? [] : newlyWaiting(read, person, sinceMs, nowMs),
+      ),
+
+    /** Whether the person belongs to a topic, in whatever role. */
+    belongsToTopic: (person: string): boolean =>
+      readQuery(() => !isErased(person) && inAnyTopic(read, person)),
 
     /** What the person did, in the order in which they did it. */
     readTopicAnswers: (reader: TopicReader, topicId: string, after?: number) =>

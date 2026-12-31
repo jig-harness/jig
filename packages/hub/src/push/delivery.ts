@@ -50,9 +50,15 @@ import {
   runBounded,
   visibleEventsForViewer,
   scanChangedWork,
+  settleOutcome,
 } from "./delivery-state.ts";
 import { buildPushPayload, type PushCandidateEvent } from "./events.ts";
-import { canSeeEvent, pushViewerOf } from "./recipients.ts";
+import {
+  canSeeEvent,
+  checkViewerEligibility,
+  deviceViewerOf,
+  pushViewerOf,
+} from "./recipients.ts";
 import {
   createPushSeed,
   inspectPushWork,
@@ -60,11 +66,10 @@ import {
   type PushWorkScope,
   refreshReadyPulls,
 } from "./seed.ts";
-import {
-  type PushStore,
-  type StoredPendingPush,
-  type StoredPushSubscription,
-  subscriptionLapsed,
+import type {
+  PushStore,
+  StoredPendingPush,
+  StoredPushSubscription,
 } from "./store.ts";
 import {
   ingestTokenAlarms,
@@ -73,13 +78,20 @@ import {
   ownerIdOfTokenWork,
   ownerReposMap,
 } from "./token-alarms.ts";
-import type { PushSendOutcome, PushTransport } from "./transport.ts";
+import {
+  type InTopics,
+  inTopics,
+  needsTopics,
+  stillNews,
+  topicNews,
+  untoldNews,
+} from "./topic-notices.ts";
+import type { PushTransport } from "./transport.ts";
 import { signVapidAuthorization, type VapidKeyPair } from "./vapid.ts";
 
 const DEFAULT_COALESCE_MS = 150;
 const RETRY_SWEEP_MS = 30_000;
 const MAX_CONCURRENCY = 4;
-const DEFAULT_TRANSIENT_RETRY_MS = 60_000;
 const YIELD_EVERY_ITEMS = 32;
 
 export interface PushDeliveryStorage
@@ -105,6 +117,9 @@ export interface PushDeliveryStorage
       | "onDecision"
       | "serving"
       | "ready"
+      | "findTopicPerson"
+      | "belongsToTopic"
+      | "questionsToTell"
     >,
     Partial<Pick<RecoveredHubStorage, "reviewerHealth">> {}
 
@@ -125,6 +140,8 @@ export interface PushDeliveryOptions {
   readonly coalesceMs?: number;
   /** How long a device subscribed through a trusted front may stay unseen. */
   readonly frontTermMs: number;
+  /** Until when a person put questions from topics aside. */
+  readonly putAside: InspectionEnv["putAside"];
   readonly onDefect?: (phase: string) => void;
 }
 
@@ -133,6 +150,9 @@ export interface PushDeliveryHandle extends AsyncDisposable {
   flush(): Promise<void>;
   /** Aborts any in-flight unsent sends for `viewer` immediately. */
   cancelViewer(viewer: string): void;
+  /** Ends the devices of somebody whose grant names no repository any more,
+   * unless they belong to a topic. */
+  endWithoutTopic(viewer: string): Promise<void>;
   /** Aborts any in-flight unsent sends for one `subscriptionId` immediately. */
   cancelSubscription(subscriptionId: string): void;
   /** Stops new sends and waits up to `budgetMs` for the worker to settle;
@@ -142,35 +162,14 @@ export interface PushDeliveryHandle extends AsyncDisposable {
   stop(budgetMs?: number): Promise<void>;
 }
 
-type ViewerEligibility =
-  | { readonly kind: "ok"; readonly viewer: LiveViewerGrant }
-  | { readonly kind: "defer" }
-  | { readonly kind: "invalid" };
-
-function checkViewerEligibility(
-  { storage, grantOf }: Pick<InspectionEnv, "storage" | "grantOf">,
-  sub: StoredPushSubscription,
-  frontTermMs: number,
-  nowMs: number,
-): ViewerEligibility {
-  if (subscriptionLapsed(sub, frontTermMs, nowMs)) return { kind: "invalid" };
-  const viewer = pushViewerOf(grantOf, sub, nowMs);
-  if (!viewer) return { kind: "invalid" };
-  if (sub.sessionHash !== null && !storage.findSession(sub.sessionHash)) {
-    return { kind: "invalid" };
-  }
-  // If directory grant is active and valid but work snapshot revision lags
-  // behind (`grantViewer` before `propagateGrant`), defer instead of deleting.
-  if (!storage.admitsViewer(sub.viewer, viewer.grantRevision)) {
-    return { kind: "defer" };
-  }
-  return { kind: "ok", viewer };
-}
-
 interface InspectionEnv extends PushWorkScope {
   readonly storage: PushDeliveryStorage;
   readonly grantOf: GrantReader;
   readonly store: PushStore;
+  readonly putAside: (
+    person: string,
+    nowMs: number,
+  ) => ReadonlyMap<string, number> | undefined;
   /** Names of the Hub's own repositories by stable ID, for alarms about a
    * repository rather than a work item. */
   readonly repoNames: ReadonlyMap<string, string>;
@@ -350,42 +349,6 @@ function authorizeEvent(
   );
 }
 
-function settleOutcome(input: {
-  readonly outcome: PushSendOutcome;
-  readonly sub: StoredPushSubscription;
-  readonly events: readonly PushCandidateEvent[];
-  readonly store: PushStore;
-  readonly nowMs: number;
-}): void {
-  const { outcome, sub, events, store, nowMs } = input;
-  const keys = events.map((event) => event.dedupKey);
-  switch (outcome.kind) {
-    case "delivered":
-    case "uncertain":
-      // Suppress retries when a dispatched POST timed out and may have arrived.
-      store.recordSuccess(sub.subscriptionId, sub.version, keys, nowMs);
-      return;
-    case "gone":
-      // A renewal during the send keeps the ID; only the version sent is gone.
-      store.deleteIfVersion(sub.subscriptionId, sub.version);
-      return;
-    case "aborted":
-      return;
-    case "held":
-    case "rate-limited":
-      store.recordRateLimit(sub.subscriptionId, sub.version, outcome.retryAtMs);
-      return;
-    case "refused":
-    case "transient": {
-      const retryAtMs =
-        outcome.kind === "transient" && outcome.retryAtMs !== null
-          ? outcome.retryAtMs
-          : nowMs + DEFAULT_TRANSIENT_RETRY_MS;
-      store.recordFailure(sub.subscriptionId, sub.version, retryAtMs);
-    }
-  }
-}
-
 function buildEncryptedPush(input: {
   readonly instanceId: string;
   readonly dashboardOrigin: string;
@@ -480,6 +443,7 @@ export function startPushDelivery(
     storage,
     grantOf,
     store,
+    putAside: options.putAside,
     ...pushWorkScope(repositories),
     repoNames: new Map(
       repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
@@ -670,6 +634,14 @@ export function startPushDelivery(
     store.commitPendingAndCursor(cursor, pendingEntries, nowMs);
   }
 
+  /** The number in topics of the person behind this device, where it matters. */
+  async function personBehind(sub: StoredPushSubscription): Promise<InTopics> {
+    const grant = deviceViewerOf(grantOf, sub, clock.wallMs());
+    return needsTopics(sub, grant)
+      ? await inTopics(storage, sub.viewer)
+      : undefined;
+  }
+
   async function sendBatch(
     sub: StoredPushSubscription,
     viewer: LiveViewerGrant,
@@ -706,7 +678,9 @@ export function startPushDelivery(
           sending.dispatched = true;
         },
         authorizeBeforeWrite: async () => {
+          const person = await personBehind(sub);
           if (!(await readyFor(tracked.signal))) return false;
+          // From here until the transport starts the request nothing waits.
           const freshSub = store.findById(sub.subscriptionId);
           if (!freshSub || freshSub.version !== sub.version) return false;
           const freshCheck = checkViewerEligibility(
@@ -714,8 +688,14 @@ export function startPushDelivery(
             freshSub,
             frontTermMs,
             clock.wallMs(),
+            person,
           );
           if (freshCheck.kind !== "ok") return false;
+          if (batch.some(({ questions }) => questions))
+            return stillNews(
+              batch,
+              topicNews(env, freshSub, person, clock.wallMs()),
+            );
           const sharedOpenings = openings.for(
             batch.map((event) => event.workId),
           );
@@ -747,41 +727,58 @@ export function startPushDelivery(
     }
   }
 
+  const personOf = async (subId: string): Promise<InTopics> => {
+    const listed = store.findById(subId);
+    return listed && (await personBehind(listed));
+  };
+
+  /** The device as it is now, if something may go to it. One whose person has no
+   * access any more is removed. */
+  function dueDevice(subId: string, person: InTopics, nowMs: number) {
+    const sub = store.findById(subId);
+    if (!sub) return undefined;
+    const eligibility = checkViewerEligibility(
+      env,
+      sub,
+      frontTermMs,
+      nowMs,
+      person,
+    );
+    if (eligibility.kind === "invalid") store.deleteById(sub.subscriptionId);
+    const waitsForRetry =
+      sub.nextRetryAtMs !== null && sub.nextRetryAtMs > nowMs;
+    if (eligibility.kind !== "ok" || waitsForRetry) return undefined;
+    return { sub, viewer: eligibility.viewer };
+  }
+
   async function deliverOne(
     subId: string,
     openings: OpeningsReader,
   ): Promise<void> {
+    const person = await personOf(subId);
     if (!(await readyFor())) return;
-    const sub = store.findById(subId);
-    if (!sub) return;
-
     const nowMs = clock.wallMs();
-    const eligibility = checkViewerEligibility(env, sub, frontTermMs, nowMs);
-    if (eligibility.kind === "invalid") {
-      store.deleteById(sub.subscriptionId);
-      return;
-    }
-    if (eligibility.kind === "defer") return;
-    if (sub.nextRetryAtMs !== null && sub.nextRetryAtMs > nowMs) return;
+    const due = dueDevice(subId, person, nowMs);
+    if (!due) return;
+    const { sub, viewer } = due;
 
     const pending = store.listPendingForSubscription(sub.subscriptionId, nowMs);
-    if (pending.length === 0) return;
+    const news = untoldNews(env, sub, person, nowMs);
+    if (pending.length + news.length === 0) return;
 
     const { live: finalEvents, dropKeys } = revalidatePending(
       env,
       sub,
-      eligibility.viewer,
+      viewer,
       pending,
       nowMs,
       openings,
     );
     if (dropKeys.length > 0)
       store.deletePendingKeys(sub.subscriptionId, dropKeys);
-    if (finalEvents.length === 0) return;
-
-    for (const batch of notificationBatches(finalEvents)) {
+    for (const batch of notificationBatches([...news, ...finalEvents])) {
       if (batch.length === 0) continue;
-      if (!(await sendBatch(sub, eligibility.viewer, batch, openings))) return;
+      if (!(await sendBatch(sub, viewer, batch, openings))) return;
     }
   }
 
@@ -796,21 +793,14 @@ export function startPushDelivery(
       if (checked % YIELD_EVERY_ITEMS === 0) await yieldTurn();
       if (stopping.signal.aborted) return [];
       // Read again: the person may have renewed the device since the list.
-      const sub = store.findById(subscriptionId);
-      if (!sub) continue;
-      const eligibility = checkViewerEligibility(env, sub, frontTermMs, nowMs);
-      if (eligibility.kind === "invalid") {
-        store.deleteById(sub.subscriptionId);
-        continue;
-      }
-      const waitingRetry =
-        sub.nextRetryAtMs !== null && sub.nextRetryAtMs > nowMs;
-      if (eligibility.kind === "defer" || waitingRetry) continue;
-      if (
-        store.listPendingForSubscription(sub.subscriptionId, nowMs).length > 0
-      ) {
-        dueIds.push(sub.subscriptionId);
-      }
+      const person = await personOf(subscriptionId);
+      if (stopping.signal.aborted) return [];
+      const due = dueDevice(subscriptionId, person, nowMs);
+      if (!due) continue;
+      const hasPending =
+        store.listPendingForSubscription(subscriptionId, nowMs).length > 0;
+      if (hasPending || untoldNews(env, due.sub, person, nowMs).length > 0)
+        dueIds.push(subscriptionId);
     }
     return dueIds;
   }
@@ -963,6 +953,13 @@ export function startPushDelivery(
     },
     cancelViewer(viewer: string) {
       inFlight.abortViewer(viewer);
+    },
+    async endWithoutTopic(viewer: string) {
+      inFlight.abortViewer(viewer);
+      // Unknown is no proof of leaving: the sweep asks again, and sends nothing
+      // until it knows.
+      if ((await inTopics(storage, viewer)) === null)
+        store.deleteViewer(viewer);
     },
     cancelSubscription(subscriptionId: string) {
       inFlight.abortSub(subscriptionId);
