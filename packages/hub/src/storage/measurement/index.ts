@@ -163,6 +163,8 @@ function upkeep(
     // Before the reports that no row holds are trimmed.
     recordStoredRuns,
     chargeUpkeep(),
+    // Before the evidence of a merge is trimmed.
+    cycles.keepChanges,
     withdrawUnlinked,
     trimEvidence,
     (tx: Queries, partition: string, nowMs: number) =>

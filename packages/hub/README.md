@@ -6277,7 +6277,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
-| What was in force at a claim, what its runs used and answered, a review comment, and a wait that ended | 180 days after it ended, whole |
+| What was in force at a claim, what its runs used and answered, a review comment, a wait that ended, and a change that was merged | 180 days after it ended, whole |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6311,6 +6311,14 @@ Old work that has to stay is looked at once, 200 rows in one decision, and not
 again at each step. The Hub keeps its place in memory. It goes back when old
 evidence arrives late, and starts again after a purge, on the next day and after
 a restart.
+
+A pull request that Jig opened or took over gets one row once it is merged: its
+runs with what they used and what they were for, its size at each version, and
+the areas it touched. The Hub writes it in the upkeep after the merge, and again
+when a late report adds something. Until its 180 days are over, what the row
+knows stays although the facts below it have gone. Each run leaves it 180 days
+after its own day, and the row then says that its sums are "at least". No page
+and no answer shows these rows yet.
 
 What was in force at a claim goes 180 days after the last end of its runs, or
 after the claim if no run of it said that it ended. A run, an answer, a comment

@@ -8,6 +8,7 @@ import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { RowWrite, StoredCells } from "../row-changes.ts";
 import { workIdOf } from "../work-id.ts";
 import { boundaryReader } from "./boundary.ts";
+import { changeUpkeep } from "./change-upkeep.ts";
 import { countedSql, fields, newestSql, readEvidence, wrote } from "./model.ts";
 import { dayOf, horizons } from "./periods.ts";
 import {
@@ -301,8 +302,10 @@ export function cycleUpkeep() {
   const sweeps = new Map<string, Sweep>();
   const openingChanges = new Set<string>();
   let openings: Openings | undefined;
+  const changes = changeUpkeep((tx) => (openings ??= openingsOf(tx)));
 
   function reset() {
+    changes.reset();
     sweeps.clear();
     openingChanges.clear();
     openings = undefined;
@@ -372,6 +375,7 @@ export function cycleUpkeep() {
   }
 
   function committed(writes: readonly RowWrite[]) {
+    changes.committed(writes);
     for (const write of writes) {
       const row = write.after ?? write.before;
       if (!row) continue;
@@ -469,5 +473,5 @@ export function cycleUpkeep() {
     return true;
   }
 
-  return { advance, committed, reset };
+  return { advance, keepChanges: changes.advance, committed, reset };
 }

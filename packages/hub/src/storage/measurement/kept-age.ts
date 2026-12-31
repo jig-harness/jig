@@ -1,5 +1,6 @@
 // Scope: the age at which what the Hub keeps of runs goes, whole: the row of a
-// run, the facts of its claim, the waits that ended and the answers to reviews.
+// run, the facts of its claim, the row of a change, the waits that ended and the
+// answers to reviews.
 // Without its name a row would still match one of the launches that stay. No
 // place is remembered: each step finds the oldest rows by the index, so rows that
 // a restored copy or an older Hub brings back go as well.
@@ -8,6 +9,7 @@ import { CLAIM_FACTS } from "../claim-facts.ts";
 import type { Queries } from "../connection.ts";
 import { canonicalJson } from "../records.ts";
 import { ENDED_WAIT, REVIEW_ANSWERS } from "../source-events.ts";
+import { CHANGE_RECORD } from "./change-record.ts";
 import { lookAtPackagesAgain } from "./kept-packages.ts";
 import { keptAfter } from "./periods.ts";
 import { RUN_RECORD } from "./run-record.ts";
@@ -42,7 +44,7 @@ const oldRows = (
   );
 
 /** Remove the next rows that have had their time, and say whether any had. A wait has its own end, a
- * comment the day on which it was raised, and a claim whose run never said that
+ * comment the day on which it was raised, a change the day on which it ended, and a claim whose run never said that
  * it ended counts from its start. */
 export function forgetOldKept(
   tx: Queries,
@@ -51,7 +53,13 @@ export function forgetOldKept(
 ): boolean {
   if (partition !== "work" && !partition.startsWith("repo:")) return false;
   const atMs = keptAfter(nowMs);
-  for (const family of [CLAIM_FACTS, RUN_RECORD, REVIEW_ANSWERS, ENDED_WAIT]) {
+  for (const family of [
+    CHANGE_RECORD,
+    CLAIM_FACTS,
+    RUN_RECORD,
+    REVIEW_ANSWERS,
+    ENDED_WAIT,
+  ]) {
     const isOver = family === CLAIM_FACTS ? runEndedBy(atMs) : sql`1=1`;
     const old = oldRows(tx, partition, family, atMs, isOver);
     if (old.length === 0) continue;

@@ -1,6 +1,6 @@
 // Scope: ending what the Hub keeps of a purged repository or pull request: what
-// claims copied, what reports said of their runs, the waits that ended, those for
-// a place that stand, and the answers to reviews. No total and no evidence names
+// claims copied, what reports said of their runs, the rows of changes, the waits
+// that ended, those for a place that stand, and the answers to reviews. No total and no evidence names
 // these rows, so a purge looks for them on its own, in the partition of the work
 // and in each repository's own. How far it has come is held in memory: a Hub that
 // starts again looks once more, because a restored copy or an older Hub may have
@@ -10,18 +10,23 @@ import { CLAIM_FACTS } from "../claim-facts.ts";
 import type { Queries, ReviewDigest } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import { ENDED_WAIT, PLACE_WAIT, REVIEW_ANSWERS } from "../source-events.ts";
-import type { SourceItemRef } from "../source-model.ts";
-import { sourceItemOf, workIdOf } from "../work-id.ts";
+import { workIdOf } from "../work-id.ts";
 import { ofRepository } from "./boundary.ts";
+import {
+  CHANGE_RECORD,
+  changeRecordIn,
+  withoutParent,
+  withoutRuns,
+} from "./change-record.ts";
 import { measurementPurges, pullPurges } from "./erased.ts";
 import { lookAtPackagesAgain } from "./kept-packages.ts";
 import {
   coveredBy,
   endedWithPull,
-  isName,
   isNames,
-  itemRepositories,
   lastPurge,
+  parentIn,
+  parentsEnded,
   placeNames,
   repositoriesNow,
 } from "./kept-names.ts";
@@ -77,23 +82,6 @@ interface KeptRow {
   readonly binding: string;
   readonly occurred_ms: bigint;
   readonly body: string;
-}
-
-interface KeptParent {
-  readonly ref?: SourceItemRef;
-  readonly names: readonly string[];
-}
-
-/** The item that a kept parent names, null when the row keeps none, and
- * undefined when nobody can say what it names. */
-function parentIn(body: Fields | undefined): KeptParent | null | undefined {
-  const stated = body?.parent;
-  if (stated === undefined || stated === null) return null;
-  const { id, repository } = fields(stated) ?? {};
-  const ref = typeof id === "string" ? sourceItemOf(id) : undefined;
-  if (!ref) return undefined;
-  if (repository === undefined) return { ref, names: [] };
-  return isName(repository) ? { ref, names: [repository] } : undefined;
 }
 
 /** What a purge changes in a page of rows. */
@@ -180,23 +168,16 @@ function endedClaims(tx: Queries, page: readonly KeptRow[]): Ended {
     return { row, body, parent: parentIn(body) };
   });
   const ends = wholeEnds(tx, page, undefined);
-  const ofParent = itemRepositories(
+  const losesParent = parentsEnded(
     tx,
-    claims.flatMap(({ parent }) => parent?.ref ?? []),
+    claims.map(({ parent }) => parent),
   );
-  const covered = coveredBy(tx);
-  const last = lastPurge(tx);
   const gone: KeptRow[] = [];
   const shorter: { row: KeptRow; body: string }[] = [];
   for (const { row, body, parent } of claims) {
     const atMs = Number(row.occurred_ms);
-    // A parent that nobody can read may be of the purged repository.
-    const losesParent = (kept: typeof parent) =>
-      kept
-        ? covered([...kept.names, ...ofParent(kept.ref)], atMs)
-        : kept === undefined && atMs <= last;
     if (ends(row, body)) gone.push(row);
-    else if (body && losesParent(parent)) {
+    else if (body && losesParent(parent, atMs)) {
       const { parent: _parent, ...rest } = body;
       shorter.push({ row, body: canonicalJson(rest) });
     }
@@ -238,7 +219,58 @@ function endedRuns(tx: Queries, page: readonly KeptRow[]): Ended {
   return { gone, shorter };
 }
 
+/** Which changes a purge ends. Another one keeps its row and loses the runs that
+ * a purge ended, such as those of a pull request that it replaced. */
+function endedChanges(tx: Queries, page: readonly KeptRow[]): Ended {
+  const rows = page.map((row) => ({ row, kept: changeRecordIn(row) }));
+  const works = rows.flatMap(({ row, kept }) => [
+    workOf(row),
+    ...(kept?.record.runs ?? []).map(({ workId }) => workId),
+  ]);
+  const now = repositoriesNow(tx, works);
+  const ended = endedWithPull(tx, works);
+  const covered = coveredBy(tx);
+  const last = lastPurge(tx);
+  const losesParent = parentsEnded(
+    tx,
+    rows.flatMap(({ kept }) =>
+      (kept?.record.runs ?? []).map(({ start }) => parentIn(start)),
+    ),
+  );
+  const gone: KeptRow[] = [];
+  const shorter: { row: KeptRow; body: string }[] = [];
+  for (const { row, kept } of rows) {
+    const atMs = Number(row.occurred_ms);
+    const runs = kept?.record.runs ?? [];
+    const names = [
+      ...ofRepository(row.p),
+      ...(kept?.names ?? []),
+      ...runs.flatMap(({ workId }) => now(workId)),
+    ];
+    if (
+      covered(names, atMs) ||
+      ended(workOf(row), atMs) ||
+      (!kept && atMs <= last)
+    )
+      gone.push(row);
+    else if (kept) {
+      const body = withoutRuns(
+        row.body,
+        ({ workId, attempt, dayMs }) =>
+          covered(names, dayMs) || ended(workId, dayMs, attempt),
+        (run) =>
+          losesParent(parentIn(run.start), run.dayMs)
+            ? withoutParent(run)
+            : run,
+      );
+      if (body !== undefined) shorter.push({ row, body });
+    }
+  }
+  return { gone, shorter };
+}
+
 const FAMILIES = [
+  [CHANGE_RECORD, endedChanges],
   [CLAIM_FACTS, endedClaims],
   [ENDED_WAIT, endedWhole],
   [PLACE_WAIT, endedPlaces],
@@ -285,7 +317,7 @@ export const forgetKept =
     const [family, workId, attempt] = walk.after;
     const page = tx.all<KeptRow>(
       sql`SELECT p,family,entity,revision,binding,occurred_ms,body FROM event_record
-      WHERE p=${partition} AND family IN (${CLAIM_FACTS},${ENDED_WAIT},${PLACE_WAIT},${REVIEW_ANSWERS},${RUN_RECORD})
+      WHERE p=${partition} AND family IN (${CHANGE_RECORD},${CLAIM_FACTS},${ENDED_WAIT},${PLACE_WAIT},${REVIEW_ANSWERS},${RUN_RECORD})
         AND (family,entity,revision)>(${family},${workId},${attempt})
       ORDER BY family,entity,revision LIMIT ${PAGE}`,
     );
