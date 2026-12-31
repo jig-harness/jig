@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { Database } from "bun:sqlite";
+import type { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import type { ConfiguredRepository } from "../../packages/hub/src/storage/connection.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { openHub, type Scratch } from "./hub-enrollment-fixture.ts";
@@ -49,6 +50,8 @@ export async function openTopicHub(
     readonly repositories?: readonly ConfiguredRepository[];
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     readonly onDefect?: (phase: string) => void;
+    /** The dashboard that the Hub serves. */
+    readonly relay?: ReturnType<typeof loadRelay>;
   } = {},
 ) {
   const database =

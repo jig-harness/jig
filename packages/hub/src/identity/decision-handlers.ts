@@ -285,12 +285,13 @@ export function decisionHandlers(
     } = stored;
     let answered: DecisionCard["answer"] = null;
     if (given) {
-      const { actor, atMs, ...rest } = given;
-      const you = actor === person;
+      const { actor, pressed, atMs, ...rest } = given;
+      // The card cannot say how else an answer came, so it names nobody then.
+      const you = pressed && actor === person;
       answered = {
         ...rest,
         you,
-        name: you ? null : await nameOf(actor),
+        name: pressed && !you ? await nameOf(actor) : null,
         atMs: shownTime(atMs, you),
       };
     }

@@ -1838,11 +1838,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "621cd8f9bf2b1ccae0621f7512b80075c3be9d44b643e7ae6139bbc4f4b6b46f",
+      "specSha256": "86b18c63c47b09a795ebb266b882c1b2fb73d1eb5c813d27ae83bc4aa20775ac",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Built on feed and auth as context only: a message answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it; the host route is not built.",
-      "unchangedReason": "A message stays context only: it answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it"
+      "unchangedReason": "A new question is refused before anything is stored. A message stays context only: it answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it"
     },
     {
       "id": "OP-EXT-13",

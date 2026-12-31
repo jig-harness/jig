@@ -46,6 +46,7 @@ import {
   type Section,
 } from "./routes.ts";
 import { SentAnswers } from "./sent-answers.ts";
+import { TopicQuestions } from "./topic-questions.ts";
 import { ViewStore } from "./view-store.ts";
 import { indexedRecords } from "./view-store-idb.ts";
 import { destinations } from "./shortcuts.ts";
@@ -168,6 +169,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   });
   const writes = new PersonalWrites(viewer, vault);
   const answers = new SentAnswers(viewer);
+  const topics = new TopicQuestions(viewer);
   const visits = new PushVisits(viewer);
   let push: PushSettings | undefined;
   const endDevice = async () => {
@@ -367,7 +369,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       action.append(queue.action);
       grid.replaceChildren(queue.root);
     } else if (route.section === "inbox") {
-      const view = new InboxView(state, writes, viewer, answers);
+      const view = new InboxView(state, writes, viewer, answers, topics);
       refresh = () => {
         view.update(state, route.workId, opensFirst(), route.tab);
         if (route.workId && view.tab !== (route.tab ?? "all")) {
@@ -426,7 +428,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
    * work that says it needs a decision while the Hub sends no Inbox item for it. */
   function decisions() {
     if (state.kept) return { open: 0, total: 0, at: relayHref("inbox") };
-    const open = waitingItems(state, writes, answers).length;
+    const open = waitingItems(state, writes, answers).length + topics.count;
     const others = unaskedWork(state.view).decisions;
     return {
       open,
@@ -479,13 +481,18 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       listed,
       ready,
       decisions: waiting.open,
-      decisionsPartial: !state.kept && isPartial(view),
+      decisionsPartial: !state.kept && (isPartial(view) || topics.unread),
       capacityWaiting:
         phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
       hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
     });
     quick.root.hidden = section !== "work" || listed || !view;
-    quick.update(ready, waiting.total, waiting.at, isPartial(view));
+    quick.update(
+      ready,
+      waiting.total,
+      waiting.at,
+      isPartial(view) || topics.unread,
+    );
     epics.hidden = section !== "work" || listed;
     picker.update(state);
     profile.update(state, section === "account");
@@ -649,10 +656,12 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const unsubscribeVault = vault.subscribe(() => paint());
   const unsubscribeWrites = writes.subscribe(() => paint());
   const unsubscribeAnswers = answers.subscribe(() => paint());
+  topics.subscribe(() => paint());
   const unsubscribe = viewer.subscribe((next) => {
     const prior = state;
     state = next;
     workingSet.sync(next);
+    topics.sync(next);
     bindCredentials();
     const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
     if (scopeChanged) {
@@ -838,6 +847,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeVault();
     unsubscribeWrites();
     unsubscribeAnswers();
+    topics.dispose();
     workingSet.dispose();
     vault.close();
     badge.dispose();

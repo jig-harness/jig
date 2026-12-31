@@ -16,6 +16,19 @@ import {
   type Wire,
 } from "@jig/protocol/binding-runtime";
 import {
+  type AnswerReceipt,
+  DECISION_ROUTES,
+  type DecisionAnswer,
+  type DecisionCall,
+  type DecisionLater,
+  type DecisionList,
+  type DecisionListed,
+  type DecisionTell,
+  type LaterReceipt,
+  MAX_DECISION_LIST_BYTES,
+  type TellReceipt,
+} from "@jig/protocol/decision-calls";
+import {
   HEALTH_DELIVERIES_ROUTE,
   type HealthDeliveriesReply,
   type HealthDeliveriesRequest,
@@ -95,8 +108,20 @@ import {
   type WorkingSetRequest,
 } from "@jig/protocol/working-set";
 
+/** One call of a page about an agent's question. */
+type Decision<N extends DecisionCall, Asked, Told> = {
+  request: { kind: N; v: 1; id: string; payload: Asked };
+  reply:
+    | { kind: N; v: 1; id: string; replyTo: string; payload: Told }
+    | ErrorEnvelope;
+};
+
 /** What the dashboard asks: the contract's browser calls, rollout, totals, and Web Push. */
 export type ViewerCalls = BrowserCalls & {
+  "decision.list": Decision<"decision.list", DecisionList, DecisionListed>;
+  "decision.answer": Decision<"decision.answer", DecisionAnswer, AnswerReceipt>;
+  "decision.tell": Decision<"decision.tell", DecisionTell, TellReceipt>;
+  "decision.later": Decision<"decision.later", DecisionLater, LaterReceipt>;
   "rollout.status": {
     request: RolloutStatusRequest;
     reply: RolloutStatusReply | ErrorEnvelope;
@@ -221,8 +246,10 @@ type Route =
   | "push.config"
   | Mutation;
 
-/** Calls that change Hub state, which carry the session's synchronizer token. */
+/** Calls that carry the session's synchronizer token: each that changes Hub
+ * state, and every one about an agent's question. */
 export type Mutation =
+  | DecisionCall
   | "work.dispatch"
   | "merge.wish"
   | "merge.withdraw"
@@ -268,6 +295,10 @@ const limits: Record<
   "work.publication.show": [2_000, 1_048_576],
   "work.publication.decide": [5_000, 16_384],
   "work.answer": [5_000, 16_384],
+  "decision.list": [5_000, MAX_DECISION_LIST_BYTES],
+  "decision.answer": [5_000, 16_384],
+  "decision.tell": [5_000, 16_384],
+  "decision.later": [5_000, 16_384],
   // The Hub asks GitHub before it answers either of these.
   "write.check": [15_000, 32_768],
   "write.settle": [15_000, 16_384],
@@ -466,6 +497,10 @@ function withExtensions({
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
       [INBOX_LIST_ROUTE.name]: extend(INBOX_LIST_ROUTE),
       [TOPIC_OWN_ROUTE.name]: extend(TOPIC_OWN_ROUTE),
+      "decision.list": extend(DECISION_ROUTES["decision.list"]),
+      "decision.answer": extend(DECISION_ROUTES["decision.answer"]),
+      "decision.tell": extend(DECISION_ROUTES["decision.tell"]),
+      "decision.later": extend(DECISION_ROUTES["decision.later"]),
       "write.check": extend(WRITE_ROUTES["write.check"]),
       "write.settle": extend(WRITE_ROUTES["write.settle"]),
       "push.config": extend(PUSH_ROUTES["push.config"]),

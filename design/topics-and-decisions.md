@@ -12,9 +12,10 @@ This is an active design. The question-kind classifier and its four ordinary
 kinds (`scope`, `next-item`, `design`, `naming`) are on `main` (#5666), and
 schema 14's storage tables, readers and Hub-local random person numbers (#5702)
 are in place. An agent's session keeps a topic and asks up to five questions with
-`jig topic` and `jig decision ask` (#5712). The Hub takes a person's answer from
-their signed-in page (#5713), which has no card for it yet. A session waits for
-answers with `jig topic wait`, and the owner's next one takes the lead (#5714). The remaining work still needs the
+`jig topic` and `jig decision ask` (#5712). A person answers on the
+question's card in the Inbox, with one press (#5713). A session waits for
+answers with `jig topic wait`, and the owner's next one takes the lead (#5714).
+The remaining work still needs the
 [changes to earlier decisions](#what-this-changes-in-earlier-decisions) first.
 It extends the [orchestration notebook](../GLOSSARY.md) and the
 [notebooks planned for the Hub](post-hub-experience.md)
@@ -254,7 +255,7 @@ An answer on a phone must not wait until somebody types in the agent's chat.
   the session has not read by then, is kept, and the topic's next session picks
   it up. Once agents can renew their tokens, a wait lasts seven days at most.
 - **Not every agent program continues** a session when a command ends. There
-  the card says "Recorded. The agent on pine has not read it yet", and the
+  the card says "Recorded. The agent on pine has not received it yet", and the
   person continues the chat.
 - **Later,** a button *Continue this topic* starts the leading session on its
   own machine.
@@ -355,7 +356,7 @@ People share the topic, not the agent's session.
 - **A comment is for people** unless its writer turns on *Tell the agent*. Then
   the leading session reads it the next time it runs, marked as information
   from somebody else. It is never an order, and it starts and pays for nothing.
-  The comment says whether the agent has read it.
+  The comment says whether the agent has received it.
 - Nobody types into another person's agent, and no credentials are shared. An
   agent acts with its owner's rights, so writing to it would mean using them.
 
@@ -486,12 +487,14 @@ like the one in the menu, so it does not read as part of the name.
 
 | State | Words |
 | --- | --- |
-| Evidence changed while reading | "This question now cites version 3. You read version 2. Nothing was sent." Both stand side by side. |
+| Evidence changed while reading | "This question now cites version 3. You read version 2." Both stand side by side. |
 | Somebody was first | "Sam answered this today. Your answer was not recorded." |
+| No connection | "No connection to Jig. Your answer was not sent." |
+| No connection, after a reply that was lost | "No connection to Jig. Your earlier answer may be recorded or not. Sending it again is safe." |
 | Its basis changed | "D41 was answered differently after this. Please check that your answer still holds." |
 | Task reopened | "Open again. The old key still works, so step 3 is not done." |
 | No access, or absent | "This is not here. Either it does not exist, or it is not shared with you." |
-| Machine off | "pine has not reported since 14:10. Your answer is recorded, and the agent there has not read it yet." |
+| Machine off | "pine has not reported since 14:10. Your answer is recorded, and the agent there has not received it yet." |
 
 ### For agents and programs
 

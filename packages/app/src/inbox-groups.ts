@@ -20,6 +20,8 @@ type Group = {
   readonly title: string;
   readonly sign: IconName;
   readonly entries: readonly Entry[];
+  /** The rows of topic questions, which stand first. */
+  readonly questions?: readonly HTMLElement[];
   /** Whether more may wait than is listed. */
   readonly partial?: boolean;
   /** Whether its number is known, also that it is none. */
@@ -39,69 +41,143 @@ export interface Listed {
   readonly truncated: boolean;
   /** The Hub sends agents' questions. */
   readonly asks: boolean;
+  /** The rows of the questions from topics: those that wait,
+   * those that this person put aside, and the settled. */
+  readonly topics?:
+    | {
+        readonly waiting: readonly HTMLElement[];
+        readonly aside: readonly HTMLElement[];
+        readonly settled: readonly HTMLElement[];
+        /** More wait than are read yet. */
+        readonly more: boolean;
+        /** What this person put aside can't be told from the rest. */
+        readonly asideUnknown: boolean;
+        /** The Hub gave its list, so questions from topics are covered. */
+        readonly served: boolean;
+        /** The last read failed, so these may be old or not all. */
+        readonly unread: boolean;
+      }
+    | undefined;
   /** From this device, and not confirmed yet. */
   readonly kept: boolean;
   /** Lines on work that has no item of its own. */
   readonly unasked: readonly HTMLElement[];
 }
 
-function emptyText({ tab, asks }: Listed): string {
-  if (!asks && tab !== "tasks") return UNCOVERED_QUESTIONS;
+const ASIDE_UNKNOWN =
+  "Jig cannot read which questions you put aside, so all of them stand here.";
+
+const UNCOVERED_WORK =
+  "No agent’s question from a topic waits for you. Not covered yet: questions about dispatched work.";
+const UNREAD_QUESTIONS =
+  "Jig could not read the agents’ questions just now, so this list may be old or miss some. This page tries again by itself.";
+
+const unreadNote = () => h("p", "muted inbox-says", UNREAD_QUESTIONS);
+
+function emptyText({ tab, asks, topics }: Listed): string {
+  // Nobody knows then whether the Hub has questions.
+  if (topics?.unread) return "";
+  if (!asks && tab !== "tasks")
+    return topics?.served ? UNCOVERED_WORK : UNCOVERED_QUESTIONS;
   return `No ${NOUNS[tab]} is shown in this group.`;
 }
 
+/** What came to its end. *All* keeps the place also while nothing is there. */
+function outcomeGroups(
+  tab: InboxTab,
+  entries: readonly Entry[],
+  questions: readonly HTMLElement[],
+): Group[] {
+  const isEmpty = entries.length + questions.length === 0;
+  if (isEmpty && tab !== "all") return [];
+  const says = "What you answer or settle on this page appears here.";
+  return [
+    {
+      title: "Recent outcomes",
+      sign: "clock",
+      entries,
+      questions,
+      notes: isEmpty ? [h("p", "muted inbox-says", says)] : [],
+    },
+  ];
+}
+
+const isCutShort = ({ degraded, truncated }: Listed) => degraded || truncated;
+
+/** What waits for this person, but for pull requests. */
+function waitsGroup(listed: Listed, entries: readonly Entry[]): Group {
+  const { tab, asks, kept, unasked, topics } = listed;
+  const questions = topics?.waiting ?? [];
+  const hasRows = entries.length + questions.length > 0;
+  const partial = isCutShort(listed) || topics?.unread === true;
+  const covered = asks || tab === "tasks";
+  const says = hasRows && covered ? "" : emptyText(listed);
+  return {
+    title: "Waits for you",
+    sign: "question",
+    entries,
+    questions,
+    partial: partial || topics?.more === true,
+    // Without agents' questions, and with a list cut short, none is not zero.
+    counted: !kept && (hasRows || (!partial && covered)),
+    notes: [
+      ...(says ? [h("p", "muted inbox-says", says)] : []),
+      ...(topics?.unread && !hasRows ? [unreadNote()] : []),
+      ...(topics?.asideUnknown
+        ? [h("p", "muted inbox-says", ASIDE_UNKNOWN)]
+        : []),
+      ...unasked,
+    ],
+  };
+}
+
+/** Says below everything that the questions could not be read, where it moves
+ * no row that somebody is about to press. */
+function withUnread(groups: Group[]): Group[] {
+  const last = groups.at(-1);
+  return last
+    ? [
+        ...groups.slice(0, -1),
+        { ...last, notes: [...(last.notes ?? []), unreadNote()] },
+      ]
+    : groups;
+}
+
 function groupsOf(listed: Listed): Group[] {
-  const { tab, waiting, outcomes, asks, kept, unasked } = listed;
-  const partial = listed.degraded || listed.truncated;
-  // Without agents' questions, and with a list cut short, none is not zero.
-  const isComplete = !partial && (asks || tab === "tasks");
+  const { tab, waiting, outcomes, kept, topics } = listed;
+  const { aside = [], settled: answered = [] } = topics ?? {};
   const isPull = ({ item }: Entry) => placeOf(item) === "pull";
   const here = waiting.filter(({ item }) => isIn(tab, item));
   const own = here.filter((entry) => !isPull(entry));
   const pulls = here.filter(isPull);
   const settled = outcomes.filter(({ item }) => isIn(tab, item));
-  const says = own.length
-    ? !asks && tab !== "tasks" && UNCOVERED_QUESTIONS
-    : emptyText(listed);
-  return [
-    {
-      title: "Waits for you",
-      sign: "question",
-      entries: own,
-      partial,
-      counted: !kept && (own.length > 0 || isComplete),
-      notes: [...(says ? [h("p", "muted inbox-says", says)] : []), ...unasked],
-    },
+  const groups: Group[] = [
+    waitsGroup(listed, own),
     ...(pulls.length
       ? [
           {
             title: "Pull requests",
             sign: "merge",
             entries: pulls,
-            partial,
+            partial: isCutShort(listed),
             counted: !kept,
           } as const,
         ]
       : []),
-    ...(settled.length || tab === "all"
+    ...(aside.length
       ? [
           {
-            title: "Recent outcomes",
-            sign: "clock",
-            entries: settled,
-            notes: settled.length
-              ? []
-              : [
-                  h(
-                    "p",
-                    "muted inbox-says",
-                    "What you answer or settle on this page appears here.",
-                  ),
-                ],
+            title: "Put aside by you",
+            sign: "paused",
+            entries: [],
+            questions: aside,
           } as const,
         ]
       : []),
+    ...outcomeGroups(tab, settled, answered),
   ];
+  const hasRows = own.length + (topics?.waiting.length ?? 0) > 0;
+  return topics?.unread && hasRows ? withUnread(groups) : groups;
 }
 
 export const groupSections = (
@@ -109,17 +185,27 @@ export const groupSections = (
   rowOf: (entry: Entry) => HTMLElement,
 ): HTMLElement[] =>
   groupsOf(listed).map(
-    ({ title, sign, entries, partial, counted = true, notes = [] }) =>
-      h(
+    ({
+      title,
+      sign,
+      entries,
+      questions = [],
+      partial,
+      counted = true,
+      notes = [],
+    }) => {
+      const rows = [...questions, ...entries.map(rowOf)];
+      return h(
         "section",
         "",
         h(
           "h2",
           "eyebrow inbox-group",
           icon(sign, 15),
-          counted ? `${title} · ${countText(entries.length, partial)}` : title,
+          counted ? `${title} · ${countText(rows.length, partial)}` : title,
         ),
-        entries.length > 0 && h("ul", "inbox-rows", ...entries.map(rowOf)),
+        rows.length > 0 && h("ul", "inbox-rows", ...rows),
         ...notes,
-      ),
+      );
+    },
   );

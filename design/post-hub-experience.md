@@ -15,8 +15,9 @@ proposed capabilities alongside the [extension catalog](hub-protocol/catalog-eff
 
 The maintainer decided changes to this proposal, with
 [ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)
-and [the design of topics](topics-and-decisions.md). None of them is built. Where
-the text below says otherwise, these hold:
+and [the design of topics](topics-and-decisions.md). Of these only the last is
+built: an agent asks its question in a topic, and a person answers it in the
+Inbox. Where the text below says otherwise, all of them hold:
 
 - **The orchestration notebook no longer stays on its machine.** Its content
   will live in a [topic](../GLOSSARY.md) on the Hub, private until its owner
@@ -31,12 +32,9 @@ the text below says otherwise, these hold:
   own facts. An entry may link to an issue that a member cannot read, and that
   member then learns nothing about it.
 - **A question with options is asked in a topic,** and `inbox.post` keeps only
-  messages. This comes from the [design of
-  topics](topics-and-decisions.md#four-things). The procedure under [Leave a
-  note or request a decision](#leave-a-note-or-request-a-decision) still sends
-  such questions through `inbox.post`, which takes them today. It changes in the
-  same step in which `inbox.post` stops taking questions, [step 3 of the build
-  order](topics-and-decisions.md#build-order).
+  messages, as [Leave a note or request a
+  decision](#leave-a-note-or-request-a-decision) says. This comes from the
+  [design of topics](topics-and-decisions.md#four-things).
 
 Not settled yet:
 
@@ -82,14 +80,19 @@ Authenticated responses forbid shared caching.
 
 ### Leave a note or request a decision
 
-A scoped agent can post progress or ask a question against its own issue,
-pull request or attempt through a host broker. The broker binds identity
-and target from the active grant. A question may offer labeled options,
-a recommendation with reasons and free text. The person can reply or send
-unsolicited steering. Use the catalog's `inbox.post` and `inbox.list` for
-bounded advisory text. Carry question metadata and reply links separately
-in the notebook. Store a durable delivery reference with the entry and
-retry by key. Keep private conversations out of the shared inbox.
+A scoped agent can post progress as a message against its own issue, pull
+request or attempt through a host broker. The broker binds identity and
+target from the active grant. The person can reply or send unsolicited
+steering. Use the catalog's `inbox.post` and `inbox.list` for this bounded
+advisory text, which asks nothing. Store a durable delivery reference with
+the entry and retry by key. Keep private conversations out of the shared
+inbox.
+
+A question goes to a [topic](topics-and-decisions.md) with `jig decision
+ask`: its labeled options, the recommendation with its reasons, its evidence
+and what each answer leads to. `inbox.post` refuses it. A person answers on
+the question's card in the Inbox, or writes to the agent there in their own
+words.
 
 Show **queued** while no eligible session has acknowledged the message.
 Posting never wakes a worker. At the next eligible resume, check recipients
