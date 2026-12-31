@@ -203,7 +203,7 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
     resumeTopic: (reader: TopicReader, topicId: string, since?: number) =>
       ofTopic<"resume" | "unchanged">(reader, topicId, async (topic) => {
         const { revision, term } = topic;
-        const unread = readQuery(() => countUnheard(read, topicId, topic.seen));
+        const unread = readQuery(() => countUnheard(read, topic));
         if (since === revision)
           return success({
             view: "unchanged",

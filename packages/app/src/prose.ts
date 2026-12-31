@@ -6,6 +6,9 @@ import type { BlockNode, InlineNode } from "@tanstack/markdown";
 import { parseMarkdown } from "@tanstack/markdown/parser";
 import { h } from "./dom.ts";
 import { highlighted } from "./highlight.ts";
+import { revealProse } from "./reveal.ts";
+
+export { revealProse };
 
 type Inline = HTMLElement | string;
 
@@ -20,17 +23,6 @@ export interface Voice {
 }
 
 const MAX_PROSE = 8_192;
-
-/** Preserve line breaks, indentation and whole emoji, whose own parts are such
- * characters, while making hidden characters visible. */
-export const revealProse = (text: string) =>
-  text.replace(
-    /(\p{RGI_Emoji})|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gv,
-    (char, emoji?: string) =>
-      emoji || char === "\n" || char === "\t"
-        ? char
-        : `‹U+${char.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}›`,
-  );
 
 const clipped = (text: string) =>
   `${revealProse(text.slice(0, MAX_PROSE))}… [Text truncated]`;

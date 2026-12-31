@@ -508,6 +508,8 @@ export const unnamedShardOverrides: Readonly<Record<string, string>> = {
   "tools/packages/hub-topic-notices.test.ts": "hub-storage",
   "tools/packages/hub-topic-page-reads.test.ts": "hub-topics",
   "tools/packages/hub-topic-page.test.ts": "hub-outages",
+  "tools/packages/hub-topic-reports-shown.test.ts": "first-run",
+  "tools/packages/hub-topic-reports.test.ts": "program",
   "tools/packages/hub-topic-wait-between.test.ts": "hub-storage",
   "tools/packages/hub-topic-wait-cli.test.ts": "hub-postgres",
   "tools/packages/hub-topic-wait.test.ts": "hub-storage",

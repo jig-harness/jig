@@ -222,6 +222,13 @@ so they have a kind of their own, `topic-questions`:
   the number is the smaller one.
 - **One reminder.** A question whose time passes while it waits is told once more
   (`topic-due:<question>`), and nothing is chosen for the person.
+- **A reported answer is told too.** When an agent
+  [reports](topics-and-decisions.md#reported-answers) what its person said in the
+  chat, that person is told, as in "An agent reported 2 of your answers". One
+  notice counts all that was reported since the pass before, also from several
+  reports. The receipt names each answer (`topic-reported:<question>:<answer>`),
+  so that reports of one moment are all told. An answer that they changed before
+  the notice goes out is not counted.
 - **Only the person asked** is told, on the devices that chose this kind. Questions
   from before a device chose it, also in the same millisecond, or older than a
   day, are no news. When the time of such a question passes later, the reminder
@@ -229,7 +236,8 @@ so they have a kind of their own, `topic-questions`:
 - **Nobody gets the kind unasked.** A device that had notices before gets it only
   after its person switches it on in Account. The Inbox says so once on such a
   device, when a question waits.
-- **Only a number leaves the Hub**, with whether the time has passed. The worker makes
+- **Only a number leaves the Hub**, with whether the time has passed or the answers
+  were reported. The worker makes
   the words from them, and a press opens `/#inbox?tab=decisions`. An older worker
   shows nothing.
 

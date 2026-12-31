@@ -250,6 +250,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly tokenAgent?: boolean;
   /** The page knows the notices about questions from topics. */
   readonly questionNotices?: boolean;
+  /** The page shows an answer that an agent reported as such. */
+  readonly reportedAnswers?: boolean;
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;

@@ -28,6 +28,12 @@ import {
 } from "./hub-decision-fixture.ts";
 import { enrollmentScratch, type Scratch } from "./hub-enrollment-fixture.ts";
 import {
+  knowing,
+  report,
+  right,
+  SAID_WORDS,
+} from "./hub-topic-report-fixture.ts";
+import {
   AGENT,
   asBob,
   asked,
@@ -424,6 +430,104 @@ describe.each(ENGINES)("on %s", (engine) => {
       "2 questions wait",
       "1 question waits past its time",
     ]);
+  });
+
+  test("a reported answer is told once, to its person alone, without a word of it", async () => {
+    using scratch = enrollmentScratch();
+    await using phones = await openPhones(engine, scratch);
+    const { opened, hub, sent, said, pass, service } = phones;
+    const { page, agent, lead, cards } = await askedAlice(opened, questions(5));
+    const bob = await bobsPage(opened);
+    scratch.advance(1);
+    await wish(hub, page);
+    await wish(hub, page, "laptop", ["pr-ready"]);
+    await wish(hub, bob, "bob");
+    await askBobToo(opened, lead.topicId, cards[0]?.askId ?? "");
+    scratch.advance(1_000);
+    const first = await report(hub, agent, lead, {
+      answers: [right(1), right(2), right(3)],
+    });
+    expect(first.status).toBe(200);
+    // She changes one of them before the notice goes out.
+    const card = await cardOf(hub, knowing(page), cards[1]?.askId ?? "");
+    expect((await pressAnswer(hub, page, answerTo(card, "o2"))).status).toBe(
+      200,
+    );
+    await pass();
+    await hub.restart();
+    await pass();
+    expect(said()).toEqual(["An agent reported 2 of your answers"]);
+    expect(sent[0]).toMatchObject({
+      to: "/phone",
+      payload: {
+        path: "/#inbox?tab=decisions",
+        questions: { count: 2, late: false, reported: true },
+      },
+    });
+    expect(JSON.stringify(sent)).not.toMatch(SAID_WORDS);
+
+    // The next one is changed while the Hub reaches for the push service.
+    scratch.advance(1_000);
+    const { revision } = first.payload;
+    const next = { ...lead, revision: revision + 1 };
+    const second = await report(hub, agent, next, { answers: [right(4)] });
+    expect(second.status).toBe(200);
+    const four = await cardOf(hub, knowing(page), cards[3]?.askId ?? "");
+    let isChanged = false;
+    service.whileSending = async () => {
+      if (isChanged) return;
+      isChanged = true;
+      await pressAnswer(hub, page, answerTo(four, "o2"));
+    };
+    await pass();
+    expect(isChanged).toBe(true);
+    await pass();
+    expect(said()).toHaveLength(1);
+  });
+
+  test("reports of one moment are all told, and those of one pass in one notice", async () => {
+    using scratch = enrollmentScratch();
+    await using phones = await openPhones(engine, scratch);
+    const { opened, hub, sent, said, pass } = phones;
+    const { page, agent, lead } = await askedAlice(opened, questions(5));
+    scratch.advance(1);
+    await wish(hub, page);
+    scratch.advance(1_000);
+    let { revision } = lead;
+    const tell = async (...numbers: number[]) => {
+      const told = await report(
+        hub,
+        agent,
+        { ...lead, revision },
+        { answers: numbers.map((number) => right(number)) },
+      );
+      expect(told.status).toBe(200);
+      ({ revision } = told.payload);
+    };
+    // The clock stands still, and a pass comes between them.
+    await tell(1);
+    await pass();
+    // What was reported in the moment of switching on is old for that device.
+    await wish(hub, page, "laptop");
+    await tell(2);
+    await pass();
+    await hub.restart();
+    await pass();
+    const one = "An agent reported your answer";
+    expect(said()).toEqual([one, one, one]);
+    expect(sent.map(({ to }) => to).sort()).toEqual([
+      "/laptop",
+      "/phone",
+      "/phone",
+    ]);
+
+    sent.length = 0;
+    await tell(3, 4);
+    await tell(5);
+    await pass();
+    await pass();
+    const three = "An agent reported 3 of your answers";
+    expect(said()).toEqual([three, three]);
   });
 
   test("only the person asked hears of it, and only a device that chose it", async () => {

@@ -4120,6 +4120,20 @@ long as the topic lives. Own words are a text beside the log that can be erased.
 Own words and *explain* close and free nothing, so an answered question and one
 that waits for another take them too.
 
+The leading session reports what its person answered in the chat with
+`topic.write`, act `report`
+([`jig topic write report`](../harness/README.md#topics-and-questions)). It
+quotes one message, or says that an option was pressed in the agent's dialog,
+and names 1 to 20 answers by the question's number, version and option. The Hub
+records it as the answer of the token's own person, and always as reported. It
+leaves out a question that is protected, answered, closed, asked in another
+version, waiting for another one, without its words, or about a repository in
+which the token may not decide, and says so in `left`. If nothing counts, the
+call is refused and nothing is written. The message is an erasable text too.
+Only its author and the topic's owner read it. `decision.list` and `topic.page`
+say `reported` to a page that sends `X-Jig-Reported-Answers: 1`; any other page
+hears that somebody answered.
+
 Questions put aside are in a file of their own, `<databasePath>.topics` (mode
 `0600`), and in no log and no backup. If it is lost, those questions are back.
 If the Hub cannot read it, they are back too, and the list says so

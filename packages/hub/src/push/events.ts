@@ -285,6 +285,7 @@ function questionsPayload(
       MAX_PUSH_READY_COUNT,
     ),
     late: first.late,
+    ...(first.reported ? { reported: first.reported } : {}),
   };
   const keys = events
     .map(({ dedupKey }) => dedupKey)

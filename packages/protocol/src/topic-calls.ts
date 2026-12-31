@@ -1,7 +1,8 @@
 // Scope: the four calls by which an agent works with a topic: write to it
 // (`topic.write`), ask one to five questions in it (`decision.ask`), read it
 // (`topic.read`) and wait for answers in it (`topic.wait`). Only a token that a person made for an agent makes them. An
-// answer, sharing and "done" are a person's, so no message here has them.
+// answer, sharing and "done" are a person's, so no message here has them. A
+// `report` says what the token's own person answered in the agent's chat.
 // Outside the frozen Hub 1.0 contract, so an older Hub answers 404. Before a Hub
 // serves these calls, it has to have served the storage release (schema 14, and
 // several texts in one entry of the recovery log), and a backup comes first.
@@ -53,6 +54,10 @@ export const MAX_RESUME_BYTES = 1_000;
 export const MAX_FOUND_TOPICS = 20;
 export const MAX_HISTORY = 50;
 export const MAX_ANSWERS_READ = 20;
+/** The answers that one message of a person can give. */
+export const MAX_REPORTED = 20;
+/** A message of the person as the agent quotes it. */
+export const MAX_QUOTE_CHARACTERS = 4_000;
 /** The longest that one `topic.wait` is held, as a poll of the feed. */
 export const MAX_WAIT_HELD_MS = 30_000;
 /** The highest first number that a topic goes on from. */
@@ -149,6 +154,37 @@ export const EMPTY_BRIEF: TopicBrief = {
 const LED = { topicId, revision: positive, term: positive, leadKey };
 const KEYED = { idempotencyKey: id };
 
+const reportedAnswers = listOf(
+  closed({
+    number: positive,
+    /** The version that was asked. */
+    version: positive,
+    /** The option by the name that the agent gave it. */
+    option: optionId,
+  }),
+  1,
+  MAX_REPORTED,
+);
+/** What the person answered in the agent's chat: with a message, quoted here,
+ * or by pressing an option in the agent's own dialog. It names nobody, because
+ * it is always the token's own person. */
+const report = either(
+  closed({ answers: reportedAnswers, quote: words(MAX_QUOTE_CHARACTERS) }),
+  closed({ answers: reportedAnswers, pressed: literal(true) }),
+);
+export type ReportedAnswers = ReadShape<typeof report>;
+/** Why one answer of a report was left out, while the others count. */
+export const REPORT_LEFT = [
+  "protected",
+  "answered",
+  "closed",
+  "changed",
+  "waits",
+  "erased",
+  "repository",
+] as const;
+export type ReportLeft = (typeof REPORT_LEFT)[number];
+
 const WRITES = {
   create: closed(
     { act: literal("create"), title: words(MAX_TITLE_CHARACTERS), ...KEYED },
@@ -166,6 +202,7 @@ const WRITES = {
     ...LED,
     ...KEYED,
   }),
+  report: closed({ act: literal("report"), report, ...LED, ...KEYED }),
   /** The session received every answer up to this revision. It adds no event,
    * and saying it again, or less than before, changes nothing. */
   heard: closed({
@@ -182,12 +219,18 @@ const WRITE = either(
   WRITES.lead,
   WRITES.brief,
   WRITES.journal,
+  WRITES.report,
   WRITES.heard,
 );
 export type TopicWrite = ReadShape<typeof WRITE>;
 
 const RECEIPT = { topicId, revision: positive, term: positive };
-const WRITTEN = closed(RECEIPT, { leadKey });
+const WRITTEN = closed(RECEIPT, {
+  leadKey,
+  /** With a report: the answers that were recorded, and those that were not. */
+  reported: listOf(closed({ number: positive, answerNo: positive })),
+  left: listOf(closed({ number: positive, why: oneOf(REPORT_LEFT) })),
+});
 export type TopicReceipt = ReadShape<typeof WRITTEN>;
 
 const line = words(MAX_QUESTION_BYTES);
@@ -287,7 +330,8 @@ const READ = either(
     { after: count, limit: safeInt(1, MAX_HISTORY) },
   ),
   closed({ view: literal("question"), topicId, number: positive }),
-  /** Left out, `after` is what the leading session said that it received. */
+  /** Left out, `after` is what the leading session said that it received. One
+   * beyond that goes on with what is unread, and any other reads all again. */
   closed({ view: literal("answers"), topicId }, { after: count }),
 );
 export type TopicRead = ReadShape<typeof READ>;

@@ -1,7 +1,8 @@
 // Scope: a person answers an agent's question from a topic on its Inbox card in
 // Chromium, against a whole Hub: with one press by touch and by key, and with
 // nothing moving; after somebody else, over a newer version, without a
-// connection, and where no answer can be given.
+// connection, and where no answer can be given. An answer from the agent's chat
+// is shown as reported.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,6 +27,7 @@ import {
   pressAnswer,
 } from "./hub-decision-fixture.ts";
 import { enrollmentScratch, ORIGIN } from "./hub-enrollment-fixture.ts";
+import { report } from "./hub-topic-report-fixture.ts";
 import {
   asBob,
   asked,
@@ -278,6 +280,7 @@ test("one touch sends the chosen answer on a phone, and nothing moves", async ()
 
 /** The Hub gets the next press, and its reply is lost with the connection. */
 async function losesReply(page: Page, context: BrowserContext) {
+  const { promise: recorded, resolve } = Promise.withResolvers<void>();
   let cut = true;
   await page.route("**/decisions/answer", async (route) => {
     if (!cut) return route.fallback();
@@ -290,8 +293,11 @@ async function losesReply(page: Page, context: BrowserContext) {
       await pageOf(opened),
       JSON.parse(route.request().postData() ?? "{}").payload,
     );
+    resolve();
     await route.abort("connectionreset");
   });
+  // The page counts the press as lost at once, maybe before the Hub has it.
+  return { recorded };
 }
 
 test("without a connection nothing is sent, and a lost reply is sent again once", async () => {
@@ -341,10 +347,11 @@ test("without a connection nothing is sent, and a lost reply is sent again once"
   expect(await option(page, "Left").locator("input").isChecked()).toBe(true);
   expect(await storedAnswers(askId)).toEqual(["o2"]);
 
-  await losesReply(page, context);
+  const { recorded } = await losesReply(page, context);
   await option(page, "Right").tap(WAIT);
   await send(page).tap(WAIT);
   await says(page, /may be recorded or not/);
+  await recorded;
   await context.setOffline(false);
   // The next read finds the answer, so nobody has to send it again.
   await says(page, /^Recorded /);
@@ -566,4 +573,107 @@ test("more than fifty questions all stand in the list, also when nobody can tell
   await page.reload(WAIT);
   await says.waitFor(WAIT);
   expect(await rows.count()).toBe(55);
+}, 60_000);
+
+/** Alice's session reports the first answer of a topic of its own. */
+async function toldInChat(id: string) {
+  const found = await askedAlice(opened, [question(id)]);
+  const [asking] = found.cards;
+  if (!asking) throw new Error("no card");
+  const tell = async () => {
+    const { status: told } = await report(opened.hub, found.agent, found.lead, {
+      quote: `Take the right one for ${id}.\nThe left one hides the switch.`,
+    });
+    expect(told).toBe(200);
+  };
+  return { askId: asking.askId, asking, tell };
+}
+const PICS = process.env.PICS;
+const picture = async (page: Page, name: string) => {
+  if (PICS)
+    await page.screenshot({ path: `${PICS}/${name}.png`, fullPage: true });
+};
+/** Whether the page is wider than its window. */
+const overflows = (page: Page) =>
+  page.locator("html").evaluate((node) => node.scrollWidth > node.clientWidth);
+
+test.each([
+  ["phone", PHONE],
+  ["desktop", DESKTOP],
+] as const)(
+  "an answer from the chat is shown as reported on a %s, and one press changes it",
+  async (name, size) => {
+    const { askId, tell } = await toldInChat(name);
+    await tell();
+    await using visited = await visit(size, `/${askId}`);
+    const { page } = visited;
+    await says(
+      page,
+      /^Reported by the agent today at \d\d:\d\d, from your chat with it\.$/,
+    );
+    const quote = page.locator(".decision-quote");
+    expect(await quote.locator("blockquote").textContent()).toBe(
+      `Take the right one for ${name}.\nThe left one hides the switch.`,
+    );
+    expect(await quote.locator("p").textContent()).toBe(
+      "The quote comes from the agent. Jig did not see the message itself.",
+    );
+    expect(await send(page).textContent()).toBe("Reported “Right”");
+    expect(await option(page, "Right").locator("input").isChecked()).toBe(true);
+    const all = await page.locator(".decision-card").textContent();
+    expect(all).not.toMatch(/You answered|Recorded|\bHub\b/);
+    expect(await overflows(page)).toBe(false);
+    const stage = page.locator('.inbox-stage[data-stage="Reported"]');
+    if (name === "desktop") await stage.first().waitFor(WAIT);
+    await picture(page, `reported-${name}`);
+
+    await option(page, "Left").click(WAIT);
+    expect(await send(page).textContent()).toBe("Change to “Left”");
+    await send(page).click(WAIT);
+    await says(page, /^Recorded .*The agent has not received it yet\.$/);
+    await quote.waitFor({ state: "detached", ...WAIT });
+    expect(await storedAnswers(askId)).toEqual(["o1", "o2"]);
+  },
+  60_000,
+);
+
+test("a press that the report was faster than is not recorded, and one more press changes it", async () => {
+  const { askId, asking, tell } = await toldInChat("Once");
+  await using visited = await visit(PHONE, `/${askId}`, undefined, asking);
+  const { page } = visited;
+  await option(page, "Left").tap(WAIT);
+  await tell();
+  const before = await places(page);
+  await send(page).tap(WAIT);
+  await says(
+    page,
+    /^“Right” was reported by the agent .+ Your answer was not recorded\. Press again to change it\.$/,
+  );
+  expect((await places(page)).map(([, , , ...size]) => size)).toEqual(
+    before.map(([, , , ...size]) => size),
+  );
+  expect(await storedAnswers(askId)).toEqual(["o1"]);
+  expect(await send(page).textContent()).toBe("Change to “Left”");
+  await picture(page, "faster-phone");
+  await send(page).tap(WAIT);
+  await says(page, /^Recorded /);
+  expect(await storedAnswers(askId)).toEqual(["o1", "o2"]);
+}, 60_000);
+
+test("a colleague sees whose answer was reported, and no word of the message", async () => {
+  const { askId, tell } = await toldInChat("Shared");
+  await tell();
+  const [{ topic_id: topicId } = {}] = await opened.rows(
+    "ask",
+    `ask_id='${askId}'`,
+  );
+  await bobsPage(opened);
+  await askBobToo(opened, String(topicId), askId);
+  await using bob = await visit(DESKTOP, `/${askId}`, asBob);
+  await says(bob.page, /^Reported by the agent today, as the answer of .+\.$/);
+  expect(await bob.page.locator(".decision-quote").count()).toBe(0);
+  expect(await bob.page.locator("body").textContent()).not.toContain(
+    "hides the switch",
+  );
+  await picture(bob.page, "colleague-desktop");
 }, 60_000);

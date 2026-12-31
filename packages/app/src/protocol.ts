@@ -26,6 +26,7 @@ import {
   type DecisionTell,
   type LaterReceipt,
   MAX_DECISION_LIST_BYTES,
+  REPORTED_ANSWERS_HEADER,
   type TellReceipt,
 } from "@jig/protocol/decision-calls";
 import {
@@ -687,6 +688,7 @@ export class ViewerProtocol {
       [OPEN_COMMENTS_HEADER]: "1",
       "x-jig-partial-machine-metrics": "1",
       [WRITE_TEXT_HEADER]: "1",
+      [REPORTED_ANSWERS_HEADER]: "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

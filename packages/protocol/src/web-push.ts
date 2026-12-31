@@ -153,21 +153,29 @@ const PUSH_UNSUBSCRIBE_REPLY = closed({
 });
 export type PushUnsubscribeReply = ReadShape<typeof PUSH_UNSUBSCRIBE_REPLY>;
 
-/** How many questions a notice is about, and whether it is the reminder. */
-const QUESTIONS_TOLD = closed({
-  count: safeInt(1, MAX_PUSH_READY_COUNT),
-  late: bool,
-});
+/** How many questions a notice is about, and whether it is the reminder, or
+ * tells of answers that an agent reported as this person's. */
+const QUESTIONS_TOLD = closed(
+  { count: safeInt(1, MAX_PUSH_READY_COUNT), late: bool },
+  { reported: literal(true) },
+);
 export type QuestionsTold = ReadShape<typeof QUESTIONS_TOLD>;
 
 /** The words of a notice about questions from topics. It stands on a locked
  * screen, so it says a number and nothing of what is asked. */
-export function questionNotice({ count, late }: QuestionsTold): {
+export function questionNotice({ count, late, reported }: QuestionsTold): {
   readonly title: string;
   readonly body: string;
 } {
   const one = count === 1;
   const read = `Open Jig to read ${one ? "it" : "them"}.`;
+  if (reported)
+    return {
+      title: one
+        ? "An agent reported your answer"
+        : `An agent reported ${count} of your answers`,
+      body: `Open Jig to check ${one ? "it" : "them"}.`,
+    };
   const waits = `${count} ${one ? "question waits" : "questions wait"}`;
   return late
     ? {
