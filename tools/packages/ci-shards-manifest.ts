@@ -215,6 +215,12 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     "tools/packages/hub-postgres-storage-6.test.ts": [
       "every storage test of part 6 passes on PostgreSQL",
     ],
+    "tools/packages/hub-web-push-restart.test.ts": [
+      "one 500 and a hung push check still let notices through once with the Hub still running (SQLite)",
+      "one 500 and a hung push check still let notices through once across a restart (SQLite)",
+      "one 500 and a hung push check still let notices through once with the Hub still running (PostgreSQL)",
+      "one 500 and a hung push check still let notices through once across a restart (PostgreSQL)",
+    ],
   }),
   {
     name: "program",
