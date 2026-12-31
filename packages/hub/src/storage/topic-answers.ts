@@ -48,7 +48,7 @@ type Seen = Pick<DecisionAnswer, "askId" | "revision" | "digest">;
 /** How often a person answered since then, and how often they wrote to agents. */
 export const personWrites = (person: string, since: number) => [
   sql`SELECT count(*) AS n FROM ask_answer
-    WHERE p='work' AND recorded_ms>${since} AND actor=${person}`,
+    WHERE p='work' AND recorded_ms>${since} AND actor=${person} AND how<>'reported'`,
   // SQLite keeps the order of a CROSS JOIN: first the topics of this person,
   // since a message has an index by its topic. Turned round, each write would
   // read every message on the Hub.
@@ -107,7 +107,8 @@ export function topicAnswerOperations(
   }
 
   /** Every write stays in the log for ever, so there is an end to these, over
-   * all topics together. */
+   * all topics together. What agents report counts among their own writes, so
+   * they never use it up. */
   function tooMany(tx: Queries, person: string, nowMs: number): boolean {
     const [answers = 0, told = 0] = personWrites(person, nowMs - HOUR_MS).map(
       (query) => countOf(tx, query),

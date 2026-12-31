@@ -5,6 +5,7 @@ import {
   type DecisionCard,
   MAX_LISTED_QUESTIONS,
   type ShownAnswer,
+  type ShownReport,
 } from "@jig/protocol/decision-calls";
 import {
   MAX_ANSWERS_READ,
@@ -24,8 +25,12 @@ import {
   personAsk,
   theirAsks,
   waitingAsks,
+  inAnyTopic,
+  newlyReported,
+  newlyWaiting,
 } from "./topic-asks.ts";
 import { topicLook, type TopicReader } from "./topic-look.ts";
+import type { TopicRow } from "./topic-rows.ts";
 import {
   type HeadText,
   type JournalText,
@@ -35,17 +40,54 @@ import {
 } from "./topic-texts.ts";
 
 const DAY_MS = 24 * 3_600_000;
-/** The events that the leading session has to hear of. */
-export const HEARD = sql`json_extract(body,'$.what') IN ('answered','own-words','explain')`;
+/** What the person did. */
+const DONE = sql`json_extract(body,'$.what') IN ('answered','own-words','explain')`;
+const NOT_REPORTED = sql`json_extract(body,'$.reported') IS NULL`;
+/** Whether the answer still counts. Once its person changed it, only the change
+ * says what is so. */
+const STANDS = sql`EXISTS (SELECT 1 FROM ask a WHERE a.p='work' AND a.topic_id=entity
+  AND a.kind='decision' AND a.number=json_extract(body,'$.number') AND a.answer_no=json_extract(body,'$.answerNo'))`;
+/** What of that no session received yet, for the one that leads in this term. A
+ * session is not told what it reported itself. What it confirms after that says
+ * nothing of its report, so that stays news to those after it while it counts. */
+export const newsFor = ({
+  topicId,
+  seen,
+  term,
+}: Pick<TopicRow, "topicId" | "seen" | "term">) =>
+  sql`entity=${topicId} AND revision>${seen} AND ${DONE}
+    AND (${NOT_REPORTED} OR (json_extract(body,'$.term')<>${term} AND ${STANDS}))
+    AND NOT EXISTS (SELECT 1 FROM topic_lead l
+      WHERE l.p='work' AND l.topic_id=entity AND l.seen_seq>=event_record.revision
+        AND (${NOT_REPORTED} OR json_extract(body,'$.term')<>l.term))`;
+
+/** Where the session of the next term begins: where the one before it stopped,
+ * or before the first report in there that no session received. */
+export function seenByNext(
+  db: Queries,
+  { topicId, seen, term }: Pick<TopicRow, "topicId" | "seen" | "term">,
+): number {
+  const row = first<{ revision: bigint }>(
+    db,
+    sql`SELECT revision FROM event_record WHERE p='work' AND family='topic-event'
+      AND ${newsFor({ topicId, seen: 0, term: term + 1 })} AND revision<=${seen}
+      ORDER BY revision LIMIT 1`,
+  );
+  return row
+    ? storedInteger(row.revision, "event_record.revision", 1) - 1
+    : seen;
+}
 
 /** A card with the numbers of people in place of names. */
 export interface StoredCard
   extends Omit<DecisionCard, "answer" | "closedBy" | "laterUntilMs"> {
   readonly answer:
-    | (Omit<ShownAnswer, "you" | "name"> & {
+    | (Omit<ShownAnswer, "you" | "name" | "reported"> & {
         readonly actor: string;
         /** Whether the person pressed it in Jig. */
         readonly pressed: boolean;
+        /** An answer that an agent reported, as this person may see it. */
+        readonly reported?: ShownReport;
       })
     | null;
   /** Whether it waits for another question. */
@@ -72,12 +114,15 @@ interface AnswerRow {
 }
 
 /** What nobody who leads the topic said to have received. */
-export const countUnheard = (db: Queries, topicId: string, seen: number) =>
+export const countUnheard = (
+  db: Queries,
+  topic: Pick<TopicRow, "topicId" | "seen" | "term">,
+) =>
   storedInteger(
     first<{ n: bigint }>(
       db,
       sql`SELECT count(*) AS n FROM event_record WHERE p='work' AND family='topic-event'
-        AND entity=${topicId} AND revision>${seen} AND ${HEARD}`,
+        AND ${newsFor(topic)}`,
     )?.n ?? 0,
     "unread answers",
   );
@@ -89,41 +134,82 @@ export function topicAnswerReads(
 ) {
   const { isErased, ofTopic } = topicLook(read);
 
-  /** Whether the answer lies within what the leading session received. Its
-   * event was written at the same moment as the answer. */
-  function wasHeard(ask: PersonAsk, recordedAtMs: number): boolean {
+  /** The event of the answer that counts, which was written at the same moment. */
+  function eventOf(ask: PersonAsk, recordedAtMs: number) {
     const events = read.all<{ revision: bigint; body: string }>(
       sql`SELECT revision,body FROM event_record WHERE p='work' AND family='topic-event'
         AND binding=${ask.topicId} AND occurred_ms=${recordedAtMs}`,
     );
-    return events.some(({ revision, body }) => {
-      const { what, number, answerNo } = eventBody(body);
-      return (
-        what === "answered" &&
-        number === ask.number &&
-        answerNo === ask.answerNo &&
-        Number(revision) <= ask.seen
+    return events
+      .map(({ revision, body }) => ({
+        revision: Number(revision),
+        body: eventBody(body) as unknown as AnswerEvent,
+      }))
+      .find(
+        ({ body: { what, number, answerNo } }) =>
+          what === "answered" &&
+          number === ask.number &&
+          answerNo === ask.answerNo,
       );
-    });
   }
 
-  function answerOf(ask: PersonAsk): StoredCard["answer"] {
-    const row = first<AnswerRow>(
-      read,
-      sql`SELECT answer_no,revision,option_id,actor,how,recorded_ms FROM ask_answer
+  /** What the agent said that the person wrote or pressed. Only the author and
+   * the topic's owner hear even whether there is a message: it may answer
+   * questions that the others do not see. */
+  async function reportFor(
+    person: string,
+    ask: PersonAsk,
+    actor: string,
+    { quote, digest }: Partial<AnswerEvent>,
+  ): Promise<RecoveryResult<ShownReport>> {
+    if (person !== actor && !ask.owns)
+      return success({ from: "hidden", quote: null });
+    if (quote === undefined || digest === undefined)
+      return success({ from: "dialog", quote: null });
+    const text = await readText<JournalText>({
+      objectId: quote,
+      revision: 1,
+      digest,
+    });
+    return text.ok
+      ? success({ from: "message", quote: text.value?.text ?? null })
+      : text;
+  }
+
+  async function answerOf(
+    person: string,
+    ask: PersonAsk,
+  ): Promise<RecoveryResult<StoredCard["answer"]>> {
+    const { row, event } = readQuery(() => {
+      const found = first<AnswerRow>(
+        read,
+        sql`SELECT answer_no,revision,option_id,actor,how,recorded_ms FROM ask_answer
         WHERE p='work' AND ask_id=${ask.askId} AND answer_no=${ask.answerNo}`,
-    );
-    if (!row) return null;
-    const atMs = storedInteger(row.recorded_ms, "ask_answer.recorded_ms");
-    return {
+      );
+      return {
+        row: found,
+        event: found && eventOf(ask, Number(found.recorded_ms)),
+      };
+    });
+    if (!row) return success(null);
+    const isReported = row.how === "reported";
+    const answer = {
       answerNo: ask.answerNo,
       option: row.option_id,
       revision: storedInteger(row.revision, "ask_answer.revision", 1),
       actor: row.actor,
       pressed: row.how === "browser",
-      atMs,
-      received: wasHeard(ask, atMs),
+      atMs: storedInteger(row.recorded_ms, "ask_answer.recorded_ms"),
+      // The agent that reported an answer has it.
+      received:
+        event !== undefined &&
+        (event.body.reported !== undefined || event.revision <= ask.seen),
     };
+    if (!isReported) return success(answer);
+    const reported = await reportFor(person, ask, row.actor, event?.body ?? {});
+    return reported.ok
+      ? success({ ...answer, reported: reported.value })
+      : reported;
   }
 
   const citedBy = (askId: string) =>
@@ -138,9 +224,14 @@ export function topicAnswerReads(
       "references",
     );
 
-  async function cardOf(ask: PersonAsk): Promise<RecoveryResult<StoredCard>> {
+  async function cardOf(
+    person: string,
+    ask: PersonAsk,
+  ): Promise<RecoveryResult<StoredCard>> {
+    const answer = ask.answerNo ? await answerOf(person, ask) : success(null);
+    if (!answer.ok) return answer;
     const facts = readQuery(() => ({
-      answer: ask.answerNo ? answerOf(ask) : null,
+      answer: answer.value,
       cited: citedBy(ask.askId),
       about: aboutPartitions(read, ask.askId),
     }));
@@ -177,9 +268,11 @@ export function topicAnswerReads(
     });
   }
 
-  async function cardsOf(asks: readonly PersonAsk[]) {
+  async function cardsOf(person: string, asks: readonly PersonAsk[]) {
     const cards: StoredCard[] = [];
-    for (const card of await Promise.all(asks.map(cardOf))) {
+    for (const card of await Promise.all(
+      asks.map((ask) => cardOf(person, ask)),
+    )) {
       if (!card.ok) return card;
       cards.push(card.value);
     }
@@ -220,9 +313,9 @@ export function topicAnswerReads(
         return ask && { waiting: [], more: false, settled: [ask] };
       });
       if (!found) return success(undefined);
-      const waiting = await cardsOf(found.waiting);
+      const waiting = await cardsOf(person, found.waiting);
       if (!waiting.ok) return waiting;
-      const settled = await cardsOf(found.settled);
+      const settled = await cardsOf(person, found.settled);
       if (!settled.ok) return settled;
       return success({
         waiting: waiting.value,
@@ -243,15 +336,37 @@ export function topicAnswerReads(
             },
       ),
 
-    /** What the person did, in the order in which they did it. */
+    /** What a notice may tell this person now, without any words. */
+    questionsToTell: (person: string, sinceMs: number, nowMs: number) =>
+      readQuery(() =>
+        isErased(person) ? [] : newlyWaiting(read, person, sinceMs, nowMs),
+      ),
+
+    /** Of what an agent reported as this person's answer, what still stands. */
+    reportsToTell: (person: string, sinceMs: number) =>
+      readQuery(() =>
+        isErased(person) ? [] : newlyReported(read, person, sinceMs),
+      ),
+
+    /** Whether the person belongs to a topic, in whatever role. */
+    belongsToTopic: (person: string): boolean =>
+      readQuery(() => !isErased(person) && inAnyTopic(read, person)),
+
+    /** What the person did, in the order in which they did it. Without `after`
+     * it is what the leading session has not received, and nothing that this
+     * session reported itself. An `after` beyond what it received is the next
+     * page of that, and any other one reads everything from there again. */
     readTopicAnswers: (reader: TopicReader, topicId: string, after?: number) =>
       ofTopic<"answers">(reader, topicId, async (topic) => {
         const from = after ?? topic.seen;
         const rows = readQuery(() =>
           read.all<{ revision: bigint; occurred_ms: bigint; body: string }>(
             sql`SELECT revision,occurred_ms,body FROM event_record
-            WHERE p='work' AND family='topic-event' AND entity=${topicId}
-              AND revision>${from} AND ${HEARD}
+            WHERE p='work' AND family='topic-event' AND ${
+              after === undefined || after > topic.seen
+                ? newsFor({ ...topic, seen: from })
+                : sql`entity=${topicId} AND revision>${from} AND ${DONE}`
+            }
             ORDER BY revision LIMIT ${MAX_ANSWERS_READ + 1}`,
           ),
         );
@@ -325,4 +440,9 @@ interface AnswerEvent {
   readonly option: string;
   readonly text: string;
   readonly digest: string;
+  /** How the agent that reported this answer heard of it. */
+  readonly reported?: "message" | "dialog";
+  /** The person's message in a reported answer. It is no `text`, so that no
+   * reader of the history shows it. */
+  readonly quote?: string;
 }

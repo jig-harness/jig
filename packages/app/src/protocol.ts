@@ -26,6 +26,7 @@ import {
   type DecisionTell,
   type LaterReceipt,
   MAX_DECISION_LIST_BYTES,
+  REPORTED_ANSWERS_HEADER,
   type TellReceipt,
 } from "@jig/protocol/decision-calls";
 import {
@@ -107,6 +108,7 @@ import {
 } from "@jig/protocol/topic-page";
 import {
   PUSH_ROUTES,
+  QUESTION_NOTICES_HEADER,
   type PushConfigReply,
   type PushConfigRequest,
   type PushSubscribeReply,
@@ -661,6 +663,7 @@ export class ViewerProtocol {
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
       [TOKEN_AGENT_HEADER]: "1",
+      [QUESTION_NOTICES_HEADER]: "1",
       "x-jig-webhook-refusals": "1",
       "x-jig-reviewer-health": "1",
       "x-jig-source-reads": "1",
@@ -685,6 +688,7 @@ export class ViewerProtocol {
       [OPEN_COMMENTS_HEADER]: "1",
       "x-jig-partial-machine-metrics": "1",
       [WRITE_TEXT_HEADER]: "1",
+      [REPORTED_ANSWERS_HEADER]: "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

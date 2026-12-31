@@ -39,6 +39,8 @@ export interface PersonAsk {
   readonly answerNo: number;
   /** Whether it waits for another question. */
   readonly waits: boolean;
+  /** Whether this person owns the topic. */
+  readonly owns: boolean;
 }
 
 interface Raw {
@@ -62,6 +64,7 @@ interface Raw {
   readonly text_object: string;
   readonly answer_no: bigint;
   readonly waits: bigint;
+  readonly role: string;
 }
 
 const WAITS = sql`EXISTS (
@@ -80,10 +83,11 @@ const theirs = (person: string) => sql`
     SELECT MAX(x.term) FROM topic_lead x WHERE x.p=a.p AND x.topic_id=a.topic_id)
   WHERE a.p='work' AND a.kind='decision' AND (a.assignee=${person} OR m.role='owner')`;
 
-const SELECTED = sql`SELECT a.ask_id,a.topic_id,t.seq,t.text_rev,t.text_digest,d.term,d.seen_seq,
+const SELECTED = sql`SELECT a.ask_id,a.topic_id,t.seq,t.text_rev,t.text_digest,d.term,
+  (SELECT MAX(s.seen_seq) FROM topic_lead s WHERE s.p=a.p AND s.topic_id=a.topic_id) AS seen_seq,
   a.number,a.state,a.policy,a.device,a.stopped,a.asked_ms,a.due_ms,a.revision,
   a.content_digest,r.text_object,a.answer_no,(SELECT l.principal FROM topic_lead l
-    WHERE l.p=a.p AND l.topic_id=a.topic_id AND l.term=a.term) AS asker,CASE WHEN ${WAITS} THEN 1 ELSE 0 END AS waits`;
+    WHERE l.p=a.p AND l.topic_id=a.topic_id AND l.term=a.term) AS asker,CASE WHEN ${WAITS} THEN 1 ELSE 0 END AS waits,m.role`;
 
 const toAsk = (row: Raw): PersonAsk => ({
   askId: row.ask_id,
@@ -109,6 +113,7 @@ const toAsk = (row: Raw): PersonAsk => ({
   textObject: row.text_object,
   answerNo: storedInteger(row.answer_no, "ask.answer_no"),
   waits: Number(row.waits) === 1,
+  owns: row.role === "owner",
 });
 
 /** The question, or nothing: absent, hidden and frozen are one answer. */
@@ -198,6 +203,72 @@ export const countWaitingAsks = (db: Queries, person: string): number =>
     first<{ n: bigint }>(db, sql`SELECT count(*) AS n ${OPEN(person)}`)?.n ?? 0,
     "waiting questions",
   );
+
+/** One question as a notice needs it: which call asked it and its times. */
+export interface AskTimes {
+  readonly askId: string;
+  readonly batchId: string;
+  readonly askedAtMs: number;
+  readonly dueAtMs: number | null;
+}
+
+/** Of what waits for this person, by the same rule as the Inbox, what was asked
+ * since `sinceMs` or whose time ran out between then and `nowMs`. */
+export const newlyWaiting = (
+  db: Queries,
+  person: string,
+  sinceMs: number,
+  nowMs: number,
+): readonly AskTimes[] =>
+  db
+    .all<Pick<Raw, "ask_id" | "asked_ms" | "due_ms"> & { batch_id: string }>(
+      sql`SELECT a.ask_id,a.batch_id,a.asked_ms,a.due_ms ${OPEN(person)}
+        AND (a.asked_ms>=${sinceMs} OR (a.due_ms>=${sinceMs} AND a.due_ms<=${nowMs}))
+        ORDER BY a.asked_ms,a.number,a.ask_id`,
+    )
+    .map((row) => ({
+      askId: row.ask_id,
+      batchId: row.batch_id,
+      askedAtMs: storedInteger(row.asked_ms, "ask.asked_ms"),
+      dueAtMs:
+        row.due_ms === null ? null : storedInteger(row.due_ms, "ask.due_ms"),
+    }));
+
+/** An answer that an agent reported, by the question and its own number there. */
+export interface ToldReport {
+  readonly askId: string;
+  readonly answerNo: number;
+}
+
+/** What was reported as this person's answer since `sinceMs`, and what they did
+ * not change since. */
+export const newlyReported = (
+  db: Queries,
+  person: string,
+  sinceMs: number,
+): readonly ToldReport[] =>
+  db
+    .all<{ ask_id: string; answer_no: bigint }>(
+      sql`SELECT w.ask_id,w.answer_no FROM ask_answer w
+        JOIN (SELECT a.ask_id,a.answer_no ${theirs(person)} AND a.state='answered') a
+          ON a.ask_id=w.ask_id AND a.answer_no=w.answer_no
+        WHERE w.p='work' AND w.how='reported' AND w.actor=${person} AND w.recorded_ms>=${sinceMs}
+        ORDER BY w.recorded_ms,w.ask_id`,
+    )
+    .map((row) => ({
+      askId: row.ask_id,
+      answerNo: storedInteger(row.answer_no, "ask_answer.answer_no", 1),
+    }));
+
+/** Whether this person has any role in a topic. An archived topic can come back
+ * and a frozen one can thaw, so both count. */
+export const inAnyTopic = (db: Queries, person: string): boolean =>
+  first(
+    db,
+    sql`SELECT 1 AS one FROM topic_member m
+      JOIN topic t ON t.p=m.p AND t.topic_id=m.topic_id AND t.state<>'deleted'
+      WHERE m.p='work' AND m.principal=${person} LIMIT 1`,
+  ) !== undefined;
 
 /** What was answered since `sinceMs`, the last one first. */
 export const answeredAsks = (

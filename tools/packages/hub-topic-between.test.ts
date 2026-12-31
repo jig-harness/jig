@@ -42,7 +42,7 @@ const READS = [
   ["topic-brief", { view: "find", title: "shelf" }],
   ["topic-brief", { view: "own" }],
 ] as const;
-const WRITES = ["create", "lead", "brief", "journal", "ask"] as const;
+const WRITES = ["create", "lead", "brief", "journal", "ask", "report"] as const;
 
 describe.each(ENGINES)("on %s", (engine) => {
   test.each(Object.entries(CHANGES))(
@@ -58,7 +58,12 @@ describe.each(ENGINES)("on %s", (engine) => {
       for (const act of WRITES) {
         await hub.admin.allowViewer(terms);
         const alice = await tokenOf(hub, AGENT);
-        const topic = await newTopic(hub, alice.headers);
+        const made = await newTopic(hub, alice.headers);
+        // Only a question can have its answer reported.
+        const topic =
+          act === "report"
+            ? await asked(hub, alice.headers, made, questions(1))
+            : made;
         const [kind, payload] =
           act === "create"
             ? ([
@@ -102,7 +107,7 @@ describe.each(ENGINES)("on %s", (engine) => {
         ).toMatchObject({ seq: expect.anything() });
         expect(
           await opened.rows("event_record", `binding='${topic.topicId}'`),
-        ).toHaveLength(1);
+        ).toHaveLength(topic.revision);
         expect(
           await opened.rows(
             "topic_lead",

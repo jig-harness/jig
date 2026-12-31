@@ -643,6 +643,7 @@ export async function openHub(
         monotonicMs: scratch.elapsedMs,
       };
       pushDelivery = startOptionalPushDelivery({
+        databasePath: config.databasePath,
         instanceId,
         dashboardOrigin,
         recoveryEpoch: hub.fence.recoveryEpoch,
@@ -654,6 +655,7 @@ export async function openHub(
         config: options.push,
         defaultCoalesceMs: 20,
         store: pushStore,
+        onDefect: identityOptions.onDefect,
       });
       opened.pushDelivery = pushDelivery;
       return {

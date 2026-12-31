@@ -14,6 +14,7 @@ import {
   MAX_TOPICS_PER_HOUR,
   TOPIC_ARCHIVED,
   TOPIC_NOT_HERE,
+  type ReportLeft,
   type TopicCalls,
   type TopicRead,
   type TopicShown,
@@ -31,7 +32,7 @@ import { mayCreateTopic, topicReach } from "../core/viewer/topic-reach.ts";
 import type { RecoveryResult } from "../recovery-log/port.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
-import type { Decision } from "../storage/connection.ts";
+import type { ConfiguredRepository, Decision } from "../storage/connection.ts";
 import { canonicalJson } from "../storage/records.ts";
 import type { TokenReaches } from "../storage/topic-rows.ts";
 import { randomHex } from "../storage/topic-texts.ts";
@@ -40,6 +41,7 @@ import type { LeadKeyOf, TopicAuthor } from "../storage/topic-writes.ts";
 import { checkAskCall, classifyQuestionPolicy } from "../topics/questions.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
 import { derivedKey, type IdentityContext } from "./context.ts";
+import { decidesInRepositories } from "./decides-in.ts";
 import { reply } from "./joins.ts";
 import { viewerValue } from "./refusals.ts";
 import { topicMark } from "./topic-mark.ts";
@@ -79,6 +81,51 @@ function topicRefusal({ code }: Extract<Decision, { ok: false }>) {
     default:
       return new RequestRefusal("recovery-paused", 2_000);
   }
+}
+
+/** Why an answer that the agent reported does not count, and the code of a
+ * report in which none does. */
+const NOT_COUNTED: Readonly<
+  Record<ReportLeft, readonly [code: RefusalCode, why: string]>
+> = {
+  protected: [
+    "effect-forbidden",
+    "it is protected, so no report answers it. Your person acts where the question says",
+  ],
+  answered: [
+    "already-consumed",
+    "it has an answer already. Read it. Only your person changes it, in Jig",
+  ],
+  closed: ["attempt-closed", "it is not open any more"],
+  changed: [
+    "stale-revision",
+    "it was asked in another version. Your person answers the one that stands now",
+  ],
+  waits: ["exclusivity-held", "it waits for the answer to another question"],
+  erased: ["attempt-closed", "its words were erased"],
+  repository: [
+    "outside-scope",
+    "it is about a repository in which this token may not decide work. Your person answers it in Jig",
+  ],
+};
+type Unreported = Extract<
+  Awaited<ReturnType<IdentityContext["hub"]["reportTopicAnswers"]>>,
+  { ok: false }
+>;
+/** The refusal of a report, where it has one of its own. */
+function reportRefusal(refusal: Unreported): RequestRefusal | undefined {
+  const { code } = refusal;
+  if (code === "proposal-mismatch")
+    return invalid([
+      "Name each question once, by its number in the topic, with one of its options. If the message does not say which option your person means, leave the question out: it goes on waiting for them in Jig",
+    ]);
+  const left = "left" in refusal ? refusal.left : [];
+  const [first] = left;
+  if (code !== "attempt-closed" || !first) return undefined;
+  return told(
+    NOT_COUNTED[first.why][0],
+    `Nothing was recorded. ${left.map(({ number, why }) => `Question ${number}: ${NOT_COUNTED[why][1]}.`).join(" ")}`,
+  );
 }
 
 /** What a session hears that lost the lead, with who has it now. Every session
@@ -165,6 +212,8 @@ function questionFaults({ questions }: DecisionAsk): string[] {
 /** Every text of a write, for the check of its characters. */
 function textsOf(asked: TopicWrite): string[] {
   if (asked.act === "journal") return [asked.text];
+  if (asked.act === "report")
+    return "quote" in asked.report ? [asked.report.quote] : [];
   if (asked.act === "lead" || asked.act === "heard") return [];
   const brief = Object.values(asked.brief ?? {});
   return asked.act === "create" ? [asked.title, ...brief] : brief;
@@ -173,7 +222,9 @@ function textsOf(asked: TopicWrite): string[] {
 export function topicHandlers(
   context: IdentityContext,
   viewers: Pick<ViewerSessions, "verifyAccess" | "directory" | "polls">,
+  repositories: readonly ConfiguredRepository[],
 ): Readonly<Record<keyof TopicCalls, HubHandler>> {
+  const decidesIn = decidesInRepositories(repositories);
   const { hub, now, random } = context;
   const secret = derivedKey(context, "topics");
   const mark = (...parts: readonly unknown[]) =>
@@ -314,6 +365,23 @@ export function topicHandlers(
     return { ...receipt, leadKey: leadKeyOf(receipt.topicId, receipt.term) };
   }
 
+  async function report(
+    caller: Admitted,
+    by: TopicAuthor,
+    asked: Extract<TopicWrite, { readonly act: "report" }>,
+  ) {
+    const reported = await hub.reportTopicAnswers(
+      { ...by, decidesIn: decidesIn(caller.access) },
+      asked,
+      asked.report,
+    );
+    if (reported.ok) return reported.receipt;
+    const refusal = reportRefusal(reported);
+    return refusal
+      ? refused(caller.access, refusal)
+      : refusedAt(caller, asked.topicId, reported);
+  }
+
   async function write(request: HubRequest, asked: TopicWrite) {
     if (textsOf(asked).some(hidesText))
       throw invalid([
@@ -336,6 +404,7 @@ export function topicHandlers(
       const { receipt } = taken;
       return { ...receipt, leadKey: leadKeyOf(receipt.topicId, receipt.term) };
     }
+    if (asked.act === "report") return report(caller, by, asked);
     const done = (
       written: Awaited<ReturnType<typeof hub.writeTopicJournal>>,
     ) =>

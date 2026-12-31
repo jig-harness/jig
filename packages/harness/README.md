@@ -134,12 +134,21 @@ jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
   the Hub that the session has it. An answer that `changes` an earlier one takes
   its place. *Resume* counts what is `unread`, also when nothing else changed.
   An answer moves the topic on, so a write that has not read it is refused.
+- **An answer from the chat counts once it is reported.** People often answer
+  where they talk with the agent. The leading session then records that with
+  `jig topic write report --lead <name> --revision <revision> --file <file>`:
+  the person's message as they wrote it, or `"pressed":true` for an option in
+  the agent's own dialog, and one option for each question that it answers.
+  The person sees that the agent reported it, with the quoted message, and
+  changes it with one press. A report answers no protected question and changes
+  no answer that is there. The reply names in `left` what it did not record, and
+  why. Leave out a question when the message does not say which option is meant.
 - **Waiting costs no model time.** A session that can go no further starts
   `jig topic wait --lead <name>` as its last act. It is one process with one
   open request to the Hub. When it ends, an agent program that continues a
   session at the end of a command goes on with the answers. See
   [how a wait ends](#how-a-wait-ends).
-- **A person decides.** No command answers a question, shares a topic or marks
+- **A person decides.** No command answers a question for them, shares a topic or marks
   it done. The Hub also says which question needs a signed-in person, whatever
   the agent states.
 

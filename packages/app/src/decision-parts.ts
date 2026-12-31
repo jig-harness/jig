@@ -3,7 +3,12 @@
 // agent's words are shown as the characters they are, and none is a link.
 import type { DecisionCard } from "@jig/protocol/decision-calls";
 import type { QuestionWords } from "@jig/protocol/topic-calls";
-import { dateWords, dayWords, isDayOnly } from "./decision-words.ts";
+import {
+  dateWords,
+  dayWords,
+  isDayOnly,
+  quoteWords,
+} from "./decision-words.ts";
 import { h, link, timestamp } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
@@ -29,6 +34,7 @@ export const headOf = (card: DecisionCard): HTMLElement =>
 
 function stageOf({ state, stopped, closedBy, answer }: DecisionCard): string {
   if (closedBy === "settled") return "Ended";
+  if (answer?.reported) return "Reported";
   if (answer) return answer.received ? "Received" : "Answered";
   if (closedBy === "protected") return "Protected";
   if (closedBy === "waits") return "Waits";
@@ -234,6 +240,23 @@ export function basis(
         : timestamp(card.askedAtMs),
     ),
   );
+}
+
+/** The person's message as the agent quoted it, or that there is none. */
+export function quoted(card: DecisionCard): HTMLElement[] {
+  const said = quoteWords(card);
+  return said
+    ? [
+        h(
+          "div",
+          "decision-quote",
+          h("h3", "", said.title),
+          said.quote !== null &&
+            h("blockquote", "agent-words", revealProse(said.quote)),
+          h("p", "muted", said.source),
+        ),
+      ]
+    : [];
 }
 
 /** A heading with the agent's lines below it, where there are any. */

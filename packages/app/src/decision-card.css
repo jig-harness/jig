@@ -70,6 +70,16 @@
   display: grid;
   gap: 14px;
 }
+.decision-card .decision-quote h3 {
+  font-size: 15px;
+}
+.decision-card .decision-quote blockquote {
+  margin: 8px 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--line);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .decision-card .decision-versions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -84,7 +94,11 @@
 .inbox-stage.inbox-stage[data-stage="Stops work"] {
   color: var(--warning);
 }
-.inbox-stage.inbox-stage:is([data-stage="Answered"], [data-stage="Received"]) {
+.inbox-stage.inbox-stage:is(
+  [data-stage="Answered"],
+  [data-stage="Received"],
+  [data-stage="Reported"]
+) {
   color: var(--accent);
 }
 
