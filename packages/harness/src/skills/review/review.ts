@@ -5,15 +5,15 @@ import {
   existsSync,
   fstatSync,
   futimesSync,
-  mkdtempSync,
+  lstatSync,
   readFileSync,
   realpathSync,
   openSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import {
+  basename,
   delimiter,
   dirname,
   isAbsolute,
@@ -59,13 +59,14 @@ import {
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
   commonDirectory,
+  createSessionFiles,
   holdReviewSession,
   publishReviewOwner,
   reviewLeaseExpired,
   reviewSessionBusy,
-  REVIEW_SESSION_PREFIX,
   samePath,
   SESSION_FILE,
+  type SessionFiles,
   withReviewSessionFence,
 } from "../../shared/review-session.ts";
 import { removeReviewSession, sweepStaleSessions } from "./stale-sessions.ts";
@@ -166,10 +167,13 @@ async function execute(
   argv: string[],
   options: RunOptions,
   accept: readonly number[] = [0],
+  retry?: (child: RunResult) => boolean,
 ): Promise<RunResult> {
-  const child = await withoutTracePropagation(() =>
-    run(argv, { timeoutSec: 60, ...options }),
-  );
+  const invoke = () =>
+    withoutTracePropagation(() => run(argv, { timeoutSec: 60, ...options }));
+  let child = await invoke();
+  for (let attempt = 1; attempt < 3 && retry?.(child); attempt++)
+    child = await invoke();
   assertCompleted(child, `${argv[0] ?? ""} ${argv[1] ?? ""}`, accept);
   if (child.stderr) process.stderr.write(child.stderr);
   return child;
@@ -336,15 +340,6 @@ interface SetupOptions {
   remote: string | undefined;
   files: string[] | undefined;
 }
-interface SessionFiles {
-  directory: string;
-  baseTree: string;
-  files: string;
-  diff: string;
-  fullDiff: string;
-  omitted: string;
-  emptyConfig: string;
-}
 const SETUP_USAGE =
   "setup accepts --pr <number> or --base <branch>, optionally --remote <name>, then --files <paths...>";
 const SETUP_FLAGS: Record<string, "pr" | "base" | "remote"> = {
@@ -387,24 +382,6 @@ function setupOptions(args: string[]): SetupOptions {
   if (options.pr !== undefined && options.base !== undefined)
     throw new ReviewError(SETUP_USAGE);
   return options;
-}
-function createSessionFiles(root: string): SessionFiles {
-  const directory = mkdtempSync(join(tmpdir(), REVIEW_SESSION_PREFIX));
-  const files = {
-    directory,
-    baseTree: join(directory, "base"),
-    files: join(directory, "effective-files.nul"),
-    diff: join(directory, "effective.diff"),
-    fullDiff: join(directory, "full.diff"),
-    omitted: join(directory, "effective-omitted.txt"),
-    emptyConfig: join(directory, "empty-bunfig.toml"),
-  };
-  writeFileSync(files.emptyConfig, "");
-  writeFileSync(
-    join(directory, "enter-reviewed.ts"),
-    `process.chdir(${JSON.stringify(root)});\n`,
-  );
-  return files;
 }
 async function gh(root: string, ...args: string[]): Promise<string> {
   return call(["gh", ...args], {
@@ -634,22 +611,49 @@ async function requireGitVersion(root: string): Promise<void> {
   const problem = gitVersionProblem(await git(root, "--version"));
   if (problem) throw new ReviewError(problem);
 }
+/** Git can prune the registration between making its directory and opening its lock. */
+function lostRegistration(child: RunResult, clone: string, baseTree: string) {
+  if (
+    child.code <= 0 ||
+    child.signal !== undefined ||
+    child.timedOut ||
+    child.bufferExceeded ||
+    child.spawnFailed ||
+    child.groupSurvived
+  )
+    return false;
+  const name = basename(baseTree);
+  const line = child.stderr.trimEnd().split(/\r?\n/).at(-1) ?? "";
+  const lockOwner = /(?:^|[\\/"'\s])([^\\/"'\s]+)[\\/]locked(?=[:'"\s]|$)/.exec(
+    line,
+  )?.[1];
+  if (lockOwner !== name) return false;
+  try {
+    const absent = { throwIfNoEntry: false } as const;
+    return (
+      lstatSync(join(baseTree, ".git"), absent) === undefined &&
+      lstatSync(join(clone, "worktrees", name), absent) === undefined
+    );
+  } catch (error) {
+    swallow(error, "could not verify the failed review worktree registration");
+    return false;
+  }
+}
 /** Fetch the base, register its worktree and write the session. */
 async function prepareSession(
   root: string,
+  clone: string,
   options: SetupOptions,
   files: SessionFiles,
 ): Promise<void> {
   const remote = options.remote ?? "origin";
   const base = options.base ?? (await resolveBase(root, remote, options.pr));
   await git(root, "fetch", remote, base);
-  await git(
-    root,
-    "worktree",
-    "add",
-    "--detach",
-    files.baseTree,
-    `${remote}/${base}`,
+  await execute(
+    ["git", "worktree", "add", "--detach", files.baseTree, `${remote}/${base}`],
+    { cwd: root, env: toolEnvironment(root) },
+    [0],
+    (child) => lostRegistration(child, clone, files.baseTree),
   );
   saveSession(
     root,
@@ -672,9 +676,9 @@ async function setup(args: string[]): Promise<void> {
   await sweepStaleSessions(git, root, clone);
   const files = createSessionFiles(root);
   try {
-    const owner = publishReviewOwner(files.directory, clone);
+    const owner = publishReviewOwner(files, clone);
     try {
-      await prepareSession(root, options, files);
+      await prepareSession(root, clone, options, files);
     } finally {
       closeSync(owner);
     }
