@@ -76,18 +76,121 @@ test("what it says to do follows from what the person did", async () => {
     );
   const plain = await said([answered]);
   expect(plain).toContain("write to the journal");
-  expect(plain).not.toMatch(
-    /takes its place|did not understand|There are more/,
-  );
+  expect(plain).not.toMatch(/takes its place|Explain question|There are more/);
   expect(await said([answered, { ...answered, changes: 1 }])).toContain(
     "takes its place",
   );
   expect(await said([{ ...one, number: 2, what: "explain" }])).toContain(
-    "Your person did not understand question 2. Explain it where you talk",
+    "Explain question 2 where you talk with your person.",
   );
   // It hands on a hundred at most, in five reads.
   expect(await said([answered], true)).toContain("run jig topic read answers");
 });
+
+const CHECKED = "When the Hub checked, before these entries were read,";
+const QUIET = `${CHECKED} nothing new had come for three minutes on what you waited for. Act`;
+const choice = { what: "answered", number: 1 };
+const message = { what: "own-words", number: 1 };
+const request = { what: "explain", number: 2 };
+const done = { what: "task-done", number: 2 };
+
+test.each([
+  {
+    name: "a choice",
+    entries: [choice],
+    start: `Your person answered question 1. ${QUIET}`,
+  },
+  {
+    name: "several choices",
+    entries: [choice, { ...choice, number: 2 }, choice],
+    start: `Your person answered question 1 and question 2. ${QUIET}`,
+  },
+  {
+    name: "a message",
+    entries: [message],
+    start: `Your person sent a message in their own words. ${QUIET}`,
+  },
+  {
+    name: "a request",
+    entries: [request],
+    start: `Your person asks for an explanation. ${QUIET}`,
+  },
+  {
+    name: "a choice and a message",
+    entries: [choice, message],
+    start: `Your person answered question 1 and sent a message in their own words. ${QUIET}`,
+  },
+  {
+    name: "a choice and a request",
+    entries: [choice, request],
+    start: `Your person answered question 1 and asks for an explanation. ${QUIET}`,
+  },
+  {
+    name: "a message and a request",
+    entries: [message, request],
+    start: `Your person sent a message in their own words and asks for an explanation. ${QUIET}`,
+  },
+  {
+    name: "all three",
+    entries: [choice, message, request],
+    start: `Your person answered question 1 and sent a message in their own words and asks for an explanation. ${QUIET}`,
+  },
+  {
+    name: "a finished task",
+    entries: [done],
+    start: "Your person says that task T2 is done. Act",
+  },
+  {
+    name: "a message and a finished task",
+    entries: [message, done],
+    start: `Your person sent a message in their own words. ${QUIET.replace("Act", "Your person says that task T2 is done. Act")}`,
+  },
+  {
+    name: "a message about a named question that closed",
+    entries: [message],
+    options: { numbers: [1] },
+    state: { open: [] },
+    start: `Your person sent a message in their own words. ${CHECKED} no question that you waited for was open any more. Act`,
+  },
+  {
+    name: "a message when a named question and a named task closed",
+    entries: [message],
+    options: { numbers: [1], tasks: [2] },
+    state: { open: [], openTasks: [] },
+    start: `Your person sent a message in their own words. ${CHECKED} nothing that you waited for was open any more. Act`,
+  },
+  {
+    name: "a message with several named ones open",
+    entries: [message],
+    options: { numbers: [1, 3], tasks: [2] },
+    state: { open: [1, 3], openTasks: [2] },
+    start: `Your person sent a message in their own words. ${QUIET}`,
+    open: "Questions 1 and 3 were still open at the Hub's check. Task T2 was still open at the Hub's check.",
+  },
+])(
+  "after $name it says what came, and the reason as of the check",
+  async ({ entries, options = {}, state, start, open }) => {
+    const { shown } = await waitWith(
+      [{ newest: 3, newestAtMs: now() - 200_000, unread: 1, ...state }],
+      options,
+      {
+        entries: entries.map((entry) => ({ ...entry, revision: 3, atMs: 1 })),
+        through: 3,
+        more: false,
+      },
+    );
+    const { say } = shown as { say: string };
+    expect(say).toStartWith(start);
+    expect(say).toContain(
+      "Name this revision in your next write. If the write says the revision is stale, read the topic again.",
+    );
+    // Nothing is said to be open now: an entry can have closed it.
+    expect(say).not.toMatch(/(?:is|are) still open/);
+    if (open) expect(say).toContain(open);
+    else if (!state)
+      expect(say).toContain("Question 1 was still open at the Hub's check.");
+  },
+);
 
 test("a named answer that another wait took meanwhile ends nothing with somebody else's entry", async () => {
   const other = {

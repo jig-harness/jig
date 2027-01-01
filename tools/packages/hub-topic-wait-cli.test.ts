@@ -150,6 +150,66 @@ describe.each(ENGINES)("jig topic wait on %s", (engine) => {
     expect(session.printed.join("")).not.toContain(leadKey);
   }, 60_000);
 
+  test("what came after the Hub's check is not called quiet, and a later choice makes the write stale", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopicHub(engine, scratch);
+    const { hub } = opened;
+    await using way = gateway(hub.listeners.feed.origin);
+    const { run, json, lead, topicId, page, one, two } = await sessionOf(
+      opened,
+      scratch,
+      way.origin,
+    );
+    const message = wordsTo(one);
+    const { text: _text, ...about } = message;
+    const tell = async (payload: object) =>
+      expect(await press(hub, page, "decision.tell", payload)).toMatchObject({
+        status: 200,
+      });
+    await tell(message);
+    scratch.advance(QUIET);
+    // The request comes when the Hub has read that it was quiet.
+    watchReads(opened).after = () =>
+      tell({ ...about, act: "explain", idempotencyKey: "explain-late" });
+    const release = way.arm('"view":"answers"', "after");
+    const waiting = run(words(`topic wait 1 --lead ${lead}`));
+    try {
+      await until(() => way.stopped.here, 20_000);
+      await answer(hub, page, two);
+    } finally {
+      way.open();
+      release();
+    }
+    const { stdout } = await waiting;
+    const shown: unknown = JSON.parse(stdout);
+    expect(shown).toEqual({
+      end: "answered",
+      say: expect.stringMatching(
+        /^Your person sent a message in their own words and asks for an explanation\. When the Hub checked, before these entries were read, nothing new had come for three minutes/,
+      ),
+      topicId,
+      revision: 4,
+      entries: [
+        expect.objectContaining({ what: "own-words", number: 1 }),
+        expect.objectContaining({ what: "explain", number: 1 }),
+      ],
+      more: false,
+      open: [1],
+      openTasks: [],
+    });
+    const journal = (revision: number) =>
+      words(
+        `topic write journal --lead ${lead} --revision ${revision} --file -`,
+      );
+    const reply = shown as { revision: number; say: string };
+    const input = "Question 1 needs an explanation.";
+    const stale = await run(journal(reply.revision), { input, exit: 5 });
+    expect(stale.stderr).toStartWith("stale-revision:");
+    expect(reply.say).toContain("is stale, read the topic again.");
+    const { revision } = await json(words(`topic read resume ${topicId}`));
+    await run(journal(Number(revision)), { input });
+  }, 60_000);
+
   test("the time limit, a signal, a lost lead and an ended token each have their exit code", async () => {
     using scratch = enrollmentScratch();
     await using opened = await openTopicHub(engine, scratch);

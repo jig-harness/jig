@@ -6,8 +6,8 @@ release: minor
 
 - An agent's session waits for its person's answers with `jig topic wait --lead
   <name>`, and no model runs meanwhile. The command ends three minutes after the
-  last answer and prints what was answered in one line, up to a hundred answers,
-  and says how to read the rest. With the
+  last answer, message or request for an explanation, prints them in one line, up
+  to a hundred, and says how to read the rest. With the
   numbers of questions it ends as soon as none of them is open. Its exit code
   tells an answer from a question that ended without one, the time limit, a lost
   lead, lost access and a cancelled wait
