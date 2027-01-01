@@ -720,7 +720,13 @@ export async function recoverStorage(
     const writer = coordinatorWriter(connection, options, now, cycles);
     activeWriter = writer;
     const load = hostLoadOperations(read, now);
-    const readers = recoveredReaders(store.openReader, read, writer, load);
+    const readers = recoveredReaders(
+      store.openReader,
+      read,
+      writer,
+      load,
+      options.onUnreadableWork,
+    );
     activeReaders = readers;
     const { feed, readViewer, serves: served } = readers;
     const held = heldSources(fence.recoveryEpoch, config.registrySources);

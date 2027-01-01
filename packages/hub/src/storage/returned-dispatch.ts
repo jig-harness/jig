@@ -6,6 +6,7 @@ import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { LAPSED } from "./lapse.ts";
 import { ASKED } from "./question-record.ts";
+import { offerPayloadOf } from "./records.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import {
   type ClaimedField,
@@ -41,9 +42,9 @@ const returned = (workId: SQL) => sql`FROM work_order AS b
   JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
   WHERE b.p='work' AND b.work_id=${workId} AND b.remaining>=1
     AND o.status='claimed'
-    AND json_type(o.payload,'$.automatic') IS NULL
-    AND json_type(o.payload,'$.round') IS NULL
-    AND json_type(o.payload,'$.followup') IS NULL
+    AND json_type(${offerPayloadOf(workId)},'$.automatic') IS NULL
+    AND json_type(${offerPayloadOf(workId)},'$.round') IS NULL
+    AND json_type(${offerPayloadOf(workId)},'$.followup') IS NULL
     AND NOT EXISTS (SELECT 1 FROM attempt AS a
       WHERE a.p=d.p AND a.work_id=d.work_id AND a.attempt_no>=d.attempt_no
         AND (a.terminal IS NULL OR a.terminal NOT IN

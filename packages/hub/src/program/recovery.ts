@@ -19,6 +19,7 @@ import type {
 import { diagnose, type FailureContext } from "../storage/recover.ts";
 import type { RecoverySource } from "./config.ts";
 import { failureFields } from "./failure-fields.ts";
+import { logUnreadableWork } from "./unreadable-work-log.ts";
 import { Refusal, checked, checkedAsync, primary } from "./failure.ts";
 import {
   connect,
@@ -36,6 +37,10 @@ export interface RecoveryPorts {
   readonly logPath?: string;
   /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
+  /** Told of a work item with a damaged record. */
+  readonly onUnreadableWork?: NonNullable<
+    HubRecoveryOptions["onUnreadableWork"]
+  >;
   /** Looks at what the recovery will leave, while it is rehearsed. */
   readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
   /** Runs after the rehearsal. What it refuses has changed nothing. */
@@ -123,6 +128,7 @@ export async function recoverAuthority(
     coordinator,
     logPath,
     onFailure,
+    onUnreadableWork,
     onRehearsed,
     beforeFence,
     onFenced,
@@ -179,6 +185,7 @@ export async function recoverAuthority(
     now: clock.wallMs,
     ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
+    ...(onUnreadableWork ? { onUnreadableWork } : {}),
     ...(onFenced ? { onFenced } : {}),
     ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
   };
@@ -381,6 +388,7 @@ export async function connectRecovery(
           meet?.(error);
           report(error, context);
         },
+        onUnreadableWork: logUnreadableWork(logger),
         ...(logPath === undefined ? {} : { logPath }),
         ...checks,
       },

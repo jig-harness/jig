@@ -169,6 +169,17 @@ export function dashboardState(
   ): Promise<DashboardState> => {
     const owner: CursorOwner = ownerOf(access, epoch);
     const key = JSON.stringify([owner, query, trackerKeyStamp(scoped)]);
+    // What a read past damage finds is not kept, and it needs nothing kept.
+    if (storage.damaged)
+      return await read(
+        storage,
+        turn,
+        access,
+        scoped,
+        visible,
+        query,
+        position,
+      );
     const match = saved.get(key);
     if (
       match &&

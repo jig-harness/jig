@@ -81,6 +81,8 @@ export interface BoundRepository {
 }
 
 const MAX_REASON = 256;
+const UNREADABLE =
+  "Jig can't read a stored record of this item. Jig's log names it for the administrator.";
 const ENDED = {
   merged: "Merged at its source.",
   closed: "Closed at its source.",
@@ -770,6 +772,22 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     };
   }
 
+  /** What the plain columns say of an item with a damaged record. */
+  const unreadableRow = (
+    { workId, item, changedAtMs }: WorkItem,
+    repoId: string,
+  ): Row => ({
+    workId,
+    repoId,
+    ...facts(item),
+    ...linkTo(workId, repoId, item, sites),
+    state: sourceEnd(item) ?? "checking",
+    checking: true,
+    evidenceRevision: item.evidenceRevision,
+    updatedAtMs: changedAtMs,
+    reason: UNREADABLE,
+  });
+
   return {
     names,
     nameOf,
@@ -779,8 +797,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     /** The row, made of what this reader may know of the work. */
     rowOf(work: WorkItem, access: ViewerAccess, ...more: RowDetails) {
       const repoId = nameOf(work.item);
-      return repoId === undefined
-        ? undefined
+      if (repoId === undefined) return undefined;
+      return work.unreadable
+        ? unreadableRow(work, repoId)
         : rowOf(withoutNames(work, access, repoId), access, ...more);
     },
   };

@@ -3,7 +3,7 @@ import { once } from "./item-facts.ts";
 import { publisherBasePending } from "./base-mergeability.ts";
 // The evidence and verdict of a governed read belong to the same decision as
 // the pull projection. Both replay through the existing durable tables.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import {
   FAILED_CHECK_NAMES,
   headChecks,
@@ -17,7 +17,7 @@ import {
   UNREAD_FACTS,
 } from "../core/pull-readiness.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
-import { decidedNow } from "./records.ts";
+import { decidedNow, jsonOrNone } from "./records.ts";
 import { recordReviewerHealth, reviewerReadFields } from "./reviewer-health.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
@@ -220,10 +220,12 @@ export function recordPullReadiness(
   return waits;
 }
 
-/** The latest governed read of a pull in an alias named i. */
-export const storedReadinessBody = sql`(SELECT body FROM event_record
+const newestReadiness = (body: SQL) => sql`(SELECT ${body} FROM event_record
   WHERE p=i.p AND entity=i.item AND family=${FAMILY}
   ORDER BY revision DESC LIMIT 1)`;
+
+/** The latest governed read of a pull in an alias named i. */
+export const storedReadinessBody = newestReadiness(sql`body`);
 
 /** An admitted review comment can expire before its containing pull read.
  * Only open pulls with potentially current readiness can change for this. */
@@ -234,7 +236,7 @@ export const expiredReviewPermissions = (
 ) =>
   sql`SELECT i.p AS partition,i.item FROM partition_head AS h
     CROSS JOIN source_item AS i ON i.p=h.p AND i.closed_ms IS NULL
-    CROSS JOIN json_each(${storedReadinessBody},'$.facts.reviewPermissionPoints') AS point
+    CROSS JOIN json_each(${newestReadiness(jsonOrNone(sql`body`))},'$.facts.reviewPermissionPoints') AS point
     WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
       AND ${repositoryIds ? within(repositoryIds) : sql`1`}
       AND i.readiness_expires>${fromMs}

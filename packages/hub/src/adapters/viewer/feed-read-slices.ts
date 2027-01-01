@@ -1,7 +1,7 @@
 import type { ViewerSnapshotRequest } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../../storage/index.ts";
-import type { ReadTurn } from "../../storage/viewer-read.ts";
+import { type ReadTurn, goingPastDamage } from "../../storage/viewer-read.ts";
 import {
   type WorkRepository,
   workRepositoryMatches,
@@ -191,7 +191,10 @@ export function readChangesInSlices({
   }
 
   let moment = 0;
-  return storage.readViewer(
+  const readViewer = query.views.includes("work")
+    ? goingPastDamage(storage.readViewer)
+    : storage.readViewer;
+  return readViewer(
     () => {
       moment = now();
       if (

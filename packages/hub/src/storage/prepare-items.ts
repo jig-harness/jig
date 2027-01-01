@@ -5,7 +5,9 @@
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
 import {
+  addFacts,
   eventKey,
+  FACTS,
   type ItemFacts,
   itemFacts,
   sourceKey,
@@ -24,6 +26,7 @@ import {
   openedByWork,
   readPullOpenings,
 } from "./publication.ts";
+import { pastDamage, triedInSteps } from "./past-damage.ts";
 import { SETTLEMENT_FAMILY } from "./pull-settlement.ts";
 import { AWAITED_ISSUE } from "./awaited-issue.ts";
 import { TAKEOVER_FAMILY, takenPullIds } from "./pull-takeover.ts";
@@ -260,6 +263,36 @@ export function* prepareItems(
   workIds: readonly string[],
 ): Generator<void, void> {
   if (!db.pinned) return;
+  if (pastDamage(db)) yield* preparePast(db, workIds);
+  else yield* prepareAll(db, workIds);
+}
+
+/** One damaged record ends the read of all its neighbours too, so halves are
+ * read until it is alone. That item then has no prepared facts: its own reads
+ * find the damage. */
+function* preparePast(
+  db: Queries,
+  workIds: readonly string[],
+): Generator<void, void> {
+  const kept = itemFacts(db);
+  db.pinned?.delete(FACTS);
+  const isRead = yield* triedInSteps(db, prepareAll(db, workIds));
+  const added = isRead ? itemFacts(db) : undefined;
+  const isFull = (kept?.prepared.size ?? 0) + workIds.length > KEPT_ITEMS;
+  if (kept && !(added && isFull)) {
+    keepFacts(db, kept);
+    if (added) addFacts(kept, added);
+  }
+  if (isRead || workIds.length < 2) return;
+  const half = Math.ceil(workIds.length / 2);
+  yield* preparePast(db, workIds.slice(0, half));
+  yield* preparePast(db, workIds.slice(half));
+}
+
+function* prepareAll(
+  db: Queries,
+  workIds: readonly string[],
+): Generator<void, void> {
   const kept = itemFacts(db);
   const ids = workIds
     .filter((id) => !kept?.prepared.has(id) && sourceItemOf(id))

@@ -62,7 +62,8 @@ export async function warmFeed(
   // Nobody may read every bound repository.
   const scope = repositoryScope(repositories);
   const givingWay: Pick<RecoveredHubStorage, "readViewer"> = {
-    readViewer: (at, run, given) => storage.readViewer(at, run, given, true),
+    readViewer: (at, run, given, _givesWay, goesPast) =>
+      storage.readViewer(at, run, given, true, goesPast),
   };
   const built = await readWorkSnapshot(
     givingWay,
