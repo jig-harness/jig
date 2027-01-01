@@ -27,7 +27,7 @@ import {
   readinessDeadlinesAfter,
   unreadSince,
 } from "./readiness-attempt.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, jsonOrNone, offerPayloadOf } from "./records.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import type { SourceItemRef, TrustedRead } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
@@ -102,7 +102,7 @@ export function clearedConflict(
 ): boolean {
   if (!compared) return false;
   const round = (field: string) =>
-    sql.raw(`json_extract(o.payload,'$.round.${field}')`);
+    sql`json_extract(${offerPayloadOf(workId)},${sql.raw(`'$.round.${field}'`)})`;
   return !!first(
     db,
     sql`SELECT 1 FROM attempt_recovery AS r
@@ -342,13 +342,14 @@ function handoff(
 
 /** Read the deadlines for Work and Inbox to wake without another forge read. */
 export function repairWaitDeadlinesAfter(fromMs: number) {
-  const since = sql`COALESCE(json_extract(e.body,'$.roundWait.countedFrom'),json_extract(e.body,'$.roundWait.since'))`;
+  const body = jsonOrNone(sql`e.body`);
+  const since = sql`COALESCE(json_extract(${body},'$.roundWait.countedFrom'),json_extract(${body},'$.roundWait.since'))`;
   return sql`
     SELECT i.p AS partition,i.item,${since}+${WAIT_MS} AS at
     FROM ${openPullsWithLatest(PULL_READINESS)}
     WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_state='open'
       AND ${since}>${fromMs - WAIT_MS}
-      AND i.head_sha=json_extract(e.body,'$.headSha')
+      AND i.head_sha=json_extract(${body},'$.headSha')
     UNION ALL ${readinessDeadlinesAfter(fromMs, WAIT_MS)}
   `;
 }

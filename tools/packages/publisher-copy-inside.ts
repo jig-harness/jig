@@ -6,13 +6,13 @@ import {
   closeSync,
   mkdirSync,
   openSync,
-  readFileSync,
   rmSync,
   statfsSync,
   writeSync,
 } from "node:fs";
 import { diskRefusal } from "../../packages/dispatcher/src/disk-refusal.ts";
 import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
+import { requireSmallMount } from "./small-disk-fixture.ts";
 
 export interface Tried {
   readonly room: number;
@@ -21,7 +21,6 @@ export interface Tried {
   readonly later: string;
 }
 
-const MOST_BYTES = 64 << 20;
 const PATCH =
   "diff --git a/new b/new\nnew file mode 100644\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+work\n";
 
@@ -33,12 +32,7 @@ if (import.meta.main) {
     process.argv.slice(2);
   const room = amounts.map(Number);
   const isKnown = known === "known";
-  const mounted = readFileSync("/proc/self/mountinfo", "utf8")
-    .split("\n")
-    .some((line) => line.split(" ")[4] === place);
-  const { blocks, bsize } = statfsSync(place);
-  // Nothing is filled that is not the small mount.
-  assert(mounted && blocks * bsize <= MOST_BYTES, `${place} is no small mount`);
+  requireSmallMount(place);
 
   const fill = `${place}/fill`;
   const free = () => {

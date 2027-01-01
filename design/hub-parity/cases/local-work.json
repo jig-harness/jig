@@ -1332,6 +1332,38 @@
       "duty": "failure",
       "outcome": "failed",
       "result": "too many questions are open"
+    },
+    {
+      "type": "exercise",
+      "at": 165,
+      "workflow": "cli:task",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "hands the task over, changes it, opens it again with a reason or withdraws it"
+    },
+    {
+      "type": "exercise",
+      "at": 166,
+      "workflow": "cli:task",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the task is not in the state that the step needs"
+    },
+    {
+      "type": "exercise",
+      "at": 167,
+      "workflow": "cli:task",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "another session has the lead"
+    },
+    {
+      "type": "exercise",
+      "at": 168,
+      "workflow": "cli:task",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "too many tasks are open"
     }
   ],
   "baseline": {

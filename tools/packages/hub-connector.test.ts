@@ -2,6 +2,7 @@
 // reports and inventories under its live grant, replies that repeat, and a
 // credential that reaches nothing else.
 import { generateKeyPairSync, sign } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, spyOn, test } from "bun:test";
 import { createHubTransport } from "../../packages/integration/src/hub-transport.ts";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
@@ -11,7 +12,11 @@ import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { host } from "../../packages/protocol/src/bindings/host.ts";
-import { observation } from "../design/hub-storage-fixture.ts";
+import {
+  databaseAt,
+  observation,
+  onPostgres,
+} from "../design/hub-storage-fixture.ts";
 import {
   type Connector,
   enrollConnector,
@@ -194,6 +199,81 @@ describe("a report", () => {
     await until(() => left() === undefined);
   });
 });
+
+test("the periodic sweep carries a notice that arrived after startup", async () => {
+  using scratch = enrollmentScratch();
+  const clock = createScriptedClock();
+  await using hub = await openHub(scratch, "hub", {
+    connectors: { clock: { ...clock, wallMs: scratch.clock.now } },
+  });
+  await until(() => clock.pendingSleeps() > 0, 2_000);
+  await hub.hub.addPartition(TRACKER);
+  await hub.hub.recordSourceObservation({
+    kind: "tracker",
+    trust: "connector",
+    coverage: "complete",
+    observation: issue("periodic-late"),
+  });
+  const pending = () => hub.hub.nextSourceInvalidation(TRACKER);
+  expect(pending()).toBeDefined();
+  scratch.advance(30_000);
+  await clock.advance(30_000);
+  await until(() => pending() === undefined, 2_000);
+}, 8_000);
+
+test.skipIf(onPostgres)(
+  "the default SQLite sweep parks and a direct write waits for restart replay",
+  async () => {
+    using scratch = enrollmentScratch();
+    using timers = spyOn(globalThis, "setTimeout");
+    const appending = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let replaying = false;
+    await using hub = await openHub(scratch, "hub", {
+      wrapLog: (log) => ({
+        ...log,
+        async append(entry) {
+          if (replaying && entry.partition === "work") {
+            appending.resolve();
+            await release.promise;
+          }
+          return log.append(entry);
+        },
+      }),
+    });
+
+    await hub.waitForFirstConnectorSweep();
+    await hub.hub.addPartition(TRACKER);
+    await hub.hub.recordSourceObservation({
+      kind: "tracker",
+      trust: "connector",
+      coverage: "complete",
+      observation: issue("on-restart"),
+    });
+    const pending = () => hub.hub.nextSourceInvalidation(TRACKER);
+    expect(pending()).toBeDefined();
+    // An ordinary connector sleep arms the 30-second periodic timer.
+    expect(timers.mock.calls.some(([, delay]) => delay === 30_000)).toBe(false);
+
+    using writer = databaseAt(hub.config.databasePath);
+    writer.run("PRAGMA busy_timeout=0");
+    replaying = true;
+    let write: Promise<void>;
+    try {
+      await hub.restart();
+      await appending.promise;
+      write = hub.waitForFirstConnectorSweep().then(() => {
+        writer.run("CREATE TABLE fixture_write (id INTEGER PRIMARY KEY)");
+      });
+      // Give an already-settled wait its turn while the append owns the lock.
+      await Promise.race([write, setImmediate()]);
+    } finally {
+      release.resolve();
+    }
+    await write;
+    expect(pending()).toBeUndefined();
+  },
+);
 
 test.each([0, 360_000])("allows intake after %i ms", async (elapsed) => {
   using scratch = enrollmentScratch();

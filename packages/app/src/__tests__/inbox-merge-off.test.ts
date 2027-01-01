@@ -3,7 +3,9 @@
 // off for the repository.
 import { expect, test } from "bun:test";
 import type { MergeControl } from "@jig/protocol/contract";
+import type { LiveState } from "../live-viewer.ts";
 import { until, useDocument } from "./dom.ts";
+import { hello } from "./fixtures.ts";
 import { inbox, mergeable, pull, ready } from "./inbox-fixture.ts";
 import { withStorage } from "./storage.ts";
 
@@ -173,12 +175,25 @@ test("a card whose merge is under way keeps its question", () =>
     view.dispose();
   }));
 
+/** May not merge, and is the reviewer `octo`. */
+const REVIEWS = {
+  authority: {
+    ...hello,
+    capabilities: ["work.read"],
+    repositories: [pull.repoId],
+    workIdentities: [{ source: "github.com", id: "octo" }],
+  },
+} satisfies Partial<LiveState>;
+
 test("a person who may not merge is asked nothing, in the list or on the card", () =>
   withStorage(async () => {
-    const { view } = await inbox(["work.read"], ready, {
+    const { view, set } = await inbox(["work.read"], ready, {
       ...pull,
       url: PULL_URL,
     });
+    // It waits for others until a review is asked of this person.
+    expect(view.root.querySelector(".inbox-row")).toBeNull();
+    set([ready], { ...pull, requestedReviewers: ["octo"] }, REVIEWS);
     const line = view.root.querySelector(".inbox-row .record-title");
     expect(line?.textContent).toBe("“Export report” can’t be merged here now");
     expect(view.detail.querySelector("h2")?.textContent).toBe(

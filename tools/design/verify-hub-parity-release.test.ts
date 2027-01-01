@@ -29,6 +29,7 @@ const HARNESS_OWN = [
   "skill",
   "topic",
   "decision",
+  "task",
 ];
 
 describe("hub parity release", () => {

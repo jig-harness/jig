@@ -16,17 +16,15 @@ import {
   MAX_PERSON_WRITES_PER_HOUR,
 } from "@jig/protocol/decision-calls";
 import { hidesText } from "../../../../plugin/shared/decisions/question.ts";
-import { operatesOn } from "../core/viewer/access.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
-import { GITHUB_FORGE } from "../program/sources-config.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { ConfiguredRepository, Decision } from "../storage/connection.ts";
-import { repoPartition } from "../storage/records.ts";
 import type { StoredCard } from "../storage/topic-answer-reads.ts";
 import type { AnsweringPerson } from "../storage/topic-answers.ts";
 import { markAfterAsk } from "../storage/topic-asks.ts";
 import type { IdentityContext } from "./context.ts";
+import { decidesInRepositories } from "./decides-in.ts";
 import { reply } from "./joins.ts";
 import { laterQuestions } from "./later-questions.ts";
 import { notHere, pagePeople, shownTime, told } from "./page-people.ts";
@@ -111,18 +109,7 @@ export function decisionHandlers(
   const { hub, now } = context;
   const { admitted, senderOf, nameOf } = pagePeople(context, viewers);
   const aside = laterQuestions(context.databasePath);
-  const repoIds = new Map(
-    repositories.map(({ repositoryId, repoId }) => [
-      repoPartition(GITHUB_FORGE, repositoryId),
-      repoId,
-    ]),
-  );
-  /** A place that this Hub cannot name is one where nobody decides here. */
-  const decidesIn = (access: ViewerAccess) => (partitions: readonly string[]) =>
-    partitions.every((partition) => {
-      const repoId = repoIds.get(partition);
-      return repoId !== undefined && operatesOn(access, repoId);
-    });
+  const decidesIn = decidesInRepositories(repositories);
 
   function author(
     request: HubRequest,
@@ -229,6 +216,7 @@ export function decisionHandlers(
     person: string,
     aside: ReadonlyMap<string, number>,
     stored: StoredCard,
+    asksReported: boolean,
   ): Promise<DecisionCard> {
     const {
       waits: _waits,
@@ -239,14 +227,17 @@ export function decisionHandlers(
     } = stored;
     let answered: DecisionCard["answer"] = null;
     if (given) {
-      const { actor, pressed, atMs, ...rest } = given;
-      // The card cannot say how else an answer came, so it names nobody then.
-      const you = pressed && actor === person;
+      const { actor, pressed, atMs, reported, ...rest } = given;
+      // A page that cannot say that an agent reported it must not say that the
+      // person answered, so it hears of somebody's answer.
+      const isNamed = pressed || (reported !== undefined && asksReported);
+      const you = isNamed && actor === person;
       answered = {
         ...rest,
         you,
-        name: pressed && !you ? await nameOf(actor) : null,
+        name: isNamed && !you ? await nameOf(actor) : null,
         atMs: shownTime(atMs, you),
+        ...(reported && asksReported ? { reported } : {}),
       };
     }
     return {
@@ -282,7 +273,13 @@ export function decisionHandlers(
     const fitting = async (cards: readonly StoredCard[]) => {
       const fit: DecisionCard[] = [];
       for (const stored of cards) {
-        const card = await shown(access, person, until, stored);
+        const card = await shown(
+          access,
+          person,
+          until,
+          stored,
+          request.reportedAnswers === true,
+        );
         room -= Buffer.byteLength(JSON.stringify(card)) + 1;
         if (room < 0) break;
         fit.push(card);

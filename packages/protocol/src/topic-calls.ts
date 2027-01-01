@@ -1,7 +1,9 @@
-// Scope: the four calls by which an agent works with a topic: write to it
-// (`topic.write`), ask one to five questions in it (`decision.ask`), read it
-// (`topic.read`) and wait for answers in it (`topic.wait`). Only a token that a person made for an agent makes them. An
-// answer, sharing and "done" are a person's, so no message here has them.
+// Scope: the five calls by which an agent works with a topic: write to it
+// (`topic.write`), ask one to five questions in it (`decision.ask`), hand over a
+// task (`task.write`), read it (`topic.read`) and wait for answers in it
+// (`topic.wait`). Only a token that a person made for an agent makes them. An
+// answer, sharing and "done" are a person's, so no message here has them. A
+// `report` says what the token's own person answered in the agent's chat.
 // Outside the frozen Hub 1.0 contract, so an older Hub answers 404. Before a Hub
 // serves these calls, it has to have served the storage release (schema 14, and
 // several texts in one entry of the recovery log), and a backup comes first.
@@ -33,6 +35,10 @@ export const TOPIC_WRITE_PATH = "/feed/topics/write";
 export const TOPIC_READ_PATH = "/feed/topics/read";
 export const TOPIC_WAIT_PATH = "/feed/topics/wait";
 export const DECISION_ASK_PATH = "/feed/decisions/ask";
+export const TASK_WRITE_PATH = "/feed/tasks/write";
+/** A command that knows tasks says so. To any other, the Hub tells what the
+ * person did with a task in words, and leaves tasks out of the history. */
+export const TASKS_HEADER = "x-jig-tasks";
 /** The whole request, as the listener takes it. */
 export const MAX_TOPIC_WRITE_BYTES = 32 * 1024;
 export const MAX_ASK_BYTES = 64 * 1024;
@@ -45,6 +51,13 @@ export const MAX_JOURNAL_CHARACTERS = 4_000;
 export const MAX_TITLE_CHARACTERS = 256;
 export const MAX_QUESTIONS_PER_HOUR = 60;
 export const MAX_OPEN_QUESTIONS = 100;
+export const MAX_TASKS_PER_HOUR = 60;
+export const MAX_OPEN_TASKS = 100;
+export const MAX_TASK_STEPS = 64;
+/** What the Hub keeps of the words of one task. A whole request has a little
+ * more room, so that a task over this is told its size. */
+export const MAX_TASK_TEXT_BYTES = 24 * 1024;
+export const MAX_REASON_CHARACTERS = 512;
 /** Each write stays in the permanent log, so there is an end to these too. */
 export const MAX_TOPIC_WRITES_PER_HOUR = 240;
 export const MAX_TOPICS_PER_HOUR = 20;
@@ -53,6 +66,10 @@ export const MAX_RESUME_BYTES = 1_000;
 export const MAX_FOUND_TOPICS = 20;
 export const MAX_HISTORY = 50;
 export const MAX_ANSWERS_READ = 20;
+/** The answers that one message of a person can give. */
+export const MAX_REPORTED = 20;
+/** A message of the person as the agent quotes it. */
+export const MAX_QUOTE_CHARACTERS = 4_000;
 /** The longest that one `topic.wait` is held, as a poll of the feed. */
 export const MAX_WAIT_HELD_MS = 30_000;
 /** The highest first number that a topic goes on from. */
@@ -149,6 +166,37 @@ export const EMPTY_BRIEF: TopicBrief = {
 const LED = { topicId, revision: positive, term: positive, leadKey };
 const KEYED = { idempotencyKey: id };
 
+const reportedAnswers = listOf(
+  closed({
+    number: positive,
+    /** The version that was asked. */
+    version: positive,
+    /** The option by the name that the agent gave it. */
+    option: optionId,
+  }),
+  1,
+  MAX_REPORTED,
+);
+/** What the person answered in the agent's chat: with a message, quoted here,
+ * or by pressing an option in the agent's own dialog. It names nobody, because
+ * it is always the token's own person. */
+const report = either(
+  closed({ answers: reportedAnswers, quote: words(MAX_QUOTE_CHARACTERS) }),
+  closed({ answers: reportedAnswers, pressed: literal(true) }),
+);
+export type ReportedAnswers = ReadShape<typeof report>;
+/** Why one answer of a report was left out, while the others count. */
+export const REPORT_LEFT = [
+  "protected",
+  "answered",
+  "closed",
+  "changed",
+  "waits",
+  "erased",
+  "repository",
+] as const;
+export type ReportLeft = (typeof REPORT_LEFT)[number];
+
 const WRITES = {
   create: closed(
     { act: literal("create"), title: words(MAX_TITLE_CHARACTERS), ...KEYED },
@@ -166,6 +214,7 @@ const WRITES = {
     ...LED,
     ...KEYED,
   }),
+  report: closed({ act: literal("report"), report, ...LED, ...KEYED }),
   /** The session received every answer up to this revision. It adds no event,
    * and saying it again, or less than before, changes nothing. */
   heard: closed({
@@ -182,12 +231,18 @@ const WRITE = either(
   WRITES.lead,
   WRITES.brief,
   WRITES.journal,
+  WRITES.report,
   WRITES.heard,
 );
 export type TopicWrite = ReadShape<typeof WRITE>;
 
 const RECEIPT = { topicId, revision: positive, term: positive };
-const WRITTEN = closed(RECEIPT, { leadKey });
+const WRITTEN = closed(RECEIPT, {
+  leadKey,
+  /** With a report: the answers that were recorded, and those that were not. */
+  reported: listOf(closed({ number: positive, answerNo: positive })),
+  left: listOf(closed({ number: positive, why: oneOf(REPORT_LEFT) })),
+});
 export type TopicReceipt = ReadShape<typeof WRITTEN>;
 
 const line = words(MAX_QUESTION_BYTES);
@@ -267,6 +322,94 @@ const ASK = closed({
 });
 export type DecisionAsk = ReadShape<typeof ASK>;
 
+/** Something to do that only a person can do. What the agent left out is shown
+ * as not stated. */
+const taskWording = closed(
+  {
+    title: words(MAX_TITLE_CHARACTERS),
+    steps: listOf(effect, 1, MAX_TASK_STEPS),
+  },
+  {
+    /** Where it is done. */
+    place: note,
+    /** About how long it takes. */
+    minutes: safeInt(1, 10_080),
+    /** How the person sees that it worked. */
+    check: effect,
+    /** What stands still until then, in the agent's words. */
+    holdsUp: listOf(note, 1, 32),
+  },
+);
+export type TaskWording = ReadShape<typeof taskWording>;
+/** Null once the words were erased. */
+export const taskWords = nullable(taskWording);
+const task = closed(
+  { wording: taskWording },
+  {
+    /** Whether named work stands still because of it. */
+    stopped: bool,
+    dueAtMs: STATED.dueAtMs,
+    /** `phone` for a task that a phone is enough for. */
+    device: STATED.device,
+  },
+);
+export type AskedTask = ReadShape<typeof task>;
+/** A question or a task of the topic, by the name that people give it. */
+export const entryName = text(/^[DT][1-9][0-9]{0,8}$/);
+const entryNames = listOf(entryName, 1, 20);
+
+const TASK_WRITES = {
+  add: closed(
+    { act: literal("add"), task, ...LED, ...KEYED },
+    {
+      /** What waits for this task, and what this task waits for. */
+      blocks: entryNames,
+      after: entryNames,
+    },
+  ),
+  /** Other words for an open task. A person who has the old ones open is told,
+   * and can't say of those that it is done. */
+  revise: closed({
+    act: literal("revise"),
+    number: positive,
+    task,
+    ...LED,
+    ...KEYED,
+  }),
+  /** The session looked, and it is not done. The person reads the reason. */
+  reopen: closed({
+    act: literal("reopen"),
+    number: positive,
+    reason: words(MAX_REASON_CHARACTERS),
+    ...LED,
+    ...KEYED,
+  }),
+  withdraw: closed({
+    act: literal("withdraw"),
+    number: positive,
+    ...LED,
+    ...KEYED,
+  }),
+};
+const TASK_WRITE = either(
+  TASK_WRITES.add,
+  TASK_WRITES.revise,
+  TASK_WRITES.reopen,
+  TASK_WRITES.withdraw,
+);
+export type TaskWrite = ReadShape<typeof TASK_WRITE>;
+const TASK_WRITTEN = closed({
+  ...RECEIPT,
+  askId,
+  number: positive,
+  version: positive,
+  state: oneOf(TOPIC_VALUES.askStates),
+  /** The open questions and tasks that wait for this one now, or with a
+   * withdrawal those that waited for it. */
+  blocks: listOf(entryName),
+});
+export type TaskReceipt = ReadShape<typeof TASK_WRITTEN>;
+
 const policy = oneOf(TOPIC_VALUES.policies);
 const ASKED = closed({
   ...RECEIPT,
@@ -287,7 +430,9 @@ const READ = either(
     { after: count, limit: safeInt(1, MAX_HISTORY) },
   ),
   closed({ view: literal("question"), topicId, number: positive }),
-  /** Left out, `after` is what the leading session said that it received. */
+  closed({ view: literal("task"), topicId, number: positive }),
+  /** Left out, `after` is what the leading session said that it received. One
+   * beyond that goes on with what is unread, and any other reads all again. */
   closed({ view: literal("answers"), topicId }, { after: count }),
 );
 export type TopicRead = ReadShape<typeof READ>;
@@ -302,21 +447,30 @@ const waiting = closed({
   dueAtMs: nullable(epochMs),
 });
 export type WaitingQuestion = ReadShape<typeof waiting>;
-const RESUMED = closed({
-  view: literal("resume"),
-  topicId,
-  revision: positive,
-  title: kept,
-  term: positive,
-  nextAct: kept,
-  /** Whether the next act stands here whole, or only in the brief. */
-  cut: bool,
+/** The tasks that nobody did yet, for a command that knows them. */
+const openTasks = closed({
   open: count,
-  stopping: count,
-  /** How many answers and words of the person no session received yet. */
-  unread: count,
-  waiting: listOf(waiting, 0, 3),
+  /** Those that wait for the person, in the order in which they see them. */
+  waiting: listOf(positive, 0, 3),
 });
+const RESUMED = closed(
+  {
+    view: literal("resume"),
+    topicId,
+    revision: positive,
+    title: kept,
+    term: positive,
+    nextAct: kept,
+    /** Whether the next act stands here whole, or only in the brief. */
+    cut: bool,
+    open: count,
+    stopping: count,
+    /** How many answers and words of the person no session received yet. */
+    unread: count,
+    waiting: listOf(waiting, 0, 3),
+  },
+  { tasks: openTasks },
+);
 export type ResumedTopic = ReadShape<typeof RESUMED>;
 const UNCHANGED = closed({
   view: literal("unchanged"),
@@ -364,8 +518,19 @@ const WHAT = [
   "own-words",
   "explain",
 ] as const;
+/** What happened to a task. Only a command that knows tasks reads these. */
+export const TASK_EVENTS = [
+  "task-added",
+  "task-revised",
+  "task-withdrawn",
+  "task-reopened",
+  "task-done",
+  "task-words",
+] as const;
 /** What an agent reads in the history. */
-export type TopicHistoryKind = (typeof WHAT)[number];
+export type TopicHistoryKind =
+  | (typeof WHAT)[number]
+  | (typeof TASK_EVENTS)[number];
 /** Every kind of change. The Hub gives it, and no sender names one. An agent
  * hears of an archived topic in words instead, so a command that is older than
  * the last two kinds goes on reading. */
@@ -379,7 +544,7 @@ const HISTORY = closed({
       {
         revision: positive,
         atMs: epochMs,
-        what: oneOf(WHAT),
+        what: oneOf([...WHAT, ...TASK_EVENTS]),
         term: positive,
       },
       { text: kept, numbers: listOf(positive, 1, MAX_ASK_BATCH) },
@@ -418,6 +583,35 @@ const ONE = closed({
   words: questionWords,
 });
 export type OneQuestion = ReadShape<typeof ONE>;
+const ONE_TASK = closed({
+  view: literal("task"),
+  topicId,
+  revision: positive,
+  askId,
+  number: positive,
+  version: positive,
+  state: oneOf(TOPIC_VALUES.askStates),
+  /** Whether it waits for another entry that is still open. */
+  waits: bool,
+  askedAtMs: epochMs,
+  stopped: bool,
+  dueAtMs: nullable(epochMs),
+  device: oneOf(TOPIC_VALUES.devices),
+  /** When the person last said that it is done, which version they read, and
+   * why the task was opened again after that, if it was. */
+  done: nullable(
+    closed({
+      doneNo: positive,
+      version: positive,
+      atMs: epochMs,
+      reopened: nullable(closed({ atMs: epochMs, reason: kept })),
+    }),
+  ),
+  /** What waits for it. */
+  blocks: listOf(entryName),
+  words: taskWords,
+});
+export type OneTask = ReadShape<typeof ONE_TASK>;
 const HEARD = {
   revision: positive,
   atMs: epochMs,
@@ -441,6 +635,9 @@ const ANSWERS = closed({
       }),
       closed({ what: literal("own-words"), ...HEARD, text: kept }),
       closed({ what: literal("explain"), ...HEARD }),
+      /** `number` is a task's here. */
+      closed({ what: literal("task-done"), ...HEARD, doneNo: positive }),
+      closed({ what: literal("task-words"), ...HEARD, text: kept }),
     ),
     0,
     MAX_ANSWERS_READ,
@@ -450,7 +647,16 @@ const ANSWERS = closed({
   more: bool,
 });
 export type TopicAnswers = ReadShape<typeof ANSWERS>;
-const SHOWN = either(RESUMED, UNCHANGED, FOUND, BRIEF, HISTORY, ONE, ANSWERS);
+const SHOWN = either(
+  RESUMED,
+  UNCHANGED,
+  FOUND,
+  BRIEF,
+  HISTORY,
+  ONE,
+  ONE_TASK,
+  ANSWERS,
+);
 export type TopicShown = ReadShape<typeof SHOWN>;
 
 /** What the leading session asks while it waits. */
@@ -464,27 +670,37 @@ const WAIT = closed(
     /** Zero asks for the state as it is now. */
     waitMs: safeInt(0, MAX_WAIT_HELD_MS),
   },
-  /** The questions that it waits for. Left out, every one of the topic. */
-  { numbers: listOf(positive, 1, MAX_OPEN_QUESTIONS) },
+  /** The questions and the tasks that it waits for. With both left out, it is
+   * everything of the topic. */
+  {
+    numbers: listOf(positive, 1, MAX_OPEN_QUESTIONS),
+    tasks: listOf(positive, 1, MAX_OPEN_TASKS),
+  },
 );
 export type TopicWait = ReadShape<typeof WAIT>;
 /** The state of a wait. It holds no words: the answers are read with
  * `topic.read`, and `heard` says that they arrived. */
-const WAITED = closed({
-  topicId,
-  revision: positive,
-  /** The last answer to what the session waits for that no session received
-   * yet, by its revision. Zero, and null, when there is none. */
-  newest: count,
-  newestAtMs: nullable(epochMs),
-  /** Everything of the person that no session received yet. */
-  unread: count,
-  /** Which of the questions are still open. */
-  open: listOf(positive, 0, MAX_OPEN_QUESTIONS),
-  serverTimeMs: epochMs,
-  /** Above zero, the Hub held nothing, because too many wait. Ask again then. */
-  againMs: count,
-});
+const WAITED = closed(
+  {
+    topicId,
+    revision: positive,
+    /** The last answer to what the session waits for that no session received
+     * yet, by its revision. Zero, and null, when there is none. */
+    newest: count,
+    newestAtMs: nullable(epochMs),
+    /** Everything of the person that no session received yet. */
+    unread: count,
+    /** Which of the questions are still open. */
+    open: listOf(positive, 0, MAX_OPEN_QUESTIONS),
+    serverTimeMs: epochMs,
+    /** Above zero, the Hub held nothing, because too many wait. Ask again then. */
+    againMs: count,
+  },
+  {
+    /** Which of the tasks are still open, for a command that knows them. */
+    openTasks: listOf(positive, 0, MAX_OPEN_TASKS),
+  },
+);
 export type TopicWaited = ReadShape<typeof WAITED>;
 
 export const TOPIC_ROUTES = {
@@ -528,6 +744,16 @@ export const TOPIC_ROUTES = {
     ASK,
     ASKED,
   ),
+  "task.write": tokenCall(
+    {
+      name: "task.write",
+      method: "POST",
+      path: TASK_WRITE_PATH,
+      idempotencyClass: "keyed-replay",
+    },
+    TASK_WRITE,
+    TASK_WRITTEN,
+  ),
 } as const;
 
 interface Message<Name, Payload> {
@@ -556,6 +782,10 @@ export type TopicCalls = {
     request: Message<"decision.ask", DecisionAsk>;
     reply: Reply<"decision.ask", AskReceipt>;
   };
+  "task.write": {
+    request: Message<"task.write", TaskWrite>;
+    reply: Reply<"task.write", TaskReceipt>;
+  };
 };
 
 const PAYLOADS = {
@@ -563,6 +793,7 @@ const PAYLOADS = {
   "topic.wait": WAIT,
   "topic.write": WRITE,
   "decision.ask": ASK,
+  "task.write": TASK_WRITE,
 } as const;
 
 /** Where a payload is not as the call takes it, for a command to say so before
@@ -573,10 +804,10 @@ export function topicPayloadProblem(
 ): string | undefined {
   const act = typeof payload === "object" && Object(payload).act;
   // The shape of the act that was asked for names the place in it.
+  const acts: Readonly<Record<string, ShapeReader<unknown>>> =
+    name === "topic.write" ? WRITES : name === "task.write" ? TASK_WRITES : {};
   const shape: ShapeReader<unknown> =
-    name === "topic.write" && Object.hasOwn(WRITES, String(act))
-      ? WRITES[act as keyof typeof WRITES]
-      : PAYLOADS[name];
+    (Object.hasOwn(acts, String(act)) && acts[String(act)]) || PAYLOADS[name];
   const read = shape(payload, "payload");
   return read.ok ? undefined : read.at.replace(/^payload\.?/, "") || "payload";
 }

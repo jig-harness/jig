@@ -11,6 +11,7 @@ import {
 } from "@jig/protocol/decision-calls";
 import { sql } from "drizzle-orm/sql";
 import { success } from "../recovery-log/integrity.ts";
+import type { RecoveryEvidence } from "../recovery-log/port.ts";
 import { type Queries, readQuery, refuse } from "./connection.ts";
 import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -48,7 +49,7 @@ type Seen = Pick<DecisionAnswer, "askId" | "revision" | "digest">;
 /** How often a person answered since then, and how often they wrote to agents. */
 export const personWrites = (person: string, since: number) => [
   sql`SELECT count(*) AS n FROM ask_answer
-    WHERE p='work' AND recorded_ms>${since} AND actor=${person}`,
+    WHERE p='work' AND recorded_ms>${since} AND actor=${person} AND how<>'reported'`,
   // SQLite keeps the order of a CROSS JOIN: first the topics of this person,
   // since a message has an index by its topic. Turned round, each write would
   // read every message on the Hub.
@@ -56,6 +57,60 @@ export const personWrites = (person: string, since: number) => [
     WHERE m.p='work' AND m.principal=${person} AND c.p='work' AND c.topic_id=m.topic_id
       AND c.author=${person} AND c.created_ms>${since}`,
 ];
+
+/** Every write stays in the log for ever, so there is an end to these, over all
+ * topics together. What agents report counts among their own writes, so they
+ * never use it up. */
+export function tooMany(tx: Queries, person: string, nowMs: number): boolean {
+  const [answers = 0, told = 0] = personWrites(person, nowMs - HOUR_MS).map(
+    (query) => countOf(tx, query),
+  );
+  return answers + told >= MAX_PERSON_WRITES_PER_HOUR;
+}
+
+/** What a person says to the leading session about an entry, and the event of
+ * it. The words are kept as evidence beside the log. */
+export function sayToLead(
+  tx: Queries,
+  {
+    ask,
+    person,
+    what,
+    text,
+    nowMs,
+  }: {
+    readonly ask: PersonAsk;
+    readonly person: string;
+    readonly what: "own-words" | "explain" | "task-words";
+    readonly text: string;
+    readonly nowMs: number;
+  },
+  keep: (evidence: RecoveryEvidence) => RecoveryEvidence,
+  random: Random,
+): string {
+  const { topicId, term, number, askId } = ask;
+  const { objectId, digest } = keep(
+    textEvidence(
+      entryTextObject(decidingRevision(tx, "work"), 1, random),
+      1,
+      { text },
+      random,
+    ),
+  );
+  const tellId = `tell_${randomHex(random)}`;
+  tx.run(sql`INSERT INTO entry_comment (p,comment_id,topic_id,entry_id,entry_version,author,
+      session_id,to_agent,text_rev,text_digest,created_ms,removed_ms)
+    VALUES ('work',${tellId},${topicId},${askId},${ask.revision},${person},
+      NULL,1,1,${digest},${nowMs},NULL)`);
+  advance(tx, { topicId, revision: ask.topicRevision }, nowMs, what, {
+    term,
+    number,
+    tellId,
+    text: objectId,
+    digest,
+  });
+  return tellId;
+}
 
 export function topicAnswerOperations(
   mutate: RecoveryMutation,
@@ -104,15 +159,6 @@ export function topicAnswerOperations(
     return ask.revision === seen.revision && ask.digest === seen.digest
       ? { ok: true, ask }
       : refuse("stale-revision");
-  }
-
-  /** Every write stays in the log for ever, so there is an end to these, over
-   * all topics together. */
-  function tooMany(tx: Queries, person: string, nowMs: number): boolean {
-    const [answers = 0, told = 0] = personWrites(person, nowMs - HOUR_MS).map(
-      (query) => countOf(tx, query),
-    );
-    return answers + told >= MAX_PERSON_WRITES_PER_HOUR;
   }
 
   return {
@@ -191,26 +237,15 @@ export function topicAnswerOperations(
           if (!text.value || purgedThrough(tx, ask.textObject) > 0)
             return refuse("evidence-purged");
           if (tooMany(tx, by.person, nowMs)) return refuse("rate-limited");
-          const { topicId, term, number } = ask;
-          const { objectId, digest } = keep(
-            textEvidence(
-              entryTextObject(decidingRevision(tx, "work"), 1, random),
-              1,
-              { text: asked.act === "words" ? asked.text : EXPLAIN },
-              random,
-            ),
-          );
-          const tellId = `tell_${randomHex(random)}`;
-          tx.run(sql`INSERT INTO entry_comment (p,comment_id,topic_id,entry_id,entry_version,author,
-              session_id,to_agent,text_rev,text_digest,created_ms,removed_ms)
-            VALUES ('work',${tellId},${topicId},${askId},${ask.revision},${by.person},
-              NULL,1,1,${digest},${nowMs},NULL)`);
-          advance(
+          const said =
+            asked.act === "words"
+              ? ({ what: "own-words", text: asked.text } as const)
+              : ({ what: "explain", text: EXPLAIN } as const);
+          const tellId = sayToLead(
             tx,
-            { topicId, revision: ask.topicRevision },
-            nowMs,
-            asked.act === "words" ? "own-words" : "explain",
-            { term, number, tellId, text: objectId, digest },
+            { ask, person: by.person, nowMs, ...said },
+            keep,
+            random,
           );
           return { ok: true, receipt: { askId, tellId, recordedAtMs: nowMs } };
         },

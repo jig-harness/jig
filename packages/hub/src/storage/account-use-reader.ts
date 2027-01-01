@@ -3,6 +3,8 @@ import { type AccountUse, accountUseOperations } from "./account-use.ts";
 import type { Queries } from "./connection.ts";
 import { feedOperations } from "./feed.ts";
 import { type RepairContact, repairPresence } from "./host-load.ts";
+import { noticeReader } from "./notice-reads.ts";
+import { damageReport, type UnreadableWork } from "./past-damage.ts";
 import type { KeptOpenings } from "./measurement/cycle-times.ts";
 import { observedQueries } from "./observed-queries.ts";
 import type { RecoveryStore, StoreReader } from "./recovery-store.ts";
@@ -83,10 +85,12 @@ export function recoveredReaders(
   read: Queries,
   writer: Writer,
   contact: RepairContact,
+  onUnreadableWork?: (found: UnreadableWork) => void,
 ) {
   const presence = repairPresence(contact);
   const stopReaders = new AbortController();
   const admitted = readerQueue();
+  const report = damageReport(onUnreadableWork);
   const readViewer = viewerRead(
     openReader,
     writer.mutate,
@@ -95,6 +99,7 @@ export function recoveredReaders(
     presence,
     admitted,
     writer.openings,
+    report,
   );
   const use = accountUseOperations(read);
   const { readAccountUse, closeActive, waitForIdle } = coordinatedAccountUse(
@@ -112,6 +117,7 @@ export function recoveredReaders(
     readViewer,
     feed: feedOperations(read, writer.keepDerived, presence.changedHosts),
     serves: presence.serves,
+    noticeReads: noticeReader(openReader, presence.serves, report),
     accountUse: { accountUse: use.accountUse, readAccountUse },
     abort,
     async stop() {

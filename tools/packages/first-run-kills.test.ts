@@ -120,19 +120,27 @@ test.skipIf(isSkipped)(
         expect(await world.dispatch(14, 1)).toStartWith("attempts-exhausted:");
         expect(forge.pushes).toBe(3);
 
-        // The dispatcher restarts while GitHub refuses its token. The attempt
-        // is over, and what its agent made is still there.
+        // The dispatcher restarts while GitHub refuses its token, so the Hub
+        // has no result yet. What the agent made is published by the next one.
         world.openIssue(15);
         plan(world, "The sample, kept.\n");
         forge.refusesToken = true;
         await world.dispatch(15);
         await world.event("waiting", 15);
         world.restartUnit();
-        await world.event("released", 15);
+        await world.event("recovered", 15);
         expect(world.unpublished()).toContainEqual(
           expect.stringContaining("+The sample, kept."),
         );
+        expect(world.attempts(15)).toEqual([null]);
         expect(forge.pushes).toBe(3);
+        forge.refusesToken = false;
+        world.approve(await world.waiting(15, "approval"));
+        await world.event("released", 15);
+        expect(world.attempts(15)).toEqual(["completed"]);
+        expect(started()).toBe(1);
+        expect(forge.pushes).toBe(4);
+        expect(world.unpublished()).toEqual([]);
       });
     });
   },

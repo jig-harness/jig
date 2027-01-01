@@ -8,6 +8,7 @@ import {
 } from "../core/viewer/access.ts";
 import type { ApiDescribeRequest } from "@jig/protocol/api-describe";
 import { apiDescription } from "@jig/protocol/api-description";
+import { VIEWER_HELLO_MAX_BYTES } from "@jig/protocol/bindings/browser";
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
 import {
@@ -16,6 +17,10 @@ import {
   WORK_ACCOUNTS_MAX,
   workAccountsOf,
 } from "../core/viewer/ports.ts";
+import {
+  type ReviewLogins,
+  reviewLoginsOf,
+} from "../core/viewer/review-logins.ts";
 import type { TokenActor } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type {
@@ -69,6 +74,32 @@ function workAccounts(access: ViewerAccess, requested: boolean | undefined) {
   return workIdentities.length ? { workIdentities } : {};
 }
 
+/** The person's login at each repository owner, for their own page. */
+const reviewLogins = (access: ViewerAccess, requested: boolean | undefined) =>
+  requested && access.audience === "browser" && access.principalKind === "human"
+    ? { reviewLogins: reviewLoginsOf(access) }
+    : {};
+
+function helloReply<T extends { readonly reviewLogins?: ReviewLogins }>(
+  context: IdentityContext,
+  request: ViewerHelloRequest,
+  payload: T,
+) {
+  const greeting = reply(context, request, "viewer.hello", payload);
+  // Count the envelope too, using the same JSON and UTF-8 as the HTTP reply.
+  if (
+    payload.reviewLogins === undefined ||
+    Buffer.byteLength(JSON.stringify(greeting.message), "utf8") <=
+      VIEWER_HELLO_MAX_BYTES
+  )
+    return greeting;
+  const { reviewLogins: _logins, ...withoutLogins } = payload;
+  return {
+    ...greeting,
+    message: { ...greeting.message, payload: withoutLogins },
+  };
+}
+
 /** Where the viewer may act, unless that is wherever they may read. Only the
  * parts of an access can differ in it. */
 function operateRepositories(access: ViewerAccess) {
@@ -90,7 +121,7 @@ export function viewerHandlers(
     const { access, csrfToken } = sessionOf(request);
     const message = request.message as ViewerHelloRequest;
     const { scopeDigest, grantRevision, grantExpiresAtMs } = access;
-    return reply(context, message, "viewer.hello", {
+    return helloReply(context, message, {
       ...viewerValue(viewerHello(message, access)),
       scopeDigest,
       grantRevision,
@@ -108,6 +139,7 @@ export function viewerHandlers(
       ...(request.operateRepositories && access.audience === "browser"
         ? operateRepositories(access)
         : {}),
+      ...reviewLogins(access, request.reviewLogins),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
       access.principalKind === "human" &&

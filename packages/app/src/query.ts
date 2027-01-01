@@ -185,17 +185,16 @@ export function pageSummary(
   updating: boolean,
   estimate: number | null | undefined,
   count: number,
+  personal = false,
 ): string {
   if (section === "merge" && !single) {
-    const suffix = updating
-      ? " · Updating"
-      : estimate == null
-        ? ""
-        : ` · About ${estimate} matches`;
-    return `Page ${page}${suffix}`;
+    const prefix = `Page ${page}`;
+    if (updating) return `${prefix} · Updating`;
+    if (personal) return `${prefix} · ${count.toLocaleString()} shown`;
+    return estimate == null ? prefix : `${prefix} · About ${estimate} matches`;
   }
   if (updating) return "Updating…";
-  const total = estimate ?? count;
+  const total = personal ? count : (estimate ?? count);
   const items = `${total.toLocaleString()} ${total === 1 ? "item" : "items"}`;
   return single ? items : `${items} · Page ${page}`;
 }

@@ -10,6 +10,7 @@ import {
 import { issueSourceKind } from "@jig/protocol/source-kind";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { diskRefusal } from "../disk-refusal.ts";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
@@ -30,6 +31,7 @@ import { GitHubRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import {
   openPublications,
+  type Publication,
   publisherDirectory,
 } from "../publisher/publications.ts";
 import { keepResult } from "../publisher/recovery.ts";
@@ -44,6 +46,7 @@ import type { HostPorts } from "./attempt.ts";
 import { type Finished, moveLeftOutput, unpublishedFiles } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import {
+  type Grant,
   type HostHub,
   isDisowned,
   mayAnswerLater,
@@ -68,7 +71,7 @@ import {
   trackerReadFailure,
 } from "./request-limit.ts";
 import { roundOf } from "./round.ts";
-import { openSlots } from "./slot.ts";
+import { openSlots, type Slots } from "./slot.ts";
 import { measuredIn } from "./usage.ts";
 
 /** How long the next process looks for the end of an agent whose result is
@@ -97,11 +100,13 @@ type Effects = Pick<
   | "ledger"
   | "finish"
   | "asked"
+  | "expects"
   | "proposed"
   | "refused"
   | "measure"
   | "refuses"
   | "conflictRefusal"
+  | "discardUnfinishedAnswer"
   | "over"
   | "outlives"
   | "linear"
@@ -185,6 +190,32 @@ function endOf(
   } as const;
 }
 
+/** With the host lock held, reclaim space for the journal and lease recovery. */
+function discardInterruptedAnswers(
+  slots: Slots,
+  discard: (grant: Grant) => void,
+) {
+  for (const slot of [...slots.held(), ...slots.cleanup()]) {
+    const held = slot.read();
+    if (held && held.phase !== "claiming") discard(held.grant);
+  }
+}
+
+function reserveAnswerRoom(
+  publication: Publication,
+  { workId, attempt }: Pick<PublicationClaim, "workId" | "attempt">,
+  log: HostPorts["log"],
+) {
+  try {
+    publication.expect();
+  } catch (error) {
+    const code = diskRefusal(error);
+    if (code !== "ENOSPC" && code !== "EDQUOT") throw error;
+    // The attempt can still run if the disk can take its other writes.
+    log("answer-room-unavailable", { workId, attempt, code });
+  }
+}
+
 /** Throws when the publisher's settings or its token cannot be used, because
  * work that nobody can publish is better not started. */
 export function hostEffects(
@@ -213,6 +244,14 @@ export function hostEffects(
     join(state, `${instanceId}.attempts`),
     join(state, `${instanceId}.attempt.json`),
   );
+  const publicationOf = (
+    attempt: Pick<PublicationClaim, "workId" | "attempt">,
+  ) => openPublications(publisherDirectory(state)).of(instanceId, attempt);
+  const discardUnfinishedAnswer = (grant: Pick<Grant, "workId" | "attempt">) =>
+    publicationOf(grant).discardUnfinishedAnswer();
+
+  discardInterruptedAnswers(slots, discardUnfinishedAnswer);
+
   const ledger = effectLedger({
     journal: openEffectJournal(
       join(state, `${instanceId}.effects.sqlite`),
@@ -602,12 +641,14 @@ export function hostEffects(
       decisions.set(key, event);
       approvalWaiters.get(key)?.(event);
     },
+    discardUnfinishedAnswer,
     over(grant) {
       const { workId, attempt } = grant;
       const key = keyOf({ workId, attempt });
       decisions.delete(key);
       approvalWaiters.delete(key);
       publisher.over({ workId, attempt });
+      publicationOf({ workId, attempt }).forget();
       jira?.over?.(grant);
     },
     async measure(grant, measured) {
@@ -623,16 +664,20 @@ export function hostEffects(
       const claim = claimOf(held);
       if (claim) publisher.questions.keep(claim, question);
     },
-    proposed(held, { proposal }, executionMeta) {
+    expects(held) {
+      const claim = claimOf(held);
+      if (claim) reserveAnswerRoom(publicationOf(claim), claim, log);
+    },
+    proposed(held, { proposal }, { executionMeta, description } = {}) {
       const claim = claimOf(held);
       if (!claim) return;
-      const files = unpublishedFiles(config, claim.leaseId);
-      const publications = openPublications(publisherDirectory(state));
-      keepResult(claim, publications.of(instanceId, claim), {
+      const result = {
         proposal,
-        files,
+        files: unpublishedFiles(config, claim.leaseId),
         ...(executionMeta ? { executionMeta } : {}),
-      });
+        ...(description === undefined ? {} : { description }),
+      };
+      keepResult(claim, publicationOf(claim), result, !!executionMeta);
     },
     // Its caller looks itself whether the signal was first.
     refused: async (...refusal) =>

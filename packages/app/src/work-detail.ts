@@ -16,6 +16,7 @@ import {
 } from "./dom.ts";
 import { epicOfRow } from "./epic-progress.ts";
 import { MergeActions } from "./merge-actions.ts";
+import type { MergesAsked } from "./merges-asked.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { onDemandReadDue } from "./viewer-rules.ts";
 import {
@@ -29,6 +30,7 @@ import {
   mergeImpact,
   mergeProof,
   mergeStanding,
+  whyNotYours,
 } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
 import { prose, revealProse } from "./prose.ts";
@@ -49,7 +51,7 @@ import {
   statusBadges,
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
-import { hostHref, relayHref, type Route } from "./routes.ts";
+import { hostHref, inboxHref, relayHref, type Route } from "./routes.ts";
 import { endedAtAddress, endedHref } from "./ended-filter.ts";
 import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
@@ -365,10 +367,11 @@ export class WorkDetail {
   #askedAt = 0;
   #key = "";
 
-  constructor(viewer: LiveViewer, actions: WorkActions) {
+  /** `asked` hears of each merge that was asked for here. */
+  constructor(viewer: LiveViewer, actions: WorkActions, asked?: MergesAsked) {
     this.#viewer = viewer;
     this.#actions = actions;
-    this.#merge = new MergeActions(viewer);
+    this.#merge = new MergeActions(viewer, undefined, undefined, asked);
     this.#rounds = new WorkRoundsSection(viewer);
     this.#diff = new WorkDiffSection(viewer);
     this.#publication = new PublicationReview(viewer);
@@ -401,6 +404,7 @@ export class WorkDetail {
     const connected = workReadReady(state) && !workReadReady(this.#state);
     this.#state = state;
     this.#route = route;
+    this.root.classList.toggle("merge-pane", route.section === "merge");
     this.#pick = pick;
     this.#id = id;
     this.#updateReads(id, changed, connected || this.#outsideReadDue(id));
@@ -669,27 +673,30 @@ export class WorkDetail {
     return area;
   }
 
+  /** The way back to the list. Beside it, an open item has nothing to close. */
+  #back(): HTMLElement {
+    const { section, epicId, tab } = this.#route;
+    const to = (text: string, href: string) => link(text, href, "detail-back");
+    if (tab) return to("← Merges", inboxHref(tab));
+    if (section === "merge")
+      return to("← All pull requests", relayHref("merge"));
+    if (section !== "work")
+      return link(
+        "Close",
+        relayHref(section, undefined, epicId),
+        "button subtle",
+      );
+    const ended = endedAtAddress();
+    if (ended) return to("← These items", endedHref(ended));
+    return workGroupAtAddress() === "outside"
+      ? to("← In progress outside Jig", outsideWorkHref())
+      : to("← All work", relayHref("work"));
+  }
+
   #heading(): HTMLElement {
-    const { section, workId, epicId } = this.#route;
-    // These have an item open beside their list, and nothing to close.
-    const ended = section === "work" ? endedAtAddress() : undefined;
-    const back = ended
-      ? link("← These items", endedHref(ended), "detail-back")
-      : section === "work" && workGroupAtAddress() === "outside"
-        ? link("← In progress outside Jig", outsideWorkHref(), "detail-back")
-        : section === "work" || section === "merge"
-          ? link(
-              section === "work" ? "← All work" : "← All pull requests",
-              relayHref(section),
-              "detail-back",
-            )
-          : link(
-              "Close",
-              relayHref(section, undefined, epicId),
-              "button subtle",
-            );
+    const back = this.#back();
     back.dataset.focus = "close-detail";
-    return h("div", "detail-top", workId && back);
+    return h("div", "detail-top", this.#route.workId && back);
   }
 
   /** A fact under its name, open once a person asks for it. */
@@ -716,6 +723,7 @@ export class WorkDetail {
     const host = hostText(row, state);
     const approval = approvalSummary(row, state, committed);
     const approved = approval?.textContent === approvedByForge;
+    const notYours = this.#route.tab && whyNotYours(row, state);
     replaceWithFocus(
       this.#body,
       ...[
@@ -734,6 +742,7 @@ export class WorkDetail {
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
         mergeStanding(row, ready, state.now),
+        notYours ? h("p", "merge-origin merge-why", notYours) : undefined,
         ...readyReason(row, state.now),
         ready || !row.reason || this.#merge.showsUnanswered
           ? undefined
@@ -810,6 +819,10 @@ export class WorkDetail {
       url,
       unanswered: unansweredMerge(row),
     };
+    if (this.#route.tab) {
+      const pullAt = (id: string) => inboxHref("merges", id);
+      return { ...target, at: pullAt(workId), pullAt };
+    }
     if (this.#route.section === "merge") return target;
     const isOpen = mergeStatus(row, this.#state.now) !== undefined;
     return this.#route.section === "work" &&
@@ -915,6 +928,7 @@ export class WorkDetail {
       status,
       this.#merge.showsUnanswered,
       this.#affected(row),
+      this.#route.tab && row && whyNotYours(row, state),
       (approval?.expiresAtMs ?? 0) > state.now,
       this.#show,
       this.#extra,

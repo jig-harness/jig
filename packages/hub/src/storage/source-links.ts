@@ -8,6 +8,7 @@ import {
   storedIdentifier,
   storedInteger,
 } from "./connection.ts";
+import { pastDamage, readable } from "./past-damage.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { appendEvent } from "./source-events.ts";
 import type {
@@ -177,7 +178,9 @@ export interface AssertedEdge {
   readonly source_rev: string;
 }
 
-function linkProducer(edge: AssertedEdge): LinkProducer {
+type StatedEdge = Omit<AssertedEdge, "incoming">;
+
+function linkProducer(edge: StatedEdge): LinkProducer {
   return {
     ...assertionSource(edge.assertion_source),
     sourceRevision: storedInteger(
@@ -188,12 +191,40 @@ function linkProducer(edge: AssertedEdge): LinkProducer {
   };
 }
 
+const decodeEdge = (edge: StatedEdge) => ({
+  relation: relationOf(edge.relation),
+  peer: {
+    partition: storedIdentifier(edge.partition),
+    item: storedIdentifier(edge.item),
+  },
+  producer: linkProducer(edge),
+});
+
 type Direction = SourceLink["direction"];
 
 /** `links` joins two items without a direction; the others point one way. */
 function collapse(prior: Direction | undefined, next: Direction): Direction {
   return prior === undefined || prior === next ? next : "both";
 }
+
+/** Refuse a link of this item's own that can't be read. The other end only lacks
+ * it, because it isn't that item's record. */
+export function checkOwnLinks(db: Queries, partition: string, item: string) {
+  const rows = db.all<StatedEdge>(
+    sql`SELECT relation,peer_p AS partition,peer AS item,assertion_source,source_rev
+      FROM item_edge WHERE p=${partition} AND item=${item}`,
+  );
+  rows.forEach(decodeEdge);
+}
+
+/** The links that a read past damage can use. */
+export const readableEdges = (
+  db: Queries,
+  rows: readonly AssertedEdge[],
+): readonly AssertedEdge[] =>
+  pastDamage(db)
+    ? rows.filter((row) => readable(() => decodeEdge(row)) !== undefined)
+    : rows;
 
 /** Every surviving relationship of an item, read from both ends and collapsed
  * over the producers that assert it. */
@@ -203,7 +234,7 @@ export function itemLinks(
   item: string,
 ): readonly SourceLink[] {
   const known = itemFacts(db)?.edges.get(sourceKey(partition, item));
-  if (known) return collapseItemLinks(known);
+  if (known) return collapseItemLinks(readableEdges(db, known));
   const rows = db.all<AssertedEdge>(
     sql`SELECT relation,0 AS incoming,peer_p AS partition,peer AS item,assertion_source,source_rev
         FROM item_edge WHERE p=${partition} AND item=${item}
@@ -212,7 +243,7 @@ export function itemLinks(
         FROM item_edge WHERE peer_p=${partition} AND peer=${item}
       ORDER BY 1,2,3,4,5`,
   );
-  return collapseItemLinks(rows);
+  return collapseItemLinks(readableEdges(db, rows));
 }
 
 export function collapseItemLinks(
@@ -223,12 +254,8 @@ export function collapseItemLinks(
     Omit<SourceLink, "producers"> & { readonly producers: LinkProducer[] }
   >();
   for (const row of rows) {
-    const relation = relationOf(row.relation);
+    const { relation, peer, producer } = decodeEdge(row);
     const next = row.incoming === 0n ? "outgoing" : "incoming";
-    const peer = {
-      partition: storedIdentifier(row.partition),
-      item: storedIdentifier(row.item),
-    };
     const key = canonicalJson([
       relation,
       relation === "links" ? null : next,
@@ -240,7 +267,7 @@ export function collapseItemLinks(
       relation,
       direction: collapse(prior?.direction, next),
       peer,
-      producers: [...(prior?.producers ?? []), linkProducer(row)],
+      producers: [...(prior?.producers ?? []), producer],
     });
   }
   return [...links.values()].map((link) => ({

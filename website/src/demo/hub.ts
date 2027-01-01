@@ -21,6 +21,7 @@ import {
   Refusal,
 } from "./acts.ts";
 import {
+  cachingOf,
   deliveriesOf,
   hostsOf,
   prioritiesOf,
@@ -436,7 +437,7 @@ export class DemoHub {
       ],
       csrfToken: "sample-viewer".repeat(3),
       repositories: repos.map(({ slug }) => slug),
-      workIdentities: [{ source: "github", id: viewer }],
+      workIdentities: [{ source: "github.com", id: viewer }],
       githubPickupLabel: pickupLabel,
     }),
     "viewer.snapshot": ({ views, repoFilter, limit }) => {
@@ -473,6 +474,12 @@ export class DemoHub {
     "topic.page": missing,
     "topic.question": missing,
     "decision.list": () => ({
+      serverTimeMs: this.#now(),
+      waiting: [],
+      waitingInAll: 0,
+      settled: [],
+    }),
+    "task.list": () => ({
       serverTimeMs: this.#now(),
       waiting: [],
       waitingInAll: 0,
@@ -589,6 +596,7 @@ export class DemoHub {
     "health.deliveries": ({ days }) => deliveriesOf(days, this.#stamp),
     "health.stall": () => ({ ...this.#stamp, worst: null }),
     "health.use": () => useOf(this.#team, this.#stamp),
+    "health.caching": () => cachingOf(this.#stamp),
     "rollout.status": () => rolloutOf(this.#stamp),
     "priorities.status": () => prioritiesOf(this.#team, this.#stamp),
     "inbox.list": () => ({

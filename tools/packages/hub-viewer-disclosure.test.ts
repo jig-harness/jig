@@ -86,6 +86,7 @@ const TOLD: Readonly<Record<string, string>> = {
   "export.start 1": "403 outside-scope",
   "export.page 0": "403 outside-scope",
   "health.use 0": "200",
+  "health.caching 0": "200",
   "health.stall 0": UNSERVED,
   "health.totals 0": "200 repository",
   "health.deliveries 0": "200 repository",
@@ -145,6 +146,7 @@ const TOLD: Readonly<Record<string, string>> = {
   "topic.write 0": "403 outside-scope",
   "topic.write 1": "403 outside-scope",
   "decision.ask 0": "403 outside-scope",
+  "task.write 0": "403 outside-scope",
   // Nobody asked them anything. hub-decision-answers.test.ts has who was asked.
   "decision.list 0": "200",
   "decision.list 1": UNSERVED,
@@ -152,6 +154,11 @@ const TOLD: Readonly<Record<string, string>> = {
   "decision.tell 0": UNSERVED,
   "decision.tell 1": UNSERVED,
   "decision.later 0": UNSERVED,
+  // Nor handed them a task. hub-tasks.test.ts has who was.
+  "task.list 0": "200",
+  "task.list 1": UNSERVED,
+  "task.done 0": UNSERVED,
+  "task.tell 0": UNSERVED,
 };
 
 /** Where one way differs: a token starts no session and issues no token, and

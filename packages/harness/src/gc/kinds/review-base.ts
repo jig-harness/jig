@@ -33,7 +33,7 @@ export const REVIEW_BASE = "review-base";
 function sessionFor(path: string, clone: string): ReviewSession | null {
   if (!isReviewBasePath(path)) return null;
   const session = readReviewSession(dirname(path));
-  if (session === null) return null;
+  if (session === null || !samePath(path, session.baseTree)) return null;
   return session.clone === null || samePath(session.clone, clone)
     ? session
     : null;

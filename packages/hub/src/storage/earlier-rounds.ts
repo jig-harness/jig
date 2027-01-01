@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm/sql";
 import type { DriveRound } from "../drives/round.ts";
 import { type Queries, storedInteger } from "./connection.ts";
 import { lacks } from "./item-facts.ts";
-import { parseStoredJson } from "./records.ts";
+import { offerPayloadOf, parseStoredJson } from "./records.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 
 export interface EarlierRound {
@@ -63,7 +63,7 @@ export function earlierRounds(
         FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-        WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
+        WHERE r.p='work' AND r.work_id=${workId} AND json_extract(${offerPayloadOf(workId)},'$.round') IS NOT NULL
         ORDER BY r.attempt_no`,
     )
     .map((row) => ({

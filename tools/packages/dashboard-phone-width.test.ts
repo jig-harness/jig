@@ -9,6 +9,7 @@ import {
   scope,
   snapshot,
 } from "../../packages/app/src/__tests__/fixtures.ts";
+import type { HealthCachingPayload } from "../../packages/protocol/src/cache-use.ts";
 import type { HealthDeliveriesPayload } from "../../packages/protocol/src/delivered-usage.ts";
 import { buildPackage } from "./build-package.ts";
 import { launchOptions } from "./dashboard-browser-fixture.ts";
@@ -65,6 +66,38 @@ async function standIn(page: Page, assets: string) {
       { stage: "all", ...delivery },
     ],
   };
+  const model = {
+    runs: 564,
+    statedRuns: 540,
+    cachedTokens: 412_000_000,
+    freshTokens: 36_500_000,
+    calledRuns: 520,
+    calls: 2_219,
+    calledFreshTokens: 36_490_000,
+    watchedRuns: 230,
+    losingRuns: 17,
+    losses: 29,
+  };
+  const caching: HealthCachingPayload = {
+    ...stamp,
+    sinceMs: now - 7 * 86_400_000,
+    withheld: false,
+    modelsLeftOut: 1,
+    models: [
+      { ...model, provider: "anthropic", model: "claude-opus-5-6" },
+      {
+        ...model,
+        provider: "google-antigravity",
+        model: "vendor/some-model-v4.1-flash-1017",
+        calledRuns: 0,
+        calls: 0,
+        calledFreshTokens: 0,
+        watchedRuns: 0,
+        losingRuns: 0,
+        losses: 0,
+      },
+    ],
+  };
   const replies: Record<string, object> = {
     "viewer.hello": {
       ...hello,
@@ -77,6 +110,7 @@ async function standIn(page: Page, assets: string) {
     "work.list": { ...stamp, items: [row], page: snapshot.page },
     "work.show": { ...stamp, row, activeAttempt: null },
     "health.deliveries": health,
+    "health.caching": caching,
   };
   await page.route(`${ORIGIN}/**`, async (route) => {
     const request = route.request();
@@ -127,39 +161,45 @@ test("all dashboard pages fit a 390 px and a 320 px phone", async () => {
         await page.locator(`main[data-section="${section}"]`).waitFor();
         await page.getByText("Live", { exact: true }).waitFor();
         if (section === "health") {
-          await page.locator(".deliveries-table").waitFor();
-          const scroller = page.getByRole("region", {
-            name: "Delivered change figures",
-          });
-          await scroller
-            .getByRole("table", {
-              name: "Per delivered change: median (range) over those with complete counts",
-            })
-            .waitFor({ timeout: 2_000 });
-          expect(
-            await scroller.evaluate((node) => {
-              const documentView = node.ownerDocument.scrollingElement;
-              if (!documentView)
-                throw new Error("Missing page scroll container");
-              const { scrollLeft, scrollTop } = documentView;
-              node.scrollLeft = node.scrollWidth;
-              const last = node.querySelector(
-                "tbody tr:last-child td:last-child",
-              );
-              const column = last?.getBoundingClientRect();
-              const clip = node.getBoundingClientRect();
-              const canReadLastColumn =
-                node.scrollLeft > 0 &&
-                !!column &&
-                column.left >= clip.left - 1 &&
-                column.right <= clip.right + 1;
-              const pageStayedPut =
-                documentView.scrollLeft === scrollLeft &&
-                documentView.scrollTop === scrollTop;
-              node.scrollLeft = 0;
-              return { canReadLastColumn, pageStayedPut };
-            }),
-          ).toEqual({ canReadLastColumn: true, pageStayedPut: true });
+          for (const [region, table] of [
+            [
+              "Delivered change figures",
+              "Per delivered change: median (range) over those with complete counts",
+            ],
+            [
+              "Prompt cache figures",
+              "Input that the provider still held costs a fraction of new input. A run counts under the model it used most.",
+            ],
+          ] as const) {
+            const scroller = page.getByRole("region", { name: region });
+            await scroller
+              .getByRole("table", { name: table })
+              .waitFor({ timeout: 8_000 });
+            expect(
+              await scroller.evaluate((node) => {
+                const documentView = node.ownerDocument.scrollingElement;
+                if (!documentView)
+                  throw new Error("Missing page scroll container");
+                const { scrollLeft, scrollTop } = documentView;
+                node.scrollLeft = node.scrollWidth;
+                const last = node.querySelector(
+                  "tbody tr:last-child td:last-child",
+                );
+                const column = last?.getBoundingClientRect();
+                const clip = node.getBoundingClientRect();
+                const canReadLastColumn =
+                  node.scrollLeft > 0 &&
+                  !!column &&
+                  column.left >= clip.left - 1 &&
+                  column.right <= clip.right + 1;
+                const pageStayedPut =
+                  documentView.scrollLeft === scrollLeft &&
+                  documentView.scrollTop === scrollTop;
+                node.scrollLeft = 0;
+                return { canReadLastColumn, pageStayedPut };
+              }),
+            ).toEqual({ canReadLastColumn: true, pageStayedPut: true });
+          }
         }
         await page
           .locator("body")

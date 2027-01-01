@@ -228,43 +228,101 @@ test("a damaged row is left out by name, and all the rest is exported", async ()
   );
 }, 60_000);
 
-test("damage of an item's newest attempt ends the export without a closing line", async () => {
+test("an item whose newest attempt is damaged is left out by name, and all the rest is exported", async () => {
   using scratch = enrollmentScratch();
-  const { hub } = await openBusy(scratch);
+  const told: LeftOut[] = [];
+  const { hub } = await openBusy(scratch, (one) => told.push(one));
   await using _hub = hub;
   const { headers } = await tokenOf(hub, terms.viewer, [
     "work.read",
     "health.read",
+    "fleet.read",
     "hub.export",
   ]);
+  const rowsOf = async () => {
+    const { pages, leftOut } = await exported(hub, headers, ITEMS);
+    return { rows: pages.flatMap(({ rows }) => rows), leftOut };
+  };
+  const whole = await rowsOf();
+  let hurt: { workId: string; attempt: number } | undefined;
   storeWork(hub, (db) => {
     db.run("PRAGMA wal_autocheckpoint=0");
     const found = db
-      .query<{ workId: string; newest: number }, []>(
-        `SELECT work_id AS workId, max(attempt_no) AS newest FROM attempt
-         GROUP BY work_id HAVING newest > 2 ORDER BY work_id`,
+      .query<{ workId: string; attempt: number }, []>(
+        `SELECT work_id AS workId, max(attempt_no) AS attempt FROM attempt
+         GROUP BY work_id HAVING attempt > 2 ORDER BY work_id`,
       )
       .get();
     assert(found);
+    hurt = found;
     expect(
       db.run(
         `UPDATE effect SET target_body='{' WHERE work_id=? AND attempt_no=? AND effect_kind='launch'`,
-        [found.workId, found.newest],
+        [found.workId, found.attempt],
       ).changes,
     ).toBe(1);
   });
-  let read = await start(hub, headers, ["usage"]);
-  expect(read.status).toBe(200);
-  for (
-    let { nextCursor } = read.payload as unknown as Pick<Rows, "nextCursor">;
-    nextCursor && read.status === 200;
-    { nextCursor } = read.payload as unknown as Pick<Rows, "nextCursor">
-  )
-    read = await page(hub, headers, nextCursor);
-  expect(read).toMatchObject({
-    status: 500,
-    payload: { code: "internal-defect" },
+  assert(hurt);
+  const { workId, attempt } = hurt;
+  const { rows, leftOut } = await rowsOf();
+  // The names make the closing line say that the copy is not complete.
+  expect(leftOut).toEqual([
+    { workId, collection: "work" },
+    { workId, attempt },
+  ]);
+  expect(told).toEqual(leftOut);
+  // The attempts go oldest first, so those before the damaged one are there.
+  expect(rows).toEqual(
+    whole.rows.filter(
+      ({ collection, row }) =>
+        row.workId !== workId ||
+        (collection !== "work" && row.attempt !== attempt),
+    ),
+  );
+}, 60_000);
+
+test("an item that no list can show is named by the last page", async () => {
+  using scratch = enrollmentScratch();
+  const told: LeftOut[] = [];
+  const { hub } = await openBusy(scratch, (one) => told.push(one));
+  await using _hub = hub;
+  const { headers } = await tokenOf(hub, terms.viewer, [
+    "work.read",
+    "health.read",
+    "fleet.read",
+    "hub.export",
+  ]);
+  const rowsOf = async () => {
+    const { pages, leftOut } = await exported(hub, headers, ITEMS);
+    return { rows: pages.flatMap(({ rows }) => rows), leftOut };
+  };
+  const whole = await rowsOf();
+  const listed = new Set(whole.rows.map(({ row }) => String(row.workId)));
+  let workId = "";
+  storeWork(hub, (db) => {
+    db.run("PRAGMA wal_autocheckpoint=0");
+    // The Hub judged this one at no revision, so nothing stands in for its own.
+    const judged = new Set(
+      db
+        .query<{ id: string }, []>("SELECT work_id AS id FROM work_order")
+        .all()
+        .map(({ id }) => id),
+    );
+    workId =
+      [...listed].find((id) => id.startsWith("pull:") && !judged.has(id)) ?? "";
+    assert(workId);
+    const [, forge, repository, number] = workId.split(":");
+    expect(
+      db.run("UPDATE source_item SET evidence_rev=-1 WHERE p=? AND item=?", [
+        `repo:${JSON.stringify([forge, repository])}`,
+        JSON.stringify(["pull", Number(number)]),
+      ]).changes,
+    ).toBe(1);
   });
+  const { rows, leftOut } = await rowsOf();
+  expect(leftOut).toEqual([{ workId, collection: "work" }]);
+  expect(told).toEqual(leftOut);
+  expect(rows).toEqual(whole.rows.filter(({ row }) => row.workId !== workId));
 }, 60_000);
 
 test("a failure of the store is no damaged row, and ends the page", () => {
@@ -579,6 +637,7 @@ test("damage of a repository that the reader does not see shows nowhere", async 
       db.run("PRAGMA wal_autocheckpoint=0");
       expect(db.run(statement, [workId]).changes).toBeGreaterThan(0);
     });
+  await hub.waitForFirstConnectorSweep();
   // One issue was also offered on the other repository.
   write(
     `UPDATE offer SET payload=json_set(payload,'$.inputs[1]',

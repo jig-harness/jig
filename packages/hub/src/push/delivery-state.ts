@@ -4,6 +4,7 @@ import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { repositoriesWith } from "../core/viewer/access.ts";
 import type { LiveViewerGrant } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import { readable } from "../storage/past-damage.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
 import type { PushCandidateEvent } from "./events.ts";
 import { canSeeEvent } from "./recipients.ts";
@@ -12,6 +13,7 @@ import type {
   StoredPendingPush,
   StoredPushSubscription,
 } from "./store.ts";
+import type { PushSendOutcome } from "./transport.ts";
 
 const TRANSITIONS_PER_TURN = 64;
 const DELTA_BATCH_LIMIT = 500;
@@ -110,7 +112,10 @@ interface OpeningStore {
  * drain pass, so a batch of changed pull requests reads the opening effects
  * once instead of once per pull request. */
 export function openingsReader(storage: OpeningStore): OpeningsReader {
-  const byRepo = new Map<string, ReadonlyMap<string, SharedPullOpenings>>();
+  const byRepo = new Map<
+    string,
+    ReadonlyMap<string, SharedPullOpenings> | undefined
+  >();
   return {
     for: (workIds) => {
       const found = new Map<string, SharedPullOpenings>();
@@ -130,11 +135,14 @@ export function openingsReader(storage: OpeningStore): OpeningsReader {
         group.ids.push(workId);
       }
       for (const [key, { forge, repository, ids }] of repos) {
-        let openings = byRepo.get(key);
-        if (!openings) {
-          openings = storage.openedPullsIn(forge, repository);
-          byRepo.set(key, openings);
-        }
+        if (!byRepo.has(key))
+          byRepo.set(
+            key,
+            // Each pull request then looks for its own, past a damaged one.
+            readable(() => storage.openedPullsIn(forge, repository)),
+          );
+        const openings = byRepo.get(key);
+        if (!openings) continue;
         for (const id of ids) found.set(id, openings.get(id) ?? NO_OPENINGS);
       }
       return found;
@@ -380,4 +388,43 @@ export function pendingRowsForViewer(
     }
   }
   return rows;
+}
+
+const DEFAULT_TRANSIENT_RETRY_MS = 60_000;
+
+/** Keeps what became of one send. */
+export function settleOutcome(input: {
+  readonly outcome: PushSendOutcome;
+  readonly sub: StoredPushSubscription;
+  readonly events: readonly PushCandidateEvent[];
+  readonly store: PushStore;
+  readonly nowMs: number;
+}): void {
+  const { outcome, sub, events, store, nowMs } = input;
+  const keys = events.map((event) => event.dedupKey);
+  switch (outcome.kind) {
+    case "delivered":
+    case "uncertain":
+      // Suppress retries when a dispatched POST timed out and may have arrived.
+      store.recordSuccess(sub.subscriptionId, sub.version, keys, nowMs);
+      return;
+    case "gone":
+      // A renewal during the send keeps the ID; only the version sent is gone.
+      store.deleteIfVersion(sub.subscriptionId, sub.version);
+      return;
+    case "aborted":
+      return;
+    case "held":
+    case "rate-limited":
+      store.recordRateLimit(sub.subscriptionId, sub.version, outcome.retryAtMs);
+      return;
+    case "refused":
+    case "transient": {
+      const retryAtMs =
+        outcome.kind === "transient" && outcome.retryAtMs !== null
+          ? outcome.retryAtMs
+          : nowMs + DEFAULT_TRANSIENT_RETRY_MS;
+      store.recordFailure(sub.subscriptionId, sub.version, retryAtMs);
+    }
+  }
 }

@@ -1,5 +1,5 @@
 import { canonicalText, NotCanonicalError } from "@jig/protocol/effect-journal";
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import {
   first,
@@ -10,6 +10,7 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
+import { pastDamage, sharedRead } from "./past-damage.ts";
 
 /** The stable text of JSON data. Anything else is the caller's mistake. */
 export function canonicalJson(value: unknown): string {
@@ -26,6 +27,12 @@ export function canonicalJson(value: unknown): string {
  * search. A function of the key would read every row. */
 export const startsWith = (column: string, prefix: string) =>
   sql`(${sql.raw(column)}>=${prefix} AND ${sql.raw(column)}<${`${prefix}\u{10ffff}`})`;
+
+/** A stored document for a question over the records of many items: none where
+ * its text is no JSON, so one damaged record leads to nothing and ends no other
+ * item's answer. What decides about an item reads the record itself. */
+export const jsonOrNone = (body: SQL) =>
+  sql`CASE WHEN json_valid(${body}) THEN ${body} END`;
 
 export function parseStoredJson(body: string | undefined): unknown {
   if (body === undefined) return undefined;
@@ -107,6 +114,13 @@ export function hostGrantMatches(
   );
 }
 
+/** The payload of an offer `o`, for a condition that asks about one work
+ * item. PostgreSQL may try such a condition on every offer before it joins them
+ * to the work, and the damaged offer of another item isn't this one's. With
+ * `isPast`, a damaged one holds nothing. */
+export const offerPayloadOf = (workId: string | SQL, isPast = false) =>
+  sql`CASE WHEN o.work_id=${workId}${isPast ? sql` AND json_valid(o.payload)` : sql``} THEN o.payload END`;
+
 /** An effect that its host may still settle, or never began. */
 export const OPEN_EFFECT = [
   "reserved",
@@ -134,6 +148,14 @@ export const outstandingEffect = sql.raw(
     AND (status<>'escalated' OR json_extract(evidence,'$.reason')='${HOST_REVOKED}')`,
 );
 
+/** The same past damaged records, where evidence that can't be read decides
+ * nothing: its effect is outstanding still. */
+const outstandingPastDamage = sql.raw(
+  `p='work' AND consumed_ms IS NOT NULL AND status IN ('possibly-started','possibly-sent','running','escalated')
+    AND CASE WHEN status<>'escalated' OR NOT json_valid(evidence) THEN TRUE
+      ELSE json_extract(evidence,'$.reason')='${HOST_REVOKED}' END`,
+);
+
 export interface QuarantineState {
   readonly active: boolean;
   /** The deadline, or null once it has passed. An active quarantine without
@@ -145,8 +167,14 @@ export interface QuarantineState {
  * is settled, escalated by its host or, after a revocation, decided by the
  * owner. Nothing is consumed during a quarantine, so the
  * consumption time tells a restored effect from one admitted after reopening.
- * A reservation left unconsumed has expired by the deadline. */
-export function quarantineState(db: Queries, nowMs: number): QuarantineState {
+ * A reservation left unconsumed has expired by the deadline.
+ *
+ * This is a question about the whole Hub, also where the read of one item asks
+ * it, so no answer to it is the damage of that item. */
+export const quarantineState = (db: Queries, nowMs: number): QuarantineState =>
+  sharedRead(db, () => readQuarantine(db, nowMs));
+
+function readQuarantine(db: Queries, nowMs: number): QuarantineState {
   const root = first<{ quarantine_until: bigint }>(
     db,
     sql`SELECT quarantine_until FROM instance_root WHERE singleton=1`,
@@ -160,7 +188,8 @@ export function quarantineState(db: Queries, nowMs: number): QuarantineState {
   const restored = first<{ found: bigint }>(
     db,
     sql`SELECT 1 AS found FROM effect
-      WHERE ${outstandingEffect} AND consumed_ms<${until} LIMIT 1`,
+      WHERE ${pastDamage(db) ? outstandingPastDamage : outstandingEffect}
+        AND consumed_ms<${until} LIMIT 1`,
   );
   return { active: restored !== undefined, endsAtMs: null };
 }

@@ -243,15 +243,35 @@ delegated auto-merge remain gated on that proof and item 9. Any future GitHub Ap
 approval flow requires separate authorization, revision binding, refresh,
 confirmation and auditing.
 
-<a id="merge-on-the-hub"></a>**Merge on the Hub.** Decided on 2026-12-29 and not
-built yet: on the Hub, Merge will be a tab of the Inbox instead of a view of its
-own
+<a id="merge-on-the-hub"></a>**Merge on the Hub.** On the Hub, Merge is a tab of
+the Inbox
 ([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md),
-[design](topics-and-decisions.md#in-the-dashboard)). The act, its words and its
-checks stay, and so does the suggested order. Until the tab is built, the Hub
-keeps [its Merge page](merge-from-dashboard.md).
+[design](topics-and-decisions.md#in-the-dashboard)). The act, its words, its
+checks and the suggested order are those of
+[its Merge page](merge-from-dashboard.md), which still stands beside the tab.
 
-The Hub's Inbox already has the tabs *All*, *Decisions* and *Tasks*. In place of
+*Merges* holds what waits for the person who looks: the pull requests that they
+may merge and are ready, and those whose review was asked of them by name.
+A named review is theirs when it names the login they have for the owner of the
+repository, at the forge of the pull request. The Hub tells the page which login
+that is: the one recorded for the owner, or, for somebody with no recorded login
+whose readable repositories have one owner, the only account stated at the forge.
+A login that is theirs at another owner is a stranger's there. Where the Hub
+cannot tell, the review is not counted, and the line under the list says that
+such requests are only in Work. Reviews asked of a team belong in Work too. One
+with auto-merge on waits for nobody, unless its review was asked of the person by
+name, and neither does one that the person has just asked to merge. The other
+open pull requests are a number under the list, with a link to Work, and where one of them waits for a team the line says that
+those are not listed. Every number of the Inbox comes from the live list of open
+work, never from a page of *Merges*, so it is the same whichever page is open. For
+that, the live list also holds a pull request with a conflict if its review was
+asked of the person by name and it is no draft; other pull requests with a
+conflict stay out of it, unless Jig works on them. The tab covers all repositories of the person, whichever the other pages
+show, and says so where those are fewer. *All* shows up to three pull requests,
+with a link to the tab when there are more. An opened pull request that does
+not wait for the person says why.
+
+The Hub's Inbox has the tabs *All*, *Decisions*, *Tasks* and *Merges*. In place of
 the groups **Needs your answer** and **Needs your action** below, it has *Waits
 for you* and *Pull requests*, and under *Recent outcomes* only what was settled
 from that page.
@@ -267,6 +287,8 @@ as a comment is still confirmed first, and a topic question that cannot be undon
 or needs rights has no button that answers. After the press the card, its button
 and the focus stay where they are, and only words change: the status line under
 the question and the line at the button, which is in sight when it is pressed.
+An answer that the person gave in the agent's chat reads *Reported by the agent*, with
+the message as the agent quoted it, and one press changes it.
 What this person puts aside with *Later* moves to a group of its own, which the counts
 leave out.
 

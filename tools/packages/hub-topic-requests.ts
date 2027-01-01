@@ -5,6 +5,10 @@ import {
   type AskedQuestion,
   type AskReceipt,
   DECISION_ASK_PATH,
+  TASK_WRITE_PATH,
+  TASKS_HEADER,
+  type AskedTask,
+  type TaskReceipt,
   TOPIC_READ_PATH,
   TOPIC_WAIT_PATH,
   TOPIC_WRITE_PATH,
@@ -75,6 +79,7 @@ export async function send<Payload = Readonly<Record<string, unknown>>>(
     "topic.read": TOPIC_READ_PATH,
     "topic.wait": TOPIC_WAIT_PATH,
     "decision.ask": DECISION_ASK_PATH,
+    "task.write": TASK_WRITE_PATH,
   }[kind];
   const response = await fetch(`${hub.listeners.feed.origin}${path}`, {
     method: "POST",
@@ -132,12 +137,33 @@ export const everyCall = (lead: Lead, key = "any") =>
         idempotencyKey: `${key}-journal`,
       },
     ],
+    ["topic.write", reportOf(lead, {}, `${key}-report`)],
     [
       "decision.ask",
       {
         ...led(lead),
         questions: questions(1),
         idempotencyKey: `${key}-ask`,
+      },
+    ],
+    ["topic.read", { view: "task", topicId: lead.topicId, number: 1 }],
+    [
+      "task.write",
+      {
+        act: "add",
+        ...led(lead),
+        task: aTask(),
+        idempotencyKey: `${key}-task`,
+      },
+    ],
+    [
+      "task.write",
+      {
+        act: "reopen",
+        ...led(lead),
+        number: 1,
+        reason: "Mine",
+        idempotencyKey: `${key}-reopen`,
       },
     ],
   ] as const;
@@ -148,6 +174,22 @@ export const led = ({ topicId, revision, term, leadKey }: Lead) => ({
   revision,
   term,
   leadKey,
+});
+
+/** What a session reports that was told "D1 right", unless a test changes that. */
+export const reportOf = (
+  lead: Lead,
+  changed: object = {},
+  idempotencyKey = `report-${++made}`,
+) => ({
+  act: "report" as const,
+  ...led(lead),
+  report: {
+    quote: "D1 right, as you say.",
+    answers: [{ number: 1, version: 1, option: "b" }],
+    ...changed,
+  },
+  idempotencyKey,
 });
 
 export async function newTopic(
@@ -203,6 +245,49 @@ export function question(
     ...changed,
   };
 }
+/** Something that only the person can do, unless a test changes that. */
+export const aTask = ({
+  wording,
+  ...changed
+}: Partial<AskedTask> = {}): AskedTask => ({
+  wording: {
+    title: "Put the new key into the vault",
+    steps: ["Open https://vault.example.com/keys", "Paste the key there"],
+    ...wording,
+  },
+  ...changed,
+});
+/** What a command sends that knows tasks. */
+export const knowing = (headers: Record<string, string>) => ({
+  ...headers,
+  [TASKS_HEADER]: "1",
+});
+
+/** One step of the lead with a task, which has to be taken. */
+export async function taskStep(
+  hub: TestHub,
+  headers: Record<string, string>,
+  lead: Lead,
+  step: object,
+): Promise<Lead & TaskReceipt> {
+  made += 1;
+  const { status, payload } = await send<TaskReceipt>(
+    hub,
+    headers,
+    "task.write",
+    { ...led(lead), idempotencyKey: `task-${made}`, ...step },
+  );
+  assert.equal(status, 200, JSON.stringify(payload));
+  return { ...lead, ...payload };
+}
+export const added = (
+  hub: TestHub,
+  headers: Record<string, string>,
+  lead: Lead,
+  task: AskedTask = aTask(),
+  changed: object = {},
+) => taskStep(hub, headers, lead, { act: "add", task, ...changed });
+
 export const questions = (count: number, from = 1) =>
   Array.from({ length: count }, (_, index) => question(`Q${from + index}`));
 

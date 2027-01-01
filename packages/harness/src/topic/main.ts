@@ -1,11 +1,12 @@
-// Scope: `jig topic` and `jig decision`, by which an agent's session keeps a
-// topic in the Hub and asks its owner. A lead's key goes from the Hub into its
+// Scope: `jig topic`, `jig decision` and `jig task`, by which an agent's session
+// keeps a topic in the Hub, asks its owner and hands them tasks. A lead's key goes from the Hub into its
 // file and from there to the Hub, and into nothing that this program prints.
 import { closeSync, openSync, readSync } from "node:fs";
 import { viewerExit } from "@jig/protocol/bindings/cli";
 import {
   MAX_ASK_BYTES,
   PERSON_REQUIRED,
+  TOPIC_NOT_HERE,
   type TopicCalls,
   topicPayloadProblem,
 } from "@jig/protocol/topic-calls";
@@ -14,7 +15,11 @@ import { cliRequest } from "../hub/arguments.ts";
 import { connectHub, type HubClient } from "../hub/client.ts";
 import { jigHome } from "../record.ts";
 import { errorName } from "../refusal.ts";
-import { parseTopicArgs, type TopicInvocation } from "./arguments.ts";
+import {
+  parseTopicArgs,
+  type TopicFamily,
+  type TopicInvocation,
+} from "./arguments.ts";
 import {
   type KeptLead,
   keepLead,
@@ -26,6 +31,7 @@ import {
   type Code,
   endOf,
   type Held,
+  knowsNoTasks,
   mayPass,
   type Refusal,
   unreadAnswers,
@@ -90,11 +96,31 @@ function readInput(path: string): string {
 function fileValue({ path, field }: NonNullable<Call["file"]>): unknown {
   const text = readInput(path);
   if (field === "text") return text.trimEnd();
+  let value: unknown;
   try {
-    return JSON.parse(text);
+    value = JSON.parse(text);
   } catch {
     throw new Told("invalid-request", "--file is not valid JSON.");
   }
+  return field === "task" ? taskIn(value) : value;
+}
+
+/** A task as the file has it, all in one, with its words apart from the rest. */
+function taskIn(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return value;
+  const { stopped, dueAtMs, device, ...wording } = value as Record<
+    string,
+    unknown
+  >;
+  return {
+    wording,
+    ...Object.fromEntries(
+      Object.entries({ stopped, dueAtMs, device }).filter(
+        ([, one]) => one !== undefined,
+      ),
+    ),
+  };
 }
 
 /** The kept lead, with the key that only the Hub gets. */
@@ -122,7 +148,7 @@ function payloadOf({ route, payload, lead, file }: Call, home: string) {
   if (problem !== undefined)
     throw new Told(
       "invalid-request",
-      `Nothing was sent. The value at ${problem} is missing, too long or not of its kind.`,
+      `Nothing was sent. The value at ${problem.replace("task.wording", "task")} is missing, too long or not of its kind.`,
     );
   return { whole, instanceId, held };
 }
@@ -139,6 +165,10 @@ const DECIDED: ReadonlySet<Code> = new Set<Code>([
   "rate-limited",
   "payload-too-large",
   "instance-mismatch",
+  "attempt-closed",
+  "effect-forbidden",
+  "already-consumed",
+  "exclusivity-held",
 ]);
 
 interface Sent {
@@ -262,6 +292,21 @@ async function leadTaken(
   return printed ? { line, printed } : { line };
 }
 
+/** What a refusal says. An older Hub knows no call about tasks. */
+function refusalIn(
+  route: Call["route"],
+  view: unknown,
+  refusal: Refusal,
+): string {
+  const { code, reason } = refusal;
+  if (route === "task.write" && code === "not-found")
+    if (reason !== TOPIC_NOT_HERE)
+      return "This Hub does not take tasks yet. Nothing was written.";
+  return view === "task" && knowsNoTasks(refusal)
+    ? "This Hub does not know tasks yet."
+    : hubSaid(code, reason);
+}
+
 async function send(call: Call, env: NodeJS.ProcessEnv): Promise<Sent> {
   const home = jigHome(env.JIG_HOME);
   const { whole, instanceId: ownHub, held } = payloadOf(call, home);
@@ -281,8 +326,8 @@ async function send(call: Call, env: NodeJS.ProcessEnv): Promise<Sent> {
   const { route } = call;
   const result = await client.call(route, cliRequest(route, whole));
   if (!result.ok) {
-    const { code, reason: said } = result.error.payload;
-    const reason = hubSaid(code, said);
+    const { code } = result.error.payload;
+    const reason = refusalIn(route, whole.view, result.error.payload);
     const open = route !== "topic.read" && !DECIDED.has(code);
     throw new Told(
       code,
@@ -291,6 +336,7 @@ async function send(call: Call, env: NodeJS.ProcessEnv): Promise<Sent> {
   }
   const { payload } = result.reply;
   const line = JSON.stringify(payload);
+  if (route === "task.write") return { line };
   if (route !== "topic.write") {
     const shown = payload as TopicCalls["topic.read"]["reply"]["payload"];
     if (
@@ -326,7 +372,7 @@ const CANCELS = { SIGINT: 130, SIGTERM: 143 } as const;
 
 /** Waits, prints how it ended, and then says what was received. */
 async function wait(
-  { lead, numbers, forMs }: Extract<TopicInvocation, { kind: "wait" }>,
+  { lead, numbers, tasks, forMs }: Extract<TopicInvocation, { kind: "wait" }>,
   env: NodeJS.ProcessEnv,
 ): Promise<number> {
   const { instanceId, ...held } = leadNamed(jigHome(env.JIG_HOME), lead);
@@ -358,7 +404,7 @@ async function wait(
   });
   const outcome = await waitForAnswers(
     held,
-    { numbers, forMs },
+    { numbers, tasks, forMs },
     {
       connect,
       cancelled: cancel.signal,
@@ -401,7 +447,7 @@ async function wait(
 }
 
 export async function runTopic(
-  family: "topic" | "decision",
+  family: TopicFamily,
   argv: readonly string[],
   env = process.env,
 ): Promise<number> {

@@ -6,6 +6,7 @@ import type {
 } from "../../packages/protocol/src/contract/entry.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
+import { BASE, EVIDENCE } from "./hub-merge-fixture.ts";
 import { asAlice, ask, frame, hello, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
@@ -14,6 +15,7 @@ import {
   keepPull,
   openWork,
   PULL,
+  SECRETS,
   storeWork,
 } from "./hub-work-fixture.ts";
 
@@ -372,3 +374,200 @@ test("a GitHub issue leaves the active roster when Alice is replaced by two peop
     ),
   ).not.toContain(ISSUE);
 });
+
+const flags = [false, true];
+const reviewTable = (["name", "team", "none"] as const).flatMap((review) =>
+  flags.flatMap((conflict) =>
+    flags.flatMap((draft) =>
+      flags.flatMap((byJig) =>
+        flags.map((answered) => ({ review, conflict, draft, byJig, answered })),
+      ),
+    ),
+  ),
+);
+const pullId = (prNumber: number) => `pull:${FORGE}:1001:${prNumber}`;
+
+/** Reviews that are asked for, and ready ones once the review was given. */
+async function keepReviewed(
+  hub: TestHub,
+  at: number,
+  prNumber: number,
+  { review, conflict, draft, answered }: (typeof reviewTable)[number],
+  repository?: typeof SECRETS,
+) {
+  const headSha = prNumber.toString(16).padStart(40, "0");
+  const asked = { name: ["alice-github"], team: ["sample/people"], none: [] };
+  await keepPull(
+    hub,
+    at,
+    { coverage: "complete", events: [] },
+    {
+      ...(repository ? { repository } : {}),
+      readiness: {
+        policy: {
+          revision: BASE,
+          requiredChecks: [],
+          reviewerApp: null,
+          reviewerPattern: null,
+          reviewWitness: null,
+          holdLabels: ["jig:hold"],
+        },
+        fingerprint: EVIDENCE,
+        points: [],
+        checks: [],
+        mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
+        mergeState: conflict ? "DIRTY" : "CLEAN",
+        threadsComplete: true,
+        reviewedHead: true,
+      },
+      facts: {
+        title: `Change ${prNumber}`,
+        prNumber,
+        headSha,
+        isDraft: draft,
+        mergeableState: conflict ? "dirty" : "clean",
+        unresolvedThreadCount: 0,
+        pullLabels: [],
+        requestedReviewers: answered ? [] : asked[review],
+        approvalEvidence: {
+          baseRef: "main",
+          coverage: "complete",
+          events: [],
+          forgeDecision: answered ? "none" : "review-required",
+        },
+      },
+    },
+  );
+}
+
+/** What the live feed gives the Inbox to count: the rows that name Alice for a
+ * review, and the ready ones. */
+async function counted(hub: TestHub) {
+  const headers = {
+    ...asAlice,
+    "x-jig-active-work": "1",
+    "x-jig-work-identity": "1",
+  };
+  const rows: ViewerRowUpdate[] = [];
+  let first: Snapshot | undefined;
+  let last: Snapshot | undefined;
+  do {
+    const cursor = last?.page.nextCursor;
+    const answer = await askSnapshot(
+      hub,
+      { limit: 10, ...(cursor ? { pageCursor: cursor } : {}) },
+      headers,
+    );
+    expect(answer.status).toBe(200);
+    last = answer.payload as unknown as Snapshot;
+    first ??= last;
+    rows.push(...last.rows);
+  } while (last.page.hasMore);
+  const waiting = rows.filter(
+    ({ isDraft, mergeReadiness, requestedReviewers }) =>
+      !isDraft &&
+      (mergeReadiness === "ready" ||
+        requestedReviewers?.includes("alice-github")),
+  );
+  return {
+    rows: ids(rows),
+    cards: first.inbox.map(({ workId }) => workId),
+    waiting: ids(waiting).toSorted(),
+    cursor: last.cursor,
+    headers,
+  };
+}
+
+test("the live feed holds every review asked by name and every ready merge", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "work.merge"],
+    forgeLogin: "alice-github",
+  });
+  const at = scratch.clock.now();
+  const table = reviewTable.map((one, i) => ({ ...one, prNumber: 100 + i }));
+  storeWork(hub, (db) => {
+    // Leave the checkpoint to the Hub.
+    db.exec("PRAGMA wal_autocheckpoint=0");
+    for (const { prNumber } of table.filter(({ byJig }) => byJig)) {
+      const issue = `issue:${FORGE}:1001:${prNumber + 1000}`;
+      db.run(
+        "INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,?,2,NULL,NULL,'published',1)",
+        [issue, "d".repeat(32), `lease-${prNumber}`],
+      );
+      db.run(
+        `INSERT INTO effect VALUES ('work',?,?,1,?,'forge.write',?,'digest',1,
+          'confirmed-applied',?,1)`,
+        [
+          `publication-${prNumber}`,
+          issue,
+          String(prNumber).padStart(32, "0"),
+          JSON.stringify({
+            action: "pr-open",
+            repo: "sample/widgets",
+            headBranch: `work/${prNumber}`,
+            baseBranch: "main",
+          }),
+          JSON.stringify({ appliedProof: { forgeRecordId: String(prNumber) } }),
+        ],
+      );
+    }
+  });
+  for (const one of table) await keepReviewed(hub, at, one.prNumber, one);
+  const [asked] = reviewTable.filter(
+    ({ review, conflict, draft, answered }) =>
+      review === "name" && conflict && !draft && !answered,
+  );
+  if (!asked) throw new Error("The table has no review in a conflict");
+  await keepReviewed(hub, at, 100, asked, SECRETS);
+  const now = await counted(hub);
+  const expected = table
+    .filter(
+      ({ review, conflict, draft, answered }) =>
+        !draft && (answered ? !conflict : review === "name"),
+    )
+    .map(({ prNumber }) => pullId(prNumber));
+  expect(now.waiting).toEqual(expected.toSorted());
+  expect(now.waiting).toHaveLength(10);
+  // A conflict that nobody asked this person about stays out of the feed,
+  // unless Jig opened the pull request. No other repository is named.
+  for (const { prNumber, review, conflict, draft, byJig, answered } of table)
+    expect([prNumber, now.rows.includes(pullId(prNumber))]).toEqual([
+      prNumber,
+      !conflict || byJig || (review === "name" && !draft && !answered),
+    ]);
+  expect(JSON.stringify(now.rows)).not.toContain(":1002:");
+  // The Hub makes no card of its own for them.
+  const inConflict = table.filter(({ conflict }) => conflict);
+  for (const { prNumber } of inConflict)
+    expect(now.cards).not.toContain(pullId(prNumber));
+
+  // The review comes, is answered, and the feed follows each time.
+  const [other] = table.filter(
+    ({ review, conflict, draft, byJig }) =>
+      review === "none" && conflict && !draft && !byJig,
+  );
+  if (!other) throw new Error("The table has no conflict without a review");
+  let { cursor } = now;
+  for (const [change, key] of [
+    [{ review: "name", answered: false }, "updates"],
+    [{ review: "name", answered: true }, "removals"],
+    [{ review: "name", answered: false }, "updates"],
+    [{ review: "name", answered: false, draft: true }, "removals"],
+  ] as const) {
+    scratch.advance(1000);
+    await keepReviewed(hub, scratch.clock.now(), other.prNumber, {
+      ...other,
+      ...change,
+    });
+    const answer = await askChanges(hub, { cursor }, now.headers);
+    expect(answer.status).toBe(200);
+    const batch = answer.payload as unknown as Batch;
+    const named = { updates: ids(batch.updates), removals: batch.removals };
+    expect(named[key]).toContain(pullId(other.prNumber));
+    if (!batch.cursor) throw new Error("The batch has no cursor");
+    cursor = batch.cursor;
+  }
+}, 30_000);

@@ -17,7 +17,7 @@ import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 import type { ViewPositions } from "./view-positions.ts";
-import { withReviewRounds } from "./work-rounds.ts";
+import { withReadableRounds, withReviewRounds } from "./work-rounds.ts";
 import { workingSetHandlers } from "./working-set.ts";
 
 export interface WorkReadOptions {
@@ -133,7 +133,9 @@ export function workReadHandlers({
           refuse("hub-busy", "The work changed while the Hub read it."),
         );
       const page = viewerValue(read.page);
-      const items = rounds(request, access, page.items);
+      const items = request.workRounds
+        ? withReadableRounds(hub, roundRepositories, access, page.items)
+        : [...page.items];
       return answer(
         "work.list",
         message,

@@ -11,6 +11,7 @@ import {
   keyedOptions,
   listed,
   optionBody,
+  quoted,
   questionOf,
   versions,
 } from "./decision-parts.ts";
@@ -33,7 +34,7 @@ import {
 const MAX_WORDS = 4_000;
 
 /** A button that says it cannot be pressed, and keeps the focus all the same. */
-function allow(control: HTMLButtonElement, may: boolean): void {
+export function allow(control: HTMLButtonElement, may: boolean): void {
   if (may) control.removeAttribute("aria-disabled");
   else control.setAttribute("aria-disabled", "true");
 }
@@ -286,7 +287,7 @@ export class DecisionPanel {
     const label = !name
       ? "Choose an answer"
       : stands
-        ? `Answered “${name}”`
+        ? `${answered?.reported ? "Reported" : "Answered"} “${name}”`
         : draft.seen > 0
           ? `Change to “${name}”`
           : sentName(name);
@@ -304,12 +305,15 @@ export class DecisionPanel {
         ...(latest.words && read.words ? [versions(read, latest)] : []),
       ];
     if (latest.answerNo > draft.seen)
-      return [this.#look("See the answer that counts")];
+      return [this.#look("See the answer that counts"), ...quoted(latest)];
     if (read.closedBy !== null && latest.closedBy === null)
       return [this.#look("Answer it now")];
-    return latest.answer && latest.closedBy === null
-      ? [h("p", "muted", effectWords(latest))]
-      : [];
+    return [
+      ...quoted(latest),
+      ...(latest.answer && latest.closedBy === null
+        ? [h("p", "muted", effectWords(latest))]
+        : []),
+    ];
   }
 
   #look(text: string): HTMLElement {

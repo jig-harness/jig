@@ -108,6 +108,11 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     "tools/packages/agent-question.test.ts": [
       "an agent asks, a person answers, and the next attempt has the answer",
     ],
+    "tools/packages/first-run-answer-kills.test.ts": [
+      "a result that a full disk refused outlives a restart, a kill and what is decided meanwhile",
+      "a dispatcher killed at every step from the answer to the Hub's record publishes the result once",
+      "a result without reserved room is saved once the disk has room again, and outlives a kill before the Hub has it",
+    ],
     "tools/packages/first-run-full-disk-controls.test.ts": [
       "a stop, a hold and a restart count while and after a result waits for the disk",
     ],
@@ -214,6 +219,12 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     ],
     "tools/packages/hub-postgres-storage-6.test.ts": [
       "every storage test of part 6 passes on PostgreSQL",
+    ],
+    "tools/packages/hub-web-push-restart.test.ts": [
+      "one 500 and a hung push check still let notices through once with the Hub still running (SQLite)",
+      "one 500 and a hung push check still let notices through once across a restart (SQLite)",
+      "one 500 and a hung push check still let notices through once with the Hub still running (PostgreSQL)",
+      "one 500 and a hung push check still let notices through once across a restart (PostgreSQL)",
     ],
   }),
   {
@@ -494,6 +505,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
 /** Named placements for files that only need the runner's all-cases check. */
 export const unnamedShardOverrides: Readonly<Record<string, string>> = {
   "tools/packages/dashboard-decision-browser.test.ts": "hub-postgres",
+  "tools/packages/dashboard-tasks-browser.test.ts": "hub-topics",
   "tools/packages/dashboard-topics-browser.test.ts": "hub-storage",
   "tools/packages/hub-decision-answers.test.ts": "hub-topics",
   "tools/packages/hub-decision-between.test.ts": "hub-topics",
@@ -504,9 +516,14 @@ export const unnamedShardOverrides: Readonly<Record<string, string>> = {
   "tools/packages/hub-start-wait-fence.test.ts": "hub-postgres",
   "tools/packages/hub-start-wait.test.ts": "first-run",
   "tools/packages/hub-takeover-rivals-program.test.ts": "hub-recovery",
+  "tools/packages/hub-task-cli.test.ts": "hub-postgres",
+  "tools/packages/hub-tasks.test.ts": "program",
   "tools/packages/hub-topic-between.test.ts": "program",
+  "tools/packages/hub-topic-notices.test.ts": "hub-storage",
   "tools/packages/hub-topic-page-reads.test.ts": "hub-topics",
   "tools/packages/hub-topic-page.test.ts": "hub-outages",
+  "tools/packages/hub-topic-reports-shown.test.ts": "first-run",
+  "tools/packages/hub-topic-reports.test.ts": "program",
   "tools/packages/hub-topic-wait-between.test.ts": "hub-storage",
   "tools/packages/hub-topic-wait-cli.test.ts": "hub-postgres",
   "tools/packages/hub-topic-wait.test.ts": "hub-storage",

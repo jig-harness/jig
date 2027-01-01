@@ -15,6 +15,7 @@ import {
   occurrenceOf,
   sameConfirmation,
 } from "./merge-confirmation.ts";
+import type { MergesAsked } from "./merges-asked.ts";
 import {
   clearPendingMerge,
   keepPendingMerge,
@@ -52,6 +53,8 @@ interface Target {
   readonly unanswered?: string | undefined;
   /** The page that stays open while this is merged, if not Merge. */
   readonly at?: string;
+  /** The address of another pull request, if that is not in Merge. */
+  readonly pullAt?: (workId: string) => string;
   /** Where a ready one is merged, if not here: a link to it stands in place of
    * the Merge button. */
   readonly mergedAt?: string;
@@ -223,14 +226,18 @@ export class MergeActions {
 
   readonly #recorded: ((workId: string) => void) | undefined;
   readonly #painted: (() => void) | undefined;
+  readonly #asked: MergesAsked | undefined;
 
   /** `recorded` hears of each merge request the Hub has recorded, `painted`
-   * of each change of what stands here. */
+   * of each change of what stands here, and `asked` keeps each merge that the
+   * Hub has recorded, also once another pull request stands here. */
   constructor(
     viewer: LiveViewer,
     recorded?: (workId: string) => void,
     painted?: () => void,
+    asked?: MergesAsked,
   ) {
+    this.#asked = asked;
     this.#recorded = recorded;
     this.#painted = painted;
     this.#viewer = viewer;
@@ -346,6 +353,8 @@ export class MergeActions {
       throw error;
     }
     await clearPendingMerge(key, wish);
+    if (wish.mode === "merge")
+      this.#asked?.record(wish.workId, wish.expectedHeadSha);
     // An answered request for an earlier commit is not this card's.
     const shown = this.#target?.occurrenceId;
     if (
@@ -939,7 +948,7 @@ export class MergeActions {
       ...(item ? this.#actions(item) : []),
       ...this.#askAgain(waiting ? this.#target?.workId : undefined),
       ...this.#retryButton(),
-      ...mergeBranchQueue(item),
+      ...mergeBranchQueue(item, this.#target?.pullAt),
     );
     if (this.#target?.mergedAt) this.#keepHeight();
   }

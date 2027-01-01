@@ -9,7 +9,10 @@ import {
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
-import type { BrowserCalls } from "@jig/protocol/bindings/browser";
+import {
+  type BrowserCalls,
+  VIEWER_HELLO_MAX_BYTES,
+} from "@jig/protocol/bindings/browser";
 import {
   type AudienceBinding,
   createClient,
@@ -26,6 +29,7 @@ import {
   type DecisionTell,
   type LaterReceipt,
   MAX_DECISION_LIST_BYTES,
+  REPORTED_ANSWERS_HEADER,
   type TellReceipt,
 } from "@jig/protocol/decision-calls";
 import {
@@ -44,6 +48,11 @@ import {
   type HealthTotalsReply,
   type HealthTotalsRequest,
 } from "@jig/protocol/health-totals";
+import {
+  HEALTH_CACHING_ROUTE,
+  type HealthCachingReply,
+  type HealthCachingRequest,
+} from "@jig/protocol/cache-use";
 import {
   HEALTH_USE_ROUTE,
   type HealthUseReply,
@@ -107,6 +116,7 @@ import {
 } from "@jig/protocol/topic-page";
 import {
   PUSH_ROUTES,
+  QUESTION_NOTICES_HEADER,
   type PushConfigReply,
   type PushConfigRequest,
   type PushSubscribeReply,
@@ -120,9 +130,23 @@ import {
   type WorkingSetReply,
   type WorkingSetRequest,
 } from "@jig/protocol/working-set";
+import {
+  type DoneReceipt,
+  TASK_ROUTES,
+  type TaskCall,
+  type TaskDone,
+  type TaskList,
+  type TasksListed,
+  type TaskTell,
+  type TaskTellReceipt,
+} from "@jig/protocol/task-calls";
 
-/** One call of a page about topics or their questions. */
-type PageCall<N extends DecisionCall | TopicPageCall, Asked, Told> = {
+/** One call of a page about topics, their questions or their tasks. */
+type PageCall<
+  N extends DecisionCall | TaskCall | TopicPageCall,
+  Asked,
+  Told,
+> = {
   request: { kind: N; v: 1; id: string; payload: Asked };
   reply:
     | { kind: N; v: 1; id: string; replyTo: string; payload: Told }
@@ -135,6 +159,9 @@ export type ViewerCalls = BrowserCalls & {
   "decision.answer": PageCall<"decision.answer", DecisionAnswer, AnswerReceipt>;
   "decision.tell": PageCall<"decision.tell", DecisionTell, TellReceipt>;
   "decision.later": PageCall<"decision.later", DecisionLater, LaterReceipt>;
+  "task.list": PageCall<"task.list", TaskList, TasksListed>;
+  "task.done": PageCall<"task.done", TaskDone, DoneReceipt>;
+  "task.tell": PageCall<"task.tell", TaskTell, TaskTellReceipt>;
   "topic.list": PageCall<"topic.list", TopicList, TopicsListed>;
   "topic.page": PageCall<"topic.page", TopicPageAsked, TopicPaged>;
   "topic.question": PageCall<
@@ -162,6 +189,10 @@ export type ViewerCalls = BrowserCalls & {
   "health.use": {
     request: HealthUseRequest;
     reply: HealthUseReply | ErrorEnvelope;
+  };
+  "health.caching": {
+    request: HealthCachingRequest;
+    reply: HealthCachingReply | ErrorEnvelope;
   };
   "priorities.status": {
     request: PrioritiesStatusRequest;
@@ -226,7 +257,7 @@ export type ViewerSessionRoute =
   | "viewer.snapshot"
   | "request.show"
   | ViewerStatusRoute
-  | `health.${"totals" | "deliveries" | "stall" | "use"}`
+  | `health.${"totals" | "deliveries" | "stall" | "use" | "caching"}`
   | "work.diff"
   | "work.rounds"
   | "topic.own"
@@ -258,6 +289,7 @@ type Route =
   | "health.deliveries"
   | "health.stall"
   | "health.use"
+  | "health.caching"
   | "work.diff"
   | "work.rounds"
   | "priorities.status"
@@ -268,9 +300,10 @@ type Route =
   | Mutation;
 
 /** Calls that carry the session's synchronizer token: each that changes Hub
- * state, and every one about a topic or an agent's question. */
+ * state, and every one about a topic, a question or a task of it. */
 export type Mutation =
   | DecisionCall
+  | TaskCall
   | TopicPageCall
   | "work.dispatch"
   | "merge.wish"
@@ -306,7 +339,7 @@ const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
-  "viewer.hello": [5_000, 128 * 1024],
+  "viewer.hello": [5_000, VIEWER_HELLO_MAX_BYTES],
   "viewer.snapshot": [SNAPSHOT_TIMEOUT_MS, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
@@ -321,6 +354,9 @@ const limits: Record<
   "decision.answer": [5_000, 16_384],
   "decision.tell": [5_000, 16_384],
   "decision.later": [5_000, 16_384],
+  "task.list": [5_000, MAX_DECISION_LIST_BYTES],
+  "task.done": [5_000, 16_384],
+  "task.tell": [5_000, 16_384],
   "topic.list": [5_000, MAX_TOPIC_PAGE_BYTES],
   "topic.page": [5_000, MAX_TOPIC_PAGE_BYTES],
   "topic.question": [5_000, MAX_TOPIC_PAGE_BYTES],
@@ -338,6 +374,7 @@ const limits: Record<
   "health.deliveries": [5_000, 1_048_576],
   "health.stall": [5_000, 4_096],
   "health.use": [5_000, 1_048_576],
+  "health.caching": [5_000, 65_536],
   "work.diff": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
@@ -518,6 +555,7 @@ function withExtensions({
       [HEALTH_DELIVERIES_ROUTE.name]: extend(HEALTH_DELIVERIES_ROUTE),
       [HEALTH_STALL_ROUTE.name]: extend(HEALTH_STALL_ROUTE),
       [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
+      [HEALTH_CACHING_ROUTE.name]: extend(HEALTH_CACHING_ROUTE),
       [WORK_DIFF_ROUTE.name]: extend(WORK_DIFF_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
@@ -527,6 +565,9 @@ function withExtensions({
       "decision.answer": extend(DECISION_ROUTES["decision.answer"]),
       "decision.tell": extend(DECISION_ROUTES["decision.tell"]),
       "decision.later": extend(DECISION_ROUTES["decision.later"]),
+      "task.list": extend(TASK_ROUTES["task.list"]),
+      "task.done": extend(TASK_ROUTES["task.done"]),
+      "task.tell": extend(TASK_ROUTES["task.tell"]),
       "topic.list": extend(TOPIC_PAGE_ROUTES["topic.list"]),
       "topic.page": extend(TOPIC_PAGE_ROUTES["topic.page"]),
       "topic.question": extend(TOPIC_PAGE_ROUTES["topic.question"]),
@@ -599,7 +640,11 @@ export class ViewerProtocol {
 
   #requestProfile(kind: Route): Record<string, string> {
     if (kind === "viewer.hello")
-      return { [ACTIVE_WORK_HEADER]: "1", "x-jig-operate-repositories": "1" };
+      return {
+        [ACTIVE_WORK_HEADER]: "1",
+        "x-jig-operate-repositories": "1",
+        "x-jig-review-logins": "1",
+      };
     return this.#activeWork &&
       (kind === "viewer.snapshot" || kind === "viewer.changes")
       ? { [ACTIVE_WORK_HEADER]: "1" }
@@ -661,6 +706,7 @@ export class ViewerProtocol {
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
       [TOKEN_AGENT_HEADER]: "1",
+      [QUESTION_NOTICES_HEADER]: "1",
       "x-jig-webhook-refusals": "1",
       "x-jig-reviewer-health": "1",
       "x-jig-source-reads": "1",
@@ -685,6 +731,7 @@ export class ViewerProtocol {
       [OPEN_COMMENTS_HEADER]: "1",
       "x-jig-partial-machine-metrics": "1",
       [WRITE_TEXT_HEADER]: "1",
+      [REPORTED_ANSWERS_HEADER]: "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

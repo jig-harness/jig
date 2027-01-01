@@ -28,7 +28,7 @@ import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 import type { ViewPositions } from "./view-positions.ts";
-import { withReviewRounds } from "./work-rounds.ts";
+import { withReadableRounds } from "./work-rounds.ts";
 
 export interface FeedReadOptions {
   readonly hub: RecoveredHubStorage;
@@ -188,7 +188,9 @@ export function feedReads({
     reader: ViewerAccess,
     rows: readonly ViewerRowUpdate[],
   ) =>
-    workRounds ? withReviewRounds(hub, repositories, reader, rows) : [...rows];
+    workRounds
+      ? withReadableRounds(hub, repositories, reader, rows)
+      : [...rows];
 
   /** The viewer as the grant is now, once the Hub has proven that it still
    * decides. The caller reads and answers without waiting again, so nothing

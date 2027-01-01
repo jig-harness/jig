@@ -86,3 +86,32 @@ export async function cycleFeed(
   setFeed(nextSocket);
   await page.getByText("Live", { exact: true }).waitFor();
 }
+
+export function instrumentStaggeredRelay(app: string): string {
+  // Let the release policy see simulated time while the feed and its wake
+  // detector keep the real clock. The fixture updates the integrity hashes.
+  const adopter =
+    /^\/\/ packages\/app\/src\/sw-register\.ts\n[\s\S]+?(?=^\/\/ \S+\.ts\n)/m;
+  assert.match(app, adopter);
+  // Mark the visit as pending before it queues for the push lock.
+  const visit = /\boneAtATime\(\(\) => this\.#visit\(\)\)/;
+  assert.match(app, visit);
+  return app
+    .replace(
+      visit,
+      (call) =>
+        `(document.documentElement.dataset.pushVisitsOpen =
+      String(Number(document.documentElement.dataset.pushVisitsOpen ?? 0) + 1),
+    ${call}.finally(() => {
+      const { dataset } = document.documentElement;
+      dataset.pushVisitsOpen = String(Number(dataset.pushVisitsOpen) - 1);
+    }))`,
+    )
+    .replace(adopter, (code) => {
+      assert.match(code, /\bdeviceNow\(\)/);
+      return code.replaceAll(
+        "deviceNow()",
+        "(globalThis.staggeredReleaseNow?.() ?? deviceNow())",
+      );
+    });
+}

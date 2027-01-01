@@ -92,6 +92,13 @@ export function edit(
 
 export type MergeMapping = "squash" | "merge" | "rebase" | "direct";
 
+export type RepairOriginStatus = "change" | "none" | "unknown" | "malformed";
+
+export interface RepairOriginConflict {
+  kept: string;
+  passedOver: string;
+}
+
 export interface Change {
   id: string;
   mergeCommit: string;
@@ -112,12 +119,26 @@ export interface Change {
   reverts?: string;
   /** A change this one says is the origin of the defect it repairs. */
   repairs?: string;
+  /** A repair target supplied by a later correction to this change. */
+  correctedRepair?: string;
+  /** Status of the commit trailer. Absent when the statement is missing. */
+  repairOrigin?: RepairOriginStatus;
+  repairOriginConflicts?: RepairOriginConflict[];
+  repairOriginIssues?: string[];
   /** A change whose deferred review finding this one settles. */
   plannedFollowUp?: string;
   mechanical?: boolean;
   commitType?: string;
+  /** A fix commit landed alongside a different declared type in this unit. */
+  hasFixCommit?: true;
   labels?: string[];
   attributes?: Attributes;
+}
+
+export function isFixChange(
+  change: Pick<Change, "commitType" | "hasFixCommit">,
+): boolean {
+  return change.commitType === "fix" || change.hasFixCommit === true;
 }
 
 export interface History {
@@ -131,11 +152,51 @@ export interface History {
   declaredLeftOutExactPaths?: string[];
 }
 
-/** `#42`, `42` and `pr#42` name the same pull request identity. */
+/** Normalize PR spellings while leaving possible commit IDs for the resolver. */
 export function normalizeTarget(raw: string): string {
   const trimmed = raw.trim();
   const noHash = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
+  if (/^\d{7,}$/.test(trimmed)) return trimmed;
   if (/^\d+$/.test(noHash)) return `pr#${noHash}`;
   if (/^pr#?\d+$/i.test(trimmed)) return `pr#${trimmed.replace(/^pr#?/i, "")}`;
   return trimmed;
+}
+
+export function buildTargetResolver(
+  targets: readonly {
+    change: Pick<Change, "id" | "mergeCommit" | "commits">;
+    order: number;
+  }[],
+) {
+  const byId = new Map<string, number[]>();
+  const shas: { sha: string; order: number }[] = [];
+  for (const entry of targets) {
+    const list = byId.get(entry.change.id) ?? [];
+    list.push(entry.order);
+    byId.set(entry.change.id, list);
+    shas.push({
+      sha: entry.change.mergeCommit.toLowerCase(),
+      order: entry.order,
+    });
+    for (const sha of entry.change.commits ?? [])
+      shas.push({ sha: sha.toLowerCase(), order: entry.order });
+  }
+  return (
+    raw: string,
+  ): { order?: number; reason?: "not-found" | "ambiguous" } => {
+    const text = raw.trim().toLowerCase();
+    if (/^[0-9a-f]{7,64}$/.test(text)) {
+      const orders = new Set<number>();
+      for (const { sha, order } of shas)
+        if (sha.startsWith(text)) orders.add(order);
+      if (orders.size === 1) return { order: [...orders][0] as number };
+      if (orders.size > 1) return { reason: "ambiguous" };
+    }
+    const id = /^\d{7,}$/.test(text) ? `pr#${text}` : normalizeTarget(raw);
+    const orders = byId.get(id);
+    if (!orders) return { reason: "not-found" };
+    return orders.length === 1
+      ? { order: orders[0] as number }
+      : { reason: "ambiguous" };
+  };
 }

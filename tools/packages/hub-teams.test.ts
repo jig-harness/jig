@@ -69,6 +69,7 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "health.check": "nothing",
   "health.use": "id to the whole fleet",
   "health.stall": "nothing",
+  "health.caching": "nothing",
   "health.totals": "nothing",
   "health.deliveries": "nothing",
   "priorities.status": "nothing",
@@ -125,11 +126,16 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "topic.wait": "nothing",
   "topic.write": "nothing",
   "decision.ask": "nothing",
+  "task.write": "nothing",
   // Nobody asked them anything. hub-decision-answers.test.ts has who was asked.
   "decision.list": "nothing",
   "decision.answer": "nothing",
   "decision.tell": "nothing",
   "decision.later": "nothing",
+  // Nor handed them a task. hub-tasks.test.ts has who was.
+  "task.list": "nothing",
+  "task.done": "nothing",
+  "task.tell": "nothing",
 };
 /** What this Hub answers nobody, so its row above says nothing yet. */
 const UNANSWERED = [
@@ -147,6 +153,9 @@ const UNANSWERED = [
   "receipt.get",
   "request.show",
   "rollout.status",
+  "task.done",
+  "task.tell",
+  "task.write",
   "teams.remove",
   "teams.replace",
   "thread.get",

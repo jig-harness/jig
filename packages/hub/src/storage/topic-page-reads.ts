@@ -155,7 +155,8 @@ function optionName(text: QuestionText | undefined, key: string | null) {
 
 /** What a session that leads writes, by the kind that the Hub gives each event.
  * No sender names a kind. */
-const REPORTS = sql`json_extract(e.body,'$.what') IN ('created','lead-taken','brief-written','journal','asked')`;
+const REPORTS = sql`json_extract(e.body,'$.what') IN ('created','lead-taken','brief-written','journal','asked',
+  'task-added','task-revised','task-reopened','task-withdrawn')`;
 /** What the leading agent noted, and nothing of lead or access. */
 const NOTED = sql`json_extract(e.body,'$.what')='journal'`;
 
@@ -255,7 +256,11 @@ export function topicPageReads(read: Queries, readText: ReadText) {
         number: storedInteger(row.number, "ask.number", 1),
         question: cutQuestion(text),
         state: row.state,
-        answer: given && { ...given, option: optionName(text, row.option_id) },
+        answer: given && {
+          ...given,
+          option: optionName(text, row.option_id),
+          reported: row.how === "reported",
+        },
       };
     });
     return success({ entries, more: rows.length > listed.length });

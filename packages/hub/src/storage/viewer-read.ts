@@ -1,3 +1,4 @@
+import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { observedQueries } from "./observed-queries.ts";
 import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import { setImmediate, setTimeout } from "node:timers/promises";
@@ -10,6 +11,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import type { RecoveryStore, StoreReader } from "./recovery-store.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import type { MeasurementReader } from "./measurement/boundary.ts";
+import { readCacheUse } from "./measurement/caching.ts";
 import {
   type CycleQuery,
   type KeptOpenings,
@@ -26,6 +28,12 @@ import {
   attemptRecords,
   type AttemptRecordsRead,
 } from "./measurement/attempt-records.ts";
+import {
+  isUnreadableRecord,
+  markPastDamage,
+  type PastDamage,
+  triedEach,
+} from "./past-damage.ts";
 import { prepareFrom } from "./prepare-items.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
@@ -50,12 +58,19 @@ export type ReadStorage = ReturnType<typeof workItemOperations> &
       reader: MeasurementReader,
       days: 7 | 14,
     ) => ReturnType<typeof readDeliveredUsage>;
+    /** What the last days' runs read from the prompt cache, line by line. */
+    readonly cacheUse: () => ReturnType<typeof readCacheUse>;
     readonly healthTotals: (
       reader: MeasurementReader,
       query: CycleQuery,
     ) => ReturnType<typeof readHealthTotals>;
     /** Every attempt of the work that the reader may see. */
     readonly attemptRecords: (reader: MeasurementReader) => AttemptRecordsRead;
+    /** The damaged items that this read has gone past, by work ID. Absent from
+     * a strict read. What such a read answers is never kept for another one. */
+    readonly damaged?: PastDamage["found"];
+    /** Those of them that no list shows. */
+    readonly unlisted?: PastDamage["unlisted"];
   };
 
 /** How long a read may keep the thread before others get a turn. */
@@ -121,6 +136,7 @@ export function viewerRead(
   presence: RepairPresence,
   admitted = readerQueue(),
   openings: KeptOpenings = keptOpenings(),
+  report: (past: PastDamage) => void = () => undefined,
 ) {
   // Stored facts this Hub's readers keep between reads; never shared with
   // another Hub in the same process.
@@ -134,6 +150,8 @@ export function viewerRead(
     /** Read only while nobody else asks: the next reader ends this one, and it
      * leaves the thread for as long as it has it. */
     givesWay = false,
+    /** Go past damaged items. Only `goingPastDamage` asks for it. */
+    goesPast = false,
   ): Promise<T> => {
     const yielding = givesWay ? new AbortController() : undefined;
     const signal = yielding
@@ -152,10 +170,11 @@ export function viewerRead(
         opened.db,
         sql`SELECT generation FROM instance_root WHERE singleton=1`,
       );
-      const db = observedQueries(
-        opened.db,
-        new Map([[KEPT_CHANGES, keptChanges]]),
-      );
+      const pinned = new Map<string, unknown>([
+        [KEPT_CHANGES, goesPast ? keptChangeTimes() : keptChanges],
+      ]);
+      const past = goesPast ? markPastDamage(pinned) : undefined;
+      const db = observedQueries(opened.db, pinned);
       const readRows: WorkReadRows = function* <Row>(query: SQL) {
         for (const row of opened.rows<Row>(query)) {
           countLoopRead(1);
@@ -166,7 +185,13 @@ export function viewerRead(
       const rowRounds = (
         reader: MeasurementReader,
         workIds: readonly string[],
-      ) => readQuery(() => readRowRounds(db, reader, workIds, nowMs));
+      ) =>
+        // A row whose rounds rest on a damaged record shows none.
+        new Map(
+          triedEach(db, workIds, (ids) =>
+            readQuery(() => [...readRowRounds(db, reader, ids, nowMs)]),
+          ),
+        );
       const endedWork = (
         reader: MeasurementReader,
         hostId: string,
@@ -174,8 +199,15 @@ export function viewerRead(
       ) => readQuery(() => readEndedWork(db, reader, hostId, outcome, nowMs));
       const deliveredUsage = (reader: MeasurementReader, days: 7 | 14) =>
         readDeliveredUsage(db, reader, days, nowMs);
+      const cacheUse = () => readCacheUse(db, readRows, nowMs);
       const healthTotals = (reader: MeasurementReader, query: CycleQuery) =>
-        readHealthTotals(db, reader, query, nowMs, openings);
+        readHealthTotals(
+          db,
+          reader,
+          query,
+          nowMs,
+          goesPast ? keptOpenings() : openings,
+        );
       const recordsFor = (reader: MeasurementReader) =>
         attemptRecords(db, reader, nowMs);
       const { keepSnapshot: _keep, ...feed } = feedOperations(
@@ -193,7 +225,7 @@ export function viewerRead(
         signal,
       );
       await turn(true);
-      return await run(
+      const answer = await run(
         {
           ...workItemOperations(db, now, readRows, presence.serves),
           ...feed,
@@ -201,11 +233,15 @@ export function viewerRead(
           rowRounds,
           endedWork,
           deliveredUsage,
+          cacheUse,
           healthTotals,
           attemptRecords: recordsFor,
+          ...(past ? { damaged: past.found, unlisted: past.unlisted } : {}),
         },
         turn,
       );
+      if (past) report(past);
+      return answer;
     } catch (error) {
       signal?.throwIfAborted();
       throw storageFailure(error);
@@ -216,8 +252,48 @@ export function viewerRead(
   };
 }
 
+/** A reader that reads strictly. Only when a damaged record ended that, it
+ * reads again and goes past the items that have one, so healthy records never
+ * take another way. */
+export const goingPastDamage =
+  (readViewer: ReturnType<typeof viewerRead>): typeof readViewer =>
+  async (at, run, signal, givesWay) => {
+    try {
+      return await readViewer(at, run, signal, givesWay);
+    } catch (error) {
+      if (!isUnreadableRecord(error)) throw error;
+      dropped(error, "the read is made again, past the damaged items");
+    }
+    return readViewer(at, run, signal, givesWay, true);
+  };
+
+/** Past damage the links are read item by item, at the position of the rows. */
+const linksPast = (
+  storage: Pick<ReadStorage, "linkedItems">,
+  items: WorkItems["items"],
+  [repositories, , , , options]: Parameters<ReadStorage["prepareWorkItems"]>,
+): NonNullable<WorkItems["links"]> =>
+  new Map(
+    items.flatMap(({ workId, item, unreadable }) =>
+      unreadable
+        ? []
+        : [
+            [
+              workId,
+              storage.linkedItems(
+                item,
+                options?.linkedRepositories ?? repositories,
+              ),
+            ] as const,
+          ],
+    ),
+  );
+
 export async function scanWork(
-  storage: Pick<ReadStorage, "prepareWorkItems" | "prepareItems">,
+  storage: Pick<
+    ReadStorage,
+    "prepareWorkItems" | "prepareItems" | "linkedItems" | "damaged"
+  >,
   turn: ReadTurn,
   args: Parameters<ReadStorage["prepareWorkItems"]>,
   visit: (items: WorkItems["items"], links: WorkItems["links"]) => void,
@@ -236,9 +312,10 @@ export async function scanWork(
   for (let start = 0; start < workIds.length; start += 4) {
     await sliceWorkRead(prepareFrom(storage, workIds, start), turn);
     await turn();
-    measureLoopWork(() =>
-      visit(found.items(start, start + 4, managed, records), links),
-    );
+    measureLoopWork(() => {
+      const items = found.items(start, start + 4, managed, records);
+      visit(items, storage.damaged ? linksPast(storage, items, args) : links);
+    });
   }
   return found.fields;
 }

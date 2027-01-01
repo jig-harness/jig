@@ -3,7 +3,12 @@
 // agent's words are shown as the characters they are, and none is a link.
 import type { DecisionCard } from "@jig/protocol/decision-calls";
 import type { QuestionWords } from "@jig/protocol/topic-calls";
-import { dateWords, dayWords, isDayOnly } from "./decision-words.ts";
+import {
+  dateWords,
+  dayWords,
+  isDayOnly,
+  quoteWords,
+} from "./decision-words.ts";
 import { h, link, timestamp } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
@@ -18,7 +23,9 @@ const said = (label: string, text: string) =>
 export const questionOf = ({ words }: Pick<DecisionCard, "words">): string =>
   words ? revealProse(words.wording.call.question) : "Words not shown any more";
 
-const topicOf = ({ topicTitle }: DecisionCard): string =>
+export const topicOf = ({
+  topicTitle,
+}: Pick<DecisionCard, "topicTitle">): string =>
   topicTitle === null ? "Topic without a name" : revealProse(topicTitle);
 
 /** As people say it aloud: D for a decision. */
@@ -29,6 +36,7 @@ export const headOf = (card: DecisionCard): HTMLElement =>
 
 function stageOf({ state, stopped, closedBy, answer }: DecisionCard): string {
   if (closedBy === "settled") return "Ended";
+  if (answer?.reported) return "Reported";
   if (answer) return answer.received ? "Received" : "Answered";
   if (closedBy === "protected") return "Protected";
   if (closedBy === "waits") return "Waits";
@@ -36,42 +44,66 @@ function stageOf({ state, stopped, closedBy, answer }: DecisionCard): string {
   return state === "open" && stopped ? "Stops work" : "Open";
 }
 
-export function questionRow(
-  card: DecisionCard,
-  {
-    opened,
-    now,
-    tab,
-  }: { readonly opened: boolean; readonly now: number; readonly tab: InboxTab },
+interface Shown {
+  readonly opened: boolean;
+  readonly now: number;
+  readonly tab: InboxTab;
+}
+
+/** The line of a question or a task from a topic in the Inbox. */
+export function topicRow(
+  row: {
+    readonly name: string;
+    readonly title: string;
+    readonly topic: string;
+    readonly stage: string;
+    readonly askedAtMs: number;
+    /** What the address names. */
+    readonly at: string;
+  },
+  { opened, now, tab }: Shown,
 ): HTMLElement {
-  const title = link("", inboxHref(tab, card.askId), "record-title");
-  title.append(questionOf(card));
-  title.dataset.focus = card.askId;
+  const title = link("", inboxHref(tab, row.at), "record-title");
+  title.append(row.title);
+  title.dataset.focus = row.at;
   if (opened) title.setAttribute("aria-current", "true");
-  const stage = h("span", "inbox-stage", stageOf(card));
-  stage.dataset.stage = stage.textContent ?? "";
+  const stage = h("span", "inbox-stage", row.stage);
+  stage.dataset.stage = row.stage;
   return h(
     "li",
     `work-row inbox-row${opened ? " selected" : ""}`,
     h(
       "div",
       "inbox-line",
-      h("span", "", numberOf(card)),
+      h("span", "", row.name),
       h(
         "span",
         "",
-        ...(isDayOnly(card.askedAtMs)
-          ? [h("span", "sr-only", "Asked "), dayWords(card.askedAtMs, now)]
+        ...(isDayOnly(row.askedAtMs)
+          ? [h("span", "sr-only", "Asked "), dayWords(row.askedAtMs, now)]
           : [
-              age(card.askedAtMs, now),
+              age(row.askedAtMs, now),
               h("span", "sr-only", " since it was asked"),
             ]),
       ),
     ),
     h("div", "inbox-line", title, icon("open", 18)),
-    h("div", "inbox-line", h("span", "", topicOf(card)), stage),
+    h("div", "inbox-line", h("span", "", row.topic), stage),
   );
 }
+
+export const questionRow = (card: DecisionCard, shown: Shown): HTMLElement =>
+  topicRow(
+    {
+      name: numberOf(card),
+      title: questionOf(card),
+      topic: topicOf(card),
+      stage: stageOf(card),
+      askedAtMs: card.askedAtMs,
+      at: card.askId,
+    },
+    shown,
+  );
 
 /** The options in the Hub's order with the key that an answer names. */
 export function keyedOptions({
@@ -234,6 +266,23 @@ export function basis(
         : timestamp(card.askedAtMs),
     ),
   );
+}
+
+/** The person's message as the agent quoted it, or that there is none. */
+export function quoted(card: DecisionCard): HTMLElement[] {
+  const said = quoteWords(card);
+  return said
+    ? [
+        h(
+          "div",
+          "decision-quote",
+          h("h3", "", said.title),
+          said.quote !== null &&
+            h("blockquote", "agent-words", revealProse(said.quote)),
+          h("p", "muted", said.source),
+        ),
+      ]
+    : [];
 }
 
 /** A heading with the agent's lines below it, where there are any. */

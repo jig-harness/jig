@@ -68,6 +68,7 @@ const ITEMS = 40;
 /** The rows of a page in bytes, which leaves room for the rest of a reply of
  * 1 MiB. */
 const MAX_BYTES = 960 * 1024;
+const MAX_UNLISTED = 100;
 const PAGES_AT_ONCE = 2;
 const PAGE_RETRY_MS = 1_000;
 /** A read that gave way is worth another try as soon as the other is over. */
@@ -219,6 +220,21 @@ function itemsAfter(
     : { step: "items", list: nextCursor, ...(after ? { after } : {}) };
 }
 
+/** The damaged items that no page of the list has. The last page names them, and
+ * where there are too many for it, that there are more. */
+function neverListed(
+  workIds: readonly string[],
+  collections: readonly ExportCollection[],
+): readonly Sent[] {
+  const collection = collections.find(isOfItems) ?? "work";
+  const named = workIds
+    .slice(0, MAX_UNLISTED)
+    .map((workId): Sent => ({ leftOut: { workId, collection } }));
+  return workIds.length > MAX_UNLISTED
+    ? [...named, { leftOut: { collection } }]
+    : named;
+}
+
 /** The name that a list of settings or teams is in the order of. */
 const nameOf = ({ row }: ExportRow) => String(row.name ?? row.team ?? "");
 
@@ -247,8 +263,13 @@ export function hubExportHandlers(
     recoveryEpoch,
     now,
   });
-  const givingWay: RecoveredHubStorage["readViewer"] = (at, run, signal) =>
-    hub.readViewer(at, run, signal, true);
+  const givingWay: RecoveredHubStorage["readViewer"] = (
+    at,
+    run,
+    signal,
+    _givesWay,
+    goesPast,
+  ) => hub.readViewer(at, run, signal, true, goesPast);
 
   /** The viewer as the grant is now, once the Hub has proven that it still
    * decides. Called before a read and again before its answer. */
@@ -316,6 +337,7 @@ export function hubExportHandlers(
       entries: [],
       readAll: true,
     };
+    let unlisted: readonly string[] = [];
     let refused: "grant-stale" | "outside-scope" | undefined;
     const needsAttempts = collections.some(
       (one) => one !== "work" && isOfItems(one),
@@ -340,6 +362,7 @@ export function hubExportHandlers(
         signal,
         false,
         async (storage, turn, items) => {
+          unlisted = [...(storage.unlisted ?? [])];
           const records = needsAttempts
             ? storage.attemptRecords(reader)
             : undefined;
@@ -351,7 +374,14 @@ export function hubExportHandlers(
             items,
             after,
             (item, sent) =>
-              itemEntries(item, records?.of, collections, access, sent),
+              itemEntries(
+                item,
+                records?.of,
+                collections,
+                access,
+                sent,
+                storage.damaged?.has(item.workId),
+              ),
             turn,
           );
         },
@@ -370,7 +400,10 @@ export function hubExportHandlers(
     const { fit, whole } = fitting(taken.entries);
     const last = whole && taken.readAll ? undefined : fit.at(-1);
     const next = itemsAfter(cursor, last, page.nextCursor);
-    return { sent: fit.map(({ sent }) => sent), ...(next ? { next } : {}) };
+    const sent = fit.map((one): Sent => one.sent);
+    return next
+      ? { sent, next }
+      : { sent: [...sent, ...neverListed(unlisted, collections)] };
   }
 
   function rowsOf(step: Exclude<Step, "items">, access: ViewerAccess) {

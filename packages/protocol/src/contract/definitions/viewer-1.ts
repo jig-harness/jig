@@ -6,6 +6,7 @@ import { capacityEntry } from "./viewer-capacity.ts";
 import { endedOn, workFilters } from "./viewer-ended.ts";
 import { viewerRowParts } from "./viewer-holds.ts";
 import { sourceReads } from "./viewer-source-reads.ts";
+import { reviewLogins } from "./viewer-review-logins.ts";
 import { webhookRefusals } from "./viewer-webhooks.ts";
 
 const repoSlugs = Type.Optional(
@@ -707,6 +708,7 @@ export const viewerPart1 = {
     ),
     { maxItems: 32, uniqueItems: true },
   ),
+  reviewLogins,
   viewerHelloReply: Type.Object(
     {
       kind: Type.Literal("viewer.hello"),
@@ -737,6 +739,7 @@ export const viewerPart1 = {
             Type.Ref("common.schema.json#/$defs/base64UrlToken"),
           ),
           workIdentities: Type.Optional(Type.Ref("#/$defs/workIdentities")),
+          reviewLogins: Type.Optional(Type.Ref("#/$defs/reviewLogins")),
           repositories: repoSlugs,
           operateRepositories: repoSlugs,
           githubPickupLabel: Type.Optional(

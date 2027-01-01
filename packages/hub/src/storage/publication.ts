@@ -15,7 +15,8 @@ import {
   publicationStarted,
   proposalRecord,
 } from "./publication-record.ts";
-import { parseStoredJson, repoPartition } from "./records.ts";
+import { pastDamage } from "./past-damage.ts";
+import { offerPayloadOf, parseStoredJson, repoPartition } from "./records.ts";
 import {
   allTaken,
   takenFor,
@@ -101,20 +102,35 @@ export function answeredPoints(
   );
 }
 
+const unreadOfferIn = (repository: string | SQL) => sql`
+  SELECT 1 FROM attempt_recovery AS r
+    JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+    JOIN work_order AS w ON w.p=r.p AND w.work_id=r.work_id
+    JOIN source_item AS own ON own.p=CASE WHEN json_valid(w.target) THEN json_extract(w.target,'$[0]') END
+      AND own.item=CASE WHEN json_valid(w.target) THEN json_extract(w.target,'$[1]') END
+  WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
+    AND NOT json_valid(o.payload) AND own.repo=${repository}`;
+
 /** Matches `pr-open` effects whose offer targets `forge`/`repository`, whether
- * the opening issue lives on that forge or an external tracker such as Linear. */
-export function opensPullInRepo(forge: string | SQL, repository: string | SQL) {
+ * the opening issue lives on that forge or an external tracker such as Linear.
+ * With `isPast`, an offer that can't be read stands for the repository that its
+ * issue belongs to, as the Hub offers work nowhere else. */
+export function opensPullInRepo(
+  forge: string | SQL,
+  repository: string | SQL,
+  isPast = false,
+) {
   return sql`(e.work_id LIKE ('issue:' || ${forge} || ':' || ${repository} || ':%')
     OR (e.work_id LIKE 'issue:%' AND e.work_id NOT LIKE ('issue:' || ${forge} || ':%')
       AND EXISTS (
         SELECT 1 FROM attempt_recovery AS r
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-        JOIN json_each(o.payload,'$.targets') AS t
+        JOIN json_each(${offerPayloadOf(sql`e.work_id`, isPast)},'$.targets') AS t
         WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
           AND json_extract(t.value,'$.kind')='branch'
           AND json_extract(json_extract(t.value,'$.id'),'$[0]')=${forge}
           AND json_extract(json_extract(t.value,'$.id'),'$[1]')=${repository}
-      )))`;
+      ${isPast ? sql`UNION ALL ${unreadOfferIn(repository)}` : sql``})))`;
 }
 
 /** The numbers of the pull requests of one repository that the Hub looks after:
@@ -133,10 +149,10 @@ export const repoScopes = sql`SELECT p,json_extract(substr(p,6),'$[0]') AS forge
 /** Every effect that opened a pull request in one of `scopes`, read in one
  * pass over the effects: the effect is the outer loop, so each of its rows is
  * read once whatever the number of repositories. */
-export const openingsIn = (scopes: SQL) =>
+export const openingsIn = (scopes: SQL, isPast = false) =>
   sql`SELECT s.p,s.forge,s.repo,e.rowid AS effect,${openedPullNumber} AS number
     FROM effect AS e CROSS JOIN (${scopes}) AS s
-    WHERE ${openedPullEffect} AND ${opensPullInRepo(sql`s.forge`, sql`s.repo`)}`;
+    WHERE ${openedPullEffect} AND ${opensPullInRepo(sql`s.forge`, sql`s.repo`, isPast)}`;
 
 const openingsKey = (forge: string, repository: string) =>
   JSON.stringify(["pull-openings", forge, repository]);
@@ -174,6 +190,7 @@ function pinnedOpenings(
         : listed
           ? repoScopes
           : sql`${repoScopes} UNION ALL ${asked}`,
+      pastDamage(db) !== undefined,
     ),
   );
   for (const { forge: f, repo, effect, number } of rows) {
@@ -330,7 +347,7 @@ const pullNumber = (recordId: ExtractedJson) =>
 
 export const publicationBranch = sql`(SELECT json_extract(t.value,'$.id') FROM attempt_recovery AS r
   JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-  JOIN json_each(o.payload,'$.targets') AS t
+  JOIN json_each(${offerPayloadOf(sql`e.work_id`)},'$.targets') AS t
   WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
     AND json_extract(t.value,'$.kind')='branch'
     AND EXISTS (

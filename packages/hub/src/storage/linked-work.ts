@@ -56,6 +56,10 @@ export function* linkedWork(
   managed: PublicationLinks,
   repositoryIds: readonly WorkRepository[],
   includeBlockers = true,
+  decode: (row: FacetedRow) => SourceItemView | undefined = decodeItem,
+  readable: (edges: readonly AssertedEdge[]) => readonly AssertedEdge[] = (
+    edges,
+  ) => edges,
 ): Generator<void, ReadonlyMap<string, LinkedItems>> {
   const relation = includeBlockers ? sql`1` : sql`e.relation<>'blocked-by'`;
   const rows = readRows<
@@ -85,8 +89,8 @@ export function* linkedWork(
     yield;
     const ref = { partition: row.partition, item: peer_item };
     const peerKey = key(ref);
-    if (row.p !== null && !peers.has(peerKey))
-      peers.set(peerKey, decodeItem(row));
+    const peer = row.p === null || peers.has(peerKey) ? undefined : decode(row);
+    if (peer) peers.set(peerKey, peer);
     if (work_id !== null) {
       const edges = asserted.get(work_id) ?? [];
       edges.push({ ...row, item: peer_item });
@@ -98,7 +102,12 @@ export function* linkedWork(
     yield;
     byWork.set(
       workId,
-      linksForWork(workId, asserted.get(workId) ?? [], peers, managed),
+      linksForWork(
+        workId,
+        readable(asserted.get(workId) ?? []),
+        peers,
+        managed,
+      ),
     );
   }
   return byWork;

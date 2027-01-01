@@ -7,13 +7,16 @@
 import { sql } from "drizzle-orm/sql";
 import { byCodeUnit } from "../../core/source-bindings/checkpoint.ts";
 import { first, HubStorageError, type Queries } from "../connection.ts";
-import { canonicalJson, parseStoredJson } from "../records.ts";
+import { canonicalJson } from "../records.ts";
 import type { Boundary } from "./boundary.ts";
 import { measurementPurges, pullPurges } from "./erased.ts";
 import {
   coveredBy,
   endedWithPull,
   isNames,
+  keptRowIn,
+  readable,
+  type StoredRow,
   repositoriesNow,
 } from "./kept-names.ts";
 import {
@@ -219,43 +222,16 @@ const isEntry = (value: unknown) => {
   );
 };
 
-/** What is read, or undefined where a stored row is damaged. */
-function readable<Value>(read: () => Value): Value | undefined {
-  try {
-    return read();
-  } catch (error) {
-    if (
-      error instanceof HubStorageError &&
-      (error.code === "invalid-database" || error.code === "invalid-input")
-    )
-      return undefined;
-    throw error;
-  }
-}
-
 /** The kept row and the repositories it names, or undefined when any part of it
  * cannot be read, or cannot be written again as it is. */
-export function runRecordIn({
-  binding,
-  body,
-}: {
-  readonly binding: string;
-  readonly body: string;
-}) {
-  const names = parseStoredJson(binding);
-  const record = fields(parseStoredJson(body));
-  if (
-    !isNames(names) ||
-    record?.version !== 1 ||
-    !Array.isArray(record.reports) ||
-    !record.reports.every(isEntry) ||
-    !fits(record, RECORD) ||
-    readable(() => canonicalJson(record)) === undefined
-  )
-    return undefined;
-  const { repositories = [], ...kept } = record as unknown as RunRecord;
-  return { record: kept as RunRecord, names: [...names, ...repositories] };
-}
+export const runRecordIn = (row: StoredRow) =>
+  keptRowIn<RunRecord>(
+    row,
+    (record) =>
+      Array.isArray(record.reports) &&
+      record.reports.every(isEntry) &&
+      fits(record, RECORD),
+  );
 
 const sameRun = (one: KeptReport, other: KeptReport) =>
   one.kind === other.kind && one.run === other.run;

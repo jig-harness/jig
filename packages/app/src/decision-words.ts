@@ -1,7 +1,8 @@
 // Scope: what the card of an agent's question in a topic says of its state, in
 // the words of design/topics-and-decisions.md. A test holds them to it. What
 // happens to a question changes these words and nothing else on its card.
-import type { DecisionCard } from "@jig/protocol/decision-calls";
+import type { DecisionCard, ShownAnswer } from "@jig/protocol/decision-calls";
+import { revealProse } from "./reveal.ts";
 import { type Act, type Draft, lostAnswers } from "./topic-questions.ts";
 
 const DAY_MS = 86_400_000;
@@ -91,7 +92,7 @@ const REFUSED: Readonly<Record<string, string>> = {
   "already-consumed": "Another answer came first.",
   "stale-revision": "This question has changed.",
   "attempt-closed": "This question is closed.",
-  "exclusivity-held": "This question waits for the answer to another one.",
+  "exclusivity-held": "This question waits for another question or a task.",
   "rate-limited": "You sent very much in the last hour. Try again later.",
   "hub-busy": "Jig is busy. Send it again in a moment.",
   "recovery-paused": "Jig is paused.",
@@ -145,7 +146,7 @@ const CLOSED: Readonly<
     "Jig takes no answer here: it cannot be undone, or needs rights that no answer gives.",
   repository:
     "You cannot answer this here. It is about a repository where your access does not allow it.",
-  waits: "This question waits for the answer to another one.",
+  waits: "This question waits for another question or a task.",
   erased: "The words of this question are not shown any more.",
 };
 
@@ -156,11 +157,61 @@ const placeWords = ({ words }: DecisionCard): string =>
     ? "Merge on the pull request itself."
     : "Tell the agent in your chat with it.";
 
+/** Who gave an answer that the agent reported. It never says that the person
+ * answered in Jig. `option` names it where another one is chosen on the card. */
+export function reportedWords(
+  { you, name, atMs }: Pick<ShownAnswer, "you" | "name" | "atMs">,
+  now: number,
+  option?: string,
+): string {
+  const said = option === undefined ? "Reported" : `“${option}” was reported`;
+  return you
+    ? `${said} by the agent ${momentWords(atMs, now)}, from your chat with it.`
+    : `${said} by the agent ${dayWords(atMs, now)}, as the answer of ${name ?? "somebody"}.`;
+}
+
+/** The name of the answer that counts, in the wording that stands now. */
+function answerName({ answer, words }: DecisionCard): string | undefined {
+  const id = answer && words?.optionKeys[answer.option];
+  const chosen = words?.wording.call.options.find((one) => one.id === id);
+  return chosen && revealProse(chosen.name);
+}
+
+/** What the agent says that the person wrote or pressed, and that Jig has only
+ * the agent's word for it. Undefined for whoever may not know. */
+export function quoteWords({ answer }: DecisionCard):
+  | {
+      readonly title: string;
+      readonly quote: string | null;
+      readonly source: string;
+    }
+  | undefined {
+  if (!answer?.reported || answer.reported.from === "hidden") return undefined;
+  const { you, name, reported } = answer;
+  const whose = you ? "Your" : `${name ?? "Somebody"}’s`;
+  if (reported.from === "dialog")
+    return {
+      title: `${whose} press, as the agent reported it`,
+      quote: null,
+      source:
+        "The agent says that this was pressed in its own dialog. Jig did not see that itself.",
+    };
+  return {
+    title: `${whose} message, as the agent quoted it`,
+    quote: reported.quote,
+    source:
+      reported.quote === null
+        ? "The words of this message are not shown any more."
+        : "The quote comes from the agent. Jig did not see the message itself.",
+  };
+}
+
 function answeredWords(
   { answer }: DecisionCard,
   now: number,
 ): string | undefined {
   if (!answer) return undefined;
+  if (answer.reported) return reportedWords(answer, now);
   const { you, name, atMs, received } = answer;
   const heard = received ? RECEIVED : NOT_RECEIVED;
   return you
@@ -171,10 +222,19 @@ function answeredWords(
 /** An answer that came without this page knowing it. The option chosen here
  * may be another one, so the words never say just "Recorded". */
 function otherAnswerWords(
-  { latest, late, found }: Draft,
+  { latest, late, found, pick }: Draft,
   now: number,
 ): string | undefined {
   if (!latest?.answer) return undefined;
+  if (latest.answer.reported) {
+    const reported = reportedWords(latest.answer, now, answerName(latest));
+    if (!late) return reported;
+    const again =
+      latest.answer.you && pick !== latest.answer.option
+        ? " Press again to change it."
+        : "";
+    return `${reported} ${NOT_RECORDED}${again}`;
+  }
   const { you, name, atMs, received } = latest.answer;
   if (!you)
     return late
@@ -207,7 +267,10 @@ function newsWords(draft: Draft, now: number): string | undefined {
   if (latest.state !== "open" && latest.state !== "answered") return undefined;
   if (latest.digest !== read.digest || latest.revision !== read.revision)
     return changedWords(latest.revision, read.revision);
-  return latest.answerNo > seen ? otherAnswerWords(draft, now) : undefined;
+  const isLateReport = draft.late && latest.answer?.reported !== undefined;
+  return latest.answerNo > seen || isLateReport
+    ? otherAnswerWords(draft, now)
+    : undefined;
 }
 
 function asideWords({ state, laterUntilMs }: DecisionCard, now: number) {
@@ -323,5 +386,10 @@ export function effectWords({ answer, cited }: DecisionCard): string {
     cited === 0
       ? "No other question, issue or pull request depends on it."
       : `${cited} ${cited === 1 ? "question, issue or pull request depends" : "questions, issues and pull requests depend"} on it.`;
-  return `${answer.received ? "The agent has received this answer" : "The agent has not received this answer yet"}. ${refers} You can change it. That stops nothing by itself.`;
+  const heard = answer.reported
+    ? "The agent has this answer from the chat"
+    : answer.received
+      ? "The agent has received this answer"
+      : "The agent has not received this answer yet";
+  return `${heard}. ${refers} You can change it. That stops nothing by itself.`;
 }

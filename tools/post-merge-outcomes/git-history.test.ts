@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   realpathSync,
   readFileSync,
@@ -10,12 +9,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import {
-  spawnSync,
-  withoutLeakyGitEnv,
-} from "../../plugin/shared/guarded-git-spawn.ts";
+import { withoutLeakyGitEnv } from "../../plugin/shared/guarded-git-spawn.ts";
 import { isoFromMs, parseMs } from "../../plugin/shared/time.ts";
 import { DAY, analyze } from "./analysis.ts";
 import {
@@ -24,6 +20,15 @@ import {
   usableGitVersion,
 } from "./git-history.ts";
 import { DEFAULT_PROTOCOL } from "./protocol.ts";
+import {
+  commitIn,
+  CUT,
+  gitIn,
+  initRepo,
+  runStudy,
+  writeIn,
+} from "./git-history-test-fixture.ts";
+
 import type { StudyResult } from "./report.ts";
 
 let root: string;
@@ -37,40 +42,7 @@ function at(): string {
 }
 
 function git(args: string[], date?: string, cwd = root): string {
-  const env = {
-    ...withoutLeakyGitEnv(),
-    ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}),
-  };
-  const result = spawnSync("git", args, { cwd, env });
-  expectSpawnExit(
-    {
-      exitCode: result.status,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    },
-    0,
-    `git ${args.join(" ")}`,
-  );
-  return result.stdout.trim();
-}
-
-function writeIn(dir: string, path: string, content: string): void {
-  const full = join(dir, path);
-  mkdirSync(dirname(full), { recursive: true });
-  writeFileSync(full, content);
-}
-
-function initRepo(dir: string): void {
-  mkdirSync(dir, { recursive: true });
-  git(["init", "-q", "-b", "main"], undefined, dir);
-  git(["config", "user.name", "Test"], undefined, dir);
-  git(["config", "user.email", "test@example.com"], undefined, dir);
-}
-
-function commitIn(dir: string, message: string, date: string): string {
-  git(["add", "-A"], undefined, dir);
-  git(["commit", "-q", "-m", message], date, dir);
-  return git(["rev-parse", "HEAD"], undefined, dir);
+  return gitIn(args, date, cwd);
 }
 
 function makeLines(prefix: string, count: number): string {
@@ -130,33 +102,6 @@ beforeAll(() => {
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
-
-const CUT = parseMs("2026-03-01T00:00:00Z");
-
-function runStudy(
-  repo: string,
-  args: string[] = [],
-  env = withoutLeakyGitEnv(),
-) {
-  const result = spawnSync(
-    process.execPath,
-    [
-      join(import.meta.dir, "study.ts"),
-      "--repo",
-      repo,
-      "--until",
-      isoFromMs(CUT),
-      "--json",
-      ...args,
-    ],
-    { env, timeout: 15_000 },
-  );
-  return {
-    exitCode: result.status,
-    stdout: result.stdout,
-    stderr: result.stderr,
-  };
-}
 
 function study(repo: string, ...args: string[]): StudyResult {
   const result = runStudy(repo, args);
@@ -272,6 +217,46 @@ describe("hardened git-history boundaries and footman fixtures", () => {
     const rates = study(repo).readings[0]?.overall.rates;
     expect(rates?.["stated-repair"].over).toBe(1);
     expect(rates?.["candidate-type"].over).toBe(0);
+  });
+
+  it("shows named, unknown and missing origin shares beside every rate", () => {
+    const repo = join(scratch, "repair-origin-coverage");
+    initRepo(repo);
+    writeIn(repo, "base.txt", makeLines("base", 10));
+    commitIn(repo, "feat: base (#1)", "2026-01-01T00:00:00Z");
+    const fixes = ["#1 (base probe)", "none", "unknown", null, "#1"];
+    for (const [i, origin] of fixes.entries()) {
+      writeIn(repo, "base.txt", "version " + i + "\n");
+      const message =
+        "fix: repair (#" +
+        (i + 2) +
+        ")" +
+        (origin === null ? "" : "\n\nRepair-Origin: " + origin);
+      commitIn(repo, message, "2026-01-0" + (i + 2) + "T00:00:00Z");
+    }
+    const result = study(repo);
+    expect(result.readings[0]?.overall.rates["stated-repair"].over).toBe(1);
+    expect(result.repairOrigins).toEqual({
+      total: 5,
+      change: 1,
+      none: 1,
+      unknown: 1,
+      missing: 1,
+      malformed: 1,
+      namedShare: 0.2,
+      unknownShare: 0.2,
+      missingShare: 0.2,
+    });
+    const text = runStudy(repo, ["--text"]).stdout;
+    const rates = text
+      .split("\n")
+      .filter((line) => /\bover; bounds |median .* over/.test(line));
+    expect(rates.length).toBeGreaterThan(10);
+    for (const line of rates) {
+      expect(line).toContain("named 1/5 (20%)");
+      expect(line).toContain("unknown 1/5 (20%)");
+      expect(line).toContain("missing 1/5 (20%)");
+    }
   });
 
   it("reports the net tree when the branch begins with a rebased pull request", () => {
@@ -646,5 +631,323 @@ describe("hardened git-history boundaries and footman fixtures", () => {
     await expect(
       readGitHistory({ repo: root, until: CUT, signal: controller.signal }),
     ).rejects.toThrow(/cancelled/);
+  });
+});
+
+it("reports the fix whose hand-written squash dropped its branch's origin", () => {
+  const repo = join(root, "origin-backfill");
+  initRepo(repo);
+  writeIn(repo, "feature.txt", "introduced\n");
+  commitIn(repo, "feat: example (#1)", at());
+  git(["switch", "-q", "-c", "fix-branch"], undefined, repo);
+  writeIn(repo, "feature.txt", "repaired\n");
+  commitIn(repo, "fix: repair\n\nRepair-Origin: #1 (base probe)", at());
+  git(["switch", "-q", "main"], undefined, repo);
+  git(["merge", "--squash", "fix-branch"], undefined, repo);
+  const landed = commitIn(
+    repo,
+    "fix: repair (#2)\n\nA hand-written message.",
+    at(),
+  );
+  const before = runStudy(repo, ["--origins-only", "--text"]);
+  expectSpawnExit(
+    before,
+    0,
+    "missing origins are findings in a successful report",
+  );
+  expect(before.stdout).toContain(landed + " fix: repair (#2) (missing)");
+  expect(before.stdout).toContain("Repair-Origin-For:");
+  expect(study(repo).repairOrigins).toMatchObject({ change: 0, missing: 1 });
+
+  writeIn(repo, "note.txt", "The base reproduced the defect.\n");
+  git(
+    ["remote", "add", "origin", "https://github.com/example/project.git"],
+    undefined,
+    repo,
+  );
+  const link = "https://github.com/example/project/pull/1";
+  commitIn(
+    repo,
+    [
+      "chore: record repair origin (#3)",
+      "",
+      "Repair-Origin-For: " + landed,
+      "Repair-Origin: " + link + " (reproduced\n  on the base)",
+    ].join("\n"),
+    at(),
+  );
+  const after = study(repo, "--repository", "example/project");
+  expect(after.repairOrigins).toMatchObject({
+    change: 1,
+    total: 1,
+    missing: 0,
+    namedShare: 1,
+  });
+  expect(after.readings[0]?.overall.rates["stated-repair"].over).toBe(1);
+  expect(after.repairOriginGaps).toEqual([]);
+  expect(
+    study(
+      repo,
+      "--until",
+      git(["show", "-s", "--format=%cI", landed], undefined, repo),
+    ).repairOrigins,
+  ).toMatchObject({ change: 0, missing: 1 });
+});
+
+it("shows named, unknown and missing shares on every rate for the chosen commits", () => {
+  const repo = join(root, "origin-cohort");
+  initRepo(repo);
+  writeIn(repo, "a.txt", "base\n");
+  commitIn(repo, "feat: start (#1)", at());
+  const messages = [
+    "fix: named (#2)\n\nRepair-Origin: #1 (base probe)",
+    "fix: unknown (#3)\n\nRepair-Origin: unknown",
+    "fix: omitted (#4)",
+    "fix: none (#5)\n\nRepair-Origin: none",
+    "fix: malformed (#6)\n\nRepair-Origin: someday",
+    "fix: repeated (#7)\n\nRepair-Origin: none\nRepair-Origin: unknown",
+    "feat: another change (#8)",
+    "fix: outside the sample (#9)",
+  ];
+  const shas = messages.map((message, index) => {
+    writeIn(repo, "a.txt", "change " + index + "\n");
+    return commitIn(repo, message, at());
+  });
+  const selected = join(root, "origin-cohort.txt");
+  writeFileSync(selected, shas.slice(0, -1).join("\n") + "\n");
+  const cohort = study(repo, "--cohort", selected);
+  expect(cohort.changes).toBe(7);
+  expect(cohort.repairOrigins).toMatchObject({
+    total: 6,
+    change: 1,
+    none: 1,
+    unknown: 1,
+    missing: 1,
+    malformed: 2,
+    namedShare: 1 / 6,
+    unknownShare: 1 / 6,
+    missingShare: 1 / 6,
+  });
+  expect(cohort.repairOriginGaps.map(({ commit }) => commit)).toEqual(
+    shas.filter((_, index) => [2, 4, 5].includes(index)),
+  );
+  const output = runStudy(repo, ["--cohort", selected, "--text"]);
+  expectSpawnExit(output, 0, "coverage gaps leave the report successful");
+  expectRateCoverage(
+    output.stdout,
+    "unknown 1/6 (16.67%), missing 1/6 (16.67%), named 1/6 (16.67%)",
+  );
+
+  writeFileSync(selected, shas[6] + "\n");
+  const zero = runStudy(repo, ["--cohort", selected, "--text"]);
+  expectSpawnExit(zero, 0, "a sample without fix commits is valid");
+  expect(study(repo, "--cohort", selected).repairOrigins).toMatchObject({
+    total: 0,
+    namedShare: null,
+    unknownShare: null,
+    missingShare: null,
+  });
+  expectRateCoverage(
+    zero.stdout,
+    "unknown 0/0, missing 0/0, named 0/0 (no fixes)",
+  );
+});
+
+function expectRateCoverage(output: string, shares: string) {
+  const labels = [
+    "stated revert:",
+    "stated repair:",
+    "candidate repair (declared commit type) [unadjudicated]:",
+    "candidate repair (title or label fallback) [unadjudicated]:",
+    "planned follow-up (expected work, not a repair):",
+    "any later revision:",
+    "share of a change's lines touched by any later revision:",
+  ];
+  for (const label of labels) {
+    // The sample has one nonempty size band and an overall row for each of the two windows.
+    const rows = output
+      .split("\n")
+      .filter((line) => line.trimStart().startsWith(label));
+    expect(rows).toHaveLength(4);
+    for (const row of rows)
+      expect(row).toEndWith("fix origins in study: " + shares);
+  }
+}
+
+it.each(["merge", "rebase"] as const)(
+  "reads a correction inside a %s landing in branch order",
+  (shape) => {
+    const repo = join(root, "origin-correction-" + shape);
+    initRepo(repo);
+    writeIn(repo, "a.txt", "introduced\n");
+    commitIn(repo, "feat: base (#1)", at());
+    writeIn(repo, "a.txt", "fixed\n");
+    const fix = commitIn(repo, "fix: repair (#2)", at());
+    if (shape === "merge")
+      git(["switch", "-q", "-c", "correction"], undefined, repo);
+    writeIn(repo, "origin.md", "record origin\n");
+    commitIn(
+      repo,
+      `chore: record origin (#3)\n\nRepair-Origin-For: ${fix}\nRepair-Origin: #1 (base probe)`,
+      at(),
+    );
+    writeIn(repo, "readme.md", "documentation\n");
+    commitIn(repo, "chore: carry the note (#3)", at());
+    writeIn(repo, "origin.md", "also record a second statement\n");
+    commitIn(
+      repo,
+      `chore: record another origin (#3)\n\nRepair-Origin-For: ${fix}\nRepair-Origin: none`,
+      at(),
+    );
+    writeIn(repo, "readme.md", "final documentation\n");
+    commitIn(repo, "chore: finish the note (#3)", at());
+    if (shape === "merge") {
+      git(["switch", "-q", "main"], undefined, repo);
+      git(
+        [
+          "merge",
+          "--no-ff",
+          "-qm",
+          "Merge pull request #3 from correction",
+          "correction",
+        ],
+        at(),
+        repo,
+      );
+    }
+    expect(study(repo).repairOrigins).toMatchObject({
+      total: 1,
+      change: 1,
+      none: 0,
+      missing: 0,
+    });
+  },
+);
+
+it("ignores an origin beside a shortened correction target", async () => {
+  const repo = join(root, "origin-short-correction");
+  initRepo(repo);
+  writeIn(repo, "a.txt", "introduced\n");
+  commitIn(repo, "feat: base (#1)", at());
+  writeIn(repo, "a.txt", "fixed\n");
+  const fix = commitIn(repo, "fix: repair (#2)", at());
+  writeIn(repo, "origin.md", "record origin\n");
+  commitIn(
+    repo,
+    `chore: record origin (#3)\n\nRepair-Origin-For: ${fix.slice(0, 12)}\nRepair-Origin: #1 (base probe)`,
+    at(),
+  );
+  const history = await readGitHistory({ repo, until: CUT });
+  expect(
+    history.changes.find(({ id }) => id === "pr#3")?.repairs,
+  ).toBeUndefined();
+  expect(study(repo).repairOriginGaps.map(({ commit }) => commit)).toEqual([
+    fix,
+  ]);
+});
+
+it("matches a pull request link by forge and repository", () => {
+  const repo = join(root, "origin-forge");
+  initRepo(repo);
+  git(
+    ["remote", "add", "origin", "https://git.example.com/example/project.git"],
+    undefined,
+    repo,
+  );
+  writeIn(repo, "a.txt", "introduced\n");
+  commitIn(repo, "feat: base (#1)", at());
+  writeIn(repo, "a.txt", "fixed\n");
+  commitIn(
+    repo,
+    "fix: foreign link (#2)\n\nRepair-Origin: https://github.com/example/project/pull/1 (different forge)",
+    at(),
+  );
+  writeIn(repo, "a.txt", "fixed again\n");
+  commitIn(
+    repo,
+    "fix: local link (#3)\n\nRepair-Origin: https://git.example.com/example/project/pull/1 (base probe)",
+    at(),
+  );
+  const result = study(repo, "--repository", "example/project");
+  expect(result.repairOriginIssues.map(({ detail }) => detail)).toEqual([
+    "Repair-Origin: https://github.com/example/project/pull/1 does not name an earlier landed change",
+  ]);
+  expect(result.repairOrigins).toMatchObject({
+    total: 2,
+    change: 1,
+    malformed: 1,
+  });
+  expect(result.readings[0]?.overall.rates["stated-repair"].over).toBe(1);
+});
+
+it("omits uncollected edits and preserves collected empty edits", async () => {
+  const repo = join(root, "origin-edits");
+  initRepo(repo);
+  git(["commit", "-q", "--allow-empty", "-m", "fix: empty"], at(), repo);
+  const metadata = await readGitHistory({
+    repo,
+    until: CUT,
+    metadataOnly: true,
+  });
+  const collected = await readGitHistory({ repo, until: CUT });
+  expect(metadata.changes[0]).not.toHaveProperty("edits");
+  expect(collected.changes[0]?.edits).toEqual([]);
+});
+
+it.each(["merge", "rebase"] as const)(
+  "counts a fix with another commit type in a %s landing",
+  (shape) => {
+    const repo = join(root, "mixed-origin-" + shape);
+    initRepo(repo);
+    writeIn(repo, "a.txt", "introduced\n");
+    commitIn(repo, "feat: base (#1)", at());
+    if (shape === "merge")
+      git(["switch", "-q", "-c", "repair"], undefined, repo);
+    writeIn(repo, "a.txt", "fixed\n");
+    commitIn(repo, "fix: repair (#2)", at());
+    writeIn(repo, "test.txt", "test\n");
+    let landed = commitIn(repo, "test: cover repair (#2)", at());
+    if (shape === "merge") {
+      git(["switch", "-q", "main"], undefined, repo);
+      git(
+        [
+          "merge",
+          "--no-ff",
+          "-qm",
+          "Merge pull request #2 from repair",
+          "repair",
+        ],
+        at(),
+        repo,
+      );
+      landed = git(["rev-parse", "HEAD"], undefined, repo);
+    }
+    const result = study(repo);
+    expect(result.repairOrigins).toMatchObject({
+      total: 1,
+      missing: 1,
+      missingShare: 1,
+    });
+    expect(result.repairOriginGaps.map(({ commit }) => commit)).toEqual([
+      landed,
+    ]);
+  },
+);
+
+it("reads a landed trailer after an invalid backtick fence opener", () => {
+  const repo = join(root, "origin-invalid-fence");
+  initRepo(repo);
+  writeIn(repo, "a.txt", "introduced\n");
+  commitIn(repo, "feat: base (#1)", at());
+  writeIn(repo, "a.txt", "fixed\n");
+  commitIn(
+    repo,
+    "fix: repair (#2)\n\n```te`xt\n\nRepair-Origin: unknown",
+    at(),
+  );
+  expect(study(repo).repairOrigins).toMatchObject({
+    total: 1,
+    missing: 0,
+    unknown: 1,
   });
 });

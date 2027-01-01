@@ -36,8 +36,17 @@ export const PUSH_EVENT_KINDS = [
   "publication-waiting",
   "token-renewal",
   "reviewer-silent",
+  "topic-questions",
 ] as const;
 export type PushEventKind = (typeof PUSH_EVENT_KINDS)[number];
+
+/** Sent by a page that knows the kind `topic-questions`. An older page reads a
+ * reply with an unknown kind as broken, so it is never told of this one. */
+export const QUESTION_NOTICES_HEADER = "x-jig-question-notices";
+/** The Inbox at the questions, where a press on such a notice leads. */
+export const QUESTIONS_PATH = "/#inbox?tab=decisions";
+/** The Inbox at the tasks, where a press on a notice about one leads. */
+export const TASKS_PATH = "/#inbox?tab=tasks";
 
 export const PUSH_ALERT_STATES = ["alarm", "clear"] as const;
 export type PushAlertState = (typeof PUSH_ALERT_STATES)[number];
@@ -90,6 +99,8 @@ const PUSH_CONFIG_REPLY = closed({
       /** Behind a trusted front: days without a visit after which the device's
        * notices stop. */
       termDays: safeInt(1, MAX_PUSH_TERM_DAYS),
+      /** The Hub sends `topic-questions`. */
+      questionNotices: literal(true),
     },
   ),
 });
@@ -144,6 +155,56 @@ const PUSH_UNSUBSCRIBE_REPLY = closed({
 });
 export type PushUnsubscribeReply = ReadShape<typeof PUSH_UNSUBSCRIBE_REPLY>;
 
+/** How many questions a notice is about, and whether it is the reminder, or
+ * tells of answers that an agent reported as this person's. */
+const QUESTIONS_TOLD = closed(
+  { count: safeInt(1, MAX_PUSH_READY_COUNT), late: bool },
+  { reported: literal(true) },
+);
+export type QuestionsTold = ReadShape<typeof QUESTIONS_TOLD>;
+
+/** The words of a notice about questions from topics. It stands on a locked
+ * screen, so it says a number and nothing of what is asked. */
+export function questionNotice({ count, late, reported }: QuestionsTold): {
+  readonly title: string;
+  readonly body: string;
+} {
+  const one = count === 1;
+  const read = `Open Jig to read ${one ? "it" : "them"}.`;
+  if (reported)
+    return {
+      title: one
+        ? "An agent reported your answer"
+        : `An agent reported ${count} of your answers`,
+      body: `Open Jig to check ${one ? "it" : "them"}.`,
+    };
+  const waits = `${count} ${one ? "question waits" : "questions wait"}`;
+  return late
+    ? {
+        title: `${waits} past ${one ? "its" : "their"} time`,
+        body: `Nothing was chosen for you. ${read}`,
+      }
+    : { title: waits, body: read };
+}
+
+/** The words of a notice about tasks. It has the kind and the number of one
+ * about questions, and leads to the tasks. An installed copy of Jig that is
+ * older than tasks calls them questions, and opens where Jig begins. */
+export function taskNotice({
+  count,
+  late,
+}: Pick<QuestionsTold, "count" | "late">): {
+  readonly title: string;
+  readonly body: string;
+} {
+  const one = count === 1;
+  const waits = one ? "1 task waits for you" : `${count} tasks wait for you`;
+  const read = `Open Jig to read ${one ? "it" : "them"}.`;
+  return late
+    ? { title: `${waits} past ${one ? "its" : "their"} time`, body: read }
+    : { title: waits, body: read };
+}
+
 /** Payload decrypted inside Relay's service worker `push` handler. */
 const PUSH_NOTIFICATION_PAYLOAD = closed(
   {
@@ -157,6 +218,9 @@ const PUSH_NOTIFICATION_PAYLOAD = closed(
   {
     readyCount: safeInt(0, MAX_PUSH_READY_COUNT),
     alert: oneOf(PUSH_ALERT_STATES),
+    /** With `topic-questions` alone. A worker that does not know the field
+     * does not know the kind either. */
+    questions: QUESTIONS_TOLD,
   },
 );
 export type PushNotificationPayload = ReadShape<

@@ -581,6 +581,31 @@ export const EVENT_FAMILIES = {
     writers: ["OP-HOST-07"],
     readers: [],
   },
+  "change-record": {
+    name: "change-record",
+    entity: "Pull, in its repository partition",
+    binding:
+      "A list of the repositories that the work of the change rests on, empty when they are too many for an index",
+    body: "The row of one pull request that an attempt opened or that an owner handed over, and that was merged. The time of the row is the day (UTC) of the merge, or the day on which the Hub heard of it if that was earlier. It holds no time of day, only durations. end is merged, and learnedDayMs the day on which the Hub heard of it when that is a later one. takenOver says that a person began it. runs lists its attempts, one entry each: workId, attempt, the dayMs of its last report or, without one, the day on which the Hub sent it, how long before the merge it began, how long it ran, its purpose, the tool, model, tier and effort chosen for it, whether it was metered, what its reports said as its own row has it, and at the first start of each issue what was in force then, with the packages of the host, and startDayMs as the day of it. isLess says that not all of its reports are there. An attempt counts for one change: the pull request that it led to or, when that one was closed without a merge, the next one of the issue. After the last opening it is the next one that was handed over for the issue. The runs on a pull request that was closed without a merge go to its successor, and with several issues to the one of the first. versions lists each head and base once, in the order in which reads first saw them, with the lines added and removed where a read counted them. last is the place of the one that was merged when it is not the last, where a head that a read compared stays the merged one when only its base moved on, and moreVersions says that the ones between are left out after 50. lastRead is the revision of the last read that was gone through, so that a later one is noticed. areas has the names of the areas at the last comparison with the catalogue's commit, or the gap that says why nobody knows them, and isEarlier when a later version was never compared. isPartial says that something had its time or was purged, so that sums are at least. moreRuns says that there were more than 100, sharedRuns that an attempt that opened it counts for another change, and lost that an earlier row could not be read. repositories lists those that are too many for the binding. No title, path, person, check or comment is named. What is known never gives way to what is not. A run goes 180 days after its day and the row 180 days after its own. A purge of a repository removes the changes that ended until then and rest on it, the runs until then of one that ended later, and the parent of an item in it. A purge of a pull request does the same for its change and for the runs that led to it. A purge of any repository also takes a row that can't be read",
+    bodyFields: [
+      "end",
+      "learnedDayMs",
+      "takenOver",
+      "runs",
+      "moreRuns",
+      "sharedRuns",
+      "versions",
+      "last",
+      "lastRead",
+      "moreVersions",
+      "areas",
+      "isPartial",
+      "lost",
+      "repositories",
+    ],
+    writers: [],
+    readers: [],
+  },
   "place-wait": {
     name: "place-wait",
     entity: "Work ID, in the work partition",
@@ -626,7 +651,7 @@ export const EVENT_FAMILIES = {
     entity:
       "Topic ID, in the work partition, with one revision for each write to the topic",
     binding: "The topic ID",
-    body: "One write to the topic: what it was and the term of the lead. A session that leads writes created, lead-taken, brief-written, journal and asked. A person on their own page writes answered, own-words, explain, archived and taken-back, and the body never says who, because the answer's own row does and only the owner can archive. by, in the first revision alone, is a mark of the token that created the topic: a digest of the topic and the token under a key of the Hub, so that the permanent log leads from no topic to a person. textRevision and digest name the brief, text and digest the words of a journal entry, and batchId and numbers the questions of one call. An answer has the number of its question, its answerNo, the one it changes and the Hub's key of the option. Own words and a request to explain have the number, tellId, text and digest. Every word stands only in a text of its own that can be erased. The revision is the cursor with which a session goes on",
+    body: "One write to the topic: what it was and the term of the lead. A session that leads writes created, lead-taken, brief-written, journal and asked, and for tasks task-added, task-revised, task-withdrawn and task-reopened. A person on their own page writes answered, own-words, explain, task-done, task-words, archived and taken-back, and the body never says who, because the answer's own row does and only the owner can archive. by, in the first revision alone, is a mark of the token that created the topic: a digest of the topic and the token under a key of the Hub, so that the permanent log leads from no topic to a person. textRevision and digest name the brief, text and digest the words of a journal entry, and batchId and numbers the questions of one call. An answer has the number of its question, its answerNo, the one it changes and the Hub's key of the option. Own words and a request to explain have the number, tellId, text and digest. An event of a task has the number of the task, a revised one its version, a done one its answerNo, and a reopened one the text and digest of the reason. Every word stands only in a text of its own that can be erased. The revision is the cursor with which a session goes on",
     bodyFields: [
       "what",
       "term",
@@ -641,6 +666,7 @@ export const EVENT_FAMILIES = {
       "changes",
       "option",
       "tellId",
+      "version",
     ],
     writers: [],
     readers: [],

@@ -1,8 +1,10 @@
-// Scope: the left side of Merge: the suggested order, what else is open, and
+// Scope: the left side of Merge, on its page and as a tab of the Inbox: the suggested order, what else is open, and
 // why the order starts where it does. The right side is merge-detail.ts.
-import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { h, sourceLink, words } from "./dom.ts";
+import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
+import { button, h, link, sourceLink, words } from "./dom.ts";
 import { icon } from "./icons.ts";
+import type { Elsewhere } from "./inbox-pulls.ts";
+import { kindOf, labelOf } from "./inbox-words.ts";
 import { type MergeStatus, unansweredMerge } from "./merge-evidence.ts";
 import { type Candidate, compare } from "./merge-order.ts";
 import {
@@ -13,7 +15,7 @@ import {
   recordTitle,
 } from "./record-presentation.ts";
 import type { RepoIcons } from "./repo.ts";
-import { relayHref } from "./routes.ts";
+import { inboxHref, relayHref } from "./routes.ts";
 import { wallNow } from "./wall-time.ts";
 import { clock } from "./work-time.ts";
 
@@ -47,8 +49,19 @@ function mergeState(
     : { label: "Waiting", tone: "pending", blockers };
 }
 
-function stateCell({ row, status }: Candidate, now: number): HTMLElement {
-  const { label, tone, blockers } = mergeState(row, status);
+/** What the Inbox calls it, where the state alone does not say what waits for
+ * the person. */
+function askedOf(item: ViewerInboxItem | undefined): string | undefined {
+  return item && kindOf(item) !== "merge-ready" ? labelOf(item) : undefined;
+}
+
+function stateCell(
+  { row, status }: Candidate,
+  now: number,
+  item?: ViewerInboxItem,
+): HTMLElement {
+  const { label: state, tone, blockers } = mergeState(row, status);
+  const label = askedOf(item) ?? state;
   const cell = h("span", "merge-state", label);
   cell.dataset.tone = tone;
   if ((row.autoMergeUntilMs ?? 0) > now) {
@@ -79,9 +92,13 @@ function linesCell({ lines }: Candidate, most: number): HTMLElement {
 function change(
   { row, priority, status }: Candidate,
   selected: boolean,
-  icons?: RepoIcons,
+  { repoIcons: icons, tab }: MergeListState,
 ): HTMLElement {
-  const title = recordTitle(row, relayHref("merge", row.workId));
+  const { workId } = row;
+  const title = recordTitle(
+    row,
+    tab ? inboxHref("merges", workId) : relayHref("merge", workId),
+  );
   const open = h("span", "open-merge", "View details", icon("open", 14));
   open.setAttribute("aria-hidden", "true");
   if (selected) title.setAttribute("aria-current", "true");
@@ -107,18 +124,18 @@ const className = (base: string, selected: boolean) =>
 
 function suggestedRow(
   candidate: Candidate,
-  index: number,
+  index: number | undefined,
   selected: boolean,
   most: number,
   now: number,
-  icons?: RepoIcons,
+  state: MergeListState,
 ): HTMLLIElement {
   return h(
     "li",
     className("merge-columns", selected),
-    h("span", "merge-rank", index + 1),
-    change(candidate, selected, icons),
-    stateCell(candidate, now),
+    h("span", "merge-rank", index === undefined ? "" : index + 1),
+    change(candidate, selected, state),
+    stateCell(candidate, now, state.tab?.waiting.get(candidate.row.workId)),
     linesCell(candidate, most),
     icon("open", 16),
   );
@@ -146,6 +163,72 @@ export interface MergeListState {
   /** Whether the order covers more than this page shows. */
   readonly paged: boolean;
   readonly repoIcons?: RepoIcons | undefined;
+  /** Set where the list is a tab of the Inbox. */
+  readonly tab?:
+    | {
+        readonly current: boolean;
+        /** What waits for the person, by its work. */
+        readonly waiting: ReadonlyMap<string, ViewerInboxItem>;
+        readonly elsewhere: Elsewhere;
+        readonly arrivals: readonly Candidate[];
+      }
+    | undefined;
+}
+
+/** Both established groups and new arrivals are part of the list. */
+export function mergeRows({
+  suggested,
+  tracking,
+  tab,
+}: Pick<MergeListState, "suggested" | "tracking" | "tab">) {
+  return [...suggested, ...tracking, ...(tab?.arrivals ?? [])];
+}
+
+const pulls = (count: number) =>
+  `${count} open pull request${count === 1 ? "" : "s"}`;
+
+/** What the tab leaves to Work, and the way there. */
+export function elsewhereLine({ tab }: MergeListState): HTMLElement[] {
+  if (!tab) return [];
+  const { notReady, forOthers, automatic, ofTeams, unknownLogin } =
+    tab.elsewhere;
+  const said = [
+    notReady && `${pulls(notReady)} not ready to merge.`,
+    forOthers && `${pulls(forOthers)} ready for somebody who may merge.`,
+    automatic && `${pulls(automatic)} with auto-merge on.`,
+    ofTeams && "Reviews asked of a team are not listed here.",
+    tab.current &&
+      unknownLogin &&
+      "Jig cannot tell which login is yours for some repositories. To look for review requests there, open Work and choose Everyone.",
+  ].filter(Boolean);
+  if (!said.length) return [];
+  const work = link("See them in Work", "#work?work=pulls");
+  work.dataset.focus = "merges-in-work";
+  return [h("p", "muted merge-elsewhere", `${said.join(" ")} `, work)];
+}
+
+/** The same waiting items are also reachable from All if a page omits them. */
+export function waitingElsewhere({
+  tab,
+  paged,
+}: MergeListState): HTMLElement[] {
+  if (!tab?.waiting.size) return [];
+  const all = link(
+    paged ? "see pull requests in All" : "See pull requests in All",
+    inboxHref(),
+  );
+  all.dataset.focus = "merges-in-all";
+  return [
+    h(
+      "p",
+      "muted merge-elsewhere",
+      paged
+        ? "Look on another page or "
+        : "Your Inbox has pull requests that wait for you. ",
+      all,
+      ".",
+    ),
+  ];
 }
 
 /** What stands beside the order: how it goes, and the longest wait in it. */
@@ -263,11 +346,44 @@ function reason({
   );
 }
 
+function arrivalSection(
+  state: MergeListState,
+  now: number,
+  applyOrder: (() => void) | undefined,
+): HTMLElement[] {
+  const { ranked, selected, tab } = state;
+  if (!tab?.arrivals.length || !applyOrder) return [];
+  const title = "New on this page";
+  const apply = button(
+    ranked ? "Apply suggested order" : "Apply chosen order",
+    "button quiet",
+  );
+  apply.dataset.focus = "merge-apply-order";
+  apply.addEventListener("click", applyOrder);
+  return [
+    sectionHead(title, apply),
+    list(
+      title,
+      tab.arrivals.map((entry) =>
+        suggestedRow(
+          entry,
+          undefined,
+          entry.row.workId === selected,
+          0,
+          now,
+          state,
+        ),
+      ),
+    ),
+  ];
+}
+
 export function mergeList(
   state: MergeListState,
   now = wallNow(),
+  applyOrder?: () => void,
 ): HTMLElement[] {
-  const { suggested, tracking, selected, ranked, repoIcons } = state;
+  const { suggested, tracking, selected, ranked, tab } = state;
   const parts: HTMLElement[] = [];
   if (suggested.length) {
     const title = ranked ? "Suggested order" : "Your order";
@@ -292,14 +408,15 @@ export function mergeList(
             entry.row.workId === selected,
             most,
             now,
-            repoIcons,
+            state,
           ),
         ),
       ),
     );
   }
   if (tracking.length) {
-    const title = suggested.length ? "Also tracking" : "Tracking";
+    const others = suggested.length ? "Also tracking" : "Tracking";
+    const title = tab ? "Waits for you" : others;
     parts.push(
       sectionHead(
         title,
@@ -312,8 +429,8 @@ export function mergeList(
           return h(
             "li",
             className("merge-tracking", active),
-            change(entry, active, repoIcons),
-            stateCell(entry, now),
+            change(entry, active, state),
+            stateCell(entry, now, tab?.waiting.get(entry.row.workId)),
             icon("open", 16),
           );
         }),
@@ -322,5 +439,7 @@ export function mergeList(
   }
   const why = ranked ? reason(state) : undefined;
   if (why) parts.push(why);
+  parts.push(...elsewhereLine(state));
+  parts.push(...arrivalSection(state, now, applyOrder));
   return parts;
 }

@@ -5,13 +5,18 @@ import {
   type ForgeLogins,
   forgeLoginFor,
   type WorkIdentities,
+  workAccountsOf,
 } from "../core/viewer/ports.ts";
 import { HubStorageError, type Queries } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
+import { decodePeer } from "./damaged-work.ts";
 import { linkedWork } from "./linked-work.ts";
+import { offersIn, pastDamage } from "./past-damage.ts";
 import { askedDispatch, waitingDispatch } from "./offers.ts";
+import { plainText } from "./plain-item.ts";
 import { publicationLinks } from "./publication-links.ts";
 import { repoPartition } from "./records.ts";
+import { readableEdges } from "./source-links.ts";
 import type { LinkedItems } from "./work-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -27,7 +32,11 @@ export type WorkGroupCounts = NonNullable<
   WorkListReply["payload"]["groupCounts"]
 >;
 
-export const isOpen = sql`(i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
+/** A closing time that is none says nothing, so it closes no item: that one is
+ * loaded, found damaged and shown as that rather than left out in silence. */
+const isUnclosed = sql`(i.closed_ms IS NULL OR i.closed_ms NOT BETWEEN 0 AND ${sql.raw(String(Number.MAX_SAFE_INTEGER))})`;
+
+export const isOpen = sql`(${isUnclosed} AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
   AND i.workflow IS NOT 'done' AND i.workflow IS NOT 'cancelled')`;
 
 const refKeys = (refs: Iterable<SourceItemRef>) =>
@@ -139,10 +148,10 @@ export function workRecords(
         AND EXISTS (SELECT 1 FROM attempt a WHERE a.p=c.p AND a.work_id=c.target)
       UNION ALL SELECT o.work_id,
         EXISTS (SELECT 1 FROM attempt a WHERE a.p=o.p AND a.work_id=o.work_id),1
-      FROM offer o CROSS JOIN work_order w USING (p,work_id) WHERE o.p='work'
+      FROM ${offersIn(db)} o CROSS JOIN work_order w USING (p,work_id) WHERE o.p='work'
         AND o.status IN ('declined','pending','invalidated')
         AND ((o.status='pending' AND o.expires_ms>${nowMs}) OR ${waitingDispatch})
-      UNION ALL SELECT w.work_id,1,1 FROM work_order w CROSS JOIN offer o USING (p,work_id)
+      UNION ALL SELECT w.work_id,1,1 FROM work_order w CROSS JOIN ${offersIn(db)} o USING (p,work_id)
         WHERE w.p='work' AND w.work_id IN (SELECT work_id FROM attempt WHERE p='work' AND terminal='asked')
         AND ${askedDispatch}
       UNION ALL SELECT work_id,0,1 FROM work_order WHERE p='work'
@@ -187,6 +196,13 @@ function sourceRefs(
           WHERE p=i.p AND item=i.item AND facet='assignee') AS people
       FROM ${from} WHERE ${within(ids)} AND ${isOpen} AND ${condition}`,
     )
+    .map((row) => ({
+      ...row,
+      // Who owns it is asked of texts only. A damaged one names nobody.
+      assignee: plainText(row.assignee),
+      assignee_id: plainText(row.assignee_id),
+      author: plainText(row.author),
+    }))
     .flatMap(withId);
 }
 
@@ -442,6 +458,38 @@ function namedIssues(
   ];
 }
 
+/** Those of these pull requests whose review was asked of the person by name.
+ * They are the accounts that hello names, as the dashboard goes by those. */
+function reviewsAsked(
+  db: Queries,
+  pulls: readonly Ref[],
+  { identities, forgeLogins }: WorkGroupScope,
+): ReadonlySet<string> {
+  const accounts = new Set(
+    workAccountsOf({ ...forgeLogins, workIdentities: identities }).map(
+      ({ source, id }) => JSON.stringify([source, id.toLowerCase()]),
+    ),
+  );
+  if (!pulls.length || !accounts.size) return new Set();
+  const asked = db.all<SourceItemRef & { readonly login: string }>(sql`
+    SELECT i.p AS partition,i.item,f.value_text AS login FROM ${workFromRefs(pulls)}
+      CROSS JOIN item_facet AS f
+        ON f.p=i.p AND f.item=i.item AND f.facet='requested-reviewer'
+    WHERE coalesce(i.draft,0)=0`);
+  return new Set(
+    asked.flatMap(({ login, ...ref }) => {
+      const workId = workIdOf(ref);
+      const source = workId?.split(":")[1];
+      // A team has the name of its organization before its own.
+      return workId &&
+        !login.includes("/") &&
+        accounts.has(JSON.stringify([source, login.toLowerCase()]))
+        ? [workId]
+        : [];
+    }),
+  );
+}
+
 /** The list and the scoped feed share the same ownership and grouping rules.
  * The complement is only enumerated for a search. */
 export function* readWorkGroups(
@@ -546,13 +594,19 @@ export function* readWorkGroups(
   );
   yield;
   const pullIds = pullRefs.map(({ workId }) => workId);
-  const managed = yield* publicationLinks(readRows, pullIds);
+  const managed = yield* publicationLinks(
+    readRows,
+    pullIds,
+    pastDamage(db) !== undefined,
+  );
   const linked = yield* linkedWork(
     readRows,
     pullRefs,
     managed,
     linkedRepositories,
     false,
+    (row) => decodePeer(db, row),
+    (edges) => readableEdges(db, edges),
   );
   yield* putPulls(
     pullRefs,
@@ -594,13 +648,16 @@ export function* readWorkGroups(
       scope.outsideProgress ? outside : undefined,
     );
   }
+  const readable = pullRefs.filter(({ partition, repo }) =>
+    workRepositoryContains(repositories, partition, repo),
+  );
+  const isConflict = ({ mergeable_state }: Ref) => mergeable_state === "dirty";
+  // A conflict takes a pull request out of Merge, but a review that was asked
+  // of the person still waits for them.
+  const asked = reviewsAsked(db, readable.filter(isConflict), scope);
   return result(
-    pullRefs
-      .filter(
-        ({ partition, repo, mergeable_state }) =>
-          workRepositoryContains(repositories, partition, repo) &&
-          mergeable_state !== "dirty",
-      )
+    readable
+      .filter((ref) => !isConflict(ref) || asked.has(ref.workId))
       .map(({ workId }) => workId),
   );
 }

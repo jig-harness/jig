@@ -5,7 +5,7 @@ import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
 import { mountedRoutes } from "../../packages/hub/src/server/routes.ts";
 import type { TestHub } from "./hub-enrollment-fixture.ts";
-import { question } from "./hub-topic-requests.ts";
+import { aTask, question } from "./hub-topic-requests.ts";
 import { tool } from "./hub-viewer-fixture.ts";
 import { frame } from "./hub-viewer-requests.ts";
 import { FORGE } from "./hub-work-fixture.ts";
@@ -52,6 +52,7 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "export.page": ({ cursor }) => [{ cursor }],
   "health.check": () => [{}],
   "health.use": () => [{}],
+  "health.caching": () => [{}],
   "health.stall": () => [{}],
   "health.totals": () => [{ days: 7 }],
   "health.deliveries": () => [{ days: 7 }],
@@ -193,6 +194,23 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
       idempotencyKey: "other",
       questions: [question("Q1")],
     },
+  ],
+  "task.write": () => [
+    {
+      act: "add",
+      ...topic,
+      revision: 1,
+      term: 1,
+      leadKey: "k".repeat(43),
+      idempotencyKey: "other",
+      task: aTask(),
+    },
+  ],
+  // hub-tasks.test.ts has whoever was handed one.
+  "task.list": () => [{}, { askId }],
+  "task.done": () => [{ ...read, doneSeen: 0, idempotencyKey: "other" }],
+  "task.tell": () => [
+    { text: "Mine", ...read, doneSeen: 0, idempotencyKey: "other" },
   ],
   // hub-decision-answers.test.ts has whoever was asked something.
   "decision.list": () => [{}, { askId }],

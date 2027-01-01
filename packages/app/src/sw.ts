@@ -9,6 +9,9 @@ import {
   parsePushNotificationPayload,
   type PushEventKind,
   type PushNotificationPayload,
+  questionNotice,
+  TASKS_PATH,
+  taskNotice,
 } from "@jig/protocol/web-push";
 import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
@@ -294,7 +297,7 @@ function readPushPayload(data: PushMessageDataLike | null | undefined) {
   return raw === undefined ? undefined : parsePushNotificationPayload(raw);
 }
 
-const PUSH_TITLES: Record<PushEventKind, string> = {
+const PUSH_TITLES: Record<Exclude<PushEventKind, "topic-questions">, string> = {
   "need-parked": "Decision waits for you",
   "pr-ready": "Ready to merge",
   "followup-failed": "Follow-up failed",
@@ -307,6 +310,12 @@ function notificationCopy(
   payload: PushNotificationPayload,
   target: URL,
 ): { readonly title: string; readonly body: string } {
+  if (payload.kind === "topic-questions")
+    return payload.questions
+      ? payload.path === TASKS_PATH
+        ? taskNotice(payload.questions)
+        : questionNotice(payload.questions)
+      : { title: "Questions wait for you", body: "Open Jig to read them." };
   if (payload.kind === "reviewer-silent")
     return {
       title: PUSH_TITLES[payload.kind],

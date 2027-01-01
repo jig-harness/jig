@@ -18,7 +18,7 @@ import { goesOn } from "./ended-waits.ts";
 import type { WaitsBefore } from "./pull-waits.ts";
 import { openPullsWithLatest } from "./readiness-attempt.ts";
 import { readSpeaksUntil } from "./round-waits.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, jsonOrNone } from "./records.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
 
@@ -304,13 +304,14 @@ export function standingHandoff(
  * read of the forge. */
 export function standingWaitDeadlinesAfter(fromMs: number) {
   const since = sql`CAST(json_extract(w.value,'$.since') AS INTEGER)`;
+  const body = jsonOrNone(sql`e.body`);
   return sql`
     SELECT i.p AS partition,i.item,${since}+${REPAIR_READ_BOUND_MS} AS at
     FROM ${openPullsWithLatest(STANDING_WAIT)}
-    CROSS JOIN json_each(e.body,'$.waits') AS w
+    CROSS JOIN json_each(${body},'$.waits') AS w
     WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_state='open'
       AND ${since}>${fromMs - REPAIR_READ_BOUND_MS}
-      AND i.head_sha=json_extract(e.body,'$.headSha')
+      AND i.head_sha=json_extract(${body},'$.headSha')
   `;
 }
 

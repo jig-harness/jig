@@ -95,6 +95,12 @@ const NO_ACCESS: ReadonlySet<Code> = new Set<Code>([
 ]);
 export const mayPass = (code: Code): boolean => PASSING.has(code);
 
+/** What a Hub says of a call whose form it does not know. One from before tasks
+ * says so of every call that names a task. */
+const FORM_UNKNOWN = "The request is invalid";
+export const knowsNoTasks = ({ code, reason }: Refusal): boolean =>
+  code === "invalid-request" && reason === FORM_UNKNOWN;
+
 /** The end that a refusal means, if it means one. */
 export function endOf({ code, reason }: Refusal): WaitEnd | undefined {
   if (code === "lease-lost") return "lead-lost";
@@ -106,8 +112,10 @@ export function endOf({ code, reason }: Refusal): WaitEnd | undefined {
 }
 
 export interface WaitOptions {
-  /** Left out, it waits for every question of the topic. */
+  /** The questions and the tasks that it waits for. With both left out it waits
+   * for everything of the topic. */
   readonly numbers?: readonly number[] | undefined;
+  readonly tasks?: readonly number[] | undefined;
   readonly forMs?: number | undefined;
 }
 export interface WaitTools {
@@ -171,12 +179,34 @@ function timeLimit(ms: number) {
   };
 }
 
-const listed = (numbers: readonly number[]): string =>
-  numbers.length < 2
-    ? `Question ${numbers.join("")} is`
-    : `Questions ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} are`;
-const stillOpen = (open: readonly number[]): string =>
-  open.length ? ` ${listed(open)} still open.` : "";
+/** What is still open, by its number or by the name of a task. */
+interface StillOpen {
+  readonly questions: readonly number[];
+  readonly tasks: readonly number[];
+}
+const openIn = ({ open, openTasks = [] }: TopicWaited): StillOpen => ({
+  questions: open,
+  tasks: openTasks,
+});
+const NOTHING: StillOpen = { questions: [], tasks: [] };
+const isOver = ({ questions, tasks }: StillOpen): boolean =>
+  questions.length + tasks.length === 0;
+const listed = (one: string, names: readonly (string | number)[]): string =>
+  names.length < 2
+    ? `${one} ${names.join("")} is`
+    : `${one}s ${names.slice(0, -1).join(", ")} and ${names.at(-1)} are`;
+const stillOpen = ({ questions, tasks }: StillOpen): string =>
+  [
+    questions.length ? ` ${listed("Question", questions)} still open.` : "",
+    tasks.length
+      ? ` ${listed(
+          "Task",
+          tasks.map((number) => `T${number}`),
+        )} still open.`
+      : "",
+  ].join("");
+/** Whether the entry is about a task, whose number a question can have too. */
+const isOfTask = ({ what }: Entry): boolean => what.startsWith("task-");
 const WAIT_AGAIN =
   "When nothing else is left to do, run jig topic wait again for the rest.";
 const GOES_ON =
@@ -200,29 +230,85 @@ function toDo(entries: readonly Entry[], more: boolean): string {
           `Your person did not understand question ${[...unclear].join(" and question ")}. Explain it where you talk with them.`,
         ]
       : []),
+    ...(entries.some(isOfTask)
+      ? [
+          "A task-done rests on your person's word alone. If you look and it is not so, open the task again with jig task reopen and say why.",
+        ]
+      : []),
     ...(more ? ["There are more: run jig topic read answers."] : []),
     "Name this revision in your next write.",
   ].join(" ");
+}
+
+/** The tasks that entries of this kind are about, by their names. */
+const tasksWith = (
+  kind: "task-done" | "task-words",
+  entries: readonly Entry[],
+): readonly string[] => [
+  ...new Set(
+    entries.flatMap(({ what, number }) =>
+      what === kind ? [`T${number}`] : [],
+    ),
+  ),
+];
+/** What was said of tasks. A finished one is no answer, and it leaves no option
+ * unchosen. */
+function tasksSaid(done: readonly string[], words: readonly string[]) {
+  const about = `task${words.length === 1 ? "" : "s"} ${words.join(" and ")}`;
+  return [
+    ...(done.length
+      ? [`Your person says that ${listed("task", done)} done.`]
+      : []),
+    ...(words.length ? [`Your person wrote to you about ${about}.`] : []),
+  ];
+}
+
+/** That the person answered, and why the wait ended then. Nothing where only
+ * tasks were spoken of: none of that is an answer. */
+function answeredWhy(
+  entries: readonly Entry[],
+  last: boolean | undefined,
+  tasks: boolean,
+): string {
+  if (entries.every(isOfTask)) return "";
+  const why = last
+    ? `no${tasks ? "thing" : " question"} that you waited for is open any more`
+    : "nothing more came for three minutes";
+  return `Your person answered, and ${why}. `;
 }
 
 /** Why the wait ended, and what the session does next. */
 function said(
   end: "answered" | "questions-ended" | "time-limit",
   entries: readonly Entry[],
-  open: readonly number[],
+  open: StillOpen,
   {
     reached,
     byToken,
     last,
+    tasks = false,
     more = false,
-  }: { reached: boolean; byToken: boolean; last?: boolean; more?: boolean },
+  }: {
+    reached: boolean;
+    byToken: boolean;
+    last?: boolean;
+    /** It waited for tasks by their names too. */
+    tasks?: boolean;
+    more?: boolean;
+  },
 ): string {
-  const act = entries.length ? toDo(entries, more) : "Nothing new was said.";
+  const ofTasks = tasksSaid(
+    tasksWith("task-done", entries),
+    tasksWith("task-words", entries),
+  );
+  const act = entries.length
+    ? [...ofTasks, toDo(entries, more)].join(" ")
+    : "Nothing new was said.";
   switch (end) {
     case "answered":
-      return `Your person answered, and ${last ? "no question that you waited for is open any more" : "nothing more came for three minutes"}. ${act}${stillOpen(open)}${open.length ? ` ${WAIT_AGAIN}` : ""}`;
+      return `${answeredWhy(entries, last, tasks)}${act}${stillOpen(open)}${isOver(open) ? "" : ` ${WAIT_AGAIN}`}`;
     case "questions-ended":
-      return `No question that you waited for is open any more, and none has an answer that you do not know. ${more ? `Something else that your person said is unread. ${READ_THEM}` : act} See how a question ended with jig topic read question.`;
+      return `Nothing that you waited for is open any more, and none of it has an answer that you do not know. ${more ? `Something else that your person said is unread. ${READ_THEM}` : act} See how a question ended with jig topic read question.`;
     default: {
       const next = byToken
         ? `The token is about to end. ${NEXT_TOKEN}`
@@ -236,25 +322,28 @@ function said(
 
 /** The end that a state means, if it means one. */
 function endIn(
-  { newest, open }: TopicWaited,
+  state: TopicWaited,
   quietIn: number,
   named: boolean,
 ): "answered" | "questions-ended" | undefined {
-  // Nothing more can come for named questions that all ended.
-  if (newest)
-    return quietIn <= 0 || (named && open.length === 0)
-      ? "answered"
-      : undefined;
-  return open.length === 0 ? "questions-ended" : undefined;
+  const hasEnded = isOver(openIn(state));
+  // Nothing more can come for what was named once all of it ended.
+  if (state.newest)
+    return quietIn <= 0 || (named && hasEnded) ? "answered" : undefined;
+  return hasEnded ? "questions-ended" : undefined;
 }
 
 /** One wait, from its first contact to its end. Undefined when it was cancelled. */
 export async function waitForAnswers(
   held: Held,
-  { numbers, forMs = DAY_MS }: WaitOptions,
+  { numbers, tasks, forMs = DAY_MS }: WaitOptions,
   { connect, cancelled, began, holdMs = HOLD_MS }: WaitTools,
 ): Promise<WaitOutcome | undefined> {
   const { topicId } = held;
+  const isNamed = numbers !== undefined || tasks !== undefined;
+  const isWanted = (entry: Entry): boolean =>
+    !isNamed ||
+    ((isOfTask(entry) ? tasks : numbers)?.includes(entry.number) ?? false);
   // The time asked for runs from here, also while the Hub can't be reached.
   const asked = timeLimit(Math.min(forMs, DAY_MS));
 
@@ -291,6 +380,7 @@ export async function waitForAnswers(
       cliRequest("topic.wait", {
         ...held,
         ...(numbers ? { numbers } : {}),
+        ...(tasks ? { tasks } : {}),
         after,
         waitMs,
       }),
@@ -308,6 +398,12 @@ export async function waitForAnswers(
           say: `The token or your person's access to this topic has ended. Stop work on the topic. ${NEXT_TOKEN}`,
         },
       };
+    if (tasks && knowsNoTasks(refusal))
+      throw new WaitRefused({
+        ...refusal,
+        reason:
+          "This Hub does not know tasks yet. Wait for questions alone, or for everything.",
+      });
     throw new WaitRefused(
       refusal.code === "not-found"
         ? {
@@ -323,21 +419,23 @@ export async function waitForAnswers(
   /** The outcome with what nobody read yet, or the refusal that stopped it. */
   async function ended(
     end: "answered" | "questions-ended" | "time-limit",
-    { revision, open, unread: waiting }: TopicWaited,
+    state: TopicWaited,
     endsInMs: () => number,
   ): Promise<WaitOutcome | Refusal> {
+    const { revision, unread: waiting } = state;
+    const open = openIn(state);
     // This end says that nobody answered. What was said to other questions
     // stays unread, so that whoever goes by the end alone does not lose it.
-    const isOver = end === "questions-ended";
+    const isUnread = end === "questions-ended";
     const read =
-      waiting && !isOver
+      waiting && !isUnread
         ? await unreadAnswers(() => within(endsInMs()), topicId)
-        : { entries: [], through: undefined, more: isOver && waiting > 0 };
+        : { entries: [], through: undefined, more: isUnread && waiting > 0 };
     if (!("entries" in read)) return read;
     const { entries, through, more } = read;
     return {
       end,
-      isOwn: entries.some(({ number }) => numbers?.includes(number) ?? true),
+      isOwn: entries.some(isWanted),
       more,
       shown: {
         end,
@@ -345,13 +443,15 @@ export async function waitForAnswers(
           reached: true,
           byToken,
           more,
-          last: open.length === 0 && numbers !== undefined,
+          last: isOver(open) && isNamed,
+          tasks: tasks !== undefined,
         }),
         topicId,
         revision: Math.max(revision, through ?? 0),
         entries,
         more,
-        open,
+        open: open.questions,
+        ...(state.openTasks ? { openTasks: state.openTasks } : {}),
       },
       ...(entries.length && through !== undefined ? { through } : {}),
     };
@@ -359,7 +459,7 @@ export async function waitForAnswers(
 
   const unreached = (): WaitOutcome => {
     const end = "time-limit";
-    const say = said(end, [], [], { reached: false, byToken });
+    const say = said(end, [], NOTHING, { reached: false, byToken });
     return { end, shown: { end, say, topicId, entries: [] } };
   };
   /** One last try, unless the Hub was away, so that the limit holds. */
@@ -399,7 +499,7 @@ export async function waitForAnswers(
       const quietIn = (newestAtMs ?? 0) + QUIET_MS - serverTimeMs;
       after = newest;
       quietAt = newest ? performance.now() + quietIn : Number.POSITIVE_INFINITY;
-      const end = endIn(state, quietIn, numbers !== undefined);
+      const end = endIn(state, quietIn, isNamed);
       if (end) {
         const outcome = await ended(end, state, limit.left);
         if (end !== "answered" || !("end" in outcome) || outcome.isOwn)

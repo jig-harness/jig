@@ -1,5 +1,5 @@
-// Scope: `topic.write`, `decision.ask`, `topic.read` and `topic.wait` with a
-// token that a person made for an agent. The route already refused every other caller. What a
+// Scope: `topic.write`, `decision.ask`, `task.write`, `topic.read` and
+// `topic.wait` with a token that a person made for an agent. The route already refused every other caller. What a
 // caller does not reach is answered like what does not exist.
 import { createHmac } from "node:crypto";
 import type { ParkedDecision } from "@jig/protocol/contract";
@@ -9,11 +9,15 @@ import {
   MAX_ASK_TEXT_BYTES,
   MAX_OPEN_QUESTIONS,
   MAX_QUESTION_TEXT_BYTES,
+  MAX_OPEN_TASKS,
   MAX_QUESTIONS_PER_HOUR,
+  MAX_TASKS_PER_HOUR,
   MAX_TOPIC_WRITES_PER_HOUR,
   MAX_TOPICS_PER_HOUR,
   TOPIC_ARCHIVED,
   TOPIC_NOT_HERE,
+  type ReportLeft,
+  type TaskWrite,
   type TopicCalls,
   type TopicRead,
   type TopicShown,
@@ -31,7 +35,7 @@ import { mayCreateTopic, topicReach } from "../core/viewer/topic-reach.ts";
 import type { RecoveryResult } from "../recovery-log/port.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
-import type { Decision } from "../storage/connection.ts";
+import type { ConfiguredRepository, Decision } from "../storage/connection.ts";
 import { canonicalJson } from "../storage/records.ts";
 import type { TokenReaches } from "../storage/topic-rows.ts";
 import { randomHex } from "../storage/topic-texts.ts";
@@ -40,8 +44,10 @@ import type { LeadKeyOf, TopicAuthor } from "../storage/topic-writes.ts";
 import { checkAskCall, classifyQuestionPolicy } from "../topics/questions.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
 import { derivedKey, type IdentityContext } from "./context.ts";
+import { decidesInRepositories } from "./decides-in.ts";
 import { reply } from "./joins.ts";
 import { viewerValue } from "./refusals.ts";
+import { taskFaults, taskRefusal } from "./task-rules.ts";
 import { topicMark } from "./topic-mark.ts";
 import { heldTopicWait } from "./topic-wait.ts";
 import { sessionOf } from "./viewer-handlers.ts";
@@ -71,7 +77,7 @@ function topicRefusal({ code }: Extract<Decision, { ok: false }>) {
     case "rate-limited":
       return told(
         code,
-        `Nothing was written. A topic takes ${MAX_QUESTIONS_PER_HOUR} questions and ${MAX_TOPIC_WRITES_PER_HOUR} writes an hour, and holds ${MAX_OPEN_QUESTIONS} open questions. A person's agents create ${MAX_TOPICS_PER_HOUR} topics an hour.`,
+        `Nothing was written. A topic takes ${MAX_QUESTIONS_PER_HOUR} questions, ${MAX_TASKS_PER_HOUR} tasks and ${MAX_TOPIC_WRITES_PER_HOUR} writes an hour, and holds ${MAX_OPEN_QUESTIONS} open questions and ${MAX_OPEN_TASKS} open tasks. A person's agents create ${MAX_TOPICS_PER_HOUR} topics an hour.`,
         60_000,
       );
     case "busy":
@@ -79,6 +85,51 @@ function topicRefusal({ code }: Extract<Decision, { ok: false }>) {
     default:
       return new RequestRefusal("recovery-paused", 2_000);
   }
+}
+
+/** Why an answer that the agent reported does not count, and the code of a
+ * report in which none does. */
+const NOT_COUNTED: Readonly<
+  Record<ReportLeft, readonly [code: RefusalCode, why: string]>
+> = {
+  protected: [
+    "effect-forbidden",
+    "it is protected, so no report answers it. Your person acts where the question says",
+  ],
+  answered: [
+    "already-consumed",
+    "it has an answer already. Read it. Only your person changes it, in Jig",
+  ],
+  closed: ["attempt-closed", "it is not open any more"],
+  changed: [
+    "stale-revision",
+    "it was asked in another version. Your person answers the one that stands now",
+  ],
+  waits: ["exclusivity-held", "it waits for another question or a task"],
+  erased: ["attempt-closed", "its words were erased"],
+  repository: [
+    "outside-scope",
+    "it is about a repository in which this token may not decide work. Your person answers it in Jig",
+  ],
+};
+type Unreported = Extract<
+  Awaited<ReturnType<IdentityContext["hub"]["reportTopicAnswers"]>>,
+  { ok: false }
+>;
+/** The refusal of a report, where it has one of its own. */
+function reportRefusal(refusal: Unreported): RequestRefusal | undefined {
+  const { code } = refusal;
+  if (code === "proposal-mismatch")
+    return invalid([
+      "Name each question once, by its number in the topic, with one of its options. If the message does not say which option your person means, leave the question out: it goes on waiting for them in Jig",
+    ]);
+  const left = "left" in refusal ? refusal.left : [];
+  const [first] = left;
+  if (code !== "attempt-closed" || !first) return undefined;
+  return told(
+    NOT_COUNTED[first.why][0],
+    `Nothing was recorded. ${left.map(({ number, why }) => `Question ${number}: ${NOT_COUNTED[why][1]}.`).join(" ")}`,
+  );
 }
 
 /** What a session hears that lost the lead, with who has it now. Every session
@@ -165,6 +216,8 @@ function questionFaults({ questions }: DecisionAsk): string[] {
 /** Every text of a write, for the check of its characters. */
 function textsOf(asked: TopicWrite): string[] {
   if (asked.act === "journal") return [asked.text];
+  if (asked.act === "report")
+    return "quote" in asked.report ? [asked.report.quote] : [];
   if (asked.act === "lead" || asked.act === "heard") return [];
   const brief = Object.values(asked.brief ?? {});
   return asked.act === "create" ? [asked.title, ...brief] : brief;
@@ -173,7 +226,9 @@ function textsOf(asked: TopicWrite): string[] {
 export function topicHandlers(
   context: IdentityContext,
   viewers: Pick<ViewerSessions, "verifyAccess" | "directory" | "polls">,
+  repositories: readonly ConfiguredRepository[],
 ): Readonly<Record<keyof TopicCalls, HubHandler>> {
+  const decidesIn = decidesInRepositories(repositories);
   const { hub, now, random } = context;
   const secret = derivedKey(context, "topics");
   const mark = (...parts: readonly unknown[]) =>
@@ -260,7 +315,7 @@ export function topicHandlers(
   function marksOf(
     { access, reaches }: Admitted,
     operation: TopicAuthor["operation"],
-    { idempotencyKey, ...asked }: TopicWrite | DecisionAsk,
+    { idempotencyKey, ...asked }: TopicWrite | DecisionAsk | TaskWrite,
   ) {
     const keyMark = mark(
       "key",
@@ -314,6 +369,23 @@ export function topicHandlers(
     return { ...receipt, leadKey: leadKeyOf(receipt.topicId, receipt.term) };
   }
 
+  async function report(
+    caller: Admitted,
+    by: TopicAuthor,
+    asked: Extract<TopicWrite, { readonly act: "report" }>,
+  ) {
+    const reported = await hub.reportTopicAnswers(
+      { ...by, decidesIn: decidesIn(caller.access) },
+      asked,
+      asked.report,
+    );
+    if (reported.ok) return reported.receipt;
+    const refusal = reportRefusal(reported);
+    return refusal
+      ? refused(caller.access, refusal)
+      : refusedAt(caller, asked.topicId, reported);
+  }
+
   async function write(request: HubRequest, asked: TopicWrite) {
     if (textsOf(asked).some(hidesText))
       throw invalid([
@@ -336,6 +408,7 @@ export function topicHandlers(
       const { receipt } = taken;
       return { ...receipt, leadKey: leadKeyOf(receipt.topicId, receipt.term) };
     }
+    if (asked.act === "report") return report(caller, by, asked);
     const done = (
       written: Awaited<ReturnType<typeof hub.writeTopicJournal>>,
     ) =>
@@ -372,6 +445,35 @@ export function topicHandlers(
       : refusedAt(caller, asked.topicId, written);
   }
 
+  /** Hands over a task, or takes a step with one. No act here ends one: that is
+   * the person's, on a page that no token opens. */
+  async function writeTask(request: HubRequest, asked: TaskWrite) {
+    const faults = taskFaults(asked);
+    if (faults.length) throw invalid(faults);
+    const caller = await admitted(request);
+    if (caller.person === undefined) throw notHere();
+    const { author } = marksOf(caller, "task.write", asked);
+    const by = { ...author, person: caller.person };
+    const step = () => {
+      switch (asked.act) {
+        case "add":
+          return hub.addTopicTask(by, asked, asked);
+        case "revise":
+          return hub.reviseTopicTask(by, asked, asked.task);
+        case "reopen":
+          return hub.reopenTopicTask(by, asked, asked.reason);
+        default:
+          return hub.withdrawTopicTask(by, asked);
+      }
+    };
+    const written = await step();
+    if (written.ok) return written.receipt;
+    const refusal = taskRefusal(written.code, asked);
+    return refusal
+      ? refused(caller.access, refusal)
+      : refusedAt(caller, asked.topicId, written);
+  }
+
   async function read(
     request: HubRequest,
     asked: TopicRead,
@@ -388,9 +490,19 @@ export function topicHandlers(
         case "find":
           return hub.findTopics(reader, asked);
         case "resume":
-          return hub.resumeTopic(reader, asked.topicId, asked.since);
+          return hub.resumeTopic(
+            reader,
+            asked.topicId,
+            asked.since,
+            request.tasks,
+          );
         case "answers":
-          return hub.readTopicAnswers(reader, asked.topicId, asked.after);
+          return hub.readTopicAnswers(
+            reader,
+            asked.topicId,
+            asked.after,
+            request.tasks,
+          );
         case "brief":
           return hub.readTopicBrief(reader, asked.topicId);
         case "history":
@@ -399,7 +511,10 @@ export function topicHandlers(
             asked.topicId,
             asked.after ?? 0,
             asked.limit ?? 20,
+            request.tasks,
           );
+        case "task":
+          return hub.readTopicTask(reader, asked.topicId, asked.number);
         default:
           return hub.readTopicQuestion(reader, asked.topicId, asked.number);
       }
@@ -429,6 +544,11 @@ export function topicHandlers(
           "invalid-request",
           "The topic has no question with one of these numbers. Read the topic to see what is open.",
         );
+      if (code === "unknown-task")
+        throw told(
+          "invalid-request",
+          "The topic has no task with one of these numbers. Read the topic to see what is open.",
+        );
       return refusedAt(
         caller,
         asked.topicId,
@@ -442,7 +562,9 @@ export function topicHandlers(
       {
         async look() {
           const read = await hub.readTopicWait(reader, asked);
-          return read.ok ? read.value : refuse(read.code);
+          if (!read.ok) return refuse(read.code);
+          const { openTasks, ...known } = read.value;
+          return request.tasks ? { ...known, openTasks } : known;
         },
         stands() {
           const code = hub.topicWaitRefusal(reader, asked);
@@ -479,6 +601,15 @@ export function topicHandlers(
         message,
         message.kind,
         await ask(request, message.payload),
+      );
+    },
+    async "task.write"(request) {
+      const message = request.message as TopicCalls["task.write"]["request"];
+      return reply(
+        context,
+        message,
+        message.kind,
+        await writeTask(request, message.payload),
       );
     },
     async "topic.read"(request) {

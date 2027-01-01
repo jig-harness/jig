@@ -17,6 +17,7 @@ import {
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import { isoFromMs, parseMs } from "../../plugin/shared/time.ts";
 import { GRADES_SCHEMA } from "./audit.ts";
+import { gitIn, initRepo } from "./git-history-test-fixture.ts";
 import { SCHEMA as EVIDENCE_SCHEMA } from "./evidence.ts";
 import { DEFAULT_PROTOCOL, digest } from "./protocol.ts";
 import { SCENARIO_NAMES } from "./scenarios.ts";
@@ -283,6 +284,38 @@ describe("the command boundary", () => {
     );
     expect(text).toContain("bounds 100% to 100%");
     expect(text).toContain("coverage 100% (1/1 known)");
+  });
+
+  it("prints every overall rate with a denominator of zero for an empty date range", () => {
+    const repo = join(scratch, "empty-date-range");
+    initRepo(repo);
+    gitIn(
+      ["commit", "-q", "--allow-empty", "-m", "feat: base"],
+      "2026-01-01T00:00:00Z",
+      repo,
+    );
+    const { status, stderr, stdout } = run(
+      "--repo",
+      repo,
+      "--since",
+      "2026-02-01T00:00:00Z",
+      "--until",
+      "2026-03-01T00:00:00Z",
+    );
+    expectSpawnExit({ exitCode: status, stderr, stdout }, 0);
+    const expected = [
+      "stated revert",
+      "stated repair",
+      "candidate repair (declared commit type) [unadjudicated]",
+      "candidate repair (title or label fallback) [unadjudicated]",
+      "planned follow-up (expected work, not a repair)",
+      "any later revision",
+    ].map(
+      (label) =>
+        `    ${label}: 0 of 0 over (no changes); fix origins in study: unknown 0/0, missing 0/0, named 0/0 (no fixes)`,
+    );
+    const rows = stdout.split("\n").filter((line) => /^ {4}\S/.test(line));
+    expect(rows).toEqual([...expected, ...expected]);
   });
 
   it("states flagged precision for bound grades and rejects mismatched sheets or ordinal keys", () => {

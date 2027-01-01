@@ -72,6 +72,7 @@ export function fixture(plan = false, preload = false) {
   const root = mkdtempSync(join(tmpdir(), "review consumer "));
   roots.push(root);
   git(root, "init", "-b", "main");
+  git(root, "config", "maintenance.auto", "false");
   writeFileSync(join(root, "kept.ts"), "base\n");
   writeFileSync(join(root, "deleted.ts"), "base\n");
   mkdirSync(join(root, ".config"));
@@ -124,6 +125,30 @@ export function setup(root: string, ...files: string[]): SetupState {
   expectSpawnExit(result, 0);
   const state: SetupState = JSON.parse(result.stdout);
   sessions.push(state.session);
+  return state;
+}
+
+/** Leave a review base with the checkout name used by earlier versions. */
+export function legacySetup(root: string, owned: boolean): SetupState {
+  const directory = mkdtempSync(join(tmpdir(), "jig-review-"));
+  roots.push(directory);
+  const state = {
+    session: join(directory, "session.json"),
+    files: join(directory, "effective-files.nul"),
+    diff: join(directory, "effective.diff"),
+    fullDiff: join(directory, "full.diff"),
+    baseTree: join(directory, "base"),
+  };
+  git(root, "worktree", "add", "--detach", state.baseTree, "main");
+  writeFileSync(state.session, JSON.stringify(state));
+  if (owned)
+    writeFileSync(
+      join(directory, "owner.json"),
+      JSON.stringify({
+        clone: join(root, ".git"),
+        baseTree: state.baseTree,
+      }),
+    );
   return state;
 }
 

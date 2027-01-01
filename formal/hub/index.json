@@ -2001,10 +2001,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "8baa97e8744e4286f025116651760685be0eebd7d08c77abf8efde6003201ce9",
+      "specSha256": "49070ad6780b2176b03c7d0d2633565584dd10ec02c14f5883d80ee4dbfbd902",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Adds optional proposal work.result field reviewAnswers; effect admission, proposal idempotency, and lease invariants are unchanged."
+      "unchangedReason": "Adds optional proposal work.result field reviewAnswers and optional usage field cacheMisses, both measurement data that an older Hub gets the same result without; effect admission, proposal idempotency, and lease invariants are unchanged."
     },
     {
       "id": "OP-HOST-08",
@@ -2405,10 +2405,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "c431b0f69816ba9353588f89b85bd49ccb015a2e08245c597f8d81c52e1c24ba",
+      "specSha256": "1c0859b160b75435376445d072394b55e05cc669990a1251d1ce6486327c653f",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The greeting names one more capability that a grant may carry; no state, transition or guard of the modelled greeting changes."
+      "unchangedReason": "The optional reviewLogins field adds reply data derived from the current grant and leaves the instance-boundary model's instance key, grant guard, and read transition unchanged."
     },
     {
       "id": "OP-VIEW-02",

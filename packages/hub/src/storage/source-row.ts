@@ -52,14 +52,17 @@ function damaged(what: string): never {
   );
 }
 
-function storedRecord(body: string, what: string): Record<string, unknown> {
+export function storedRecord(
+  body: string,
+  what: string,
+): Record<string, unknown> {
   const value = parseStoredJson(body);
   if (typeof value !== "object" || value === null || Array.isArray(value))
     damaged(what);
   return value as Record<string, unknown>;
 }
 
-function storedCell(column: string, value: unknown): Cell {
+export function storedCell(column: string, value: unknown): Cell {
   if (value === null) return null;
   if (typeof value === "string" && value.isWellFormed()) return value;
   if (typeof value === "bigint" || typeof value === "number")
@@ -67,7 +70,7 @@ function storedCell(column: string, value: unknown): Cell {
   return damaged(column);
 }
 
-function storedFamily(value: unknown): FamilyRevision {
+export function storedFamily(value: unknown): FamilyRevision {
   if (typeof value !== "object" || value === null) damaged("family");
   const { revision, trust, coverage } = value as Record<string, unknown>;
   if (trust !== "connector" && trust !== "trusted") damaged("family trust");
@@ -84,7 +87,7 @@ function storedFamily(value: unknown): FamilyRevision {
   };
 }
 
-function storedPresence(value: unknown): FieldPresence {
+export function storedPresence(value: unknown): FieldPresence {
   return value === "null" || value === "empty" || value === "value"
     ? value
     : damaged("presence");

@@ -176,7 +176,12 @@ const inPanel = (page: Page, text: string) =>
 const heading = (page: Page, name: string | RegExp) =>
   panel(page).getByRole("heading", { name }).waitFor(WAIT);
 const focused = (page: Page) =>
-  page.locator(":focus").getAttribute("data-focus");
+  page
+    .locator("body")
+    .evaluate(
+      (body) =>
+        body.ownerDocument.activeElement?.getAttribute("data-focus") ?? null,
+    );
 const at = (topicId: string, number?: number) =>
   `#topics/${topicId}${number ? `/D${number}` : ""}`;
 
@@ -228,7 +233,10 @@ test("by touch, from the menu to a settled question and back", async () => {
 test("by key, from any page to a settled question and back", async () => {
   await using visited = await visit(DESKTOP, "#work");
   const { page } = visited;
-  await page.locator(".relay-nav").waitFor(WAIT);
+  await page
+    .locator(".relay-nav")
+    .getByRole("link", { name: "Topics" })
+    .waitFor(WAIT);
   await page.locator("body").press("g");
   await page.keyboard.press("t");
   // The first topic stands open beside the list.
@@ -236,11 +244,26 @@ test("by key, from any page to a settled question and back", async () => {
   await page.keyboard.press("j");
   expect(await focused(page)).toBe(lead.topicId);
   await page.keyboard.press("Enter");
-  for (let step = 0; step < 12 && (await focused(page)) !== "D1"; step += 1)
+
+  // The topic is already drawn beside the list. Enter moves focus into it
+  // when the new address is handled.
+  const focus = page.locator(":focus");
+  const topic = panel(page);
+  const shelf = topic.locator('[data-focus="D1"]');
+  await topic.and(focus).waitFor(WAIT);
+  await shelf.waitFor(WAIT);
+  for (const stop of [
+    topic.locator(`.topic-brief a[href="${ISSUE}"]`),
+    topic.locator('[data-focus="D2"]'),
+    topic.locator('[data-focus="D3"]'),
+    shelf,
+  ]) {
     await page.keyboard.press("Tab");
-  expect(await focused(page)).toBe("D1");
+    expect(await stop.and(focus).count()).toBe(1);
+  }
   await page.keyboard.press("Enter");
   await readsAnswer(page);
+  expect(await topic.and(focus).count()).toBe(1);
   await page.keyboard.press("Tab");
   expect(await focused(page)).toBe("close-detail");
   await page.keyboard.press("Enter");

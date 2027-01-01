@@ -1317,9 +1317,9 @@ the Hub answers again.
 A finished proposal is saved under `unpublished/` in the host's state
 directory before it reports the agent's exit. The same dispatcher process can
 hand in the proposal when the Hub comes back if the attempt is still open.
-After a dispatcher restart, resuming a pickup requires the Hub to have already
-recorded its proposal. The saved files remain available in either case if the
-attempt ends before publication.
+After a dispatcher restart, the [next process](#run-work-on-a-host) hands it in.
+The saved files remain available in either case if the attempt ends before
+publication.
 
 When the disk refuses a write that a finished attempt needs, because it is full,
 read only or failing, the dispatcher keeps the attempt, its workspace and its
@@ -1329,14 +1329,32 @@ lease, and makes the same write again, at most 30 seconds later each time. It lo
 takes no new work, and its card in Health says that the disk refuses writes and
 which results wait for it. It names a result only to a viewer who may read that
 work. A hold, a stop or a lost lease counts as at any other
-time. Free some space, and the result is published without a second run. Until
-then, do not restart the dispatcher: a result that the disk never took is known
-to this process alone. After a restart its attempt is spent, what the agent left
-stays in `attempts/<lease>/output` or `unpublished/<lease>`, and the log names
-that directory in `files-kept`. One write is the exception: when the disk
-refuses the note that a push, or the opening of a pull request, was handed over,
-nobody can know whether it happened. A person then decides, and nothing is sent
-twice.
+time. Free some space, and the result is published without a second run.
+
+This also holds when the dispatcher is restarted or killed meanwhile. Before an
+agent starts, the dispatcher takes 512 KiB for its answer in
+`publisher/answers/` of its state directory, and a full disk can still take the
+answer into that room. If the disk has too little space for the reserve, the
+dispatcher logs `answer-room-unavailable` with the attempt and the disk's error
+code, and the attempt can still run when its other writes fit. Saving its answer
+then needs a new file. When a full disk refuses that file too, the dispatcher
+makes it once there is room, before it publishes: with less than 512 KiB free at
+the start and a full disk at the end, a restart or a kill before then loses the
+result.
+
+After a restart, free space before the lease ends, five minutes after its
+last successful renewal. The Hub renews it for the next process only once it has
+the result. The attempt is spent if the lease runs out first or the dispatcher
+is killed before it finishes saving the first answer. A read-only or failing
+disk can refuse that save, as can a full file system that writes each change to
+a new place, such as Btrfs. An answer longer than 256 KiB also needs a new file.
+It can be recovered if there was space to write that file.
+What the agent left then stays in `attempts/<lease>/output` or
+`unpublished/<lease>`, and the log names that directory in `files-kept`.
+
+One write is the exception: when the disk refuses the note that a push, or the
+opening of a pull request, was handed over, nobody can know whether it happened.
+A person then decides, and nothing is sent twice.
 
 Git does not always say that a disk is full. So when a git command fails on the
 publisher's own copy of a repository, the dispatcher asks the disk itself: less
@@ -1750,8 +1768,8 @@ last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
 whose draft was [already on its way](#publish-what-an-attempt-made), and one
 whose result the dispatcher had already saved: of an issue, a repair round or a
-follow-up. The result of a round or a follow-up is saved the moment the harness
-hands it over, before the agent's session has ended. The new dispatcher then
+follow-up. A result is saved the moment the harness hands it over, before the
+agent's session has ended. The new dispatcher then
 first makes sure that nothing of the agent still runs. If it cannot tell within
 30 seconds, it publishes nothing and the attempt is spent. A saved result keeps waiting for its approval, which you can give
 before, during or after the restart, and the new dispatcher makes each write
@@ -2004,8 +2022,11 @@ configuration and restart the Hub:
 
 Amounts are US dollars in quotes, and prices are per million tokens. A price for
 cached tokens that you leave out counts as the input price; give `cacheWrite`
-when the provider charges more for it. `timeZone` says where the day starts, UTC
-without it. Name each model as the runner does.
+when the provider charges more for it. Some agent programs report no cache
+writes. If you know that such a program counts those tokens as input, give the
+price of a cache write as `input`. If it leaves them out, the Hub cannot see that
+cost, and the account can pass its cap by it: set `daily` lower. `timeZone` says
+where the day starts, UTC without it. Name each model as the runner does.
 
 The Hub adds up all hosts. A launch takes `perRun` from the day until the run has
 reported its whole usage, which the Hub then prices with these settings. A run
@@ -3569,6 +3590,12 @@ names one for each owner in `forgeLogins` instead, in lower case:
 "forgeLogins": { "acme": "alice", "acme-labs": "alice-labs" }
 ```
 
+Each `forgeLogins` value must be 1–39 characters long and use ASCII letters or digits, with single hyphens allowed between them, so a login such as `alice_acme` is refused.
+
+The login for an owner also says which review requests in that owner's
+repositories are the person's, and so stand in their Inbox. With several owners
+and no login here, those requests are only in Work.
+
 A merge is asked for, checked and recorded under the login for the owner of its
 repository, and that login needs write access there. With `work.merge`, an
 owner of the scope's repositories without a login is refused. Another login for
@@ -3665,8 +3692,60 @@ stays in the Hub's history. The Hub needs no new schema for this.
 
 If an earlier attempt of an item is damaged, the export goes on. The copy names
 it as left out, and the log has `hub.export-left-out` with the work item and the
-attempt. Damage of an item itself or of its newest attempt still ends the export
-with an error, as it does the Work page.
+attempt. If the item itself or its newest attempt is damaged, the copy leaves
+the item's own row out too, and names it with the collection `work`. The last
+page of the items also names those that no list can show.
+
+#### An item that can't be read
+
+When a stored record of one work item is damaged, the Work page and `work.list`
+still show every other item. The damaged one says that Jig can't read it, and
+shows only its title, its number and the other plain facts of its source. A fact
+that can't be read is left out. It keeps its place in `work.list`. The page shows
+running work first and can't tell whether a damaged item runs, so there it
+stands behind that. A filter of `work.list` on a fact that can be read applies to
+a damaged item too. If nobody can tell whether a filter fits, the item is shown,
+but never as done, free or ready to merge. The log has `hub.work-unreadable` with
+the work item and its newest attempt, once an hour while somebody reads it. After
+the record is put right, the next read shows the item as before.
+
+If an item says so after you went back to an earlier release, change nothing in
+the store: that release may only not know the form in which the newer one wrote
+the record. Update to the newer release again, and the item is shown as before.
+
+An item whose revision can't be read is shown only if the Hub judged it at a
+known one. Otherwise no list has it, and the log names it. If its key or its
+repository is damaged, it is in no list and the log is silent too: the Hub can't
+tell what it is or who may see it.
+
+While the evidence of a launch with an unknown outcome can't be read, Health says
+that no work may begin, and none does: every decision to begin work ends on that
+record. A row whose review rounds rest on a damaged record shows none, and a
+damaged handover takes them from every row until it is whole. An issue whose
+damaged offer led to a pull request stays on the page of active work and is
+marked, as nobody can tell which pull request it was.
+
+Hold, stop, retry and merge still refuse a damaged item. The Inbox opened alone
+and the totals of past runs end with an error. So does every read when the disk
+or the database fails, or when the damage is in a record that several items
+share: the write that opened a pull request or a hold. A person's damaged request
+for one more round ends each read that shows a pull request. An order's damaged
+queue place ends the page of active work and a `work.list` by group.
+
+Notices to devices go on for every other item. The damaged one gets none, and the
+number of ready pull requests leaves it out from the Hub's next look at it. One
+that was counted before its record broke stays in the number until then, or until
+its last check runs out. An issue counts as damaged too while the handover or the
+end of its pull request can't be read, as on the Work page. Once the record is
+whole, the next change or full read of the item sends its notice, also where only
+time had passed meanwhile. A notice that already waited to be sent goes
+out then, if that is within an hour. The Hub still refuses to store a change of
+an item whose records it can't read: it judges the change by them, and keeps with
+it what was news. Stored without that, a change could lose its notice or send it
+twice. The source is read again later, so the change is stored once the record is
+whole. Damage in a record that several items share, a damaged request for one
+more round, and any failure of the disk or the database still hold up all
+notices. The Hub keeps its place, so they go out once the read works again.
 
 **Before you go back to an earlier release,** take `hub.export` and
 `teams.configure` out of every grant with `allow` while this release still runs,
@@ -4110,7 +4189,7 @@ the present one:
 | `409 stale-revision` | The wording or its evidence changed |
 | `409 already-consumed` | Another answer was recorded since |
 | `409 attempt-closed` | The question is not open any more, or its words were erased |
-| `409 exclusivity-held` | For an answer alone: the question waits for the answer to another one |
+| `409 exclusivity-held` | For an answer alone: the question waits for another question or a task |
 | `429 rate-limited` | The hourly limit of 240 counts a person's answers and messages in all topics. None of them uses up what agents may write |
 
 A changed answer is a new one that names the one it changes, and the old one
@@ -4120,6 +4199,20 @@ long as the topic lives. Own words are a text beside the log that can be erased.
 Own words and *explain* close and free nothing, so an answered question and one
 that waits for another take them too.
 
+The leading session reports what its person answered in the chat with
+`topic.write`, act `report`
+([`jig topic write report`](../harness/README.md#topics-and-questions)). It
+quotes one message, or says that an option was pressed in the agent's dialog,
+and names 1 to 20 answers by the question's number, version and option. The Hub
+records it as the answer of the token's own person, and always as reported. It
+leaves out a question that is protected, answered, closed, asked in another
+version, waiting for another one, without its words, or about a repository in
+which the token may not decide, and says so in `left`. If nothing counts, the
+call is refused and nothing is written. The message is an erasable text too.
+Only its author and the topic's owner read it. `decision.list` and `topic.page`
+say `reported` to a page that sends `X-Jig-Reported-Answers: 1`; any other page
+hears that somebody answered.
+
 Questions put aside are in a file of their own, `<databasePath>.topics` (mode
 `0600`), and in no log and no backup. If it is lost, those questions are back.
 If the Hub cannot read it, they are back too, and the list says so
@@ -4127,6 +4220,45 @@ If the Hub cannot read it, they are back too, and the list says so
 `later-questions`. Delete the file: it holds nothing
 else. Putting a question aside decides nothing. So it needs no right in the question's
 repository, and whoever lost that right can still clear their Inbox.
+
+### Do a task that an agent hands over
+
+A task that an agent handed over in a [topic](../harness/README.md#tasks-for-a-person)
+ends on the word of the topic's owner, in their signed-in browser. Three calls on
+`feed` and `auth` do it, and no token, host or tool has them, so no agent can say
+that a task is done. `task.done` and `task.tell` always need the page's exact
+`Origin` and its `X-Jig-Csrf` header. `task.list` only reads, and needs the two on
+`auth` alone.
+
+| Call | Does |
+| --- | --- |
+| `task.list` (`POST /feed/tasks/list`) | Shows the tasks that wait for the person, up to 50 at a time, and what was done in the last day; or one task by its `askId`. While more wait, the reply holds `next`: send it as `after` to go on |
+| `task.done` (`POST /feed/tasks/done`) | Records the person's word that the task is done. Jig checks nothing |
+| `task.tell` (`POST /feed/tasks/tell`) | Tells the agent something, such as why the task is not done. It closes nothing |
+
+*Done* and words name the wording that the page showed (`revision` and `digest`)
+and the last *Done* that stood there (`doneSeen`, or 0). A refusal records nothing:
+
+| Refusal | Why |
+| --- | --- |
+| `404 not-found` | The task does not exist, or is not this person's |
+| `400 invalid-request` | The words hold something in the form of a known token, or a character that hides or reorders text |
+| `403 outside-scope` | The task is about a repository in which the person may not decide now |
+| `409 stale-revision` | The words changed, or the task was opened again since |
+| `409 already-consumed` | For *Done* alone: the task is done already |
+| `409 attempt-closed` | The agent withdrew the task, or its words were erased |
+| `409 exclusivity-held` | For *Done* alone: the task waits for a question or another task |
+| `429 rate-limited` | The hourly limit of 240 that also counts answers |
+
+The leading session hands tasks over with `task.write` (`POST /feed/tasks/write`),
+revises and withdraws an open one, and opens one that is done again with a reason
+([`jig task`](../harness/README.md#tasks-for-a-person)). A topic holds 100 open
+tasks at most, so at the limit it takes none more and opens none again
+(`429 rate-limited`). Each *Done* stays in the
+history beside the reason that opened the task again. A command that sends
+`X-Jig-Tasks: 1` hears of tasks in its answers, its history and its waits. An older
+one gets a finished task and the words about it as own words that begin with
+"About task T3, which is no question".
 
 ### Post a message to the Inbox
 
@@ -6277,7 +6409,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
-| What was in force at a claim, what its runs used and answered, a review comment, and a wait that ended | 180 days after it ended, whole |
+| What was in force at a claim, what its runs used and answered, a review comment, a wait that ended, and a change that was merged | 180 days after it ended, whole |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6311,6 +6443,14 @@ Old work that has to stay is looked at once, 200 rows in one decision, and not
 again at each step. The Hub keeps its place in memory. It goes back when old
 evidence arrives late, and starts again after a purge, on the next day and after
 a restart.
+
+A pull request that Jig opened or took over gets one row once it is merged: its
+runs with what they used and what they were for, its size at each version, and
+the areas it touched. The Hub writes it in the upkeep after the merge, and again
+when a late report adds something. Until its 180 days are over, what the row
+knows stays although the facts below it have gone. Each run leaves it 180 days
+after its own day, and the row then says that its sums are "at least". No page
+and no answer shows these rows yet.
 
 What was in force at a claim goes 180 days after the last end of its runs, or
 after the claim if no run of it said that it ended. A run, an answer, a comment
@@ -7040,6 +7180,11 @@ Hub's request path through `governedCall` with
 [DNS pinning](../../GLOSSARY.md#dns-pinning), HTTPS-only port-443 checks,
 private/loopback/link-local/metadata IP blocking, no redirects, and live
 grant/repository/host re-verification immediately before encryption.
+
+Devices can also be told that an agent's questions from a topic wait. Each person
+switches this on in Account, for each device. Such a notice needs no repository:
+somebody who reads none keeps their devices as long as they belong to a topic.
+Revoking them still ends all notices at once.
 
 On a clean shutdown the Hub stops new sends and lets dispatched requests
 settle within their existing deadlines, but for no longer than half of the

@@ -87,6 +87,15 @@ export function githubPolicy({
   };
 }
 
+/** Who hears of the damaged items that a read went past, if a test listens. */
+export function unreadableWorkHook({
+  onUnreadableWork,
+}: {
+  readonly onUnreadableWork?: HubRecoveryOptions["onUnreadableWork"];
+}) {
+  return onUnreadableWork ? { onUnreadableWork } : {};
+}
+
 export function fixturePushTransitions(
   options: {
     readonly push?: PushRuntimeConfig;

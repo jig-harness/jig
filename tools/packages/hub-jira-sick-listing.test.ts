@@ -37,7 +37,8 @@ setDefaultTimeout(180_000);
 const URGENT = { priority: { id: "1", name: "Highest" } };
 const WELL = [80, 81];
 const NEW = 90;
-const LATER = "2027-01-01T00:00:00Z";
+/** The Hub holds a token's end against the clock of the machine. */
+const LATER = new Date(Date.now() + 24 * 60 * MINUTE).toISOString();
 
 const numbersTo = (count: number) =>
   Array.from({ length: count }, (_, index) => index + 1);

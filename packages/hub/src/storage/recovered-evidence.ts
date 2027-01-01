@@ -18,7 +18,10 @@ import { topicAnswerOperations } from "./topic-answers.ts";
 import { topicPersonOperations } from "./topic-people.ts";
 import { topicArchiveOperations } from "./topic-archive.ts";
 import { topicPageReads } from "./topic-page-reads.ts";
+import { topicReportOperations } from "./topic-reports.ts";
 import { topicSessionReads } from "./topic-session-reads.ts";
+import { topicTaskReads } from "./topic-task-reads.ts";
+import { topicTaskOperations } from "./topic-tasks.ts";
 import { textReader } from "./topic-texts.ts";
 import { topicWaitReads } from "./topic-wait-reads.ts";
 import { topicWriteOperations } from "./topic-writes.ts";
@@ -82,7 +85,10 @@ export function recoveredEvidenceOperations(
       topicWriteOperations(writer.mutate, now, random),
       Object.assign(
         topicSessionReads(read, readText),
-        topicAnswerOperations(writer.mutate, now, random, read, readText),
+        Object.assign(
+          topicAnswerOperations(writer.mutate, now, random, read, readText),
+          topicReportOperations(writer.mutate, now, random, read, readText),
+        ),
         Object.assign(
           topicAnswerReads(read, now, readText),
           topicWaitReads(read, now),
@@ -90,6 +96,8 @@ export function recoveredEvidenceOperations(
         Object.assign(
           topicPageReads(read, readText),
           topicArchiveOperations(writer.mutate, now),
+          topicTaskReads(read, now, readText),
+          topicTaskOperations(writer.mutate, now, random),
         ),
       ),
     ),

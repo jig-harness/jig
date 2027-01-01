@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkResultRequest } from "@jig/protocol/contract";
+import { whileSaved } from "../publisher/recovery.ts";
 import type { HostPorts, LaunchLedger } from "./attempt.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer, HarnessSession, Order } from "./harness.ts";
@@ -58,13 +59,15 @@ export interface FinishPorts {
     held: Pick<Finished, "offer" | "grant">,
     answer: Extract<Answer, { kind: "asked" }>,
   ) => void;
-  /** Keep the result that a repair round or a follow-up ended with, before its
-   * session ends, so that the next process of this host can publish it. Called
-   * again with what is known of the run once the session ended. */
+  /** Take the room on disk for the result of an agent, before it starts. */
+  readonly expects?: (held: Pick<Finished, "offer" | "grant">) => void;
+  /** Keep the result that an agent ended with, before its session ends, so that
+   * the next process of this host can publish it. Called again with what is
+   * known of the run once the session ended. */
   readonly proposed?: (
     held: Pick<Finished, "offer" | "grant">,
     answer: Extract<Answer, { kind: "proposed" }>,
-    executionMeta?: Finished["executionMeta"],
+    known?: Pick<Finished, "executionMeta" | "description">,
   ) => void;
   /** Tell the Hub of a refusal that an earlier process left in its slot. False
    * when the Hub does not take it. */
@@ -118,19 +121,30 @@ export function executionDetails(
   };
 }
 
-/** Keep a question, the result of a round or a follow-up, a pickup's runner
- * refusal, or a claimed issue's refusal on disk before anything else is done. The slot still names the process, which
- * may still run. */
+/** Keep a question, a result, a pickup's runner refusal, or a claimed issue's
+ * refusal on disk before anything else is done. The slot still names the
+ * process, which may still run. */
 function keepAnswer(
   ports: Pick<FinishPorts, "asked" | "proposed">,
   slot: Slot,
-  { offer, grant }: Pick<Finished, "offer" | "grant">,
+  {
+    offer,
+    grant,
+    description,
+  }: Pick<Finished, "offer" | "grant"> & {
+    readonly description: string | undefined;
+  },
   answer: Answer,
   claim: HeldClaim | undefined,
   refused: Refused | undefined,
 ) {
   if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
-  if (answer.kind === "proposed") ports.proposed?.({ offer, grant }, answer);
+  if (answer.kind === "proposed")
+    ports.proposed?.(
+      { offer, grant },
+      answer,
+      description === undefined ? {} : { description },
+    );
   if (
     !refused ||
     (!claim && !refused.account && !pickupRefusalRelease(refused))
@@ -154,9 +168,11 @@ export function workerEnd(
     {
       offer,
       grant,
+      description,
       slot,
       seat,
     }: Pick<Finished, "offer" | "grant"> & {
+      description?: string | undefined;
       slot: Slot;
       seat: { runner(): Runner };
     },
@@ -172,7 +188,14 @@ export function workerEnd(
     // The session ends also when the disk refuses these. What the attempt needs
     // of them is written again once nothing of the agent runs.
     ports.disk.once(grant, () =>
-      keepAnswer(ports, slot, { offer, grant }, answer, claim, saved),
+      keepAnswer(
+        ports,
+        slot,
+        { offer, grant, description },
+        answer,
+        claim,
+        saved,
+      ),
     );
     ports.disk.once(grant, () => runners.learn(runner, answer, saved));
     const exitCode = await session.end();
@@ -341,12 +364,16 @@ export async function finishExecution(
   const { config, disk } = ports;
   const root = join(config.attempts, grant.leaseId);
   const files = unpublishedFiles(config, grant.leaseId);
+  const saved = (step: () => Promise<unknown>) =>
+    answer.kind === "proposed"
+      ? whileSaved(answer.proposal, signal, step)
+      : step();
   try {
     if (answer.kind === "proposed") {
       const isMoved = await disk.until(
         grant,
         () => {
-          ports.proposed?.({ offer, grant }, answer, result.executionMeta);
+          ports.proposed?.({ offer, grant }, answer, result);
           moveOutput(config, grant.leaseId);
         },
         signal,
@@ -356,7 +383,7 @@ export async function finishExecution(
   } finally {
     // Also of an attempt that is cancelled: until the Hub knows of the exit, it
     // takes the agent for running.
-    if (reportExit) await disk.until(grant, reportExit);
+    if (reportExit) await disk.until(grant, () => saved(reportExit));
   }
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
@@ -375,15 +402,17 @@ export async function finishExecution(
     await disk.until(
       grant,
       (noted) =>
-        ports.finish({
-          ...result,
-          measured,
-          files,
-          obstacle: lease.obstacle,
-          recheck: lease.renewNow,
-          leaseWake: lease.wakeSignal,
-          noted,
-        }),
+        saved(() =>
+          ports.finish({
+            ...result,
+            measured,
+            files,
+            obstacle: lease.obstacle,
+            recheck: lease.renewNow,
+            leaseWake: lease.wakeSignal,
+            noted,
+          }),
+        ),
       signal,
     );
   if (!signal.aborted) return "completed";

@@ -1,11 +1,12 @@
 // Scope: what a later process of this host may publish of an attempt: a pickup's
-// saved approval and the exact push it authorized, or the kept result of a
-// repair round or a follow-up.
+// saved approval and the exact push it authorized, or the kept result of any
+// agent that the Hub may not have heard of.
 import { effectDigest } from "@jig/protocol/effect-journal";
+import { diskRefusal, writeIfTaken } from "../disk-refusal.ts";
 import type { EffectTry } from "../effects/journal.ts";
 import type { PublishEffect } from "./effects.ts";
 import { PublicationProblem } from "./problem.ts";
-import type { PublicationClaim } from "./proposal.ts";
+import type { Proposal, PublicationClaim } from "./proposal.ts";
 import type { KeptResult, Prepared, Publication } from "./publications.ts";
 
 function matchesPush(
@@ -34,24 +35,67 @@ function matchesPush(
   );
 }
 
-/** Keep what the agent of a repair round or a follow-up left. */
+/** Results that the disk refused to save so far. */
+const unsaved = new WeakMap<
+  Proposal,
+  { readonly publication: Publication; readonly save: () => void }
+>();
+
+/** Keep what an agent left, `again` with what is known of its run. Its room was
+ * taken before it started, so a full disk takes it too. A disk that refuses even
+ * that leaves the result to this process, which saves it in `whileSaved`. */
 export function keepResult(
   { round, followup }: PublicationClaim,
   publication: Publication,
   result: KeptResult,
+  again: boolean,
 ) {
+  const save = () => writeIfTaken(() => publication.answer(result, again));
+  save();
+  if (publication.answered()) unsaved.delete(result.proposal);
+  else unsaved.set(result.proposal, { publication, save });
   if (round || followup) publication.keep(result);
 }
 
-/** The result of a repair round or a follow-up whose agent had ended. The Hub
- * may not have it yet, and each of its writes may be done or not: the effect
- * ledger and the forge say which. */
+/** Do the next step of a result. One that is not saved yet is saved first, if
+ * the disk has room now. A step that then finds none gets the room of that late
+ * copy, so that the copy never holds up what would be done without it. */
+export async function whileSaved(
+  proposal: Proposal,
+  signal: AbortSignal,
+  step: () => Promise<unknown>,
+) {
+  const late = signal.aborted ? undefined : unsaved.get(proposal);
+  const save = () => late?.publication.answered() ?? late?.save();
+  save();
+  try {
+    return await step();
+  } catch (error) {
+    const isSaved = late?.publication.answered();
+    if (!isSaved || signal.aborted || !diskRefusal(error)) throw error;
+  }
+  late?.publication.forget();
+  try {
+    return await step();
+  } finally {
+    save();
+  }
+}
+
+/** The result of an agent that had ended. The Hub may not have it yet. Each
+ * write of a repair round or a follow-up may be done or not: the effect ledger
+ * and the forge say which. A pickup's has written nothing, and once the Hub is
+ * known to hold it, its own records say how it goes on. */
 export function keptResult(
   claim: PublicationClaim,
   publication: Publication,
+  history: readonly EffectTry[],
 ): KeptResult | undefined {
-  if (!claim.round && !claim.followup) return undefined;
-  const kept = publication.kept();
+  const isPickup = !claim.round && !claim.followup;
+  if (isPickup && (publication.toldEarlier() || !isUnpushed(history)))
+    return undefined;
+  const kept =
+    (isPickup ? undefined : publication.kept()) ?? publication.answered();
   return kept?.proposal.workId === claim.workId &&
     kept.proposal.attempt === claim.attempt
     ? kept
@@ -94,6 +138,12 @@ const UNSENT: readonly EffectTry["step"][] = [
   "not-started",
 ];
 
+const isUnpushed = (history: readonly EffectTry[]) =>
+  history.every(
+    ({ request, step }) =>
+      request.effectKind !== "git.push" || UNSENT.includes(step),
+  );
+
 /** A pickup whose result the Hub has and whose push was never handed over. A
  * later process of this host may still wait for its approval and push it. When
  * the last one ended while it asked again, about a longer list of protected
@@ -113,10 +163,7 @@ export function neverPushed(
     (told || untold) &&
     !prepared.round &&
     !prepared.followup &&
-    history.every(
-      ({ request, step }) =>
-        request.effectKind !== "git.push" || UNSENT.includes(step),
-    )
+    isUnpushed(history)
     ? { prepared, patchDigest: prepared.patchDigest, untold }
     : undefined;
 }
@@ -152,7 +199,7 @@ export function goesOn(
     return (
       publication.ended()?.end.state === "asked" ||
       [
-        keptResult(claim, publication),
+        keptResult(claim, publication, history),
         neverPushed(claim, publication, history),
         savedApproval(claim, publication, history),
       ].some(Boolean)

@@ -38,8 +38,8 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   call <operation> [--payload '<object>']
 
 api prints the Hub's description of every call that a token can make, as OpenAPI 3.1. Each
-operationId in it is an <operation> for call, but topics and questions have commands of their
-own: jig topic and jig decision.
+operationId in it is an <operation> for call, but topics, questions and tasks have commands
+of their own: jig topic, jig decision and jig task.
 
 export writes JSON Lines: a header that names what is left out, one row a line, and a closing
 line with "complete":true. Without the closing line the copy is incomplete, and the command
@@ -358,7 +358,7 @@ function commandNamed(name: string, [first, operation = ""]: string[]) {
 function parseCall(words: string[], flags: ParsedArgs["values"]): Invocation {
   if (words[0] === "call" && OWN_COMMAND.has(words[1] ?? ""))
     return invalid(
-      "Topics and questions have commands of their own. See jig topic --help and jig decision --help.",
+      "Topics, questions and tasks have commands of their own. See jig topic --help, jig decision --help and jig task --help.",
     );
   const sub = words.slice(0, 2).join(" ");
   const name = Object.hasOwn(commands, sub) ? sub : (words[0] ?? "");

@@ -93,15 +93,26 @@ const ENDED: Readonly<Record<string, string>> = {
 const HOW = {
   browser: "in Jig",
   chat: "in the chat",
-  reported: "in the chat with the agent, which reported it",
   machine: "on a computer",
 } as const satisfies Record<
-  NonNullable<TopicQuestionRecord["answer"]>["how"],
+  Exclude<NonNullable<TopicQuestionRecord["answer"]>["how"], "reported">,
   string
 >;
 
 const byWords = ({ you, name }: { you: boolean; name: string | null }) =>
   you ? "You" : name === null ? "Somebody" : revealProse(name);
+
+/** What an agent reported as somebody's answer. `said` is the option. */
+const reportLine = (
+  { you, name }: { you: boolean; name: string | null },
+  said: string,
+  when: string,
+) => {
+  const whose = you
+    ? "your answer"
+    : `the answer of ${name === null ? "somebody" : revealProse(name)}`;
+  return `The agent reported${said} ${when}, as ${whose}.`;
+};
 
 /** What was settled, by whom and when, in one line. */
 export function settledWords(
@@ -110,9 +121,12 @@ export function settledWords(
 ): string {
   const ended = ENDED[state];
   if (!answer) return `${ended ?? "Closed without an answer"}.`;
-  const { option, atMs } = answer;
+  const { option, atMs, reported } = answer;
   const said = option === null ? "" : ` “${revealProse(option)}”`;
-  const line = `${byWords(answer)} answered${said} ${whenWords(atMs, now)}.`;
+  const when = whenWords(atMs, now);
+  const line = reported
+    ? reportLine(answer, said, when)
+    : `${byWords(answer)} answered${said} ${when}.`;
   return ended ? `${line} ${ended} later.` : line;
 }
 
@@ -126,8 +140,11 @@ export function recordWords(
   const parts: string[] = [];
   if (answer) {
     const said = chosen === undefined ? "" : ` “${revealProse(chosen)}”`;
+    const when = whenWords(answer.atMs, now);
     parts.push(
-      `${byWords(answer)} answered${said} ${whenWords(answer.atMs, now)}, ${HOW[answer.how]}.`,
+      answer.how === "reported"
+        ? reportLine(answer, said, when)
+        : `${byWords(answer)} answered${said} ${when}, ${HOW[answer.how]}.`,
     );
     if (newest > wording)
       parts.push(

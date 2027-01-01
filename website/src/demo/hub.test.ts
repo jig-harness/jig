@@ -109,6 +109,7 @@ describe("the demo's hub", () => {
     }
     for (const kind of [
       "health.use",
+      "health.caching",
       "health.stall",
       "priorities.status",
       "rollout.status",
@@ -119,6 +120,7 @@ describe("the demo's hub", () => {
       "topic.own",
       "topic.list",
       "decision.list",
+      "task.list",
     ] as const)
       await demo.read(kind, {});
   });

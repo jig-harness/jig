@@ -30,12 +30,19 @@ export const PUSH_EVENT_LABELS: readonly (readonly [
   label: string,
 ])[] = [
   ["need-parked", "A decision waits for you"],
+  ["topic-questions", "An agent has questions for you"],
   ["pr-ready", "Ready to merge"],
   ["followup-failed", "A follow-up failed"],
   ["publication-waiting", "A result waits for approval"],
   ["token-renewal", "A source token fails or recovers"],
   ["reviewer-silent", "A reviewer stops reporting"],
 ];
+
+/** What a device starts with, as far as the Hub sends it. */
+const startKinds = (questions: boolean) =>
+  new Set(
+    PUSH_EVENT_KINDS.filter((kind) => questions || kind !== "topic-questions"),
+  );
 
 type HubPushState = "unknown" | "unsupported" | "disabled" | "enabled";
 
@@ -60,6 +67,7 @@ export class PushSettings {
   readonly #env: PushBrowserEnv;
   readonly #toggle = h("input");
   readonly #kindInputs = new Map<PushEventKind, HTMLInputElement>();
+  #questionRow: HTMLElement | undefined;
   readonly #term = h("p", "muted push-term");
   readonly #status = h("div", "push-status");
   readonly #retry = h("button", "button", "Try again");
@@ -80,7 +88,9 @@ export class PushSettings {
   #activeCount = 0;
   #termDays: number | undefined;
   #enabled = false;
-  #selected = new Set<PushEventKind>(PUSH_EVENT_KINDS);
+  #selected: Set<PushEventKind> = startKinds(false);
+  /** The Hub sends notices for questions, which an earlier one does not. */
+  #questions = false;
   #notice: string | undefined;
 
   constructor(viewer: LiveViewer, env: PushBrowserEnv = browserPushEnv()) {
@@ -117,7 +127,9 @@ export class PushSettings {
       input.value = kind;
       input.addEventListener("change", () => this.#onKindChange(kind, input));
       this.#kindInputs.set(kind, input);
-      fieldset.append(h("label", "push-kind", input, h("span", "", label)));
+      const row = h("label", "push-kind", input, h("span", "", label));
+      if (kind === "topic-questions") this.#questionRow = row;
+      fieldset.append(row);
     }
     this.#status.setAttribute("role", "status");
     this.root.append(
@@ -198,7 +210,8 @@ export class PushSettings {
     this.#activeCount = 0;
     this.#termDays = undefined;
     this.#enabled = false;
-    this.#selected = new Set<PushEventKind>(PUSH_EVENT_KINDS);
+    this.#questions = false;
+    this.#selected = startKinds(false);
     this.#notice = undefined;
   }
 
@@ -255,8 +268,9 @@ export class PushSettings {
     this.#hubState = "enabled";
     this.#vapidPublicKey = reply.vapidPublicKey;
     this.#subscriptionId = reply.subscription?.subscriptionId;
+    this.#questions = reply.questionNotices === true;
     this.#selected = new Set(
-      reply.subscription?.eventKinds ?? PUSH_EVENT_KINDS,
+      reply.subscription?.eventKinds ?? startKinds(this.#questions),
     );
     const keyMatches =
       !subscription ||
@@ -645,6 +659,7 @@ export class PushSettings {
       input.checked = this.#selected.has(kind);
       input.disabled = !usable;
     }
+    this.#questionRow?.toggleAttribute("hidden", !this.#questions);
     this.#paintStatus();
   }
 }

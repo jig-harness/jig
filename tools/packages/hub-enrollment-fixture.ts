@@ -14,6 +14,7 @@ import {
   type KeyObject,
   randomBytes,
 } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +71,8 @@ import {
   type FeedReadOptions,
   feedReads,
 } from "../../packages/hub/src/viewer/feed-reads.ts";
+import { nativeViewerRepositories } from "../../packages/hub/src/program/connectors-config.ts";
+import { cacheUseHandler } from "../../packages/hub/src/viewer/cache-use.ts";
 import { deliveredUsageHandler } from "../../packages/hub/src/viewer/delivered-usage.ts";
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
 import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
@@ -115,6 +118,7 @@ import {
   rolloutStart,
   runCleanupStep,
   throwCollected,
+  unreadableWorkHook,
   verifiedHostsOf,
 } from "./hub-enrollment-helpers.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
@@ -182,6 +186,32 @@ export function enrollmentScratch({
 
 export type Scratch = ReturnType<typeof enrollmentScratch>;
 
+/** Park later SQLite sweeps to avoid competing with synchronous test writes.
+ * A sweep can hold the write lock across an await on the test's thread. */
+function fixtureConnectorClock(
+  wallMs: () => number,
+  ownPostgres: boolean,
+  supplied?: ConnectorIntakeOptions["clock"],
+) {
+  if (supplied) return { clock: supplied };
+  const clock = { ...createSystemClock(), wallMs };
+  if (ownPostgres || process.env.JIG_HUB_STORAGE_TEST_ENGINE === "postgres")
+    return { clock };
+  const firstSweep = Promise.withResolvers<void>();
+  return {
+    firstSweep: firstSweep.promise,
+    clock: {
+      ...clock,
+      async sleep(_ms: number, signal?: AbortSignal) {
+        assert(signal);
+        firstSweep.resolve();
+        if (!signal.aborted) await once(signal, "abort");
+        return "aborted" as const;
+      },
+    },
+  };
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -216,6 +246,8 @@ export async function openHub(
     /** What the Hub reads of GitHub when an owner decides an effect. */
     readonly workDiff?: PullDiffReader;
     readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
+    /** Hears which damaged item a read went past. */
+    readonly onUnreadableWork?: HubRecoveryOptions["onUnreadableWork"];
     readonly forge?: HubIdentityOptions["forge"];
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
@@ -423,6 +455,10 @@ export async function openHub(
       ...healthTotalsHandler(views),
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
+      ...cacheUseHandler({
+        ...views,
+        boundRepositories: nativeViewerRepositories(views.repositories),
+      }),
       ...workRoundsHandler(views),
       ...inboxPostHandlers(views),
       ...workDiffHandler({ ...views, workDiff: options.workDiff }),
@@ -486,6 +522,7 @@ export async function openHub(
         now: scratch.clock.now,
         ...starting.recovery,
         pushTransitionKeys: fixturePushTransitions(options, repositories),
+        ...unreadableWorkHook(options),
       });
       assert(recovered.ok, JSON.stringify(recovered));
       const hub = recovered.value;
@@ -547,11 +584,16 @@ export async function openHub(
       const hostOffers = hostFeed(identityOptions);
       opened.hostOffers = hostOffers;
       const defects: IntakeDefect[] = [];
+      const { clock, firstSweep } = fixtureConnectorClock(
+        scratch.clock.now,
+        Boolean(options.postgres),
+        options.connectors?.clock,
+      );
       const connectors = connectConnectors({
         config: { repositories: [], snapshotKeys: [] },
         sources: undefined,
-        clock: { ...createSystemClock(), wallMs: scratch.clock.now },
         ...options.connectors,
+        clock,
         storage: hub,
         onDefect: (defect) => defects.push(defect),
       });
@@ -643,6 +685,7 @@ export async function openHub(
         monotonicMs: scratch.elapsedMs,
       };
       pushDelivery = startOptionalPushDelivery({
+        databasePath: config.databasePath,
         instanceId,
         dashboardOrigin,
         recoveryEpoch: hub.fence.recoveryEpoch,
@@ -654,6 +697,7 @@ export async function openHub(
         config: options.push,
         defaultCoalesceMs: 20,
         store: pushStore,
+        onDefect: identityOptions.onDefect,
       });
       opened.pushDelivery = pushDelivery;
       return {
@@ -663,6 +707,7 @@ export async function openHub(
         feed,
         server: started.value,
         notices,
+        firstSweep,
         defects,
         pushStore,
         pushDelivery,
@@ -758,6 +803,10 @@ export async function openHub(
           wirePublicKey(createPublicKey(signingKey)),
         ),
       };
+    },
+    /** Wait for the current default SQLite Hub's first connector sweep. */
+    async waitForFirstConnectorSweep() {
+      await active().firstSweep;
     },
     async restart(
       port = 0,

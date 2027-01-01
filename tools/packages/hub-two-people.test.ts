@@ -78,6 +78,7 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "export.start 1": NEVER,
   "export.page 0": NEVER,
   "health.use 0": [NO, NO, "200 host"],
+  "health.caching 0": [NO, NO, "200"],
   "health.stall 0": [NO, NO, NONE],
   "health.totals 0": [NO, NO, "200 repository"],
   "health.deliveries 0": [NO, NO, "200 repository"],
@@ -138,6 +139,7 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "topic.write 0": NEVER,
   "topic.write 1": NEVER,
   "decision.ask 0": NEVER,
+  "task.write 0": NEVER,
   // Nobody asked them anything. hub-decision-answers.test.ts has who was asked.
   "decision.list 0": ["200", "200", "200"],
   "decision.list 1": SAME,
@@ -145,6 +147,11 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "decision.tell 0": SAME,
   "decision.tell 1": SAME,
   "decision.later 0": SAME,
+  // Nor handed them a task. hub-tasks.test.ts has who was.
+  "task.list 0": ["200", "200", "200"],
+  "task.list 1": SAME,
+  "task.done 0": SAME,
+  "task.tell 0": SAME,
 };
 const NOT_PASSED = "auth browser health.check 0";
 /** A token opens no session and makes no other token. */

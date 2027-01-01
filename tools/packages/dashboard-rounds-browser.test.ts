@@ -17,6 +17,7 @@ import {
   routeAsAlice,
 } from "./dashboard-browser-fixture.ts";
 import { ORIGIN, type TestHub } from "./hub-enrollment-fixture.ts";
+import { openHostForwarder } from "./hub-enrollment-helpers.ts";
 import { handedOff, PAGE } from "./hub-round-requests-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
 import { MINUTE, PULL } from "./hub-work-fixture.ts";
@@ -222,11 +223,9 @@ async function withFetch(
   }
 }
 
-test("routeAsAlice rethrows ECONNREFUSED without a restart and aborts it during one", async () => {
-  const closed = Bun.serve({ port: 0, fetch: () => new Response("ok") });
-  const closedOrigin = closed.url.origin;
-  closed.stop(true);
-  const { restarts, run } = await routeHarness(closedOrigin);
+test("routeAsAlice rethrows a closed connection without a restart and aborts it during one", async () => {
+  await using closed = await openHostForwarder();
+  const { restarts, run } = await routeHarness(closed.origin);
   await expect(run()).rejects.toThrow();
   await restarts.during(async () => {
     expect((await run()).aborted).toBe("connectionrefused");

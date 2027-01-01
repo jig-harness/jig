@@ -20,6 +20,7 @@ import {
   type ReadStorage,
   type ReadTurn,
   scanWork,
+  goingPastDamage,
 } from "../../storage/viewer-read.ts";
 import { sourceItemOf } from "../../storage/work-id.ts";
 import type { WorkCandidate, WorkItem } from "../../storage/work-items.ts";
@@ -483,7 +484,11 @@ export function createRecoveredWorkList({
     ) => Promise<void>,
   ) => {
     let nowMs = 0;
-    return await readViewer(
+    // A machine's day is a count, and a count goes past nothing.
+    const readWork = query.filter?.endedOn
+      ? readViewer
+      : goingPastDamage(readViewer);
+    return await readWork(
       () => (nowMs = now()),
       async (read, turn) => {
         // The day is read at the snapshot and moment of the rows it names.

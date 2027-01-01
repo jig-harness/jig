@@ -2,11 +2,10 @@
 // leads a topic, as a poll of the feed is. The reply holds no words of the
 // topic. A wait that finds no place is answered at once and comes back later,
 // so many of them never take the place of a page.
-import type { TopicWait } from "@jig/protocol/topic-calls";
+import type { TopicWait, TopicWaited } from "@jig/protocol/topic-calls";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { RequestRefusal } from "../server/refusal.ts";
-import type { TopicStanding } from "../storage/topic-wait-reads.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
 import type { IdentityContext } from "./context.ts";
 import { viewerValue } from "./refusals.ts";
@@ -19,12 +18,17 @@ const AGAIN_MS = 30_000;
 const READ_GAP_MS = 1_000;
 const clock = createSystemClock();
 
+/** The state as this session may read it. */
+export type WaitStanding = Omit<TopicWaited, "serverTimeMs" | "againMs">;
+
 /** Whether the session hears of this now. An answer that it does not know of
- * starts or renews its three minutes, and the last question that ends is news. */
+ * starts or renews its three minutes, and the last question or task that ends is news. */
 const isNews = (
-  { newest, open }: TopicStanding,
-  { after, numbers }: TopicWait,
-): boolean => newest > after || (open.length === 0 && (!!numbers || !newest));
+  { newest, open, openTasks = [] }: WaitStanding,
+  { after, numbers, tasks }: TopicWait,
+): boolean =>
+  newest > after ||
+  (open.length + openTasks.length === 0 && (!!numbers || !!tasks || !newest));
 
 export async function heldTopicWait(
   {
@@ -49,7 +53,7 @@ export async function heldTopicWait(
     stands,
   }: {
     /** Reads the topic for this session, or refuses. */
-    readonly look: () => Promise<TopicStanding>;
+    readonly look: () => Promise<WaitStanding>;
     /** Refuses a session to which the topic closed since it was read. */
     readonly stands: () => void;
   },
@@ -61,7 +65,7 @@ export async function heldTopicWait(
   const heldMs = Math.min(asked.waitMs, access.grantExpiresAtMs - now());
   /** The state as it was read last, once the Hub has proven that it still
    * decides and that the session still has access and leads the topic. */
-  async function told(standing: TopicStanding, againMs = 0) {
+  async function told(standing: WaitStanding, againMs = 0) {
     signal.throwIfAborted();
     checkServing();
     await checkAuthority(hub, signal);

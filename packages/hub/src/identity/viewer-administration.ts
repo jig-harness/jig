@@ -93,7 +93,7 @@ export function viewerAdministration(
       // Without a repository of their own, a member of a mapped group may still
       // have devices for the repositories the group gives.
       if (viewer.signInEndsAtMs === undefined)
-        onViewerGrantNarrowed?.(named.principalId, scope.repositories);
+        await onViewerGrantNarrowed?.(named.principalId, scope.repositories);
       return view(viewer);
     },
 

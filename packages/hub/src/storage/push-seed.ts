@@ -8,6 +8,7 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { feedOperations, type FeedPosition } from "./feed.ts";
+import type { RepairServing } from "./host-load.ts";
 import { pushReadOperations } from "./push-reads.ts";
 import { parseStoredJson } from "./records.ts";
 import { workItemOperations } from "./work-items.ts";
@@ -52,9 +53,10 @@ const readOnlyDerived: Parameters<typeof feedOperations>[1] = async () => {
 export function pushTransitionReads(
   db: Queries,
   atMs: () => number,
+  serves?: RepairServing,
 ): PushTransitionReads {
   const feed = feedOperations(db, readOnlyDerived);
-  const { workItem } = workItemOperations(db, atMs);
+  const { workItem } = workItemOperations(db, atMs, undefined, serves);
   return {
     ...pushReadOperations(db),
     escalatedEffectsOf: feed.escalatedEffectsOf,

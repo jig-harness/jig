@@ -176,6 +176,8 @@ export interface HostPorts extends FinishPorts {
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
   readonly testPostgresReady?: () => boolean;
+  /** Discard only this attempt's unfinished answer file. */
+  readonly discardUnfinishedAnswer?: (grant: Grant) => void;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** A refused conflict can be reported once any admitted launch is burned. */
@@ -711,6 +713,7 @@ export function hostAttempts(
       });
     });
     saveWorkspace({ identity: claimed.workspace?.identity, setupEnded: true });
+    ports.expects?.({ offer, grant });
     let reads = 0;
     const fitted = fitting();
     let description: string | undefined;
@@ -800,7 +803,12 @@ export function hostAttempts(
         ? { kind: "ended" }
         : (mismatch ??
           (await answerOrHalt(session, order, look.refresh, halt, clock.now)));
-    const exitCode = await end(claimed, session, answer, assignment.claim);
+    const exitCode = await end(
+      { ...claimed, description },
+      session,
+      answer,
+      assignment.claim,
+    );
     const endedAtMs = clock.now();
     const elapsedMs = endedAtMs - beganAtMs;
     seat.agentEnded();

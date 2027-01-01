@@ -178,7 +178,7 @@
  * nothing stands open beside the list. */
 .inbox-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   border-block-end: 1px solid var(--line);
 }
 .inbox-tabs a {
@@ -209,6 +209,42 @@
   min-inline-size: 1.65em;
   min-block-size: 1.65em;
   font-size: 0.75rem;
+}
+/* Beside an open item, and on a phone, each number stands below its name. The
+ * limits are where the tabs are 520 px wide. No container query here: with one,
+ * Chromium scrolls the page up at each update while a row has the focus. */
+@media (max-width: 552px), (min-width: 761px) and (max-width: 1527px) {
+  .inbox-tabs {
+    --tabs-width: calc(100vw - 32px);
+  }
+  .inbox-tabs a {
+    flex-flow: column nowrap;
+    gap: 2px;
+    padding-block: 8px;
+    font-size: 14px;
+  }
+  /* The widest number, 200+, fits its tab in large text too. */
+  .inbox-tab-count,
+  .inbox-tabs .count.count {
+    font-size: min(0.75rem, 0.07 * var(--tabs-width));
+  }
+}
+/* The tabs have 37% of what the page's margins leave. */
+@media (min-width: 761px) and (max-width: 1527px) {
+  .inbox-tabs {
+    --tabs-width: calc(0.37 * (100vw - 32px));
+  }
+}
+@media (min-width: 921px) and (max-width: 1527px) {
+  .inbox-tabs {
+    --tabs-width: calc(0.37 * 92vw);
+  }
+}
+/* The number beside the title has its place in the same way. */
+[data-section="inbox"] .heading-count {
+  display: inline-block;
+  inline-size: 5ch;
+  white-space: nowrap;
 }
 .inbox-tabs a:hover {
   color: var(--text);
@@ -290,4 +326,64 @@
     position: absolute;
     inset-inline-start: calc(100% - 2.5rem);
   }
+}
+
+/* The list of Merge under its tab, as narrow as a phone's in every window. */
+.inbox-merges .list-column {
+  gap: 14px;
+}
+.inbox-merges-covers {
+  margin: 0 0 14px;
+  font-size: 13px;
+}
+.inbox-merges .merge-section {
+  flex-wrap: wrap;
+  margin-block: 6px 12px;
+  font-size: 13px;
+}
+.inbox-merges .merge-table + .merge-section {
+  margin-block-start: 26px;
+}
+.inbox-merges .merge-section h2 {
+  font-size: 17px;
+}
+.inbox-merges .merge-columns {
+  grid-template: "rank change change" auto ". state lines" auto / 34px 1fr auto;
+  gap: 6px 0;
+  padding: 14px 10px;
+}
+.inbox-merges .merge-tracking {
+  grid-template: "change" auto "state" auto / minmax(0, 1fr);
+  padding: 12px 10px;
+}
+.inbox-merges .merge-table .merge-columns:first-child,
+.inbox-merges .merge-table .merge-tracking:first-child {
+  border-block-start: 1px solid var(--line);
+}
+.inbox-merges :is(.table-head, .merge-bar, .work-row > .icon) {
+  display: none;
+}
+.inbox-merges .merge-rank {
+  grid-area: rank;
+  align-self: start;
+}
+.inbox-merges .record-name {
+  grid-area: change;
+}
+.inbox-merges .work-row .merge-state {
+  grid-area: state;
+  margin-inline-start: 0;
+}
+.inbox-merges .merge-state small {
+  display: inline;
+  margin-inline-start: 6px;
+}
+.inbox-merges .merge-lines {
+  grid-area: lines;
+  font-size: 12px;
+}
+.inbox-merges .merge-elsewhere {
+  margin: 0;
+  padding-block: 14px;
+  font-size: 13px;
 }

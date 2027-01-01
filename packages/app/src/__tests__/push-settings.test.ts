@@ -146,6 +146,7 @@ describe("PushSettings", () => {
     expect(labels).toEqual(PUSH_EVENT_LABELS.map(([, text]) => text));
     expect(labels).toEqual([
       "A decision waits for you",
+      "An agent has questions for you",
       "Ready to merge",
       "A follow-up failed",
       "A result waits for approval",
@@ -215,6 +216,58 @@ describe("PushSettings", () => {
     ]);
     expect(fakeEnv.createdUnsubscribed()).toBe(true);
     expect(toggle.checked).toBe(false);
+  });
+
+  test("offers notices for questions only where the Hub sends them, and turns them on for no device by itself", async () => {
+    const sent: PushSubscribeRequest["payload"][] = [];
+    const existing = makeFakeSubscription("https://push.example.test/device");
+    for (const [offered, kinds, shown, checked] of [
+      [false, ["need-parked"], false, false],
+      [true, ["need-parked"], true, false],
+      [true, null, true, true],
+    ] as const) {
+      const { env } = makeFakeEnv({
+        initialSub: kinds ? existing.sub : null,
+        permission: kinds ? "granted" : "default",
+      });
+      const viewer = makeFakeViewer({
+        pushConfig: async () => ({
+          enabled: true,
+          vapidPublicKey: VAPID_PUBLIC_KEY,
+          maxDevices: 10,
+          activeCount: 1,
+          subscription: kinds
+            ? { subscriptionId: "sub_1", eventKinds: [...kinds] }
+            : null,
+          ...(offered ? { questionNotices: true as const } : {}),
+        }),
+        async pushSubscribe(payload) {
+          sent.push(payload);
+          return {
+            subscriptionId: "sub_1",
+            eventKinds: payload.eventKinds,
+            activeCount: 1,
+            maxDevices: 10,
+          };
+        },
+      });
+      const settings = new PushSettings(viewer, env);
+      document.body.append(settings.root);
+      settings.update(humanLiveState());
+      await flush();
+      const box = settings.root.querySelector<HTMLInputElement>(
+        'input[value="topic-questions"]',
+      );
+      const row = box?.parentElement;
+      expect([row?.hidden, box?.checked]).toEqual([!shown, checked]);
+      if (offered && kinds) {
+        expect(sent).toEqual([]);
+        box?.click();
+        await flush();
+        expect(sent[0]?.eventKinds).toEqual(["need-parked", "topic-questions"]);
+      }
+      settings.dispose();
+    }
   });
 
   test("unchecking the last event kind while on disables notifications cleanly", async () => {

@@ -16,6 +16,8 @@ import {
   viewerCursors,
   type CursorOwner,
 } from "./cursor.ts";
+import { isUnreadableRecord } from "../../storage/past-damage.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
 import type { BoundRepository } from "./work-rows.ts";
 
 const STALE_MS = 120_000;
@@ -209,6 +211,21 @@ function slotsOf(
   };
 }
 
+/** Whether work is in these repositories. The Hub reads the records of such work
+ * only, so damaged work is in them, and it counts like any other. */
+export function isWorkIn(
+  storage: Pick<RecoveredHubStorage, "workItem">,
+  workId: string,
+  repositoryIds: readonly WorkRepository[],
+): boolean {
+  try {
+    return storage.workItem(workId, repositoryIds) !== undefined;
+  } catch (error) {
+    if (!isUnreadableRecord(error)) throw error;
+    return true;
+  }
+}
+
 /** Which work of a machine this viewer may be told of, by its ID. The rest is
  * neither named nor counted. */
 export function readableWork(
@@ -220,7 +237,20 @@ export function readableWork(
     .filter(({ repoId }) => access.repositories.includes(repoId))
     .map(({ repositoryId }) => repositoryId);
   return ({ work_id }: { readonly work_id: string }): boolean =>
-    storage.workItem(work_id, repoIds) !== undefined;
+    isWorkIn(storage, work_id, repoIds);
+}
+
+/** Whether anything may begin, as Health says it. Evidence of a launch that
+ * can't be read ends each decision to begin work, so nothing does begin. */
+export function isQuarantined(
+  storage: Pick<RecoveredHubStorage, "quarantine">,
+): boolean {
+  try {
+    return storage.quarantine().active;
+  } catch (error) {
+    if (!isUnreadableRecord(error)) throw error;
+    return true;
+  }
 }
 
 export function createHostCapacity({
@@ -242,7 +272,7 @@ export function createHostCapacity({
     const visible = storage
       .enrollments()
       .filter(({ hostId }) => allowed.has(hostId));
-    const quarantined = storage.quarantine().active;
+    const quarantined = isQuarantined(storage);
 
     /** `access` is of the parts that show this machine, and of no other. */
     function row(

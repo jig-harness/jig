@@ -554,8 +554,8 @@ models:
     sources:
       model: { url: "https://aistudio.google.com/docs/models/gemini-4-carbon", read_on: 2026-12-21 }
       choosing: { url: "https://aistudio.google.com/docs/choosing-a-model", read_on: 2026-12-21 }
-      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2026-12-21 }
-      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2026-12-21 }
+      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2027-01-01 }
+      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2027-01-01 }
       card: { url: "https://deepmind.google/models/model-cards/gemini-4-carbon/", read_on: 2026-12-21 }
       plans: { url: "https://antigravity.google/docs/models", read_on: 2026-12-21 }
       index: { url: "https://artificialanalysis.ai/models/gemini-4-carbon", read_on: 2026-12-21 }
@@ -585,7 +585,7 @@ models:
       value: "Google's most capable reasoning model, for long work in the background and deep verification"
       from: choosing
     caution:
-      value: "From 12 January 2027 a cache write costs 1.25 times the input price; today it costs nothing extra"
+      value: "A cache write costs 1.25 times the input price since 12 January 2027. It is kept for five minutes by default, which Google does not guarantee"
       from: caching
     suits:
       value: "Background runs of several hours, deep research, security audits"
@@ -600,6 +600,7 @@ models:
             input: 4
             output: 20
             cache_read: 0.2
+            cache_write: 5
           from: pricing
         plan:
           value: "In Antigravity on Google AI Pro, Ultra and Enterprise; not on Free or Plus"
@@ -610,8 +611,8 @@ models:
     sources:
       model: { url: "https://aistudio.google.com/docs/models/gemini-4-neon", read_on: 2026-12-21 }
       choosing: { url: "https://aistudio.google.com/docs/choosing-a-model", read_on: 2026-12-21 }
-      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2026-12-21 }
-      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2026-12-21 }
+      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2027-01-01 }
+      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2027-01-01 }
       card: { url: "https://deepmind.google/models/model-cards/gemini-4-neon/", read_on: 2026-12-21 }
       plans: { url: "https://antigravity.google/docs/models", read_on: 2026-12-21 }
       index: { url: "https://artificialanalysis.ai/models/gemini-4-neon", read_on: 2026-12-21 }
@@ -653,6 +654,7 @@ models:
             input: 3
             output: 15
             cache_read: 0.15
+            cache_write: 3.75
           from: pricing
         plan:
           value: "In Antigravity on Google AI Pro, Ultra and Enterprise; not on Free or Plus"
@@ -663,8 +665,8 @@ models:
     sources:
       model: { url: "https://aistudio.google.com/docs/models/gemini-helium", read_on: 2026-12-21 }
       choosing: { url: "https://aistudio.google.com/docs/choosing-a-model", read_on: 2026-12-21 }
-      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2026-12-21 }
-      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2026-12-21 }
+      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2027-01-01 }
+      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2027-01-01 }
       card: { url: "https://deepmind.google/models/model-cards/gemini-helium/", read_on: 2026-12-21 }
       plans: { url: "https://antigravity.google/docs/models", read_on: 2026-12-21 }
       index: { url: "https://artificialanalysis.ai/models/gemini-helium", read_on: 2026-12-21 }
@@ -694,7 +696,7 @@ models:
       value: "The score of Opus 5.5 on the index in 11.3 minutes and for 3.80 USD per task, each at its highest effort"
       from: index
     caution:
-      value: "From 12 January 2027 a cache write costs 1.25 times the input price; today it costs nothing extra"
+      value: "From 12 January 2027 a cache write costs 1.25 times the input price on all Gemini 4 models. Google does not say whether this model is one of them"
       from: caching
     suits:
       value: "High-volume work, parallel subagents, computer use"
@@ -719,8 +721,8 @@ models:
     sources:
       model: { url: "https://aistudio.google.com/docs/models/gemini-4-hydrogen", read_on: 2026-12-21 }
       choosing: { url: "https://aistudio.google.com/docs/choosing-a-model", read_on: 2026-12-21 }
-      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2026-12-21 }
-      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2026-12-21 }
+      pricing: { url: "https://aistudio.google.com/docs/pricing", read_on: 2027-01-01 }
+      caching: { url: "https://aistudio.google.com/docs/caching", read_on: 2027-01-01 }
       card: { url: "https://deepmind.google/models/model-cards/gemini-4-hydrogen/", read_on: 2026-12-21 }
       plans: { url: "https://antigravity.google/docs/models", read_on: 2026-12-21 }
       index: { url: "https://artificialanalysis.ai/models/gemini-4-hydrogen", read_on: 2026-12-21 }
@@ -747,7 +749,7 @@ models:
       value: "Speed and efficiency for everyday coding and agent work"
       from: model
     caution:
-      value: "From 12 January 2027 a cache write costs 1.25 times the input price; today it costs nothing extra"
+      value: "A cache write costs 1.25 times the input price since 12 January 2027. It is kept for five minutes by default, which Google does not guarantee"
       from: caching
     suits:
       value: "Everyday coding"
@@ -762,6 +764,7 @@ models:
             input: 1.5
             output: 7.5
             cache_read: 0.075
+            cache_write: 1.875
           from: pricing
         plan:
           value: "In Antigravity on every plan"
