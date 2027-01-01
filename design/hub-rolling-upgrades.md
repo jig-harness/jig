@@ -7,6 +7,10 @@ result, repeat a write or accept an obsolete permission.
 
 This proposal extends [the hub](control-plane.md) (retired plan item 49) under
 [ADR-0034](../docs/adr/ADR-0034-rolling-upgrades-after-hub-activation.md).
+It is for a change that reaches machines less than 8 weeks older than their
+hub and would break them. Ordinary upgrades need no signed transition:
+[releases](releases.md#a-hub-and-its-machines) describes them, under
+[ADR-0040](../docs/adr/ADR-0040-a-hub-works-with-older-machines.md).
 Keep [O3 through O5](post-hub-operations.md#preserve-first-activation)
 on one signed set. Preserve the registry and PostgreSQL priorities.
 Until every participant can enforce this design, install support through
@@ -26,7 +30,7 @@ Record each component separately even when several share a tag.
 | Dashboard app | `hub-v` | Service operator serves immutable assets; the server enforces exchange versions and permissions |
 | Trusted front (`feed` and `auth` listeners of the Hub, where deployed) | `hub-v` | Access operator checks viewer identity and forwarding to the Hub |
 | Integration runtime | `hub-v` | Source operator checks observation formats, credentials and durable cursors |
-| Dispatcher and publisher | `hub-v` | Host supervisor checks enrollment, claims and publication receipts |
+| Dispatcher and publisher | `harness-v` | Host supervisor checks enrollment, claims and publication receipts |
 | Local harness, worker and direct Hub client | `harness-v` | Host installer verifies the executable and handshake for all callers |
 | Agent plugin per tool | `v` | Enrollment installer verifies the pinned artifact, receipt and matching harness |
 
@@ -122,9 +126,9 @@ cannot spend the same capacity or authorize another path.
 
 A scheduled installer checks for signed successors through the
 [governed transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md).
-Stage immutable files alongside the active copy. Follow the enrollment
-sequence only after acknowledgment. Keep global channels and scheduled
-full-plugin updates disabled for enrolled tools. Never fetch on invocation.
+Stage immutable files alongside the active copy. While a transition is under
+way, hold the scheduled updates of its tools, so that no channel moves one
+past the approved step. Never fetch on invocation.
 Verify files again at launch. Switch a tool's local record atomically,
 retaining the verified predecessor. A shared harness must serve every
 enrolled tool still using it. Hold the switch if any pairing is untested.
@@ -333,5 +337,6 @@ effects or permission expansion.
 
 ## Left out
 
-First activation, switching database engines, public channel changes and
+First activation, switching database engines, ordinary upgrades
+([releases](releases.md)) and
 active-active Hub deployment stay outside this mechanism.

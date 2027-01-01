@@ -2,10 +2,10 @@
 title: "ADR-0004: A pull request adds a change note; the release is written after the merge"
 type: adr
 status: amended
-description: "A release step on main turns change notes into a version and tags the commit once its gates pass. After the hosted hub cutover each product releases independently."
+description: "A release step on main turns change notes into versions once a day and tags the commit once its gates pass. The plugin, jig with the dispatcher, and the hub have their own numbers, and a signed release names the exact parts."
 lifecycle: permanent
-version: "1.7"
-last_updated: 2026-12-24
+version: "1.8"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-10-15
 supersedes: ~
@@ -275,3 +275,46 @@ Touches the Decision section. The ruleset of `main` named repository
 administrators beside the `jig-release` App. It now names the App alone, so an
 administrator's merge needs every required check green and every thread
 resolved, as anyone's does. The release step is unchanged.
+
+### 2027-01-02 — One early release a day, in three lines, from the channels (v1.8)
+
+Touches the Decision's "After every merge" and the amendments that build on it
+(v1.1, v1.2), and the 2026-12-16 amendment: its release lines, and its rules
+that a channel "must therefore never change layout", that the smaller plugin is
+delivered "only through enrollment-only, immutable marketplace artifacts", and
+that enrolled installations follow only their own successor sequence.
+
+**Rhythm.** The release step runs once a day on the newest commit of `main`
+whose checks passed, instead of after every merge. A day without a note that
+asks for a release has none. Once a week a person promotes one of these early
+releases to `stable`, with exactly the same files. What the release step does
+with the notes, and that the tag waits for the gates of the release commit, is
+unchanged.
+
+**Three lines, and the dispatcher moves.** The plugin keeps `v`. `harness-v` is
+the line of the `jig` program and the dispatcher, because the dispatcher has to
+match `jig` exactly and reaches the hub through the protocol. `hub-v` is the
+line of the hub, its dashboard, its front and the integration runtime. A note
+names the products it changes and the bump for each. Each product has its own
+changelog, and only a product that changed gets a new number.
+
+**One signed release for all of them.** It names every part of a tested set by
+version and digest, with the source commit. Parts that did not change are named
+again with the same digests. Releases are signed with a project key in the
+protected `release` environment. The owner keeps a second trusted key offline,
+which can replace the first one.
+
+**Channels instead of enrollment artifacts.** Both channels move to the smaller
+plugin, in the order that
+[ADR-0002 § v1.9](ADR-0002-the-plugin-is-its-directory.md#2027-01-02--the-smaller-plugin-ships-on-the-channels-once-a-day-v19)
+gives. The rules for enrollment artifacts, the pin to a recorded full release
+and the block on publishing until every old installation has drained end with
+this amendment. They protected a single switch of known installations. They
+cannot be met for installations nobody knows, and the plugin that goes out does
+not dispatch. What a hub's own installation requires is unchanged: no earlier
+dispatcher may still write to the same repository.
+
+Unchanged: change notes, the release App, and that publishing for the first
+time and moving `stable` are a person's acts. Releases stay paused until the
+owner approves the first publication. The design is
+[design/releases.md](../../design/releases.md).

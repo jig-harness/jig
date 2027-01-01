@@ -16,6 +16,8 @@ This extends [plan item 64](plan.md).
 - **Building from a source checkout.** The first version builds the hub, front,
   dispatcher and harness from a local clone. It signs the harness with a key
   made for this machine (`tools/packages/harness/release.ts`; `.github/workflows/release.yml` is paused).
+  Published builds, and upgrade and removal of an installed hub, are designed
+  in [releases](releases.md).
 - **Direct host install under proven isolation.** Under
   [ADR-0038](../docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md)
   (amending [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#trust-on-a-shared-machine)),

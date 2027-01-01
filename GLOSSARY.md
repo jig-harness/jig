@@ -3190,6 +3190,18 @@ make, use the entry's term instead.
   its updates, where a pinned version receives none. npm's dist-tags
   (`latest`, `next`) are channels; Jig's plugin has `latest` and `stable`
   ([plugin/README.md](plugin/README.md#release-channels)).
+- <a id="early-release"></a>**Early release** — a release that CI makes by
+  itself, at most once a day, and that the `latest` *release channel* carries.
+  A person later promotes one of them, unchanged, to `stable`. Jig plans its
+  releases this way ([design](design/releases.md)).
+- <a id="compatibility-period"></a>**Compatibility period** — how much older
+  than its *hub* a machine's release may be and still get work: 8 weeks,
+  counted between the dates of the two releases
+  ([ADR-0040](docs/adr/ADR-0040-a-hub-works-with-older-machines.md)).
+- <a id="spare-signing-key"></a>**Spare signing key** — a second key that
+  every installation trusts from its first day and that signs nothing in normal
+  times. Kept offline, it can withdraw and replace the main key if that one
+  leaks.
 - **Git tree id** — the hash git gives what it records of a folder: each
   file's path, git mode (a plain file, an executable one by its owner's
   execute bit, or a symbolic link) and bytes, so changing any of those changes

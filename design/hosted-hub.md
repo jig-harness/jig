@@ -75,9 +75,9 @@ with others and still run separately.
 | --- | --- | --- |
 | Agent plugin | Skills, prompts, adapters, hooks and minimal launch code inside each agent tool | `v<version>` |
 | Local harness [command-line interface](../GLOSSARY.md) (CLI) | Machine installation of `jig` with local skills, worker runtime and a direct hub client | `harness-v<version>` |
+| Dispatcher | Supervised on each execution host with the session runtime that M2 ([#3559](https://github.com/jig-harness/jig/issues/3559)) builds (host selection, capacity leases and isolated worker environments), hub client and trusted publisher | Local harness |
 | Hub | Server, storage, scheduler and outbound notifications on the team's infrastructure | `hub-v<version>` |
 | App | Separately built dashboard served by the hub to a browser or phone. No additional server. | Hub |
-| Dispatcher | Supervised on each execution host with the session runtime that M2 ([#3559](https://github.com/jig-harness/jig/issues/3559)) builds (host selection, capacity leases and isolated worker environments), hub client and trusted publisher | Hub |
 | [Integration runtime](../GLOSSARY.md#integration-runtime) | Separately installed poller where it can read sources and submit observations to a private hub | Hub |
 
 One more package, [`packages/protocol`](hub-interfaces.md#one-definition-for-each-message),
@@ -145,10 +145,12 @@ write to refuses the start until the person closes it.
 gives the form of the record and the manifest.
 
 An upgrade installs only the signed successor of the installed set.
+[Releases](releases.md) designs the way back to the set before it.
 
 Still owed:
 
-- **A release.** No `harness-v` release is published.
+- **A release.** No `harness-v` release is published. [Releases](releases.md)
+  says how one will be built, signed and published.
 - **The dispatcher's check.** Before claiming work, check the same
   selected harness against the dispatcher's work order and result
   versions and the chosen agent plugin's required operations. Hold the
@@ -165,8 +167,11 @@ and upgrade checks. A dashboard feature releases only the hub. A prompt
 edit releases only the plugin. Operator migrations stay separate from
 [consumer plugin reconciliation](../docs/adr/ADR-0017-a-repository-records-the-jig-version-it-reconciled.md).
 
-Support one tested set of packages. Record their independent versions,
-content digests and [interface versions](hub-interfaces.md#one-definition-for-each-message)
+Match one tested set of packages on each machine. Between the hub and its
+machines support releases up to 8 weeks apart, hub first
+([ADR-0040](../docs/adr/ADR-0040-a-hub-works-with-older-machines.md),
+[releases](releases.md#a-hub-and-its-machines)). Record the packages'
+independent versions, content digests and [interface versions](hub-interfaces.md#one-definition-for-each-message)
 in a signed [release manifest](../GLOSSARY.md#release-manifest). An installation needs only the entries
 for its selected components. A new dashboard can reuse the same
 dispatcher and integration packages by digest. Check the installed
@@ -179,7 +184,7 @@ the manifest's compatible harness and plugin pair. An offline installation
 keeps its previously verified local mode and refuses only the managed
 operations it cannot prove compatible; it can opt in later by installing a
 complete tested set. The [rolling upgrade proposal](hub-rolling-upgrades.md)
-applies only after Hub 1.0 activation.
+applies only to a change that the 8 weeks cannot cover.
 
 Back up hub state before migrations. Block an older binary that cannot
 read the migrated schema or pending work. Require a proven reverse
@@ -691,17 +696,14 @@ outside the backup cycle and record the mode change. Only after these
 checks may the operator publish the smaller plugin and release the
 tested packages. Replace cache launchers with the installed harness.
 Verify the manifest, register hosts afresh and rebuild snapshots
-before enabling automation. Pin each participating tool to its tested,
-immutable enrollment artifact; its existing channel remains a full-plugin
-channel and never carries that digest. Refuse the switch if a tool cannot
-stay pinned. Resume updates only through the artifact's signed successor
-sequence: verify each successor and its compatible harness before atomically
-replacing the local record, retaining the current verified set if the update
-is interrupted. Reject queued updates, promotions and rollbacks that cross
-package layouts.
+before enabling automation. Each participating tool follows a
+[release channel](releases.md#how-the-pause-ends) that carries the smaller
+plugin. Verify each later release and its compatible harness before
+atomically replacing the local record, retaining the current verified set if
+the update is interrupted.
 
-Use no parallel release channels, protocol overlap or fallback to
-independent dispatch. Reversing the switch requires another drained
+Never fall back to independent dispatch. Reversing the switch requires
+another drained
 transfer of the whole installation and a higher generation. Refuse
 rollback if prior software cannot represent current obligations or
 exclude superseded writers.
@@ -745,12 +747,11 @@ paused.
   their versions and exact bytes. Repeat in the other direction.
   Replace just the plugin with untested bytes, even while offline.
   Expect no invocation or claim and a clear reinstall instruction.
-  Replay a queued promotion of the full plugin after cutover and
-  verify the smaller package remains installed.
-  Publish a later enrollment artifact, then verify an enrolled tool follows
-  its signed successor and compatible harness without following a global
-  channel. Interrupt that update before the local record changes and expect
-  the prior verified set to remain active.
+  Publish a later release on the channel, then verify that a tool follows it
+  together with its compatible harness. Interrupt that update before the
+  local record changes and expect the prior verified set to remain active.
+  Run a real older release against a new hub, as
+  [releases](releases.md#how-the-protocol-stays-compatible) describes.
 - Replay the example with no dispatchers through the conflict. Resume a
   phone after cursor expiry. Expect the same cards as a fresh browser,
   no old merge command and no host required for discovery. Include a

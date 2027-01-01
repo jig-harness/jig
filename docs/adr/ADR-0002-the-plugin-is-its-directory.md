@@ -2,10 +2,10 @@
 title: "ADR-0002: The plugin is the plugin/ directory, and every change to it ships as a version"
 type: adr
 status: amended
-description: "Agent tools install plugin/ from tagged releases. At the hosted hub cutover only agent extensions ship through these channels."
+description: "Agent tools install plugin/ from tagged releases. The latest and stable channels carry the smaller plugin once jig can be downloaded, with one early release a day and a weekly promotion by a person."
 lifecycle: permanent
-version: "1.8"
-last_updated: 2026-12-18
+version: "1.9"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-10-09
 supersedes: ~
@@ -261,3 +261,36 @@ The rest of the 2026-12-16 amendment holds: the plugin is limited to agent
 extensions at the cutover, the harness and services install separately,
 the old installation is drained before the smaller plugin is published, and
 `latest` and `stable` remain full-plugin channels until then.
+
+### 2027-01-02 — The smaller plugin ships on the channels, once a day (v1.9)
+
+Touches the rejected alternative "Release only now and then, batching
+changes"; the 2026-10-16 and 2026-10-17 amendments, where a release follows a
+merge; the 2026-12-16 amendment's "The existing `latest` and `stable` channels
+remain full-plugin channels; neither selects the smaller layout" and "An
+enrolled installation follows only the immutable successor artifacts"; and the
+last paragraph of the 2026-12-18 amendment.
+
+- **The channels carry the smaller plugin.** `latest` moves to it once `jig`
+  can be downloaded and installed with one command. `stable` follows two weeks
+  later, by a person's promotion. The plugin that goes out tells a machine
+  without `jig` how to install it.
+- **A machine that still runs the old dispatcher stops dispatching** when it
+  takes that plugin, until somebody acts. Nobody can count those machines, and
+  waiting for an inventory that cannot exist would keep fixes from everybody.
+  Such a machine can stay on the last full release by pinning its tag.
+- **No artifact of its own for an enrolled installation.** Every installation
+  follows a channel. The
+  [signed release](../../GLOSSARY.md#release-manifest) still names the exact
+  plugin that `jig` was tested with, and `jig` still checks it before managed
+  work.
+- **One early release a day, not one for each merge.** A change waits at most
+  about a day, and a machine no longer receives several versions in a morning.
+  Every change keeps its own entry in the changelog.
+- **A person promotes once a week,** the same files that were on `latest`. The
+  72 hours on `latest` and the other conditions of the 2026-10-19 amendment
+  stay, and so does its refusal to promote without a person.
+
+Installing the plugin still fetches no other product. The command that installs
+`jig` is a person's own act. The full design is
+[design/releases.md](../../design/releases.md).

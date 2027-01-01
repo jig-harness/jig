@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.23"
-last_updated: 2026-12-29
+version: "1.24"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -456,6 +456,27 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2027-01-02 · A hub works with machines up to 8 weeks older (v1.24)
+
+Touches the 2026-12-16 amendment (v1.11): "Support only the tested set",
+"Supporting mixed releases would require a separate decision" and "One hub
+version covers the server, app, dispatcher and private integration runtime".
+[ADR-0040](ADR-0040-a-hub-works-with-older-machines.md)
+is that decision. A hub accepts work from every machine whose release is at
+most 8 weeks older than its own. The exact set holds on one machine, for the
+plugin, `jig` and the dispatcher, and no longer across the network. The hub
+upgrades first, as this record's Costs already say.
+
+The dispatcher takes the version of `jig`, which it has to match, and no longer
+the hub's
+([ADR-0004 § v1.8](ADR-0004-change-notes-released-after-the-merge.md#2027-01-02--one-early-release-a-day-in-three-lines-from-the-channels-v18)).
+
+Unchanged from that amendment: message versions and capabilities are checked
+before work is accepted, a machine the hub cannot work with gets none, its work
+stays pending, and the answer says what to install. Enrollment, keys and grants
+are unchanged too. The first activation of a hub still installs one tested set
+together.
 
 ### 2026-12-29 · Topic membership gives access, and the hub takes a topic's ordinary answers (v1.23)
 

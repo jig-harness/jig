@@ -18,6 +18,10 @@ already settles the artifact and release channels. This design needs no
 amendment: it adds an entry point to that installation path, without a second
 installed plugin copy or a second version owner.
 
+The `jig` program has its own way out. [Releases](releases.md) designs its
+download, its install command and its upgrades. The setup of this design then
+calls that command.
+
 The existing [setup entry point](../tools/plugin/setup.ts) imports both
 repository helpers and plugin code. Downloading that TypeScript file alone
 cannot run it. Implementation must move the operated shared mechanism into
@@ -31,9 +35,10 @@ conditional until their prerequisites and update ownership have been proved.
 The requirements are observable; adoption priority is a maintainer decision,
 not a measured claim that setup friction outweighs discovery.
 
-On the `hub-1.0` line `jig upgrade` installs signed releases of the standalone
-harness and updates no plugin; there, "`jig upgrade`" below stands for the agent
-tools' own plugin updates.
+Today `jig upgrade` installs signed releases of the standalone harness and
+updates no plugin, so "`jig upgrade`" below stands for the agent tools' own
+plugin updates. In [Releases](releases.md#upgrade) it asks the agent tool for
+that update.
 
 | Order | Channel | Disposition and reason | Pinning and `jig upgrade` |
 | --- | --- | --- | --- |
@@ -52,7 +57,7 @@ tools' own plugin updates.
 | Documentation investigation | Nix and home-manager | Investigate declaring the existing marketplace before adding a flake or nixpkgs package. Immutable store paths need separate treatment. | Nix owns declared store content. Do not claim `jig upgrade` mutates that content or advances its pin; local marketplace updates are skipped. |
 | Declined as a full install | skills.sh | Skill-folder installation does not supply Jig's full plugin, command and scheduled jobs. A partial offering would need its own scope decision. | Its skills update path is separate from `jig upgrade`; this design defines no supported partial-install pin. |
 | Declined | Nx | Nx configures agents and distributes Nx-specific generators and executors. Jig has no Nx-specific artifact to publish. | No separate installation, pin or update path. |
-| Declined as a Bun replacement | Compiled binary | Skills invoke TypeScript scripts through Bun, so compiling a launcher does not remove the runtime requirement. | No alternate plugin installation or update path. |
+| Designed elsewhere | Compiled `jig` program | The skills' scripts run in the [standalone harness](../GLOSSARY.md#standalone-harness), one executable. It is downloaded from a release, not through the marketplace. | [Releases](releases.md) gives its versions, upgrades and way back. The plugin stays with the agent marketplace. |
 
 ## How the bootstrap will work
 
