@@ -5,6 +5,7 @@ import {
   existsSync,
   fsyncSync,
   lstatSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -14,6 +15,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { withFileLock } from "../../../../plugin/shared/file-lock.ts";
@@ -188,12 +190,42 @@ export function isSessionDirectory(directory: string): boolean {
   }
 }
 
-/** Whether `path` has the location of a review session's base worktree. */
-export function isReviewBasePath(path: string): boolean {
-  return (
-    basename(path) === "base" &&
-    basename(dirname(path)).startsWith(REVIEW_SESSION_PREFIX)
+export interface SessionFiles {
+  directory: string;
+  baseTree: string;
+  files: string;
+  diff: string;
+  fullDiff: string;
+  omitted: string;
+  emptyConfig: string;
+}
+
+/** Create the private files and paths a review will use. */
+export function createSessionFiles(root: string): SessionFiles {
+  const directory = mkdtempSync(join(tmpdir(), REVIEW_SESSION_PREFIX));
+  const files = {
+    directory,
+    baseTree: join(directory, basename(directory)),
+    files: join(directory, "effective-files.nul"),
+    diff: join(directory, "effective.diff"),
+    fullDiff: join(directory, "full.diff"),
+    omitted: join(directory, "effective-omitted.txt"),
+    emptyConfig: join(directory, "empty-bunfig.toml"),
+  };
+  writeFileSync(files.emptyConfig, "");
+  writeFileSync(
+    join(directory, "enter-reviewed.ts"),
+    `process.chdir(${JSON.stringify(root)});\n`,
   );
+  return files;
+}
+
+/** Whether `path` is a current or legacy review base worktree path. */
+export function isReviewBasePath(path: string): boolean {
+  const directory = basename(dirname(path));
+  const name = basename(path);
+  if (!directory.startsWith(REVIEW_SESSION_PREFIX)) return false;
+  return name === directory || name === "base";
 }
 
 function readRecord(file: string): Record<string, unknown> | null {
@@ -211,10 +243,10 @@ function readRecord(file: string): Record<string, unknown> | null {
  * registers its base worktree. The returned descriptor stays open during
  * setup, so a holder scan can see a setup that outlasts the lease.
  */
-export function publishReviewOwner(directory: string, clone: string): number {
-  const descriptor = openSync(join(directory, OWNER_FILE), "wx");
+export function publishReviewOwner(files: SessionFiles, clone: string): number {
+  const descriptor = openSync(join(files.directory, OWNER_FILE), "wx");
   try {
-    const owner = { clone, baseTree: join(directory, "base") };
+    const owner = { clone, baseTree: files.baseTree };
     writeFileSync(descriptor, `${JSON.stringify(owner)}\n`);
     fsyncSync(descriptor);
     return descriptor;
@@ -230,12 +262,13 @@ export function publishReviewOwner(directory: string, clone: string): number {
  * proved by its session file, which does not name the clone.
  */
 export function readReviewSession(directory: string): ReviewSession | null {
-  const baseTree = join(directory, "base");
   const ownerFile = join(directory, OWNER_FILE);
   const owned = existsSync(ownerFile);
   const value = readRecord(owned ? ownerFile : join(directory, SESSION_FILE));
   if (value === null || !isString(value.baseTree)) return null;
-  if (!samePath(value.baseTree, baseTree)) return null;
+  const baseTree = join(directory, basename(value.baseTree));
+  if (!isReviewBasePath(baseTree) || !samePath(value.baseTree, baseTree))
+    return null;
   if (!owned) return { directory, baseTree, clone: null };
   return isString(value.clone)
     ? { directory, baseTree, clone: value.clone }
