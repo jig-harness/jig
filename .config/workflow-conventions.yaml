@@ -9,6 +9,8 @@
 # times the Linux run and nothing waits for them (nightly.yml's header).
 heavy:
   - nightly.yml
+  # A fresh virtual machine for the Hub installer, about half an hour a week.
+  - hub-install-machine.yml
   # The gate set, drive-pr and procedures suites run per change (the drive-pr
   # and procedures suites on changes that select them), and the CI hold skips
   # them between review rounds.

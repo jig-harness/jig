@@ -38,3 +38,11 @@ jobs:
     grace: 1d
     max_run: 1h
     red_after: 1
+  # .github/workflows/hub-install-machine.yml: the whole Hub installer on a
+  # fresh virtual machine, Sundays at 04:43 UTC. The job ends itself after an
+  # hour; one failure is red, since nothing else runs this walk.
+  - id: hub-install-machine
+    cadence: 7d
+    grace: 1d
+    max_run: 2h
+    red_after: 1

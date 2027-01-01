@@ -875,7 +875,7 @@ test.skipIf(skipsIsolation("hub-install-hub"))(
         await fx.closeAll();
       }
     } finally {
-      sandbox.stop();
+      await sandbox.stop();
       rmSync(dir, { recursive: true, force: true });
     }
   },
@@ -947,10 +947,16 @@ test.skipIf(!runMachineTest)(
           result.paths.frontSecret,
           result.paths.webhookSecret,
           sourceToken.path,
+          // The store holds what people and agents may do.
+          result.paths.database,
+          result.paths.recoveryLog,
         ],
         feedSocket: result.paths.feedSocket,
         frontSocket: result.paths.frontSocket,
       };
+      // A file that is not there would be refused to everybody.
+      for (const secret of targets.secrets)
+        expect(existsSync(secret), `${secret} exists`).toBe(true);
       const sandbox = await startAgentSandbox();
       try {
         const controls = systemdLifecycleControls({
@@ -977,7 +983,7 @@ test.skipIf(!runMachineTest)(
           1,
         );
       } finally {
-        sandbox.stop();
+        await sandbox.stop();
       }
     } finally {
       sourceToken.remove();
