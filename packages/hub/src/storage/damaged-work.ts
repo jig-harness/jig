@@ -29,7 +29,12 @@ interface Listed {
   readonly sourceOpen: boolean;
 }
 
-function note(db: Queries, workId: string | undefined, attempt?: number) {
+/** Name a damaged item in what this read has found. */
+export function noteDamaged(
+  db: Queries,
+  workId: string | undefined,
+  attempt?: number,
+) {
   const found = pastDamage(db)?.found;
   if (!workId || !found) return;
   // An item met as a neighbour first is named again with its attempt.
@@ -62,7 +67,7 @@ export function decodePeer(
     () => decodeItem(row),
     () => {
       const workId = workIdOf({ partition: row.p, item: row.item });
-      note(db, workId);
+      noteDamaged(db, workId);
       return decodePlainly(row, judgedRevision(db, workId))?.item;
     },
   );
@@ -93,7 +98,7 @@ export const linkedRunOf = (db: Queries, workId: string, attempt: number) =>
     db,
     () => agentRunOf(db, workId, attempt),
     () => {
-      note(db, workId, attempt);
+      noteDamaged(db, workId, attempt);
       return undefined;
     },
   );
@@ -150,6 +155,23 @@ function readOwnOffers(db: Queries, { workId }: Listed) {
     throw new HubStorageError("invalid-database", "invalid stored offer");
 }
 
+const newestAttempt = (db: Queries, workId: string) =>
+  first<{
+    attempt_no: bigint;
+    granted_ms: bigint;
+    terminal: string | null;
+  }>(
+    db,
+    sql`SELECT attempt_no,granted_ms,terminal FROM attempt
+      WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+  );
+
+/** The newest attempt of work, with which the log names it. */
+export function newestAttemptNo(db: Queries, workId: string) {
+  const newest = newestAttempt(db, workId);
+  return newest && Number(newest.attempt_no);
+}
+
 function unreadableItem(
   db: Queries,
   { workId, ref, sourceChangedMs, sourceOpen }: Listed,
@@ -159,16 +181,8 @@ function unreadableItem(
 ): WorkItem | undefined {
   const row = rowOf(db, ref);
   if (!row) return undefined;
-  const newest = first<{
-    attempt_no: bigint;
-    granted_ms: bigint;
-    terminal: string | null;
-  }>(
-    db,
-    sql`SELECT attempt_no,granted_ms,terminal FROM attempt
-      WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
-  );
-  note(db, workId, newest && Number(newest.attempt_no));
+  const newest = newestAttempt(db, workId);
+  noteDamaged(db, workId, newest && Number(newest.attempt_no));
   const order = tried(db, readOrder, () => undefined);
   const plain = decodePlainly(row, judgedRevision(db, workId));
   if (!plain) {
@@ -205,7 +219,7 @@ export function listedRevision(
     return storedInteger(stored, "source_item.evidence_rev", 1);
   const revision = plainNumber(stored, 1);
   if (revision !== null) return revision;
-  note(db, workId);
+  noteDamaged(db, workId);
   const judged = judgedRevision(db, workId);
   if (judged === undefined) pastDamage(db)?.unlisted.add(workId);
   return judged;

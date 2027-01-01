@@ -29,6 +29,7 @@ import type { SourceRefusals } from "../program/credential-refusals.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { PastNoticeReads } from "../storage/notice-reads.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
 import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import { encryptWebPush, validatePushKeys } from "./crypto.ts";
@@ -61,6 +62,8 @@ import {
 } from "./recipients.ts";
 import {
   createPushSeed,
+  eventsNow,
+  inspectOneWork,
   inspectPushWork,
   pushWorkScope,
   type PushWorkScope,
@@ -109,6 +112,7 @@ export interface PushDeliveryStorage
       | "pushTransitionsSince"
       | "pushTransitionsAfter"
       | "workItem"
+      | "noticeReads"
       | "openedPullsIn"
       | "escalatedEffectsOf"
       | "mergeWishOf"
@@ -179,28 +183,6 @@ interface InspectionEnv extends PushWorkScope {
   readonly ownerRepos: ReadonlyMap<string, readonly string[]>;
 }
 
-function inspectOneWork(
-  env: InspectionEnv,
-  workId: string,
-  serial: number,
-  nowMs: number,
-  sharedOpenings?: SharedPullOpenings,
-): readonly PushCandidateEvent[] {
-  const found = inspectPushWork(
-    env.storage,
-    env,
-    workId,
-    serial,
-    nowMs,
-    sharedOpenings,
-  );
-  const ready = found?.readyPull;
-  if (ready?.expiresAtMs != null)
-    env.store.setReadyPull(workId, ready.repoId, ready.expiresAtMs);
-  else if (workId.startsWith("pull:")) env.store.clearReadyPull(workId);
-  return found?.events ?? [];
-}
-
 function inspectDeltaWork(
   env: InspectionEnv,
   work: ReadonlyMap<string, number>,
@@ -209,9 +191,17 @@ function inspectDeltaWork(
 ): readonly PushCandidateEvent[] {
   const sharedOpenings = openings.for(work.keys());
   const events: PushCandidateEvent[] = [];
+  using past = env.storage.noticeReads(nowMs);
   for (const [workId, serial] of work) {
     events.push(
-      ...inspectOneWork(env, workId, serial, nowMs, sharedOpenings.get(workId)),
+      ...(inspectOneWork(
+        env,
+        past,
+        workId,
+        serial,
+        nowMs,
+        sharedOpenings.get(workId),
+      ) ?? []),
     );
   }
   return events;
@@ -224,8 +214,9 @@ function revalidatePendingItem(
   item: StoredPendingPush,
   liveByWork: Map<string, readonly PushCandidateEvent[]>,
   nowMs: number,
-  sharedOpenings?: ReadonlyMap<string, SharedPullOpenings>,
-): PushCandidateEvent | undefined {
+  past: PastNoticeReads,
+  sharedOpenings: ReadonlyMap<string, SharedPullOpenings>,
+): PushCandidateEvent | "unreadable" | undefined {
   if (!sub.eventKinds.includes(item.kind)) return undefined;
   if (item.kind === "reviewer-silent")
     return activeReviewerAlarm(env, viewer, item) ? item : undefined;
@@ -248,17 +239,15 @@ function revalidatePendingItem(
     };
   }
   if (item.serial <= sub.subscribedSerial) return undefined;
-  let currentEvents = liveByWork.get(item.workId);
-  if (currentEvents === undefined) {
-    currentEvents = inspectOneWork(
-      env,
-      item.workId,
-      item.serial,
-      nowMs,
-      sharedOpenings?.get(item.workId),
-    );
-    liveByWork.set(item.workId, currentEvents);
-  }
+  const currentEvents = eventsNow(
+    env,
+    past,
+    liveByWork,
+    item,
+    nowMs,
+    sharedOpenings.get(item.workId),
+  );
+  if (!currentEvents) return "unreadable";
   const matched = currentEvents.find(
     (candidate) => candidate.dedupKey === item.dedupKey,
   );
@@ -268,23 +257,24 @@ function revalidatePendingItem(
 }
 
 /** Re-verifies every pending candidate against CURRENT Hub work ownership and
- * live state, dropping stale, moved, deleted, or already-delivered candidates. */
+ * live state, dropping stale, moved, deleted, or already-delivered candidates.
+ * One whose work can't be read is neither sent nor dropped: it waits for the
+ * record to be whole, at most as long as any pending notice. */
 function revalidatePending(
   env: InspectionEnv,
   sub: StoredPushSubscription,
   viewer: LiveViewerGrant,
   pending: readonly StoredPendingPush[],
   nowMs: number,
-  openingsReader?: OpeningsReader,
+  openings: OpeningsReader,
 ): {
   readonly live: readonly PushCandidateEvent[];
   readonly dropKeys: readonly string[];
 } {
   const { store } = env;
   const liveByWork = new Map<string, readonly PushCandidateEvent[]>();
-  const sharedOpenings = openingsReader?.for(
-    pending.map((item) => item.workId),
-  );
+  const sharedOpenings = openings.for(pending.map((item) => item.workId));
+  using past = env.storage.noticeReads(nowMs);
   const valid: PushCandidateEvent[] = [];
   const dropKeys: string[] = [];
 
@@ -296,8 +286,10 @@ function revalidatePending(
       item,
       liveByWork,
       nowMs,
+      past,
       sharedOpenings,
     );
+    if (matched === "unreadable") continue;
     if (matched) valid.push(matched);
     else dropKeys.push(item.dedupKey);
   }
@@ -321,6 +313,7 @@ function authorizeEvent(
   env: InspectionEnv,
   viewer: LiveViewerGrant,
   event: PushCandidateEvent,
+  past: PastNoticeReads,
   sharedOpenings?: SharedPullOpenings,
 ): boolean {
   if (event.kind === "reviewer-silent")
@@ -333,14 +326,17 @@ function authorizeEvent(
       isTokenAlarmCurrent(env.store.tokenAlarmState(ownerId), event.dedupKey)
     );
   }
-  const currentWork = env.storage.workItem(
-    event.workId,
-    env.allRepositories,
-    event.workId.startsWith("pull:") ? sharedOpenings : undefined,
+  const currentWork = past.read(event.workId, env.storage, ({ workItem }) =>
+    workItem(
+      event.workId,
+      env.allRepositories,
+      event.workId.startsWith("pull:") ? sharedOpenings : undefined,
+    ),
   );
-  const currentRepo = currentWork
-    ? env.repoNameOf(currentWork.item)
-    : undefined;
+  const currentRepo =
+    currentWork && currentWork !== "unreadable"
+      ? env.repoNameOf(currentWork.item)
+      : undefined;
   return (
     currentRepo !== undefined &&
     canSeeEvent(env.storage, viewer, {
@@ -706,11 +702,13 @@ export function startPushDelivery(
             const sharedOpenings = openings.for(
               batch.map((event) => event.workId),
             );
+            using past = storage.noticeReads(clock.wallMs());
             return batch.every((event) =>
               authorizeEvent(
                 env,
                 freshCheck.viewer,
                 event,
+                past,
                 sharedOpenings.get(event.workId),
               ),
             );
