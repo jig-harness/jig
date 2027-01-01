@@ -18,6 +18,7 @@ import type {
   PublicationPreview,
   WorkResultRequest,
 } from "@jig/protocol/contract";
+import { answerRoom } from "./answer-room.ts";
 import type { ChangedFile } from "./git.ts";
 import { person, PublicationProblem } from "./problem.ts";
 import { digestOf, type Proposal, type PublicationClaim } from "./proposal.ts";
@@ -109,8 +110,7 @@ export interface PreparedFollowup {
   readonly leftOut: readonly string[];
 }
 
-/** What the agent of a repair round or a follow-up left, so that a later
- * process of this host can publish it. */
+/** What an agent left, so that a later process of this host can publish it. */
 export interface KeptResult {
   readonly proposal: Proposal;
   /** Where the harness left the files the proposal names. */
@@ -118,6 +118,8 @@ export interface KeptResult {
   readonly executionMeta?: NonNullable<
     WorkResultRequest["payload"]["executionMeta"]
   >;
+  /** What the issue of a pickup said at the claim. */
+  readonly description?: string;
 }
 
 export interface Prepared {
@@ -359,8 +361,19 @@ export function openPublications(root: string) {
   }
 
   function open(folder: string) {
+    const room = answerRoom(join(root, "answers", folder));
     return {
       folder: join(directory, folder),
+      /** Take the room for the answer of an agent that is about to start. */
+      expect: room.take,
+      /** Write the answer into that room, `again` once more is known of it. */
+      answer: (result: KeptResult, again: boolean) => room.write(result, again),
+      answered(): KeptResult | undefined {
+        const answer = room.read();
+        return isKept(answer) ? answer : undefined;
+      },
+      discardUnfinishedAnswer: room.discardUnfinished,
+      forget: room.clear,
       kept: () => read(folder, "kept", isKept),
       keep: ({ proposal, files, executionMeta }: KeptResult) =>
         write(folder, "kept", { proposal, files, executionMeta }),

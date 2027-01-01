@@ -104,6 +104,19 @@ describe("the interpreter a catalog is enforced by", () => {
     expect(result.stdout.toString()).toContain("r1: pattern does not compile");
   });
 
+  it("refuses a line break in every one-line field, and an exclusion that is no list", () => {
+    const rule = (fields: string) =>
+      `interpreter: yaml\npattern_rules:\n  - id: r1\n    pattern: a\n${fields}`;
+    for (const fields of [
+      "    exclude:\n      - |\n        src/**\n",
+      "    follow_check: |\n      b\n",
+      "    exclude: 'src/**'\n",
+      "    exclude: null\n",
+    ])
+      expectSpawnExit(run(rule(fields)), 1);
+    expectSpawnExit(run(rule("    exclude: ['src/**']\n")), 0);
+  });
+
   it("refuses an unknown interpreter", () => {
     expectSpawnExit(run(escaped, ["--interpreter=toml"]), 2);
     expectSpawnExit(run("interpreter: toml\npattern_rules: []\n"), 2);

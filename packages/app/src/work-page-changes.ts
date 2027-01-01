@@ -5,6 +5,7 @@ import type {
   WorkListSortSpec,
 } from "@jig/protocol/contract";
 import type { ListQuery } from "./facets.ts";
+import { type MergeStatus, mergeStatus } from "./merge-evidence.ts";
 import { driveStates } from "./query.ts";
 import { type CommittedView, rowChangesSince } from "./viewer-state.ts";
 
@@ -12,6 +13,51 @@ import { feedAfter, type Positioned } from "./open-view.ts";
 
 type Page = Positioned<WorkListReply["payload"]>;
 type Row = ViewerRowUpdate;
+
+export type PageRowsOptions = {
+  includes: (repoId: string) => boolean;
+  merging: boolean;
+  useRoster: boolean;
+  keepsClosed: boolean;
+  limit: number | undefined;
+};
+
+function rowOnPage(
+  result: ViewerRowUpdate,
+  current: ViewerRowUpdate | undefined,
+  options: PageRowsOptions,
+  now: number,
+): { row: ViewerRowUpdate; status: MergeStatus } | undefined {
+  const recentlyClosed =
+    result.closedAtMs != null ||
+    ["closed", "merged"].includes(result.state) ||
+    ["done", "cancelled"].includes(result.workflowState ?? "");
+  // The scoped page decides membership. A closed result outside the
+  // roster stays hidden until the query asks for recently done work.
+  if (!current && recentlyClosed && !options.keepsClosed) return undefined;
+  const row = options.useRoster ? (current ?? result) : result;
+  const status = mergeStatus(row, now);
+  if (options.merging && status === undefined) return undefined;
+  return { row, status };
+}
+
+/** What can be displayed from the scoped page or its initial feed fallback. */
+export function pageRows(
+  results: Iterable<ViewerRowUpdate>,
+  roster: ReadonlyMap<string, ViewerRowUpdate>,
+  options: PageRowsOptions,
+  now: number,
+): { row: ViewerRowUpdate; status: MergeStatus }[] {
+  const rows: { row: ViewerRowUpdate; status: MergeStatus }[] = [];
+  for (const result of results) {
+    if (!options.includes(result.repoId)) continue;
+    const listed = rowOnPage(result, roster.get(result.workId), options, now);
+    if (!listed) continue;
+    rows.push(listed);
+    if (options.limit !== undefined && rows.length >= options.limit) break;
+  }
+  return rows;
+}
 
 /** Which visible facts can change the Hub's answer to an active filter.
  * Unclaimed work also depends on the Hub's attempt record. */

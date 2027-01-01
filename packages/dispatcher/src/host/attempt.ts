@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { AppliedProof } from "../effects/journal.ts";
 import type { AttemptLease, Effect, HandedOver } from "../effects/ledger.ts";
+import { isTrackerLimit } from "../publisher/problem.ts";
 import { attemptCleanup, attemptRelease } from "./attempt-cleanup.ts";
 import { evidenceFor } from "./author-trust.ts";
 import type { HostConfig, Runner } from "./config.ts";
@@ -19,7 +20,6 @@ import {
   orderExecution,
   questionsOf,
   reportWorkerExit,
-  type UndoClaim,
   workerEnd,
 } from "./finished.ts";
 import {
@@ -39,15 +39,10 @@ import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
   type OwnIssues,
-  type ReadLinearIssue,
   readFollowupEvidence,
 } from "./followup.ts";
 import { IssueIneligible } from "./issue.ts";
-import {
-  type ClaimRecord,
-  trackerKind,
-  retryLinearClaim,
-} from "./linear-claim.ts";
+import { retryLinearClaim } from "./linear-claim.ts";
 import {
   keepLease,
   type KeptLease,
@@ -59,7 +54,6 @@ import {
   untilRead,
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
-import { LinearRateLimited } from "../publisher/problem.ts";
 import { PROCEDURES, readRoundEvidence, roundOf, workflowOf } from "./round.ts";
 import { offerRoutes, routedLaunch, spendWait } from "./attempt-route.ts";
 import { launchGuidance } from "./guidance.ts";
@@ -74,6 +68,15 @@ import {
   type Slots,
   type WorkspacePreparation,
 } from "./slot.ts";
+import {
+  claimSteps,
+  endAfterUndo,
+  type HeldClaim,
+  LookAgain,
+  type TrackerPort,
+  trackerOf,
+  type UndoClaim,
+} from "./tracker-port.ts";
 import { lastLook, readFor, stoppedEnd } from "./unread.ts";
 import type { Measured } from "./usage.ts";
 import { usageRequest } from "./usage.ts";
@@ -115,7 +118,10 @@ interface Assignment {
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   /** Take that claim back if the attempt can give the issue back. */
   readonly undoClaim?: UndoClaim;
-  readonly claim?: ClaimRecord;
+  readonly claim?: HeldClaim;
+  /** Whether the claim still stands, right before the launch. A tracker that
+   * needs this is also asked before each read. */
+  readonly lastLook?: () => Promise<void>;
   /** Its time starts when this is called. */
   readonly order: (
     frozen: ReturnType<Workspace["freeze"]>,
@@ -170,6 +176,8 @@ export interface HostPorts extends FinishPorts {
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
   readonly testPostgresReady?: () => boolean;
+  /** Discard only this attempt's unfinished answer file. */
+  readonly discardUnfinishedAnswer?: (grant: Grant) => void;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** A refused conflict can be reported once any admitted launch is burned. */
@@ -181,23 +189,9 @@ export interface HostPorts extends FinishPorts {
   ) => Promise<(() => Promise<void>) | undefined>;
   /** Which issues the publisher's account wrote. */
   readonly ownIssues: OwnIssues;
-  /** Optional Linear pickup reader and idempotent claim handler. */
-  readonly linear?: {
-    readonly readIssue: ReadLinearIssue;
-    readonly claim: (
-      offer: Offer,
-      grant: Grant,
-      signal: AbortSignal,
-      record?: ClaimRecord,
-      save?: () => void,
-    ) => Promise<void>;
-    /** Take the claim back, and log what it leaves on the issue. */
-    readonly undoClaim: (
-      grant: Grant,
-      record: ClaimRecord,
-      ...why: Parameters<UndoClaim>
-    ) => ReturnType<UndoClaim>;
-  };
+  /** The trackers that this host's settings serve beside GitHub. */
+  readonly linear?: TrackerPort;
+  readonly jira?: TrackerPort;
   /** Files of the dashboard's merges that no agent may reach. */
   readonly mergePrivatePaths?: readonly string[];
   /** The unit's sign-in for Claude Code, for the harness alone. */
@@ -316,33 +310,23 @@ export function hostAttempts(
     slot: Slot,
   ): Assignment {
     const { itemId, baseSha, testPostgres } = target;
-    const linear =
-      trackerKind(grant.workId) === "linear" ? ports.linear : undefined;
-    const record: ClaimRecord = {};
-    const save = () => {
+    const tracker = trackerOf(ports, grant.workId);
+    const save = (claim: HeldClaim) => {
       const current = slot.read();
       const workspace =
         current?.phase === "granted" ? current.workspace : undefined;
-      slot.write({ phase: "granted", offer, grant, workspace, claim: record });
+      slot.write({ phase: "granted", offer, grant, workspace, claim });
     };
     return {
       workflow: "pickup",
       commit: baseSha,
       base: baseSha,
-      ...(linear
-        ? {
-            beforeRead: (signal: AbortSignal) =>
-              linear.claim(offer, grant, signal, record, save),
-            undoClaim: (...why: Parameters<UndoClaim>) =>
-              linear.undoClaim(grant, record, ...why),
-            claim: record,
-          }
-        : {}),
+      ...(tracker ? claimSteps(tracker, offer, grant, save) : {}),
       async read(signal, timeoutMs, isRunning) {
         const limits = { signal, timeoutMs };
         return {
-          tracker: linear
-            ? await linear.readIssue(grant.workId, offer.repo, limits, {
+          tracker: tracker
+            ? await tracker.readIssue(grant.workId, offer.repo, limits, {
                 openOnly: true,
               })
             : (await readGithubIssue(offer.repo, target, limits, isRunning))
@@ -632,7 +616,7 @@ export function hostAttempts(
           pauseFile: config.pauseFile,
         },
         async (retried) => {
-          if (retried || !sourceClaimed) {
+          if (retried || !sourceClaimed || assignment.lastLook) {
             await assignment.beforeRead?.(signal);
             sourceClaimed = true;
           }
@@ -656,7 +640,8 @@ export function hostAttempts(
           readAgain: readIssue,
         });
       } catch (error) {
-        if (!(error instanceof RunnerLimited)) throw error;
+        if (!(error instanceof RunnerLimited || error instanceof LookAgain))
+          throw error;
       }
     }
     return undefined;
@@ -728,6 +713,7 @@ export function hostAttempts(
       });
     });
     saveWorkspace({ identity: claimed.workspace?.identity, setupEnded: true });
+    ports.expects?.({ offer, grant });
     let reads = 0;
     const fitted = fitting();
     let description: string | undefined;
@@ -749,7 +735,9 @@ export function hostAttempts(
     const beforeHandOver = async () => {
       refusal = await staleConflict(true);
       if (refusal || signal.aborted) throw prevented;
+      await assignment.lastLook?.();
     };
+    let undone: Awaited<ReturnType<UndoClaim>>;
     const started = await launchWhenReady(
       claimed,
       ledger,
@@ -763,18 +751,21 @@ export function hostAttempts(
       if (error !== prevented) {
         // The launch cutoff keeps time to take back a claim whose reservation
         // never settled. The lease must still cover every tracker write.
-        await assignment.undoClaim?.(
+        undone = await assignment.undoClaim?.(
           error instanceof ReservationWaitEnded ? shutdown : signal,
           { live: lease.live },
         );
-        throw error;
+        if (!undone) throw error;
+        log("not-started", { workId, reason: String(error) });
+        return undefined;
       }
       if (refusal) await refusal();
       else log("launch-refused", { workId, attempt, state: "refused" });
       return undefined;
     });
     if (!started) {
-      await assignment.undoClaim?.(signal, { live: lease.live });
+      undone ??= await assignment.undoClaim?.(signal, { live: lease.live });
+      if (undone) return endAfterUndo[undone];
       // Only the Hub knows whether a launch was admitted, and then it counts.
       return assignment.undoClaim && signal.reason === "host-shutdown"
         ? "source-ineligible"
@@ -812,7 +803,12 @@ export function hostAttempts(
         ? { kind: "ended" }
         : (mismatch ??
           (await answerOrHalt(session, order, look.refresh, halt, clock.now)));
-    const exitCode = await end(claimed, session, answer, assignment.claim);
+    const exitCode = await end(
+      { ...claimed, description },
+      session,
+      answer,
+      assignment.claim,
+    );
     const endedAtMs = clock.now();
     const elapsedMs = endedAtMs - beganAtMs;
     seat.agentEnded();
@@ -906,7 +902,7 @@ export function hostAttempts(
       try {
         routing = await wishOf(offer);
       } catch (error) {
-        if (error instanceof LinearRateLimited) {
+        if (isTrackerLimit(error)) {
           log("not-claimed", { workId: offer.workId, reason: error.message });
           return "refused-for-now";
         }

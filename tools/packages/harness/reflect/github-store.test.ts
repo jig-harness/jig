@@ -5,6 +5,7 @@
  * ignored, exhaustive and failing reads, retries, and a repository
  * reflecting into the store through its setting.
  */
+import { openHostForwarder } from "../../hub-enrollment-helpers.ts";
 import { scriptArgv } from "../skill-argv.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -451,11 +452,10 @@ describe("the GitHub store", () => {
     for (let i = 0; i < 4; i++)
       fake.failNext("JigReflectionRepository", 502, "Bad Gateway");
     expectSpawnExit(spawnResult(await store("list")), EXIT.unavailable, "list");
-    const port = fake.server.port;
-    fake.stop();
+    await using unreachable = await openHostForwarder();
     const r = await store("append", jsonl([sampleFinding(ID(1), "first")]), {
       ...env,
-      JIG_GITHUB_GRAPHQL_URL: `http://127.0.0.1:${port}/graphql`,
+      JIG_GITHUB_GRAPHQL_URL: `${unreachable.origin}/graphql`,
     });
     expectSpawnExit(spawnResult(r), EXIT.unavailable, "append");
   }, 60_000);

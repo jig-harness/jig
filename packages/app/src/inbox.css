@@ -38,6 +38,9 @@
   font-size: 15px;
   line-height: 1.6;
 }
+.notice + .inbox-now {
+  margin-block-start: 14px;
+}
 .inbox-reported {
   margin-block-start: 6px;
   color: var(--text);
@@ -169,4 +172,218 @@
     width: 100%;
     min-height: 44px;
   }
+}
+
+/* The tabs keep their place and width whatever they count, and also when
+ * nothing stands open beside the list. */
+.inbox-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block-end: 1px solid var(--line);
+}
+.inbox-tabs a {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 6px 2px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 620;
+}
+/* Keep the label and its link still as the badge changes or clears. */
+.inbox-tab-count {
+  display: grid;
+  place-items: center;
+  inline-size: calc(4ch + 0.64em);
+  min-block-size: 1.65em;
+  font: 600 0.75rem/1.2 var(--mono);
+}
+/* On a phone the menu lifts its counts above its signs. These stay beside. */
+.inbox-tabs .count.count {
+  position: static;
+  translate: none;
+  min-inline-size: 1.65em;
+  min-block-size: 1.65em;
+  font-size: 0.75rem;
+}
+/* Beside an open item, and on a phone, each number stands below its name. The
+ * limits are where the tabs are 520 px wide. No container query here: with one,
+ * Chromium scrolls the page up at each update while a row has the focus. */
+@media (max-width: 552px), (min-width: 761px) and (max-width: 1527px) {
+  .inbox-tabs {
+    --tabs-width: calc(100vw - 32px);
+  }
+  .inbox-tabs a {
+    flex-flow: column nowrap;
+    gap: 2px;
+    padding-block: 8px;
+    font-size: 14px;
+  }
+  /* The widest number, 200+, fits its tab in large text too. */
+  .inbox-tab-count,
+  .inbox-tabs .count.count {
+    font-size: min(0.75rem, 0.07 * var(--tabs-width));
+  }
+}
+/* The tabs have 37% of what the page's margins leave. */
+@media (min-width: 761px) and (max-width: 1527px) {
+  .inbox-tabs {
+    --tabs-width: calc(0.37 * (100vw - 32px));
+  }
+}
+@media (min-width: 921px) and (max-width: 1527px) {
+  .inbox-tabs {
+    --tabs-width: calc(0.37 * 92vw);
+  }
+}
+/* The number beside the title has its place in the same way. */
+[data-section="inbox"] .heading-count {
+  display: inline-block;
+  inline-size: 5ch;
+  white-space: nowrap;
+}
+.inbox-tabs a:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+.inbox-tabs a[aria-current] {
+  color: var(--accent);
+}
+.inbox-tabs a[aria-current]::after {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+  content: "";
+}
+.inbox-says {
+  margin: 0;
+  padding-block: 14px;
+  font-size: 13px;
+}
+.inbox-group + .inbox-says {
+  border-block-start: 1px solid var(--line);
+}
+.inbox-says + .inbox-unasked {
+  font-size: 13px;
+}
+.inbox-count-scope {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.inbox-draft {
+  margin-inline-end: 8px;
+}
+/* Notices scroll inside this space. Its size, including while empty, is
+ * independent of the number and length of the messages. */
+.inbox-coverage {
+  block-size: 4.5rem;
+  margin-block-start: 8px;
+  overflow: auto;
+  overflow-anchor: none;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.inbox-coverage:not(:empty) {
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+}
+.inbox-coverage p {
+  margin: 0;
+}
+.inbox-coverage p + p {
+  margin-block-start: 4px;
+}
+.inbox-card-coverage {
+  margin-block-start: 16px;
+}
+.inbox-rows + .inbox-unasked {
+  padding-block-start: 14px;
+  font-size: 13px;
+}
+@media (min-width: 761px) {
+  .inbox-card-coverage {
+    display: none;
+  }
+  .view-grid:has(> .work-detail[hidden]) .inbox-tab-bar {
+    inline-size: 37%;
+  }
+}
+
+/* Keep the menu in place when the Inbox count gains a sign or disappears. */
+@media (min-width: 921px) {
+  .relay-nav a:has(> .count.inbox) {
+    padding-inline-end: calc(8px + 2.5rem);
+  }
+  .relay-nav a > .count.inbox {
+    position: absolute;
+    inset-inline-start: calc(100% - 2.5rem);
+  }
+}
+
+/* The list of Merge under its tab, as narrow as a phone's in every window. */
+.inbox-merges .list-column {
+  gap: 14px;
+}
+.inbox-merges-covers {
+  margin: 0 0 14px;
+  font-size: 13px;
+}
+.inbox-merges .merge-section {
+  flex-wrap: wrap;
+  margin-block: 6px 12px;
+  font-size: 13px;
+}
+.inbox-merges .merge-table + .merge-section {
+  margin-block-start: 26px;
+}
+.inbox-merges .merge-section h2 {
+  font-size: 17px;
+}
+.inbox-merges .merge-columns {
+  grid-template: "rank change change" auto ". state lines" auto / 34px 1fr auto;
+  gap: 6px 0;
+  padding: 14px 10px;
+}
+.inbox-merges .merge-tracking {
+  grid-template: "change" auto "state" auto / minmax(0, 1fr);
+  padding: 12px 10px;
+}
+.inbox-merges .merge-table .merge-columns:first-child,
+.inbox-merges .merge-table .merge-tracking:first-child {
+  border-block-start: 1px solid var(--line);
+}
+.inbox-merges :is(.table-head, .merge-bar, .work-row > .icon) {
+  display: none;
+}
+.inbox-merges .merge-rank {
+  grid-area: rank;
+  align-self: start;
+}
+.inbox-merges .record-name {
+  grid-area: change;
+}
+.inbox-merges .work-row .merge-state {
+  grid-area: state;
+  margin-inline-start: 0;
+}
+.inbox-merges .merge-state small {
+  display: inline;
+  margin-inline-start: 6px;
+}
+.inbox-merges .merge-lines {
+  grid-area: lines;
+  font-size: 12px;
+}
+.inbox-merges .merge-elsewhere {
+  margin: 0;
+  padding-block: 14px;
+  font-size: 13px;
 }

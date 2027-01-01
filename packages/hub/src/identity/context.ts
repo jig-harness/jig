@@ -18,6 +18,7 @@ import type { GroupGrant } from "../core/viewer/group-access.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import type { FollowupThreadsRead } from "../program/adoptions.ts";
 import type { OidcSignIn } from "./sign-in.ts";
+import type { DefectPhase } from "../program/defect-log.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type {
   JoinApproval,
@@ -49,6 +50,10 @@ export interface HubIdentityOptions {
     readonly manifestDigest: string;
   };
   readonly signingKey: KeyObject;
+  /** Where the Hub's own files beside its database begin. */
+  readonly databasePath: string;
+  /** Hears which part of the Hub failed, for the operator's log. */
+  readonly onDefect: (phase: DefectPhase) => void;
   readonly dashboardOrigin: string;
   readonly now: () => number;
   /** Where the Hub reads what became of a push or a pull request. */
@@ -75,17 +80,17 @@ export interface HubIdentityOptions {
   readonly claimRules?: ClaimRules | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
   readonly agentQuestions?: boolean;
-  /** Without it no topic can be named for a token. */
+  /** Left out, it is asked of the topics that the Hub stores. */
   readonly personReachesTopic?: PersonReachesTopic | undefined;
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
-  /** Synchronous cleanup hooks invoked before acknowledging revocation,
-   * grant narrowing removing all repositories, or session logout. */
+  /** Cleanup hooks that finish before the Hub acknowledges a revocation, a
+   * grant without any repository left, or a sign-out. */
   readonly onViewerRevoked?: (principalId: string) => void;
   readonly onViewerGrantNarrowed?: (
     principalId: string,
     repositories: readonly string[],
-  ) => void;
+  ) => Promise<void> | void;
   readonly onSessionsEnded?: (
     principalId: string,
     sessionHash: string,
@@ -119,7 +124,10 @@ export function derivedKey(
     | "viewer-cursor"
     | "viewer-feed"
     | "host-cursor"
-    | "review-comment",
+    | "review-comment"
+    | "topics"
+    | "topic-list"
+    | "topic-token",
 ) {
   const secret = signingKey.export({ type: "pkcs8", format: "der" });
   return new Uint8Array(
@@ -127,8 +135,8 @@ export function derivedKey(
   );
 }
 
-/** Stands for a review thread, or for the version that a comment was written
- * on, where the ID or the commit would lead to the account that wrote it. Only
+/** Stands for a review thread, its pull request, or the version that a comment
+ * was written on, where the ID or the commit would lead to the account that wrote it. Only
  * this instance can make it. With another signing key the same thread looks new,
  * and never like another one. */
 export function reviewDigestOf(

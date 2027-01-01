@@ -306,6 +306,10 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
   bun test tools/packages/recovery-log/postgres-integration.test.ts
 ```
 
+`recovery-log/multi-evidence.test.ts` runs its standby case only with the same
+two variables. Without the second one it prints `NOT CHECKED` and names the case.
+The hosted check sets no standby address, so it prints that line.
+
 ## The recovery log in a file
 
 `recovery-log/sqlite-log.test.ts` runs the SQLite log in processes of their own.

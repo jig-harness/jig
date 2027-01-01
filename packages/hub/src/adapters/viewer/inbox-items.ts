@@ -32,6 +32,7 @@ import {
   ROUND_WAIT_EXPIRED,
   time,
 } from "./attempt-facts.ts";
+import { dueCard } from "./held-back-text.ts";
 import {
   inConflict,
   isLiveAttempt,
@@ -231,7 +232,9 @@ function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   );
 }
 
-const ROUND_HANDOFFS: Record<
+/** The page has its own words for each summary of a card about stopped rounds,
+ * and knows it by how it begins: round-card.ts and standing-wait-card.ts. */
+export const ROUND_HANDOFFS: Record<
   Exclude<Extract<RoundDecision, { kind: "person" }>["reason"], "wait-expired">,
   string
 > = {
@@ -310,7 +313,10 @@ type ExpiredWait = Extract<RoundDecision, { readonly reason: "wait-expired" }>;
 /** Which wait ended without a change, and the checks it waited for. A pull
  * request that Jig could not read says nothing about its repairs, so its card
  * says since when. */
-function expiredText({ repair }: WorkItem, expired: ExpiredWait): string {
+function expiredText(work: WorkItem, expired: ExpiredWait): string {
+  const lacking = dueCard(work);
+  if (lacking) return `${lacking} — needs a person`;
+  const { repair } = work;
   if (expired.waitingFor === "evidence" && repair?.waitSinceMs !== undefined)
     return `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)} — needs a person`;
   const checks = "checks" in expired ? expired.checks : [];
@@ -323,7 +329,7 @@ const isBaseRed = (decision: RoundDecision): decision is SharedWait =>
   decision.waitingFor === "base-red" &&
   decision.checks.length > 0;
 
-function roundEntries(
+export function roundEntries(
   work: WorkItem,
   repoId: string,
   hostVisible: boolean,
@@ -715,6 +721,10 @@ function independentInbox(
   return subjects;
 }
 
+/** The cards of a damaged item can't be told, so its row stands for them. */
+const unreadableIn = (works: ReadonlyMap<string, WorkItem | undefined>) =>
+  [...works].flatMap(([workId, work]) => (work?.unreadable ? [workId] : []));
+
 export function createInboxItems({
   storage,
   repositories,
@@ -879,15 +889,17 @@ export function createInboxItems({
       yield* prepareFrom(storage, candidates, index);
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
-      if (!work || !repoId) continue;
+      if (!work || !repoId || work.unreadable) continue;
       const shown = withoutNames(work, access, repoId);
       found.push(...workEntries(shown, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)
-      found.forEach(({ item }) => {
-        attention.add(item.workId);
-      });
+      [...found.map(({ item }) => item.workId), ...unreadableIn(works)].forEach(
+        (workId) => {
+          attention.add(workId);
+        },
+      );
     const reusableSubjects = independentInbox(managedPulls, attention, works);
     const entries = withSharedCards(found);
     entries.sort(

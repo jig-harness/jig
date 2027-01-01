@@ -1,3 +1,4 @@
+import { endPlaceWait } from "./place-waits.ts";
 import { reviewerHold } from "./reviewer-health.ts";
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
@@ -422,6 +423,7 @@ function recordOffer(
     namesSource,
   );
   if (!stored.ok) return stored;
+  endPlaceWait(tx, workId, nowMs);
   if (terms.evaluated) {
     const { wait } = terms.evaluated;
     const { pickupPosition } = terms.evaluated;
@@ -609,6 +611,7 @@ function replaceDeclined(
     namesSource,
   );
   if (stored.ok) {
+    endPlaceWait(tx, workId, nowMs);
     clearBaseRefusal(tx, workId);
     announce(tx, input, {
       ...original,

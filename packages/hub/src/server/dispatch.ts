@@ -1,3 +1,4 @@
+import { REPORTED_ANSWERS_HEADER } from "@jig/protocol/decision-calls";
 import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
 import {
   countLoopRead,
@@ -22,6 +23,7 @@ import {
   OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
 } from "@jig/protocol/work-rounds";
+import { QUESTION_NOTICES_HEADER } from "@jig/protocol/web-push";
 import type { IncomingMessage } from "node:http";
 import {
   type AuthContext,
@@ -536,12 +538,15 @@ async function authenticateRequest(
     workOutside: headers.get("x-jig-work-outside") === "1",
     activeWork: headers.get(ACTIVE_WORK_HEADER) === "1",
     operateRepositories: headers.get("x-jig-operate-repositories") === "1",
+    reviewLogins: headers.get("x-jig-review-logins") === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenAgent: headers.get(TOKEN_AGENT_HEADER) === "1",
+    questionNotices: headers.get(QUESTION_NOTICES_HEADER) === "1",
+    reportedAnswers: headers.get(REPORTED_ANSWERS_HEADER) === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
     reviewerHealth: headers.get("x-jig-reviewer-health") === "1",

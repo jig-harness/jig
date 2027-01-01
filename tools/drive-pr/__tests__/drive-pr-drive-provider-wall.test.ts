@@ -436,7 +436,7 @@ describe.skipIf(skipLongDriveFixture)(
       expect(JSON.parse(persisted.stdout).quotaPark).toMatchObject({
         vendor: "opencode",
         window: "rate-limited",
-        resetAt: expect.stringMatching(/^2026-/),
+        resetAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       });
     }, 60_000);
   },

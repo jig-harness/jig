@@ -47,6 +47,7 @@ import {
   REPO,
   TOKEN,
 } from "./publisher-fixture.ts";
+import { hasSmallDisks, onSmallDisk } from "./small-disk-fixture.ts";
 
 const KB = 1_024;
 const FILES = 3_000;
@@ -56,30 +57,7 @@ const published = { state: "published", pullRequest: 41 } as const;
 const root = mkdtempSync(join(tmpdir(), "jig-publisher-copy-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-/** Run a program with a file system of its own at `place`, which goes with it. */
-function onSmallDisk(
-  place: string,
-  bytes: number,
-  command: readonly string[],
-  ...more: readonly string[]
-) {
-  const { exitCode, stdout, stderr } = Bun.spawnSync(
-    [
-      ...["bwrap", "--dev-bind", "/", "/"],
-      ...["--size", String(bytes), "--tmpfs", place, ...more, ...command],
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
-}
-
-function hasSmallDisks(): boolean {
-  if (!Bun.which("bwrap")) return false;
-  const place = join(root, "probe");
-  mkdirSync(place);
-  return onSmallDisk(place, 1 << 20, ["true"]).exitCode === 0;
-}
-const canFill = hasSmallDisks();
+const canFill = hasSmallDisks(join(root, "probe"), 1 << 20);
 const onlyWith = canFill
   ? "a really full disk"
   : "a really full disk (NOT RUN: bubblewrap can make no file system here)";

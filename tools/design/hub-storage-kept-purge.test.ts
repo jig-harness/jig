@@ -147,10 +147,152 @@ test("a purge reads every page of a repository's partition", async () => {
     f.db.run(
       `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1100)
-        SELECT ?,?,?,i,CASE WHEN i>1000 THEN '["other","repository"]' ELSE '["repository"]' END,1,'{"version":1}' FROM n`,
+        SELECT ?,?,?,i,CASE WHEN i>1000 THEN '["other","repository"]' ELSE '["repository"]' END,${NOON},'{"version":1}' FROM n`,
       [OWN, family, PULL],
     );
   await purge(m);
   expect(left(f)).toHaveLength(1000);
   expect(left(f).at(-1)).toBe(1000);
 });
+
+const places = ({ db }: Pick<Fixture, "db">) =>
+  db
+    .query<{ family: string; binding: string; body: string }, []>(
+      `SELECT family,binding,body FROM event_record WHERE family IN ('place-wait','ended-wait') ORDER BY family,revision`,
+    )
+    .all()
+    .map(({ family, binding, body }) => [
+      family,
+      family === "place-wait" ? JSON.parse(body).repositories : binding,
+    ]);
+
+/** An issue that waits for a place in the repository, and then moves. */
+async function movedWhileItWaits(f: Fixture, isPaused = false) {
+  const clock = { ms: NOON };
+  const m = await startedHub(f, clock);
+  const read = (repositoryId: string) =>
+    m.readIssue({ ...MOVED, repositoryId }, { itemId: "beta" });
+  const settle = (waiting: readonly string[], paused: readonly string[] = []) =>
+    m.hub.keepPlaceWaits("rounds", { waiting, paused });
+  const work = [MOVED.workId];
+  await read("repository");
+  await (isPaused ? settle([], work) : settle(work));
+  await read("other");
+  const wipe = () =>
+    m.hub.purgeMeasurements({
+      repositoryId: "repository",
+      repoId: "owner/repository",
+    });
+  /** A pause ends the wait. */
+  const end = () => settle([], work);
+  /** The wait goes on, and the next look notes it again. */
+  const goOn = async () => {
+    clock.ms += 300_000;
+    await settle(work);
+  };
+  return { m, clock, wipe, end, settle, goOn, work };
+}
+
+test("a wait for a place in a purged repository leaves nothing when its issue has moved", async () => {
+  using f = recoveryFixture();
+  const { m, wipe, end } = await movedWhileItWaits(f);
+  using _hub = m.hub;
+  expect(places(f)).toEqual([["place-wait", ["repository"]]]);
+  await wipe();
+  // The look comes before the upkeep.
+  await end();
+  await m.settle();
+  expect(places(f).filter(([family]) => family === "ended-wait")).toEqual([]);
+  expect(JSON.stringify(places(f))).not.toContain('"repository"');
+});
+
+test("a purge takes a wait that ended after its issue had moved", async () => {
+  using f = recoveryFixture();
+  const { m, wipe, end } = await movedWhileItWaits(f);
+  using _hub = m.hub;
+  await end();
+  expect(places(f)[0]).toEqual(["ended-wait", '["other","repository"]']);
+  await wipe();
+  await m.settle();
+  // The mark of the pause began when the issue was in the other one.
+  expect(places(f)).toEqual([["place-wait", ["other"]]]);
+});
+
+test.each([false, true])(
+  "a purge takes the row that stands for an issue that has moved, paused: %p",
+  async (isPaused) => {
+    using f = recoveryFixture();
+    const { m, wipe, settle, work } = await movedWhileItWaits(f, isPaused);
+    using _hub = m.hub;
+    await wipe();
+    await m.settle();
+    expect(places(f)).toEqual([]);
+    await settle(work);
+    expect(places(f)).toEqual([["place-wait", ["other"]]]);
+  },
+);
+
+test("a wait that goes on keeps the repositories it was in, until a purge", async () => {
+  using f = recoveryFixture();
+  const { m, clock, wipe, goOn } = await movedWhileItWaits(f);
+  using _hub = m.hub;
+  const since = () =>
+    f.db
+      .query<{ at: number | bigint }, []>(
+        "SELECT occurred_ms AS at FROM event_record WHERE family='place-wait'",
+      )
+      .all()
+      .map(({ at }) => Number(at));
+  await goOn();
+  expect(places(f)).toEqual([["place-wait", ["other", "repository"]]]);
+  expect(since()).toEqual([NOON]);
+  await wipe();
+  // The note comes before the upkeep, and the wait begins anew.
+  await goOn();
+  expect(places(f)).toEqual([["place-wait", ["other"]]]);
+  expect(since()).toEqual([clock.ms]);
+  await m.settle();
+  expect(places(f)).toEqual([["place-wait", ["other"]]]);
+});
+
+test("a row that names no repository, as an older one, goes by where its issue is", async () => {
+  using f = recoveryFixture();
+  const { m, wipe } = await movedWhileItWaits(f);
+  using _hub = m.hub;
+  const strip = () =>
+    f.db.run(
+      `UPDATE event_record SET body='{"seenMs":${NOON},"version":1}' WHERE family='place-wait'`,
+    );
+  strip();
+  await wipe();
+  await m.settle();
+  expect(places(f)).toEqual([["place-wait", undefined]]);
+  await m.hub.purgeMeasurements({
+    repositoryId: "other",
+    repoId: "owner/other",
+  });
+  await m.settle();
+  expect(places(f)).toEqual([]);
+});
+
+test.each(['[""]', '["repository",123]', '"repository"', "null"])(
+  "a standing row whose repositories can't be read goes with any purge, and leaves no record: %s",
+  async (repositories) => {
+    using f = recoveryFixture();
+    const { m, clock, wipe, settle, work } = await movedWhileItWaits(f);
+    using _hub = m.hub;
+    const spoil = () =>
+      f.db.run(
+        `UPDATE event_record SET body='{"repositories":${repositories},"seenMs":${clock.ms},"version":1}' WHERE family='place-wait'`,
+      );
+    spoil();
+    // Without a purge, the next look begins the wait anew.
+    clock.ms += 60_000;
+    await settle(work);
+    expect(places(f)).toEqual([["place-wait", ["other"]]]);
+    spoil();
+    await wipe();
+    await m.settle();
+    expect(places(f)).toEqual([]);
+  },
+);

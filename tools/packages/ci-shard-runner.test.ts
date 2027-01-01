@@ -12,9 +12,18 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { planPackageHalves } from "./ci-shard-halves.ts";
-import { PACKAGE_SHARDS } from "./ci-shards-manifest.ts";
+import {
+  planPackageHalves,
+  withDiscoveredPackageTests,
+} from "./ci-shard-halves.ts";
+import {
+  PACKAGE_SHARDS,
+  shardOfUnnamed,
+  unnamedShardOverrides,
+} from "./ci-shards-manifest.ts";
+import { validateShardPartition } from "./ci-shards.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
+import { PART_FILE_RE } from "./hub-postgres-storage-plan.ts";
 
 const NEW_FILE = "tools/packages/new-walkthrough.test.ts";
 const NEW_CASE = "a new package case";
@@ -34,6 +43,8 @@ function fixtureFiles(root: string) {
       }
     }
   }
+  for (const file of Object.keys(unnamedShardOverrides))
+    writeCases(root, file, [NEW_CASE]);
   writeCases(root, NEW_FILE, [NEW_CASE]);
 }
 
@@ -218,8 +229,31 @@ test("the runtime gives program its new file without re-running other legs", asy
       new Set([
         NEW_FILE,
         ...phasesOf("program").flatMap((phase) => phase.files),
+        ...Object.keys(unnamedShardOverrides).filter(
+          (file) => shardOfUnnamed(file) === "program",
+        ),
       ]),
     );
+  });
+});
+
+test("an invalid unnamed override stops the plan and the runner before any test", async () => {
+  await withFixture((root) => {
+    const file = "tools/packages/hub-topic-between.test.ts";
+    const path = join(root, file);
+    rmSync(path);
+    for (const reason of [
+      "file is missing",
+      "file was not discovered as a PostgreSQL test",
+    ]) {
+      const expected = `unnamed shard override '${file}': ${reason}`;
+      expect(validateShardPartition(root)).toContain(expected);
+      const run = runFixture(root, "first-run");
+      expectSpawnExit(run, 1);
+      expect(run.stderr).toContain(expected);
+      expect(readFileSync(join(root, "cases.ndjson"), "utf8")).toBe("");
+      writeFileSync(path, "export const noPostgres = true;");
+    }
   });
 });
 
@@ -232,9 +266,16 @@ test("a file that cannot be read stops only the shard that would run it", async 
     expectSpawnExit(program, 1);
     expect(program.stderr).toContain(NEW_FILE);
     writeCases(root, NEW_FILE, [NEW_CASE]);
-    // Both match a rule for unnamed files, but other shards name them.
-    for (const file of ["first-run.test.ts", "hub-postgres-store.test.ts"])
-      writeFileSync(join(root, "tools/packages", file), "const broken = ;");
+    const namedPostgres = PACKAGE_SHARDS.filter(
+      ({ name }) => name !== "hub-postgres",
+    )
+      .flatMap(({ phases }) => phases.flatMap(({ files }) => files))
+      .find((file) => shardOfUnnamed(file) === "hub-postgres");
+    if (!namedPostgres)
+      throw new Error("No PostgreSQL file is named elsewhere");
+    // Both files match an unnamed rule and have an explicit shard of their own.
+    for (const file of ["tools/packages/first-run.test.ts", namedPostgres])
+      writeFileSync(join(root, file), "const broken = ;");
     for (const name of ["program", "hub-postgres"])
       expectSpawnExit(runFixture(root, name), 0);
   });
@@ -313,83 +354,59 @@ test("the package runner awaits both halves and rejects failure, omission and ti
   });
 }, 22_000);
 
-test("the hub-storage shard runs parts 7, 8, 9 and 10 in one half and fails exit 1 when any fails", async () => {
-  const halves = planPackageHalves(phasesOf("hub-storage")).map((half) =>
-    half.flatMap((batch) => batch.files),
-  );
-  expect([...(halves[0] ?? [])].sort((a, b) => a.localeCompare(b))).toEqual([
-    "tools/packages/hub-postgres-storage-10.test.ts",
-    "tools/packages/hub-postgres-storage-7.test.ts",
-    "tools/packages/hub-postgres-storage-8.test.ts",
-    "tools/packages/hub-postgres-storage-9.test.ts",
-  ]);
-  expect(
-    halves[1]?.some((file) => file.includes("hub-postgres-storage-")),
-  ).toBe(false);
-
-  const repairBaseStorageHalves = planPackageHalves(
-    phasesOf("repair-base"),
-  ).map((half) =>
-    half
-      .flatMap((batch) => batch.files)
-      .filter((file) => file.includes("hub-postgres-storage-"))
-      .sort((a, b) => a.localeCompare(b)),
-  );
-  expect(repairBaseStorageHalves).toEqual([
-    [
-      "tools/packages/hub-postgres-storage-2.test.ts",
-      "tools/packages/hub-postgres-storage-6.test.ts",
-    ],
-    [],
-  ]);
-
+test("every storage part fails its own shard when red", async () => {
   await withFixture((root) => {
-    const partCases = [
-      [
-        "tools/packages/hub-postgres-storage-7.test.ts",
-        "every storage test of part 7 passes on PostgreSQL",
-      ],
-      [
-        "tools/packages/hub-postgres-storage-8.test.ts",
-        "every storage test of part 8 passes on PostgreSQL",
-      ],
-      [
-        "tools/packages/hub-postgres-storage-9.test.ts",
-        "every storage test of part 9 passes on PostgreSQL",
-      ],
-      [
-        "tools/packages/hub-postgres-storage-10.test.ts",
-        "every storage test of part 10 passes on PostgreSQL",
-      ],
-    ] as const;
-    const passed = runFixture(root, "hub-storage");
-    expectSpawnExit(passed, 0);
-    const ran = readFileSync(join(root, "cases.ndjson"), "utf8")
-      .trim()
-      .split("\n");
-    for (const { files } of phasesOf("hub-storage"))
-      for (const file of files)
+    const planned = withDiscoveredPackageTests(
+      PACKAGE_SHARDS,
+      Object.keys(unnamedShardOverrides),
+    );
+    for (const { name, phases } of planned) {
+      const parts = phases.flatMap(({ files, requiredCases }) =>
+        files
+          .filter((file) => PART_FILE_RE.test(file))
+          .map((file) => ({
+            file,
+            cases: requiredCases?.[file] ?? [],
+          })),
+      );
+      if (parts.length === 0) continue;
+      expectSpawnExit(runFixture(root, name), 0);
+      const ran = readFileSync(join(root, "cases.ndjson"), "utf8")
+        .trim()
+        .split("\n");
+      for (const file of phases.flatMap((phase) => phase.files))
         expect(ran).toContain(JSON.stringify([file, NEW_CASE]));
-    for (const [file, name] of partCases)
-      expect(ran).toContain(JSON.stringify([file, name]));
-
-    for (const [, name] of partCases) {
-      const failed = runFixture(root, "hub-storage", { PROBE_FAIL: name });
-      expectSpawnExit(failed, 1);
-      expect(failed.stderr).toContain("hub-storage half 1");
-      expect(failed.stderr).toContain(`case '${name}' failed`);
-    }
-
-    for (const [shard, name] of [
-      ["repair-base", "every storage test of part 2 passes on PostgreSQL"],
-      ["repair-base", "every storage test of part 6 passes on PostgreSQL"],
-      ["program", "every storage test of part 4 passes on PostgreSQL"],
-      ["program", "every storage test of part 11 passes on PostgreSQL"],
-    ] as const) {
-      const failed = runFixture(root, shard, { PROBE_FAIL: name });
-      expectSpawnExit(failed, 1);
-      expect(failed.stderr).toContain(`${shard} half 1`);
-      expect(failed.stderr).toContain(`case '${name}' failed`);
+      for (const { file, cases } of parts) {
+        expect(cases).toHaveLength(1);
+        const [required] = cases;
+        if (!required) throw new Error(`${file} has no required case`);
+        expect(ran).toContain(JSON.stringify([file, required]));
+        const failed = runFixture(root, name, { PROBE_FAIL: required });
+        expectSpawnExit(failed, 1);
+        expect(failed.stderr).toContain(`${name} half 1`);
+        expect(failed.stderr).toContain(`case '${required}' failed`);
+      }
     }
   });
 }, 20_000);
+
+test("new topic files reach the topic shard and a failed case makes it red", async () => {
+  await withFixture((root) => {
+    const file = "tools/packages/hub-topic-new.test.ts";
+    const topicCase = "a new topic case";
+    writeCases(root, file, [topicCase]);
+    const topicEntry = JSON.stringify([file, topicCase]);
+    const topicRuns = () =>
+      readFileSync(join(root, "cases.ndjson"), "utf8")
+        .split("\n")
+        .filter((line) => line === topicEntry);
+    expectSpawnExit(runFixture(root, "hub-topics"), 0);
+    expect(topicRuns()).toHaveLength(1);
+    expectSpawnExit(runFixture(root, "program"), 0);
+    expect(topicRuns()).toEqual([]);
+    const failed = runFixture(root, "hub-topics", { PROBE_FAIL: topicCase });
+    expectSpawnExit(failed, 1);
+    expect(failed.stderr).toContain(file);
+    expect(failed.stderr).toContain(`case '${topicCase}' failed`);
+  });
+}, 15_000);

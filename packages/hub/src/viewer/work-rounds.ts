@@ -3,6 +3,7 @@
 // Reads directly from the Hub's measurement store under the viewer's current
 // grant, preserving measured (including zero), absent, withheld, and withdrawn
 // states so unread rounds stay gaps and narrowed grants withhold at once.
+import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { measurementReader } from "../adapters/viewer/measurement-reader.ts";
 import { repositoriesWith } from "../core/viewer/access.ts";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
@@ -18,6 +19,7 @@ import type {
   MeasurementReader,
   RecoveredHubStorage,
 } from "../storage/index.ts";
+import { isUnreadableRecord } from "../storage/past-damage.ts";
 import { repoPartition } from "../storage/records.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -116,6 +118,27 @@ export function withReviewRounds(
         }
       : row;
   });
+}
+
+/** The same for a list, in which one damaged record takes the rounds of no other
+ * row: halves are read until it is alone, and a row without rounds is left. */
+export function withReadableRounds(
+  hub: Pick<RecoveredHubStorage, "rowRounds">,
+  repositories: readonly BoundRepository[],
+  access: ViewerAccess,
+  rows: readonly ViewerRowUpdate[],
+): SnapshotRoundRow[] {
+  try {
+    return withReviewRounds(hub, repositories, access, rows);
+  } catch (error) {
+    if (!isUnreadableRecord(error)) throw error;
+    dropped(error, "the row it belongs to shows no rounds");
+  }
+  if (rows.length < 2) return [...rows];
+  const half = Math.ceil(rows.length / 2);
+  return [rows.slice(0, half), rows.slice(half)].flatMap((some) =>
+    withReadableRounds(hub, repositories, access, some),
+  );
 }
 
 /** Match the authorization of each copied series under the renewed grant. */

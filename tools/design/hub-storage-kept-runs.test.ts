@@ -563,8 +563,8 @@ test("an unreadable row is unreadable, never empty, and refuses no report", asyn
     forgetRows(f);
     dropEvidence(f);
     f.db.run(
-      "INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body) VALUES ('work','run-record','alpha',1,?,1,?)",
-      [binding, body],
+      "INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body) VALUES ('work','run-record','alpha',1,?,?,?)",
+      [binding, NOON, body],
     );
     await say(m, terminal());
     expect({ body, binding, rows: kept(f) }).toMatchObject({

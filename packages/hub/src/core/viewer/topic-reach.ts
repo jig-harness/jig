@@ -10,17 +10,17 @@ import type {
 
 /** A topic as the Hub's storage has it. */
 export interface TopicFacts {
-  readonly topicId: string;
-  /** The token that the topic's first event names, if a token created it. */
-  readonly createdByTokenId?: string | undefined;
+  /** The topic's marks for the token and for those that it replaced, directly
+   * or through others. The Hub's storage holds no other name for the pair. */
+  readonly marks: readonly string[];
+  /** The mark in the topic's first event, if a token created it. */
+  readonly createdBy?: string | undefined;
   /** Whether the token's person may use the topic at this moment. */
   readonly personReaches: boolean;
 }
 
 export interface TopicQuestion {
   readonly token: ViewerTokenRecord;
-  /** The IDs of the tokens that this one replaced, directly or through others. */
-  readonly replaced: readonly string[];
   /** The grant that the token stands on now. */
   readonly grant: LiveViewerGrant;
   readonly nowMs: number;
@@ -33,7 +33,6 @@ export type TopicReach = "created" | "named" | "closed";
 /** Why the topic is open to the token, or that it is closed. */
 export function topicReach({
   token,
-  replaced,
   grant,
   nowMs,
   topic,
@@ -42,13 +41,9 @@ export function topicReach({
   if (!terms || !topic?.personReaches) return "closed";
   if (grant.principalKind !== "human" || tokenProblem(token, grant, nowMs))
     return "closed";
-  const { topicId, createdByTokenId } = topic;
-  if (
-    createdByTokenId !== undefined &&
-    [token.tokenId, ...replaced].includes(createdByTokenId)
-  )
-    return "created";
-  return terms.topics.includes(topicId) ? "named" : "closed";
+  const { marks, createdBy } = topic;
+  if (createdBy !== undefined && marks.includes(createdBy)) return "created";
+  return marks.some((mark) => terms.topics.includes(mark)) ? "named" : "closed";
 }
 
 /** Whether the token may create a topic now. */

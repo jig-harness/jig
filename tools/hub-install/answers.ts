@@ -42,6 +42,7 @@ export interface CollectAgentsOptions {
   readonly dispatcherRead?: TokenInput;
   readonly publish?: TokenInput;
   readonly agent?: string;
+  readonly availableAgents?: readonly string[];
   readonly agentSignIn?: TokenInput;
   readonly stageDir?: string;
   readonly fetch?: typeof fetch;
@@ -109,7 +110,7 @@ function terminalPrompter(): Prompter {
   return { ask, secret };
 }
 
-function agentChoices() {
+export function agentChoices() {
   const first = harnesses()[0];
   if (first === undefined)
     throw new HubInstallError("No agent harness is registered");
@@ -119,9 +120,10 @@ function agentChoices() {
   return [first, codex] as const;
 }
 
-function chosenHarness(value: string | undefined) {
-  const choices = agentChoices();
-  if (value === undefined || value.trim() === "") return choices[0];
+export function chosenHarness(
+  value: string,
+  choices: readonly ReturnType<typeof agentChoices>[number][] = agentChoices(),
+) {
   const wanted = value.trim().toLowerCase();
   const found = choices.find(
     (harness) =>
@@ -277,18 +279,24 @@ async function collectAgentAnswer(
   stageDir: string,
   prompter: Prompter | undefined,
 ) {
-  const choices = agentChoices();
+  const registered = agentChoices();
+  const choices = registered.filter(
+    ({ name }) => options.availableAgents?.includes(name) ?? true,
+  );
+  const first = choices[0];
+  if (first === undefined)
+    throw new HubInstallError("No agent CLI passed preflight");
   let agentText = options.agent?.trim();
   if (!agentText) {
     const answer = prompter
       ? await prompter.ask(
-          `Agent tool (${choices.map((one) => one.label).join(" or ")}) [${choices[0].label}]: `,
+          `Agent tool (${choices.map((one) => one.label).join(" or ")}) [${first.label}]: `,
         )
       : "";
-    agentText = answer.trim() === "" ? choices[0].name : answer;
+    agentText = answer.trim() === "" ? first.name : answer;
   }
-  const agent = chosenHarness(agentText);
-  if (agent.name === choices[0].name) {
+  const agent = chosenHarness(agentText, choices);
+  if (agent.name === registered[0].name) {
     const agentSignIn = await chooseToken(
       options.agentSignIn,
       "The agent sign-in",

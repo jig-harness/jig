@@ -10,14 +10,17 @@ const stageWords = {
   "needs-person": "Needs a person",
 };
 
-export function mergeBranchQueue(item?: MergeControl): HTMLElement[] {
+export function mergeBranchQueue(
+  item?: MergeControl,
+  at = (workId: string) => relayHref("merge", workId),
+): HTMLElement[] {
   const queue = item?.baseQueue;
   if (!item?.baseRef || !queue || (queue.entries.length < 2 && !queue.more))
     return [];
   const list = h("ol", "");
   for (const { workId, prNumber, title, stage } of queue.entries) {
     const link = h("a", "", title ? `#${prNumber} ${title}` : `#${prNumber}`);
-    link.href = relayHref("merge", workId);
+    link.href = at(workId);
     if (prNumber === item.prNumber) link.setAttribute("aria-current", "true");
     list.append(h("li", "", link, ` · ${stageWords[stage]}`));
   }

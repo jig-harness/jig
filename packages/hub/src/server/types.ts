@@ -127,6 +127,8 @@ export interface HubRequestDeadline {
   /** Absolute deadline in epoch milliseconds for the whole request. */
   readonly deadlineAtMs: number;
   readonly signal: AbortSignal;
+  /** Also tells what `signal` cannot yet, because the thread was held up. */
+  readonly passed: () => boolean;
 }
 
 export interface HubRateLimitRequest extends HubRequestDeadline {
@@ -234,6 +236,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly activeWork?: boolean;
   /** Asks where the viewer may act, when that is not wherever they read. */
   readonly operateRepositories?: boolean;
+  /** Asks which login is the viewer's at each repository owner. */
+  readonly reviewLogins?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
   readonly inboxReplaced?: boolean;
   readonly repoIcons?: boolean;
@@ -246,6 +250,10 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly tokenRenewals?: boolean;
   /** Asks which tokens are for an agent, and what they may do with topics. */
   readonly tokenAgent?: boolean;
+  /** The page knows the notices about questions from topics. */
+  readonly questionNotices?: boolean;
+  /** The page shows an answer that an agent reported as such. */
+  readonly reportedAnswers?: boolean;
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;

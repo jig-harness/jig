@@ -160,13 +160,10 @@ and its interpreter, and create one only if the user agrees.
    `severity` is `critical`, `warning` or `info`; `follow_check` is optional
    (the pattern must have a match for it within a few lines).
 
-   M5's interpreter reads this list line by line rather than as YAML, so keep
-   each entry in the shape above: open it with `- id:`, write each value on
-   its field's own line (no `|` or `>` block scalars, `exclude` as a one-line
-   `[...]` list), and put no `# comment` after a value: the interpreter keeps
-   it as part of the value. Write patterns unquoted or in single quotes so the
-   text is the regular expression as written: double quotes invite YAML
-   backslash-escaping mistakes.
+   M5 reads YAML and tests one line at a time. Write each pattern and
+   each `exclude` glob as a single-quoted string on one line. This preserves
+   backslashes and keeps a character class such as `'[0-9]'` a string.
+   A line break in a parsed `pattern` or exclusion makes the check exit 2.
 4. For each semantic rule: if the file has a `semantic_rules` list (read by a
    review harness such as `/jig:review`), add it there, in the shape of
    the entries already present, typically:
@@ -198,24 +195,22 @@ and its interpreter, and create one only if the user agrees.
    bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill adr validate-rules <rules-file>
    ```
 
-   It checks that the file parses (a duplicated key is an error), that every
-   rule has an id and no id appears twice, that every pattern rule has a
-   pattern (in a catalog read as YAML, a nonempty `implementation`, `detector`
-   or `pattern_<name>` string says it is enforced by something other than one
-   pattern; the reference interpreter skips a rule without a `pattern`), that every
-   `severity` is `critical`, `warning` or `info`, that every `pattern`,
-   `follow_check`, `pattern_<name>` and `exclude` glob compiles, and, by
-   default, that M5's line-by-line interpreter reads every `pattern_rules`
-   entry the same as the YAML does. Exit 1 lists the problems; fix them and
-   run it again. Exit 2 means the file could not be read or parsed.
+   The validator checks YAML syntax, unique IDs, catalog and pattern-rule
+   field names, severity, regular expressions and exclusion globs. Exit 1
+   lists problems to correct. Exit 2 means the file could not be read or
+   parsed, or the interpreter name is invalid.
 
-   That last check is for the reference interpreter, which does not parse
-   YAML: it rejects a double-quoted pattern with an escape (`"\\s"` as a double-quoted YAML string), a
-   block-list `exclude`, an inline `# comment` and a block scalar. A catalog
-   enforced by an interpreter that parses YAML says so with a top-level
-   `interpreter: yaml` field, or the run does with `--interpreter=yaml` (the
-   flag wins; `lines` is the default). The comparison is then not made and
-   those spellings pass; every other check stays.
+   Use `interpreter: yaml` at the top level with the current M5 checker,
+   or pass `--interpreter=yaml`. The flag wins. The default `lines` mode
+   also checks compatibility with old copies that read fields line by line.
+   For those, open each rule with `- id:`, use a one-line exclusion list
+   and put comments on separate lines.
+
+   In YAML mode the validator allows a nonempty `implementation`, `detector`
+   or `pattern_<name>` string to name another enforcer. M5 still requires a
+   `pattern` on every pattern rule and checks only that pattern and its
+   optional companion. Run the checker with no files to check the catalog
+   against M5's requirements.
 
 ### 3. Report rule coverage
 

@@ -50,6 +50,18 @@ const BESIDE = new Map<string, string>([
   ["auth POST /auth/logout-all", "auth.session.manage"],
   // The registry gives this one to the feed listener alone.
   ["auth POST /feed/inbox", "inbox.post"],
+  // A person's page asks what it can name for an agent's token.
+  ...viewer("POST /feed/topics/own").map((at): [string, string] => [
+    at,
+    "topic.own",
+  ]),
+  // The pages of topics are a person's.
+  ...["list", "page", "question", "archive"].flatMap((name) =>
+    viewer(`POST /feed/topics/${name}`).map((at): [string, string] => [
+      at,
+      `topic.${name}`,
+    ]),
+  ),
   // Only a token asks for these.
   ["feed POST /feed/api", "api.describe"],
   ["feed POST /feed/teams/list", "teams.list"],
@@ -57,6 +69,16 @@ const BESIDE = new Map<string, string>([
   ["feed POST /feed/teams", "teams.create"],
   ["feed PUT /feed/teams", "teams.replace"],
   ["feed POST /feed/teams/remove", "teams.remove"],
+  ["feed POST /feed/topics/read", "topic.read"],
+  ["feed POST /feed/topics/wait", "topic.wait"],
+  ["feed POST /feed/topics/write", "topic.write"],
+  ["feed POST /feed/decisions/ask", "decision.ask"],
+  ...["list", "answer", "tell", "later"].flatMap((name) =>
+    ["feed", "auth"].map((listener): [string, string] => [
+      `${listener} POST /feed/decisions/${name}`,
+      `decision.${name}`,
+    ]),
+  ),
   ["feed POST /feed/export/start", "export.start"],
   ["feed POST /feed/export/page", "export.page"],
   ["host POST /v1/rollout/switch", "rollout.switch"],

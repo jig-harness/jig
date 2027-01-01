@@ -14,16 +14,20 @@ import {
   refuseKeeping,
 } from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { h, link, notice, setText } from "./dom.ts";
+import { focusTarget, h, link, notice, setText } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { isSilent } from "./health-model.ts";
-import { Frame, QuickLinks, themeControl } from "./frame.ts";
+import { countText, Frame, QuickLinks, themeControl } from "./frame.ts";
+import { isLoading, isPartial } from "./inbox-kinds.ts";
+import { itemIsSettled, waitingItems } from "./inbox-pulls.ts";
 import { InboxView } from "./inbox-view.ts";
+import { MergesTab } from "./inbox-merges.ts";
 import { Keyboard, LetterKeys } from "./keyboard.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
 import { mergeDeadline, mergeStatus } from "./merge-evidence.ts";
+import { MergesAsked } from "./merges-asked.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { endSession, ViewerProtocol } from "./protocol.ts";
@@ -37,8 +41,16 @@ import {
   createWorkingSet,
   hiddenNote,
 } from "./repo-picker.ts";
-import { relayHref, relayRoute, type Section } from "./routes.ts";
+import {
+  inboxHref,
+  relayHref,
+  relayRoute,
+  type Route,
+  type Section,
+} from "./routes.ts";
 import { SentAnswers } from "./sent-answers.ts";
+import { TopicQuestions } from "./topic-questions.ts";
+import { TopicsView } from "./topics-view.ts";
 import { ViewStore } from "./view-store.ts";
 import { indexedRecords } from "./view-store-idb.ts";
 import { destinations } from "./shortcuts.ts";
@@ -76,6 +88,7 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
   inbox: ["Inbox", ""],
+  topics: ["Topics", "What agents work on for you, and what you decided."],
   queue: [
     "Queue",
     "Queued in the tracker. Dispatch checks eligibility at pickup.",
@@ -129,6 +142,16 @@ function listText({ view }: LiveState): string {
 const NOTICES_GO_ON =
   "You are signed out. Notices could not be ended on this device. Block them in the browser’s settings for this site.";
 
+/** The item, or the question of a topic, that the way from `prior` to `route`
+ * closed. */
+function closedOnTheWay(prior: Route, route: Route): string | undefined {
+  if (route.section !== prior.section) return undefined;
+  if (!route.workId) return prior.workId;
+  return route.workId === prior.workId && prior.question && !route.question
+    ? `D${prior.question}`
+    : undefined;
+}
+
 export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const storage = browserStorage();
   const viewer =
@@ -151,6 +174,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     ["work", matchMedia("(max-width: 1050px)")],
     ["merge", matchMedia("(max-width: 965px)")],
     ["inbox", matchMedia("(max-width: 760px)")],
+    ["topics", matchMedia("(max-width: 760px)")],
   ]);
   const vault = new CredentialVault({
     storage,
@@ -161,6 +185,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   });
   const writes = new PersonalWrites(viewer, vault);
   const answers = new SentAnswers(viewer);
+  const topics = new TopicQuestions(viewer);
   const visits = new PushVisits(viewer);
   let push: PushSettings | undefined;
   const endDevice = async () => {
@@ -218,7 +243,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const conditionText = h("span", "");
   const conditionDiagnostic = h("span", "connection-diagnostic");
   condition.append(conditionText, conditionDiagnostic);
-  const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
+  const asked = new MergesAsked(() => queueMicrotask(paint));
+  const detail = new WorkDetail(viewer, new WorkActions(viewer, writes), asked);
   const credentials = new CredentialsView(vault, isPhone);
   const badge = new ReadyBadge();
   const grid = h("div", "view-grid");
@@ -253,6 +279,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let workList: WorkList | undefined;
   let refresh: () => void;
   let pickEpic = () => false;
+  let inboxPage: InboxView | undefined;
+  /** The list under Merges, once a person has opened that tab. */
+  let mergesTab: MergesTab | undefined;
   let defaultSelection: string | undefined;
   let pickLabel: string | undefined;
   /** The page's content was painted with rows. */
@@ -269,7 +298,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
 
   function openViewAt(): number | undefined {
     const selector = listVisible()
-      ? ":scope > :is(.list-column, .epic-column)"
+      ? ":scope > :is(.list-column, .epic-column):not(.inbox-list), .inbox-merges > .list-column"
       : ":scope > .work-detail";
     const value =
       grid.querySelector<HTMLElement>(selector)?.dataset.workConfirmed;
@@ -281,13 +310,64 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   });
 
   function detailUpdate() {
-    if (["inbox", "queue", "account"].includes(route.section)) return;
+    if (["topics", "queue", "account"].includes(route.section)) return;
+    if (route.section === "inbox" && !mergesTab) return;
+    const isTab = mergesTab?.isOpen === true;
     detail.update(
       state,
-      route,
-      opensFirst() ? defaultSelection : undefined,
+      mergesTab ? mergesTab.route(route) : route,
+      opensFirst() && (!mergesTab || isTab) ? defaultSelection : undefined,
       pickLabel,
     );
+  }
+
+  const onPick = (id: string | undefined, label: string | undefined) => {
+    if (defaultSelection === id && pickLabel === label) return;
+    defaultSelection = id;
+    pickLabel = label;
+    detailUpdate();
+  };
+
+  const inboxSettled = (item: Parameters<typeof itemIsSettled>[0]) =>
+    asked.settles(item) || itemIsSettled(item, writes, answers);
+
+  function mountInbox() {
+    const view = new InboxView(state, writes, viewer, answers, topics, asked);
+    refresh = () => {
+      view.update(state, route.workId, opensFirst(), route.tab);
+      if (route.workId && view.tab !== (route.tab ?? "all")) {
+        const href = inboxHref(view.tab, route.workId);
+        history.replaceState(history.state, "", href);
+        route = relayRoute(href);
+      }
+      if (view.tab === "merges")
+        mergesTab ??= new MergesTab(
+          viewer,
+          view,
+          detail.root,
+          workingSet,
+          inboxSettled,
+        );
+      mergesTab?.update(
+        state,
+        route.workId,
+        opensFirst(),
+        listVisible(),
+        onPick,
+      );
+    };
+    inboxPage = view;
+    content = {
+      suspend: () => {
+        view.dispose();
+        mergesTab?.suspend();
+      },
+      dispose: () => {
+        view.dispose();
+        mergesTab?.dispose();
+      },
+    };
+    grid.replaceChildren(view.root, view.detail);
   }
 
   function mountRecords(section: "work" | "merge" | "epic") {
@@ -301,12 +381,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const list = new WorkList(
       viewer,
       section,
-      (id, label) => {
-        if (defaultSelection === id && pickLabel === label) return;
-        defaultSelection = id;
-        pickLabel = label;
-        detailUpdate();
-      },
+      onPick,
       () => {
         route = relayRoute(location.hash);
         paint();
@@ -345,7 +420,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     filled = false;
     focusBelow = undefined;
     workList = undefined;
+    inboxPage = undefined;
     content?.dispose();
+    mergesTab = undefined;
     pickEpic = () => false;
     detail.dispose();
     defaultSelection = undefined;
@@ -358,9 +435,11 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       action.append(queue.action);
       grid.replaceChildren(queue.root);
     } else if (route.section === "inbox") {
-      const view = new InboxView(state, writes, viewer, answers);
-      refresh = () => view.update(state, route.workId, opensFirst());
-      content = view;
+      mountInbox();
+    } else if (route.section === "topics") {
+      const view = new TopicsView(state, viewer, topics);
+      refresh = () => view.update(state, route, opensFirst());
+      content = { root: view.root, dispose: () => view.dispose() };
       grid.replaceChildren(view.root, view.detail);
     } else if (route.section === "health") {
       const fleet = new FleetHealth(viewer, route.hostId);
@@ -409,10 +488,17 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
    * work that says it needs a decision while the Hub sends no Inbox item for it. */
   function decisions() {
     if (state.kept) return { open: 0, total: 0, at: relayHref("inbox") };
-    const open = [...(state.view?.inbox.values() ?? [])].filter(
-      (item) => !writes.answered(item) && !answers.settled(item),
-    ).length;
-    const others = unaskedWork(state.view).decisions;
+    const waiting = waitingItems(state, inboxSettled);
+    const open = waiting.length + topics.count;
+    // A review is counted already, with all that its pull request waits for.
+    const told = new Set(
+      waiting
+        .filter(({ category }) => category === "review-ready")
+        .map(({ workId }) => workId),
+    );
+    const others = unaskedWork(state.view, state.authority).decisions.filter(
+      ({ workId }) => !told.has(workId),
+    );
     return {
       open,
       total: open + others.length,
@@ -443,8 +529,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     badge.setScope(
       `${auth.instanceId}\0${auth.principalId}\0${auth.scopeDigest}`,
     );
-    if (state.view) badge.update(ready, badgeAsOfMs());
-    else if (state.phase === "unavailable") badge.clear(false);
+    // The first rows of a list still being read say too little.
+    if (state.view) {
+      if (!isLoading(state)) badge.update(ready, badgeAsOfMs());
+    } else if (state.phase === "unavailable") badge.clear(false);
   }
 
   function paintTop(connection: Said) {
@@ -464,7 +552,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       listed,
       ready,
       decisions: waiting.open,
-      decisionsPartial: Boolean(view?.health.degradedSources.length),
+      decisionsPartial: !state.kept && (isPartial(state) || topics.unread),
       capacityWaiting:
         phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
       hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
@@ -474,7 +562,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       ready,
       waiting.total,
       waiting.at,
-      Boolean(view?.health.degradedSources.length),
+      isPartial(state) || topics.unread,
     );
     epics.hidden = section !== "work" || listed;
     picker.update(state);
@@ -483,12 +571,26 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     setText(allWork, section === "account" ? "← Back to Work" : "← All work");
     main.dataset.section = section;
     main.toggleAttribute("data-open", workId !== undefined);
-    paintHeading(section, ready, pulls.length);
+    paintHeading(section, ready, pulls.length, waiting.open);
   }
 
-  function paintHeading(section: Section, ready: number, pulls: number) {
+  /** What stands beside the title: ready pull requests on Merge, and in the
+   * Inbox what waits, as its tabs and the menu say it. */
+  function headingCount(section: Section, ready: number, inbox: number) {
+    if (section === "merge") return String(ready);
+    if (section !== "inbox" || state.kept) return "";
+    const partial = isPartial(state) || topics.unread;
+    if (inbox) return countText(inbox, partial);
+    return partial ? "?" : "";
+  }
+
+  function paintHeading(
+    section: Section,
+    ready: number,
+    pulls: number,
+    inbox: number,
+  ) {
     const { view } = state;
-    const merge = section === "merge" && view !== undefined;
     const [all, summary] = headings[section];
     // A figure of Last 24 hours shows some work, which its chip names.
     const day = section === "work" && !!endedAtAddress();
@@ -497,10 +599,12 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       hidden.root.hidden = true;
     const isPart = section === "work" && (day || !hidden.root.hidden);
     const name = isPart ? "Work" : all;
-    const counted = merge && pulls ? String(ready) : "";
+    const isEmpty = section === "merge" && !pulls;
+    const counted = isEmpty ? "" : headingCount(section, ready, inbox);
     setText(heading, name);
     setText(count, counted);
-    count.hidden = !counted;
+    // In the Inbox its place is held, so that no number moves the title.
+    count.hidden = !counted && section !== "inbox";
     // What is hidden takes the place of what the list would hold.
     const about = hidden.root.hidden ? summary : "";
     setText(hint, about + (section === "work" ? hostsOnline(state) : ""));
@@ -508,7 +612,14 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       section === "work" || section === "health"
         ? " · Source coverage is partial"
         : " Source coverage is partial.";
-    setText(gaps, view?.health.degradedSources.length ? gap : "");
+    setText(
+      gaps,
+      section !== "inbox" &&
+        section !== "topics" &&
+        view?.health.degradedSources.length
+        ? gap
+        : "",
+    );
     guidance.hidden = !guidance.textContent;
   }
 
@@ -636,16 +747,22 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const unsubscribeVault = vault.subscribe(() => paint());
   const unsubscribeWrites = writes.subscribe(() => paint());
   const unsubscribeAnswers = answers.subscribe(() => paint());
+  topics.subscribe(() => paint());
   const unsubscribe = viewer.subscribe((next) => {
     const prior = state;
     state = next;
     workingSet.sync(next);
+    topics.sync(next);
     bindCredentials();
     const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
     if (scopeChanged) {
       badge.setScope(undefined);
+      asked.clear();
       palette.clear();
-      const clear = relayHref(route.section);
+      const clear =
+        route.section === "inbox"
+          ? inboxHref(route.tab)
+          : relayHref(route.section);
       history.replaceState(history.state, "", clear);
       route = relayRoute(clear);
       rebuild();
@@ -658,6 +775,36 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     );
     paint();
   });
+  /** Where the focus goes once the address leads from `prior` to `route`. */
+  function focusAfter(prior: Route) {
+    const opener = focusTarget(closedOnTheWay(prior, route), grid);
+    const opened =
+      route.workId !== prior.workId || route.question !== prior.question;
+    if (opened) showTop();
+    if (
+      route.section === prior.section &&
+      route.tab !== prior.tab &&
+      !(route.workId && opened)
+    ) {
+      // The list changed under the tabs, and the person is still at them.
+      inboxPage?.focusTab();
+    } else if (route.workId && !opener) {
+      const panel = grid.querySelector<HTMLElement>(".work-detail");
+      panel?.focus({ preventScroll: true });
+      if (narrow.matches || ownPage.get(route.section)?.matches)
+        panel?.scrollIntoView({ block: "start" });
+    } else if (opener) {
+      // Back where the item was opened from, in a list that may be long.
+      opener.focus();
+    } else if (
+      route.section !== "health" ||
+      !content?.root?.contains(document.activeElement)
+    ) {
+      // Choosing a host keeps focus on the filter or card that chose it.
+      title.focus({ preventScroll: true });
+    }
+  }
+
   window.addEventListener(
     "popstate",
     () => {
@@ -679,28 +826,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         workList?.restoreGroupFromAddress();
       }
       paint();
-      const opener =
-        prior.workId && !route.workId && route.section === prior.section
-          ? [...grid.querySelectorAll<HTMLElement>("[data-focus]")].find(
-              ({ dataset }) => dataset.focus === prior.workId,
-            )
-          : undefined;
-      if (route.workId !== prior.workId) showTop();
-      if (route.workId) {
-        const panel = grid.querySelector<HTMLElement>(".work-detail");
-        panel?.focus({ preventScroll: true });
-        if (narrow.matches || ownPage.get(route.section)?.matches)
-          panel?.scrollIntoView({ block: "start" });
-      } else if (opener) {
-        // Back where the item was opened from, in a list that may be long.
-        opener.focus();
-      } else if (
-        route.section !== "health" ||
-        !content?.root?.contains(document.activeElement)
-      ) {
-        // Choosing a host keeps focus on the filter or card that chose it.
-        title.focus({ preventScroll: true });
-      }
+      focusAfter(prior);
     },
     { signal },
   );
@@ -809,6 +935,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeVault();
     unsubscribeWrites();
     unsubscribeAnswers();
+    topics.dispose();
     workingSet.dispose();
     vault.close();
     badge.dispose();

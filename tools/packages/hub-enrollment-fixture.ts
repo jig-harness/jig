@@ -117,7 +117,6 @@ import {
   throwCollected,
   verifiedHostsOf,
 } from "./hub-enrollment-helpers.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
 const systemNow = () => Temporal.Now.instant().epochMilliseconds;
@@ -206,6 +205,8 @@ export async function openHub(
     /** Wraps each handler for hosts, to see what a host asks. */
     readonly watched?: (kind: string, handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    /** Hears which part of the identity operations failed. */
+    readonly onDefect?: (phase: string) => void;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
       Pick<ConnectorIntakeOptions, "config" | "sources" | "clock">
@@ -515,6 +516,8 @@ export async function openHub(
         hub,
         instance: config.instance,
         signingKey,
+        databasePath: config.databasePath,
+        onDefect: options.onDefect ?? (() => undefined),
         dashboardOrigin,
         now: scratch.clock.now,
         frontSecret: FRONT_SECRET,
@@ -640,6 +643,7 @@ export async function openHub(
         monotonicMs: scratch.elapsedMs,
       };
       pushDelivery = startOptionalPushDelivery({
+        databasePath: config.databasePath,
         instanceId,
         dashboardOrigin,
         recoveryEpoch: hub.fence.recoveryEpoch,
@@ -651,6 +655,7 @@ export async function openHub(
         config: options.push,
         defaultCoalesceMs: 20,
         store: pushStore,
+        onDefect: identityOptions.onDefect,
       });
       opened.pushDelivery = pushDelivery;
       return {
@@ -862,31 +867,18 @@ export const hello = (previousIncarnation?: string) => ({
 
 /** Join as a person does, who asks again when the Hub was too slow to answer.
  * The Hub commits a join on its own thread, so one slow sync of a busy disk
- * takes the request past its deadline. A Hub that enrolled the host before its
- * answer came too late is not asked again: that would leave two hosts. */
+ * takes the request past its deadline. A host that the Hub may have enrolled
+ * ends with `join-uncertain` and is not asked again: that would leave two. */
 export async function joinUntilAnswered(
   host: ReturnType<typeof openHost>,
   asked?: JoinRequest,
 ) {
   const until = performance.now() + 30_000;
-  const active = () =>
-    host.hub.admin
-      .hosts()
-      .filter(({ status }) => status === "active")
-      .map(({ hostId }) => hostId);
   for (;;) {
-    const before = active();
     try {
       return await host.join(asked);
     } catch (error) {
-      if (!waitsItOut(error)) throw error;
-      const late = active().filter((hostId) => !before.includes(hostId));
-      if (late.length > 0)
-        throw new HubFixtureError(
-          `The Hub enrolled ${late.join(", ")} but answered too late; a second join would leave two hosts`,
-          { cause: error },
-        );
-      if (performance.now() >= until) throw error;
+      if (!waitsItOut(error) || performance.now() >= until) throw error;
       await Bun.sleep(250);
     }
   }

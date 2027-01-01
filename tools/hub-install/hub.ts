@@ -28,6 +28,7 @@ import {
   layoutWith,
   pathsOf,
 } from "./layout.ts";
+import { BUBBLEWRAP, bubblewrapProblem } from "./machine-tools.ts";
 import { readTailscale } from "./machine.ts";
 import {
   configureServe,
@@ -199,6 +200,30 @@ function removeStaging(layout: HubInstallLayout): void {
   ]);
 }
 
+/** The service accounts, once the agents' own can start the isolation. The
+ * checks before a first install could only try it as another person. Lingering
+ * returns before the account's user manager runs, and the manager's processes
+ * count towards the account's limits: so it is started, and waited for, first. */
+export function prepareAccounts(
+  runner: Runner,
+  layout: HubInstallLayout,
+): Accounts {
+  const accounts = ensureAccounts(runner, layout);
+  const manager = `user@${accounts.agents.uid}.service`;
+  const started = runner(["systemctl", "start", manager], {
+    timeoutMs: 120_000,
+  });
+  const problem =
+    started.exitCode === 0
+      ? bubblewrapProblem(runner, BUBBLEWRAP, 0, accounts.agents)
+      : `The user manager of ${accounts.agents.name} did not start (${started.stderr.trim() || "no answer from systemctl"}). The agents' services need it. Look at journalctl -u ${manager} and correct what it names, for example a process limit set for the account.`;
+  if (problem !== undefined)
+    throw new HubInstallError(
+      `${problem} This run started no Jig service. Run the installer again afterwards.`,
+    );
+  return accounts;
+}
+
 export async function setupHub(options: SetupOptions): Promise<SetupResult> {
   if (process.getuid?.() !== 0)
     throw new HubInstallError(
@@ -215,7 +240,7 @@ export async function setupHub(options: SetupOptions): Promise<SetupResult> {
     throw new HubInstallError(`No installed hub program at ${installed}/hub`);
 
   return await lockedFile(layout.lockFile, async () => {
-    const accounts = ensureAccounts(runner, layout);
+    const accounts = prepareAccounts(runner, layout);
     ensurePrivateDirectories(layout, paths, accounts.hub);
     removeStaging(layout);
     ensureSecrets(paths, accounts.hub);

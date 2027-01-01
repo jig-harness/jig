@@ -31,6 +31,7 @@ import {
   nativeViewerRepositories,
   viewerRepositories,
 } from "./connectors-config.ts";
+import { DEFECT_LOG_EVENTS, type DefectPhase } from "./defect-log.ts";
 import { createDispatch } from "./dispatch.ts";
 import { atStep, checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
@@ -110,6 +111,7 @@ import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { hubExportHandlers } from "../viewer/hub-export.ts";
 import { EXPORT_LOG_EVENTS, logLeftOut } from "./export-log.ts";
+import { UNREADABLE_WORK_EVENTS } from "./unreadable-work-log.ts";
 import { LOOP_STALL_LOG_EVENTS, loopStallLog } from "./loop-stall-log.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 import {
@@ -424,6 +426,9 @@ async function serve(
       generation: anchor.authorityGeneration,
     },
     signingKey: config.signingKey,
+    databasePath: storage.databasePath,
+    onDefect: (phase: DefectPhase) =>
+      logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,
     oidc: provider?.access,
@@ -806,6 +811,7 @@ async function serve(
   pushDelivery = await startup.step("startup.push", () =>
     observeLoopPass("startup.push", () =>
       startOptionalPushDelivery({
+        databasePath: storage.databasePath,
         instanceId: storage.instance.instanceId,
         dashboardOrigin: server.dashboardOrigin,
         recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -902,24 +908,8 @@ export async function run(command: "start" | "provision", args: string[]) {
         ...SIGN_IN_LOG_EVENTS,
         ...RUN_OUT_LOG_EVENTS,
         ...EXPORT_LOG_EVENTS,
-        "hub.defect": {
-          phase: {
-            codes: [
-              "request",
-              "clock",
-              "startup",
-              "administration",
-              "pickups",
-              "rounds",
-              "followups",
-              "adoptions",
-              "lapses",
-              "unknown-writes",
-              "push",
-            ],
-          },
-          listener: { labels: ["host", "webhooks", "feed", "auth"] },
-        },
+        ...UNREADABLE_WORK_EVENTS,
+        ...DEFECT_LOG_EVENTS,
         ...ADOPTION_LOG_EVENTS,
         "hub.unknown-write-found": { reservationId: "identifier" },
         "hub.attempt-lapsed": {

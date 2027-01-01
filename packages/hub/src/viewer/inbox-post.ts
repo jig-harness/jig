@@ -15,6 +15,7 @@ import {
   MAX_INBOX_LIST,
   MAX_INBOX_LIST_BYTES,
   MAX_INBOX_POSTS_PER_HOUR,
+  QUESTION_BELONGS_TO_A_TOPIC,
 } from "@jig/protocol/inbox-post";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
@@ -35,6 +36,13 @@ export interface InboxPostOptions {
 
 function refusal(code: string): RequestRefusal {
   if (code === "busy") return new RequestRefusal("hub-busy");
+  if (code === "question-refused")
+    return new RequestRefusal(
+      "invalid-request",
+      undefined,
+      undefined,
+      QUESTION_BELONGS_TO_A_TOPIC,
+    );
   return new RequestRefusal(isRefusalCode(code) ? code : "recovery-paused");
 }
 

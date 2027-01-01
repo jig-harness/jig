@@ -204,7 +204,7 @@ function parentRefOf(row: ItemRow, value: string | undefined) {
   return { parentIssueRef: parent };
 }
 
-function viewOf(
+export function viewOf(
   row: ItemRow,
   facets: ReadonlyMap<string, readonly string[]>,
 ): SourceItemView {
@@ -303,7 +303,9 @@ const columns = sql.raw(
 );
 export const sourceItemFields = sql`${columns},${facets}`;
 
-function decodeFacets(body: string): ReadonlyMap<string, readonly string[]> {
+export function decodeFacets(
+  body: string,
+): ReadonlyMap<string, readonly string[]> {
   const values = new Map<string, string[]>();
   const pairs = parseStoredJson(body);
   if (!Array.isArray(pairs))

@@ -21,6 +21,7 @@ import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
 import { holdsWork, LAPSED } from "./lapse.ts";
+import { pastDamage, tried } from "./past-damage.ts";
 import {
   madeEffect,
   managedPulls,
@@ -40,7 +41,7 @@ import {
   takeoverOf,
 } from "./pull-takeover.ts";
 import { ASKED } from "./question-record.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import { canonicalJson, offerPayloadOf, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
   type RepoHoldLabels,
@@ -535,7 +536,7 @@ interface MergeProof extends SourceItemRef {
  * for each of these. Nearly every pull request of a hub's history is one, so
  * the statement that finds the managed pulls leaves them out. One that no
  * proven opening effect leads to, such as one that was handed over, stays in. */
-const followedUp = sql`(typeof(i.number)='text'
+const followedUp = (isPast: boolean) => sql`(typeof(i.number)='text'
   AND json_extract(i.settlement,'$.version')=1
   AND EXISTS (SELECT 1 FROM effect AS e CROSS JOIN attempt AS a
       ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
@@ -546,7 +547,8 @@ const followedUp = sql`(typeof(i.number)='text'
       CROSS JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
       CROSS JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
     WHERE a.p='work' AND a.work_id=i.work_id
-      AND a.terminal='completed' AND json_extract(o.payload,'$.followup') IS NOT NULL))`;
+      AND a.terminal='completed'
+      AND json_extract(${isPast ? offerPayloadOf(sql`i.work_id`, true) : sql`o.payload`},'$.followup') IS NOT NULL))`;
 
 /** The managed pulls of every listed repository in one statement, without those
  * whose follow-up is over. Finding the openings reads every effect, so it is
@@ -569,11 +571,12 @@ export function managedProofs(
         ? sql`p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))`
         : sql`repo IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
   const scopes = sql`SELECT * FROM (${repoScopes}) WHERE ${scopeFilter}`;
+  const isPast = pastDamage(tx) !== undefined;
   return tx.all<MergeProof>(sql`
     WITH scopes AS MATERIALIZED (${scopes}),
     managed AS MATERIALIZED (
       SELECT p,forge,repo,number,MAX(opener) AS opener FROM (
-        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`)})
+        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`, isPast)})
         UNION ALL
         SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT),NULL
           FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}
@@ -594,7 +597,7 @@ export function managedProofs(
       EXISTS (SELECT 1 FROM attempt a WHERE a.p='work' AND a.work_id=i.work_id) AS attempted
     FROM found AS i
     WHERE CASE WHEN json_extract(i.settlement,'$.outcome')='merged'
-      THEN NOT ${followedUp} ELSE i.source_state IS NOT 'closed' END
+      THEN NOT ${followedUp(isPast)} ELSE i.source_state IS NOT 'closed' END
     ORDER BY i.p,i.forge,i.repo,i.number
   `);
 }
@@ -612,7 +615,12 @@ export function managedPullRoster(
   for (const proof of managedProofs(tx, repositoryIds)) {
     const id = workIdOf(proof);
     if (!id) continue;
-    const state = rosterFollowup(tx, id, proof, nowMs);
+    // One whose records are damaged isn't known to be done.
+    const state = tried(
+      tx,
+      () => rosterFollowup(tx, id, proof, nowMs),
+      () => undefined,
+    );
     if (state !== "done") {
       members.push(id);
       needsFreshSource ||= proof.attempted !== 0n && state !== undefined;

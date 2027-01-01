@@ -127,7 +127,11 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
     hub,
     clock,
 
-    readPull: (work: Delivery, facts: Partial<Forge> = {}) =>
+    readPull: (
+      work: Delivery,
+      facts: Partial<Forge> = {},
+      rest: Partial<TrustedReadCommit> = {},
+    ) =>
       commitRead(
         hub,
         work.pull,
@@ -142,6 +146,7 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
           },
         ],
         clock.ms,
+        rest,
       ),
 
     readIssue: (

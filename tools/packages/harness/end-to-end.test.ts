@@ -46,6 +46,7 @@ import {
   message,
   newAttempt,
   planAgent,
+  traceRefusalTime,
   waitForAttemptExit,
 } from "./session.ts";
 import {
@@ -78,7 +79,8 @@ describe.skipIf(
   let installed: Home;
 
   beforeAll(async () => {
-    suite = await startSuite({ managed: !noIsolation });
+    const managed = !noIsolation;
+    suite = await startSuite({ managed, editHarness: traceRefusalTime });
     const first = await installInto(suite, "first");
     expectSpawnExit(first.ran, 0, "jig install");
     installed = first;
@@ -610,13 +612,11 @@ describe.skipIf(
       async () => {
         planAgent(suite, conflictPlan());
         const attempt = newAttempt(suite, "unconfirmed");
-        const deadlineAtMs = Temporal.Now.instant().epochMilliseconds + 9_000;
-        const order = attempt.order({}, { deadlineAtMs });
-        const session = await begin(attempt, order);
-        expect(await session.retriedRefusal(7_000)).toBe(
-          "dependency-unavailable",
-        );
-        expectSpawnExit(await session.ended(), 1, "an unconfirmed order");
+        const session = new Dispatcher(suite, installed, attempt.root, {
+          ...SECRETS,
+          JIG_TEST_STAMP_REFUSAL: "1",
+        });
+        await session.expectUnconfirmed(installed, attempt);
       },
       SLOW,
     );

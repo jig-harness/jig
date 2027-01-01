@@ -1,7 +1,7 @@
 // Scope: one line of the Work table: what an item is, where it stands and how
 // big its change is. Everything else it has to say is in its details.
 import type { AccountBudget, ViewerRowUpdate } from "@jig/protocol/contract";
-import { h, replaceWithFocus, words } from "./dom.ts";
+import { button, h, replaceWithFocus, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import {
   priorityMark,
@@ -215,4 +215,42 @@ function workAnchor(panel: HTMLElement, table: HTMLUListElement) {
       return { next, top };
   }
   return undefined;
+}
+
+/** Says that the rows left the chosen order, with the press that restores it. */
+export function orderNotice(mayPress: boolean, onPress: () => void) {
+  const sort = button("Sort rows");
+  sort.dataset.focus = "restore-work-order";
+  sort.disabled = !mayPress;
+  sort.addEventListener("click", onPress);
+  return h("p", "work-order-note", "Rows are out of the chosen order.", sort);
+}
+
+/** Something open over or beside the list that a re-sort would move under. */
+const OPEN_LAYER =
+  'dialog[open], .filter-toggle[aria-expanded="true"], [role="combobox"][aria-expanded="true"]';
+
+/** Whether a person is at the top of the page, with nothing open or in use. */
+export const isUntouched = (list: HTMLElement): boolean =>
+  !document.querySelector(OPEN_LAYER) &&
+  document.visibilityState === "visible" &&
+  list.getBoundingClientRect().top >= 0 &&
+  !list.contains(document.activeElement);
+
+/** The lines of the table, each found again by its work. */
+export function tableOf(
+  rows: readonly { readonly row: ViewerRowUpdate }[],
+  context: Parameters<typeof tableRow>[1],
+): HTMLUListElement {
+  const table = h(
+    "ul",
+    "work-rows work-table",
+    ...rows.map(({ row }) => {
+      const line = tableRow(row, context);
+      line.dataset.workId = row.workId;
+      return line;
+    }),
+  );
+  table.setAttribute("aria-label", "Work");
+  return table;
 }

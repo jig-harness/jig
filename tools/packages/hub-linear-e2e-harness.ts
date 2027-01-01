@@ -137,6 +137,7 @@ export function openAttempts(
   world: Awaited<ReturnType<typeof openE2eWorld>>,
   harness: Parameters<typeof makeStubHarness>[3] = {},
   runnerChecks: Partial<AttemptRunners> = {},
+  publisherSleep?: Parameters<typeof hostEffects>[5],
 ) {
   const capture = join(world.dir, "worker-capture.json");
   const raw = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
@@ -154,7 +155,14 @@ export function openAttempts(
   const log = (event: string, details?: object) => {
     events.push({ event, ...(details ? { details } : {}) });
   };
-  const effects = hostEffects(config, state.current().hostId, hub, clock, log);
+  const effects = hostEffects(
+    config,
+    state.current().hostId,
+    hub,
+    clock,
+    log,
+    publisherSleep,
+  );
   const shutdown = new AbortController();
   const ports = {
     ...effects,

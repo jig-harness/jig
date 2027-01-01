@@ -1,6 +1,7 @@
 // Scope: the dispatcher's side of a `jig stdio` session, for the end-to-end
 // suite: the attempt's directory with its frozen snapshot, the orders, and a
 // process whose frames are written and read one at a time with a deadline.
+import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import {
   mkdirSync,
@@ -11,6 +12,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { ifThere } from "../../../packages/harness/src/proc.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
@@ -450,6 +452,24 @@ export const guardsOf = (harness: number): number[] =>
     .filter((name) => ifThere(() => isGuardOf(harness, name)) === true)
     .map(Number);
 
+/** Stamp refusals in the installed test program, before they enter the pipe. */
+export function traceRefusalTime(bundle: string): string {
+  const shebang = /^#![^\n]*\n/.exec(bundle)?.[0] ?? "";
+  return `${shebang}if (process.env.JIG_TEST_STAMP_REFUSAL === "1") {
+  const write = process.stdout.write;
+  process.stdout.write = function (chunk, ...args) {
+    const sentAtMs = Temporal.Now.instant().epochMilliseconds;
+    const written = write.call(this, chunk, ...args);
+    if (typeof chunk === "string" && chunk.startsWith("{") &&
+        JSON.parse(chunk).kind === "worker.refused") {
+      process.stderr.write("test refusal sent at " + sentAtMs + "\\n");
+    }
+    return written;
+  };
+}
+${bundle.slice(shebang.length)}`;
+}
+
 /** A `jig stdio` process, spoken to one frame at a time. */
 export class Dispatcher {
   private readonly child;
@@ -497,25 +517,50 @@ export class Dispatcher {
     return this.raw(`${JSON.stringify(frame)}\n`);
   }
 
-  /** The code of the next frame, a refusal that takes at least `leastMs`. */
-  async refusal(leastMs = 0) {
-    const sinceMs = performance.now();
-    const frame = await this.next();
-    if (performance.now() - sinceMs < leastMs)
-      throw new Defect("the harness refused too soon");
-    return frame?.payload.code;
+  /** The code of the next frame, a refusal. */
+  async refusal() {
+    return (await this.next())?.payload.code;
   }
 
-  /** Reads a first refresh, a fresh retry refresh, and a refusal after at least `leastMs`. */
-  async retriedRefusal(leastMs: number) {
+  /** Sends an order whose retry will go unanswered and checks when it was refused. */
+  async expectUnconfirmed(home: Home, attempt: Attempt): Promise<void> {
+    await this.send(handshake(home, true));
+    assert.equal((await this.next())?.kind, "harness.handshake");
+    const deadlineAtMs = Temporal.Now.instant().epochMilliseconds + 9_000;
+    await this.send(attempt.order({}, { deadlineAtMs }));
+    assert.equal(
+      await this.retriedRefusal(deadlineAtMs),
+      "dependency-unavailable",
+    );
+    const result = await this.ended();
+    expectSpawnExit(result, 1, "an unconfirmed order");
+    const sentAt = /^test refusal sent at (\d+)$/m.exec(result.stderr)?.[1];
+    assert.ok(sentAt, "the harness did not record its refusal time");
+    assert.ok(
+      Number(sentAt) >= deadlineAtMs,
+      `the harness refused at ${sentAt} before its deadline ${deadlineAtMs}`,
+    );
+  }
+
+  /** Reports that evidence is unavailable, then reads a fresh retry and the refusal. */
+  private async retriedRefusal(deadlineAtMs: number) {
     const first = await this.next();
     if (first?.kind !== "worker.evidence.refresh")
       throw new Defect(`expected first refresh, got ${first?.kind}`);
-    const sinceMs = performance.now();
+    const leftMs = deadlineAtMs - Temporal.Now.instant().epochMilliseconds;
+    await this.send({
+      ...message("error", {
+        code: "rate-limited",
+        reason: "Ask later.",
+        // Leave the final refresh within its five-second wait.
+        retryMs: Math.max(0, leftMs - 3_000),
+      }),
+      replyTo: first.id,
+    });
     const second = await this.next();
     if (second?.kind !== "worker.evidence.refresh" || second.id === first.id)
       throw new Defect("expected a second refresh with a fresh id");
-    return this.refusal(Math.max(0, leastMs - (performance.now() - sinceMs)));
+    return this.refusal();
   }
 
   /** The next frame, or undefined when the program closed its output. */

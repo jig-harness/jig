@@ -7,10 +7,18 @@
 import { sql } from "drizzle-orm/sql";
 import { byCodeUnit } from "../../core/source-bindings/checkpoint.ts";
 import { first, HubStorageError, type Queries } from "../connection.ts";
-import { canonicalJson, parseStoredJson } from "../records.ts";
+import { canonicalJson } from "../records.ts";
 import type { Boundary } from "./boundary.ts";
-import { measurementPurges } from "./erased.ts";
-import { coveredBy, isNames, repositoriesNow } from "./kept-names.ts";
+import { measurementPurges, pullPurges } from "./erased.ts";
+import {
+  coveredBy,
+  endedWithPull,
+  isNames,
+  keptRowIn,
+  readable,
+  type StoredRow,
+  repositoriesNow,
+} from "./kept-names.ts";
 import {
   countedAt,
   countedOrder,
@@ -21,6 +29,7 @@ import {
   nonNegative,
   readEvidence,
 } from "./model.ts";
+import { keptAfter } from "./periods.ts";
 import { type TokenLine, tokenLines } from "./run-parts.ts";
 import { keptModel, keptStage } from "./run-words.ts";
 import { isDisputed } from "./samples.ts";
@@ -213,43 +222,16 @@ const isEntry = (value: unknown) => {
   );
 };
 
-/** What is read, or undefined where a stored row is damaged. */
-function readable<Value>(read: () => Value): Value | undefined {
-  try {
-    return read();
-  } catch (error) {
-    if (
-      error instanceof HubStorageError &&
-      (error.code === "invalid-database" || error.code === "invalid-input")
-    )
-      return undefined;
-    throw error;
-  }
-}
-
 /** The kept row and the repositories it names, or undefined when any part of it
  * cannot be read, or cannot be written again as it is. */
-export function runRecordIn({
-  binding,
-  body,
-}: {
-  readonly binding: string;
-  readonly body: string;
-}) {
-  const names = parseStoredJson(binding);
-  const record = fields(parseStoredJson(body));
-  if (
-    !isNames(names) ||
-    record?.version !== 1 ||
-    !Array.isArray(record.reports) ||
-    !record.reports.every(isEntry) ||
-    !fits(record, RECORD) ||
-    readable(() => canonicalJson(record)) === undefined
-  )
-    return undefined;
-  const { repositories = [], ...kept } = record as unknown as RunRecord;
-  return { record: kept as RunRecord, names: [...names, ...repositories] };
-}
+export const runRecordIn = (row: StoredRow) =>
+  keptRowIn<RunRecord>(
+    row,
+    (record) =>
+      Array.isArray(record.reports) &&
+      record.reports.every(isEntry) &&
+      fits(record, RECORD),
+  );
 
 const sameRun = (one: KeptReport, other: KeptReport) =>
   one.kind === other.kind && one.run === other.run;
@@ -294,7 +276,7 @@ function withRun(
 
 /** How long the binding may be. It is part of an index, and PostgreSQL refuses
  * an entry of one above 2,704 bytes. */
-const MAX_BINDING = 1_000;
+export const MAX_BINDING = 1_000;
 
 interface Attempt {
   readonly workId: string;
@@ -302,27 +284,37 @@ interface Attempt {
 }
 
 /** Keep what was said of one run, in the decision that stored it. No state of
- * the row refuses the report. False when nothing was written. */
+ * the row refuses the report. A run that ended too long ago leaves nothing, and a
+ * row of one that upkeep has yet to remove counts as gone. False when nothing was
+ * written. */
 export function keepRunRecord(
   tx: Queries,
   { workId, attempt }: Attempt,
   statements: readonly KeptReport[],
   /** Of the work at each statement, empty when not all of it is known. */
   boundaries: readonly Boundary[],
+  nowMs: number,
 ): boolean {
+  const after = keptAfter(nowMs);
   const row = first<{ body: string; binding: string }>(
     tx,
     sql`SELECT body,binding FROM event_record
-      WHERE p='work' AND family=${RUN_RECORD} AND entity=${workId} AND revision=${attempt}`,
+      WHERE p='work' AND family=${RUN_RECORD} AND entity=${workId} AND revision=${attempt}
+        AND occurred_ms>${after}`,
   );
   const held = row && runRecordIn(row);
-  const isPurged = measurementPurges(tx).length > 0;
+  const isPurged =
+    measurementPurges(tx).length > 0 || pullPurges(tx).length > 0;
   const isKnown = boundaries.every((boundary) => boundary.length > 0);
   const now = isKnown && !isPurged ? [] : repositoriesNow(tx, [workId])(workId);
   const named = [...(held?.names ?? []), ...boundaries.flat()];
   const covered = coveredBy(tx);
+  const ended = endedWithPull(tx, [workId]);
   const [earliest, ...later] = statements.filter(
-    ({ atMs }) => !isPurged || !covered([...named, ...now], atMs),
+    ({ atMs }) =>
+      atMs > after &&
+      (!isPurged ||
+        (!covered([...named, ...now], atMs) && !ended(workId, atMs, attempt))),
   );
   if (!earliest) return false;
   const record = withRun(
@@ -426,7 +418,11 @@ function isTold(record: RunRecord | undefined, statement: KeptReport) {
 /** Take up the stored reports that no row holds: those from before the Hub kept
  * these rows, and those that an older Hub took in. A report that cannot be read
  * is passed over, so it stops no upkeep. True while there are more. */
-export function recordStoredRuns(tx: Queries, partition: string) {
+export function recordStoredRuns(
+  tx: Queries,
+  partition: string,
+  nowMs: number,
+) {
   const after = looked.get(tx);
   if (partition !== "work" || after === null) return false;
   const [atMs, source, eventId, revision] = after ?? [0, "", "", 0];
@@ -463,6 +459,7 @@ export function recordStoredRuns(tx: Queries, partition: string) {
         { workId, attempt },
         said.map((one) => statementOf(one.report, one.lines, leaseId)),
         said.map((one) => one.report.boundary ?? []),
+        nowMs,
       );
     };
     if (readable(keep)) hasWritten = true;

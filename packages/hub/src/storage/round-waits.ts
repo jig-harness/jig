@@ -2,7 +2,11 @@
 // review. The readiness read keeps the start so the deadline survives restart.
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
-import { headChecks, type PullReadinessFacts } from "../core/pull-readiness.ts";
+import {
+  awaitsChecks,
+  headChecks,
+  type PullReadinessFacts,
+} from "../core/pull-readiness.ts";
 import {
   awaitsReviewWitness,
   conflictBase,
@@ -16,13 +20,14 @@ import {
 } from "../drives/round.ts";
 import { first, type Queries } from "./connection.ts";
 import { answeredPoints } from "./publication.ts";
+import type { ChecksRead } from "./pull-waits.ts";
 import {
   failedReadinessSince,
   openPullsWithLatest,
   readinessDeadlinesAfter,
   unreadSince,
 } from "./readiness-attempt.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, jsonOrNone, offerPayloadOf } from "./records.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import type { SourceItemRef, TrustedRead } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
@@ -97,7 +102,7 @@ export function clearedConflict(
 ): boolean {
   if (!compared) return false;
   const round = (field: string) =>
-    sql.raw(`json_extract(o.payload,'$.round.${field}')`);
+    sql`json_extract(${offerPayloadOf(workId)},${sql.raw(`'$.round.${field}'`)})`;
   return !!first(
     db,
     sql`SELECT 1 FROM attempt_recovery AS r
@@ -151,31 +156,41 @@ export function roundWaitOfRead(
   pull: Pull,
   facts: PullReadinessFacts,
   complete: boolean,
-): Wait | undefined {
-  if (pull.state !== "open" || !pull.headSha) return undefined;
+): { readonly wait?: Wait; readonly checks: ChecksRead } {
+  const none = { checks: { awaited: false, isUnchanged: false } };
+  if (pull.state === undefined)
+    return { checks: { awaited: undefined, isUnchanged: false } };
+  if (pull.state !== "open" || !pull.headSha) return none;
   const found = reasonOfRead(
     db,
     ref,
     complete ? reviewEvidenceAt(facts, pull.observedAtMs) : undefined,
     pull,
   );
-  if (!found) return undefined;
+  if (!found) return none;
   const isOlder = found === "older-conflict";
   const reason = isOlder ? "evidence" : found;
   const prior = latestEvent(db, ref.partition, PULL_READINESS, ref.item);
   const known = waitOn(db, ref, prior, pull.headSha);
   // An incomplete page of checks or comments cannot prove the known wait
   // ended. Keep it until a sufficient read shows a change.
+  const unknown = { checks: { awaited: undefined, isUnchanged: false } };
   if (reason === "evidence" && known)
-    return keptWait(known, pull.observedAtMs, isOlder);
+    return { wait: keptWait(known, pull.observedAtMs, isOlder), ...unknown };
   const evidence = evidenceOf(pull, facts, complete);
   const continues =
     known?.wait.reason === reason && known.wait.evidence === evidence;
-  return {
+  const wait = {
     reason,
     evidence,
     since: continues ? confirmedStart(known) : pull.observedAtMs,
     ...(isOlder ? { withLook: null } : {}),
+  };
+  if (reason === "evidence") return { wait, ...unknown };
+  // A reviewer hides a check that still runs beside it.
+  return {
+    wait,
+    checks: { awaited: awaitsChecks(facts), isUnchanged: !!continues },
   };
 }
 
@@ -327,13 +342,14 @@ function handoff(
 
 /** Read the deadlines for Work and Inbox to wake without another forge read. */
 export function repairWaitDeadlinesAfter(fromMs: number) {
-  const since = sql`COALESCE(json_extract(e.body,'$.roundWait.countedFrom'),json_extract(e.body,'$.roundWait.since'))`;
+  const body = jsonOrNone(sql`e.body`);
+  const since = sql`COALESCE(json_extract(${body},'$.roundWait.countedFrom'),json_extract(${body},'$.roundWait.since'))`;
   return sql`
     SELECT i.p AS partition,i.item,${since}+${WAIT_MS} AS at
     FROM ${openPullsWithLatest(PULL_READINESS)}
     WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_state='open'
       AND ${since}>${fromMs - WAIT_MS}
-      AND i.head_sha=json_extract(e.body,'$.headSha')
+      AND i.head_sha=json_extract(${body},'$.headSha')
     UNION ALL ${readinessDeadlinesAfter(fromMs, WAIT_MS)}
   `;
 }

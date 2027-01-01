@@ -23,27 +23,53 @@ per rule, which is exactly what a rules catalog exists to avoid.
 
 Each rule carries `exclude` globs (where it's silent, e.g. tests) and a
 `severity`: `critical` fails the check; `warning`/`info` report but pass, unless
-`STRICT=1` promotes everything to blocking.
+`STRICT=1` promotes everything to blocking. A severity outside those three is
+refused with the could-not-check exit code, never read as a warning.
 
 ## Usage
 
-```sh
-# check specific files (in a hook/CI, the staged/changed code files)
-RULES=.adr-rules.yaml bun adr-rules-check.ts $(git diff --cached --name-only --diff-filter=ACM)
+Run the checker from a pinned Jig checkout. To copy just the runtime, keep
+`adr-rules-check.ts` in `modules/M5-adr-practice/reference/decisions-to-checks/`
+and copy `plugin/shared/adr-rule-fields.ts`, `lib/findings.ts`, `lib/vendor/js-yaml.mjs` and
+`lib/vendor/js-yaml.LICENSE` under the same root. Include
+`lib/vendor/js-yaml.d.mts` for type checking.
 
-# fail on warnings too
-STRICT=1 RULES=.adr-rules.yaml bun adr-rules-check.ts <files...>
+From your repository root, set `JIG` to that checkout or copy. This hook
+checks the working-tree contents of staged names under `src/`. Adjust that
+path to your code. An unstaged edit can differ from what you commit, so
+also check the committed tree in [CI](../../mappings.md).
+
+```sh
+set -e
+list="$(mktemp)"
+trap 'rm -f "$list"' EXIT
+git diff --cached --name-only -z --no-renames --diff-filter=ACMT -- src/ > "$list"
+RULES=.adr-rules.yaml xargs -0 bun "$JIG/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts" < "$list"
 ```
 
-`RULES` names the catalog (default `.adr-rules.yaml`). With no files given it
-passes. Exit codes: 0 no blocking violation, 1 a `critical` violation (or any
-violation under `STRICT=1`), 2 a missing rules file or an invalid pattern.
-Binary files are skipped for deny-on-match rules. The interpreter reads
-`pattern_rules` line by line rather than through a YAML parser, so keep each
-field on one line in the shape the template shows.
+`RULES` defaults to `.adr-rules.yaml`. Use the template's keys and a nonempty
+`pattern_rules` list. Each rule needs a unique text `id` and a text `pattern`.
+An omitted severity means `warning`. Write `exclude` as a list of globs.
+The reader uses YAML, so put regexes in single quotes. For example, `'[0-9]'`
+is text and `[0-9]` is a list. Quote patterns containing backslashes or
+literal ` #` too. Keep each `pattern` and exclusion on one line. A parsed
+line break, even a trailing newline from a YAML block, gives exit 2.
 
-Wire it into pre-commit over the changed code files (fast feedback) and into CI
-as the authority (see [`../../mappings.md`](../../mappings.md)).
+The checker and the authoring validator share field names. Alongside the
+template fields you can keep `adr_summaries`, other `*_rules` lists such
+as `semantic_rules`, and `tier`, `implementation`, `detector` or
+`pattern_<name>` on a pattern rule. This checker enforces only
+`pattern_rules` and still needs each rule's `pattern`. Set `interpreter: yaml`
+at the top level to tell the authoring validator to skip its default
+compatibility check for older line readers.
+
+- Exit 0 reports the rules and files read. The checker validates the catalog
+  even with zero files. It skips binary contents for deny-on-match rules.
+- Exit 1 reports a blocking violation.
+- Exit 2 means the checker could not read the catalog or a named file, or
+  found invalid YAML, duplicate keys or IDs, no rules, an unknown field or
+  severity, or a missing or invalid pattern. It skips a missing path only
+  when Git shows that exact file deleted between `HEAD` and the working tree.
 
 ## Scope and honesty about greps
 

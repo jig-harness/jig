@@ -5,6 +5,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -222,6 +223,60 @@ export async function withProgram(
     await check(await install(cwd, forwarder, await prepare(cwd)));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+/** Another program that has the recovery log open, and may be writing. It is
+ * killed at the end, since a program that closes the log would fold it. */
+export async function holdLog(path: string, begin: string) {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `import { Database } from "bun:sqlite";
+       const db = new Database(${JSON.stringify(path)}, { readwrite: true, create: false });
+       db.query("SELECT 1 FROM main.sqlite_schema").get();
+       ${begin}
+       console.log("held");
+       setInterval(() => db, 60_000);`,
+    ],
+    { stdout: "pipe", stderr: "inherit" },
+  );
+  const reader = child.stdout.getReader();
+  const { value } = await reader.read();
+  reader.releaseLock();
+  expect(new TextDecoder().decode(value)).toContain("held");
+  return {
+    async [Symbol.asyncDispose]() {
+      child.kill("SIGKILL");
+      await child.exited;
+    },
+  };
+}
+
+/** `provision` says what to do about an administration socket, and then about
+ * the folder of these sockets, that another account keeps from it. A file whose
+ * mode shuts this account out answers it as another account's does. */
+export function expectUnaskedSocket(folder: string, refuse: () => string) {
+  const [name] = readdirSync(folder);
+  const socket = join(folder, name ?? "no socket was left");
+  for (const { path, mode, wayOut } of [
+    { path: socket, mode: 0o600, wayOut: "start the Hub that served last" },
+    { path: folder, mode: 0o700, wayOut: "mode 0700" },
+  ]) {
+    chmodSync(path, 0);
+    try {
+      const refusal = refuse();
+      expect(refusal).toContain(`storage-unavailable: ${path}: `);
+      expect(refusal).toContain("(EACCES), so nothing was changed");
+      expect(refusal).toContain("First make sure that no Hub runs");
+      expect(refusal).toContain("while one could still run");
+      expect(refusal).toContain(wayOut);
+      expect(refusal).toContain("main.js provision <configuration>");
+    } finally {
+      chmodSync(path, mode);
+    }
   }
 }
 

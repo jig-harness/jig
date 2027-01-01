@@ -17,6 +17,7 @@ import { postgresDatabase } from "./postgres/database.ts";
 import {
   isProvisioned,
   isUnused,
+  needsUpgrade,
   provision,
   startupSnapshot,
 } from "./program.ts";
@@ -30,6 +31,9 @@ export type Fill = (db: Queries, numbers: SQL) => void;
 export interface HubDatabase {
   /** Make it, finish it or upgrade it. A foreign one is refused. */
   provision(): Promise<void>;
+  /** Whether `provision` would change a database that a Hub may have served
+   * from. A foreign one is refused. This only looks. */
+  needsUpgrade(): Promise<boolean>;
   /** Whether provisioning ran to its end. */
   isProvisioned(): Promise<boolean>;
   /** Whether it says itself that only a restore may open it. */
@@ -63,6 +67,7 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
   const { databasePath, openWaitMs } = config;
   return {
     provision: async () => provision(config),
+    needsUpgrade: async () => needsUpgrade(config),
     isProvisioned: async () => isProvisioned(databasePath, openWaitMs),
     isCopy: async () =>
       // A log that a replaced database left behind is not part of its

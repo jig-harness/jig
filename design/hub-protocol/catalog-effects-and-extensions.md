@@ -388,7 +388,7 @@ past cutover.
 - **Sender → Recipient / Audience:** Viewer, CLI or Enrolled Host → Hub · `feed`, `auth` or `host`
 - **Hub instance / Subject:** Context-only message addressed to an issue, pull request or attempt
 - **Permission:** Caller holds write-context permission within authorized scope (with CSRF for browser callers)
-- **Preconditions:** Bounded plain text (max 8 KiB); `idempotencyKey`; a `message` or a `question`; the due date, what an answer frees (the work that waits for it), whether a phone is enough or a computer is needed, and where the answer is given, each `null` when the sender does not state it
+- **Preconditions:** Bounded plain text (max 8 KiB); `idempotencyKey`; a `message` (a new `question` is refused, because it belongs to a topic; one with a known key gets its receipt); the due date, what an answer frees (the work that waits for it), whether a phone is enough or a computer is needed, and where the answer is given, each `null` when the sender does not state it
 - **State transition / Durable decision point:** Stores context message scoped to authorized recipients, at most 60 a sender per hour in one repository; **never** triggers retry, authorizes a write, answers a parked decision or alters eligibility (`ADR-0014` v1.3)
 - **Allowed effects:** Advisory context visible only to authorized recipients
 - **Transport / Route & Proof:** `POST /feed/inbox` (`feed`/`auth`, built outside the frozen Hub 1.0 contract) or `POST /v1/inbox` (`host`, Layer 1 `RFC 9421`, not yet built)

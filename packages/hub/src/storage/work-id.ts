@@ -30,6 +30,9 @@ export function workIdOf({
   partition,
   item,
 }: SourceItemRef): string | undefined {
+  // SQLite can give the bytes of a damaged key.
+  if (typeof partition !== "string" || typeof item !== "string")
+    return undefined;
   if (partition.startsWith(TRACKER)) {
     const tracker = partition.slice(TRACKER.length);
     const [namespace, itemId] = parts(item, 2);

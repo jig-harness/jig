@@ -8,6 +8,7 @@ import { warmFeed } from "../../packages/hub/src/adapters/viewer/feed-warm-up.ts
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { readerQueue } from "../../packages/hub/src/storage/viewer-read.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
+import { heldPolls } from "../../packages/hub/src/viewer/limit.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { withProgram } from "./hub-program-install.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
@@ -147,6 +148,7 @@ function heldFeed() {
     hub,
     viewers: {
       feedKey: new Uint8Array(32),
+      polls: heldPolls(() => 0),
     } as unknown as Parameters<typeof feedReads>[0]["viewers"],
     repositories: [],
     now: () => 0,

@@ -5,15 +5,23 @@ import type {
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
-import { h, link, sourceLink, timestamp, words } from "./dom.ts";
+import { h, link, notice, sourceLink, timestamp, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
-import { readyReason, recordLinks } from "./record-presentation.ts";
+import { readyReason, recordId, recordLinks } from "./record-presentation.ts";
 import { asksHub, holdsWork } from "./hub-question.ts";
-import { kindOf, labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
+import {
+  kindOf,
+  labelOf,
+  refOf,
+  refusalOf,
+  isFromRow,
+  READY_FROM_WORK,
+  titleOf,
+} from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
-import { relayHref } from "./routes.ts";
+import { inboxHref, type InboxTab, relayHref } from "./routes.ts";
 import type { SentAnswer } from "./sent-answers.ts";
 
 export type Stage =
@@ -46,7 +54,7 @@ export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
     case "escalated-effect":
       return 0;
     case "review-ready":
-      return inboxId.startsWith("pull-review:") ? 4 : 1;
+      return /^(pull-review|review-asked):/.test(inboxId) ? 4 : 1;
     case "budget-exhausted":
       return /^(round|base-red|refused|hold|away):|^followup/.test(inboxId)
         ? 2
@@ -95,20 +103,26 @@ const place = (
 ) =>
   h("span", "", repoName(item.repoId, brief, repoIcons), host && ` · ${host}`);
 
+/** A card from a work row has no Inbox timestamp. */
+const isTimed = ({ inboxId }: ViewerInboxItem): boolean => !isFromRow(inboxId);
+
 export function entryRow(
   { item, stage }: Entry,
   origin: Origin,
   {
     opened,
     now,
+    tab,
     title: line = titleOf(item),
   }: {
     readonly opened: boolean;
     readonly now: number;
+    /** The tab the row stands under, which its address keeps. */
+    readonly tab?: InboxTab;
     readonly title?: string;
   },
 ): HTMLElement {
-  const title = link("", relayHref("inbox", item.inboxId), "record-title");
+  const title = link("", inboxHref(tab, item.inboxId), "record-title");
   title.append(revealProse(line));
   title.dataset.focus = item.inboxId;
   if (opened) title.setAttribute("aria-current", "true");
@@ -125,12 +139,13 @@ export function entryRow(
       "div",
       "inbox-line",
       h("span", "", nameOf(item, " · ")),
-      h(
-        "span",
-        "",
-        age(item.createdAtMs, now),
-        h("span", "sr-only", ageSuffix),
-      ),
+      isTimed(item) &&
+        h(
+          "span",
+          "",
+          age(item.createdAtMs, now),
+          h("span", "sr-only", ageSuffix),
+        ),
     ),
     h("div", "inbox-line", title, icon("open", 18)),
     h("div", "inbox-line", place(item, origin, true), stageText(stage)),
@@ -142,10 +157,17 @@ export function cardHead(item: ViewerInboxItem): HTMLElement {
 }
 
 function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
+  if (item.inboxId.startsWith(READY_FROM_WORK))
+    return link(
+      "Open in Merges",
+      inboxHref("merges", item.workId),
+      "open-work",
+    );
   const [label, section] =
     item.category === "merge-ready" ||
     item.inboxId.startsWith("merge-escalation:") ||
-    item.inboxId.startsWith("pull-review:")
+    item.inboxId.startsWith("pull-review:") ||
+    !isTimed(item)
       ? (["Open in Merge", "merge"] as const)
       : item.category === "review-ready"
         ? (["Review in Work", "work"] as const)
@@ -244,6 +266,7 @@ function plainEvidence(
 /** What an agent gave as the facts behind its question. An action's evidence
  * stands with its control, so only its age is told here. */
 export function evidence(item: ViewerInboxItem): HTMLElement {
+  if (!isTimed(item)) return h("p", "muted inbox-since", "Asked on GitHub");
   if (item.category !== "needs-decision")
     return h(
       "p",
@@ -344,6 +367,25 @@ export function answerReceipt(
       : []),
     next,
   ]);
+}
+
+/** An address whose item left the Inbox. Where its pull request is still there,
+ * what the Hub reports of it now: so a reload, or another person, learns what
+ * came of an answer that somebody gave here. */
+export function leftCard(row: ViewerRowUpdate | undefined): HTMLElement[] {
+  const gone = notice(
+    "This item is no longer in your Inbox. It was settled, or newer evidence replaced it.",
+  );
+  if (!row?.reason) return [gone];
+  const open = link("Open work", relayHref("work", row.workId), "open-work");
+  open.append(icon("arrow", 15));
+  open.dataset.focus = "open-work";
+  return [
+    gone,
+    h("p", "muted inbox-now", "Jig reports now"),
+    h("p", "inbox-reported", revealProse(row.reason)),
+    h("div", "inbox-line", h("span", "", recordId(row)), open),
+  ];
 }
 
 /** What a person pressed here and that the Hub has recorded it, then what the

@@ -11,11 +11,15 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
-import type {
-  Mutation,
-  ViewerCalls,
-} from "../../../packages/app/src/protocol.ts";
-import { acts, find, type Payload, pullOf, Refusal } from "./acts.ts";
+import type { ViewerCalls } from "../../../packages/app/src/protocol.ts";
+import {
+  acts,
+  type Change,
+  find,
+  type Payload,
+  pullOf,
+  Refusal,
+} from "./acts.ts";
 import {
   deliveriesOf,
   hostsOf,
@@ -52,7 +56,7 @@ import { changes } from "./changes.ts";
 type Kind = Exclude<keyof ViewerCalls, "health.check">;
 type Reply<K extends Kind> = Exclude<ViewerCalls[K]["reply"], ErrorEnvelope>;
 type Body<K extends Kind> = Reply<K>["payload"];
-type Reads = Exclude<Kind, Mutation>;
+type Reads = Exclude<Kind, Change>;
 
 const DAY_MS = 86_400_000;
 const HOLD_MS = 10_000;
@@ -134,7 +138,7 @@ export class DemoHub {
   readonly #random: () => number;
   readonly #visitors = new Set<Visitor>();
   readonly #waiting = new Set<() => void>();
-  readonly #answers = new Map<string, Body<Mutation>>();
+  readonly #answers = new Map<string, Body<Change>>();
   #team: Team;
   #epoch = 1;
   #seq = 1;
@@ -432,7 +436,7 @@ export class DemoHub {
       ],
       csrfToken: "sample-viewer".repeat(3),
       repositories: repos.map(({ slug }) => slug),
-      workIdentities: [{ source: "github", id: viewer }],
+      workIdentities: [{ source: "github.com", id: viewer }],
       githubPickupLabel: pickupLabel,
     }),
     "viewer.snapshot": ({ views, repoFilter, limit }) => {
@@ -459,6 +463,21 @@ export class DemoHub {
       page: page(0, this.#seq),
     }),
     "viewer.token.refresh": missing,
+    // Nobody in the sample has had an agent open a topic.
+    "topic.own": () => ({ topics: [], more: false }),
+    "topic.list": () => ({
+      serverTimeMs: this.#now(),
+      topics: [],
+      archivedInAll: 0,
+    }),
+    "topic.page": missing,
+    "topic.question": missing,
+    "decision.list": () => ({
+      serverTimeMs: this.#now(),
+      waiting: [],
+      waitingInAll: 0,
+      settled: [],
+    }),
     "work.list": (payload) => this.#list(payload),
     "work.show": ({ workId }) => {
       const item = find(this.#team, workId);
@@ -586,7 +605,7 @@ export class DemoHub {
     }),
   };
 
-  #act<K extends Mutation>(kind: K, payload: Payload<K>): Body<Mutation> {
+  #act<K extends Change>(kind: K, payload: Payload<K>): Body<Change> {
     const key =
       typeof payload === "object" && payload && "idempotencyKey" in payload
         ? `${kind} ${String(payload.idempotencyKey)}`
@@ -627,7 +646,7 @@ export class DemoHub {
       this.#refresh();
       const body =
         kind in acts
-          ? this.#act(kind as Mutation, payload)
+          ? this.#act(kind as Change, payload)
           : kind in this.#reads
             ? await this.#reads[kind as Reads](payload, signal)
             : missing();

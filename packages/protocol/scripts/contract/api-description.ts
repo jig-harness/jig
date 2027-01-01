@@ -6,6 +6,7 @@ import type { RouteBinding } from "../../src/contract/binding-runtime.ts";
 import { SCHEMA_DIALECT } from "../../src/contract/index.ts";
 import {
   BESIDE_ROUTES,
+  isAgentCall,
   isTokenCall,
   TOKEN_ONLY_ROUTES,
 } from "../../src/token-calls.ts";
@@ -88,6 +89,8 @@ function operation(call: Described): Json {
     "x-jig-idempotency": call.idempotencyClass,
     /** The token holds one of these, or any token will do. */
     "x-jig-needs-one-of": call.capabilities ?? [],
+    /** Only a token that its person made for an agent will do. */
+    ...(isAgentCall(call) ? { "x-jig-needs-agent-token": true } : {}),
     ...(call.request
       ? { requestBody: { required: true, ...json(call.request) } }
       : {}),

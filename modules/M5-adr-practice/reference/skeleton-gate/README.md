@@ -16,11 +16,13 @@ without that authority. It checks only; it changes nothing.
 
 ## Invariant
 
-> A change to a skeleton file merges only with recorded authority: it edits
-> the inventory, or a commit trailer names an approved decision record. The
-> gate fails closed: on an inventory entry that matches no file (stale, or a
-> skeleton file renamed away), on a record that does not resolve or is not
-> approved, and on input it cannot read.
+> A change to a skeleton file merges only with recorded authority: it adds,
+> removes or changes the inventory entry that covers that file, extends
+> coverage to a previously uncovered destination on a move, or a commit
+> trailer names an approved decision record. The gate fails closed: on an
+> inventory entry that matches no file (stale, or a skeleton file renamed
+> away), on a record that does not resolve or is not approved, and on input it
+> cannot read.
 
 ## Usage
 
@@ -45,6 +47,19 @@ The range form treats a pull request as one change: a trailer on any of its
 commits authorizes the range, so a fix-up commit does not need its own, and a
 squash merge that keeps the trailer stays valid.
 
+For each touched file the gate compares the parsed entries covering it
+before and after the change. Adding, removing or changing one of those
+entries counts. Comments, reordering and edits to other entries do not.
+A change that covers a previously uncovered destination records the move
+for the source. Editing only the reason for an already covered destination
+leaves the source needing its own entry change or an approved record.
+
+The hook compares `HEAD` with the index. The range compares the merge base
+with `head`. If the inventory changes, the previous trailer key, record
+directory and approved statuses apply. The gate reads the records themselves
+from the index or `head`. It does not check policy or record changes made
+only on the target branch after divergence.
+
 Exit codes follow [M1](../../../M1-gates-enforcement-ladder/README.md)'s three
 outcomes: `0` passed, `1` violations (each names the rule, the problem and the
 fix), `2` could not check (no inventory, an inventory that lists nothing or
@@ -54,10 +69,10 @@ lacks a `why`, a git failure, bad usage).
 
 | Rule | Fails when |
 |------|------------|
-| `skeleton-change-unauthorized` | a skeleton file is added, changed or deleted, the inventory is not edited in the same change, and no commit names a record |
+| `skeleton-change-unauthorized` | a skeleton file changes without a change to its covering entries or a trailer naming a record, unless a move extends coverage to a previously uncovered destination |
 | `skeleton-record-not-approved` | a named record is malformed (`../ADR-1`), does not resolve to exactly one file under `decision_records`, has no readable `status`, is superseded, has a `superseded_by` that is neither a record id nor null, or its status is not in `approved_statuses` (a draft or deprecated record authorizes nothing) |
 | `skeleton-inventory-stale` | an inventory entry matches no file in the tree: the file was renamed, moved or deleted without updating the list |
-| `skeleton-file-moved-out` | git detects a skeleton file renamed to a path no inventory entry covers (a file leaving a listed directory), and the inventory is not edited: the file would silently stop being protected |
+| `skeleton-file-moved-out` | git detects a file renamed from a path a current inventory entry covers to a path no current entry covers (a file leaving a listed directory): the file would silently stop being protected. An inventory edit settles it only by covering the destination, or by removing the entry that covers the source |
 
 The stale check runs on every commit, not only on one that touches a skeleton
 file. A rename of a file listed by its exact path is therefore never
@@ -93,10 +108,8 @@ one approved record next to a draft one still fails.
   YAML parser vendored under `lib/vendor/` by paths relative to its own file
   (`../../../../lib/`), so it runs from a Jig checkout pinned to one commit,
   which is what the [mappings](../../mappings.md) recipes do. A vendored copy
-  keeps that layout: `lib/` and this directory at
-  `modules/M5-adr-practice/reference/skeleton-gate/` under one root. The
-  gate then needs nothing installed; the self-test also imports
-  `plugin/shared/`, so it runs in Jig's own checks.
+  keeps `lib/`, `plugin/shared/` (used by `lib/record.ts`) and
+  `modules/M5-adr-practice/reference/skeleton-gate/` under one root.
 - **Which record.** The gate checks that the record named is approved, not
   that it covers the files changed: that match is what a reviewer reads. A
   record is read from the change's own tree, so a record added and approved in
@@ -117,7 +130,9 @@ one approved record next to a draft one still fails.
 - **Why one authority is an inventory edit.** Adding, renaming or removing an
   entry is itself a change to the list of contracts, which the owners of the
   inventory review; requiring a record for that as well would make every
-  rename a two-step process for no added review.
+  rename a two-step process for no added review. The gate compares the parsed
+  entries before and after, so a comment, a reordering or an edit to another
+  file's entry does not authorize the change.
 - **Maturity.** The concept (a named set of contract files that only people
   change) is long established where it was observed; this blocking gate is
   young. Adopt it in a repository's pull-request check first, and treat the
@@ -143,5 +158,6 @@ bun path/to/check-skeleton-adr.ts MSG           # passes
 
 The self-test is [`check-skeleton-adr.test.ts`](check-skeleton-adr.test.ts): it
 builds scratch repositories and covers each rule through the hook form, the
-unauthorized, stale, moved-out and inventory-edit cases through the range
-form too, the fail-closed inputs and the parsing.
+unauthorized, stale, moved-out and inventory-edit cases (including comments,
+reordering and another file's entry) through the range form too, the
+fail-closed inputs and the parsing.

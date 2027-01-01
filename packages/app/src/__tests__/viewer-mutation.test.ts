@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
 import { readRequest, writeReply } from "@jig/protocol/binding-runtime";
+import { TOPIC_OWN_PATH } from "@jig/protocol/topic-own";
 import { LiveViewer } from "../live-viewer.ts";
 import { ViewerError, ViewerProtocol, ViewerRefusal } from "../protocol.ts";
 import { browser } from "./binding.ts";
@@ -39,6 +40,13 @@ async function live(
   const protocol = new ViewerProtocol(
     browser,
     async (wire, headers, signal) => {
+      // The route is no part of the contract that `browser` is made from.
+      if (wire.path === TOPIC_OWN_PATH) {
+        const { kind, id } = JSON.parse(wire.body ?? "{}") as Message;
+        seen.push([kind, headers.get("x-jig-csrf")]);
+        const payload = { topics: [], more: false };
+        return Response.json({ kind, payload, v: 1, id: "reply", replyTo: id });
+      }
       const read = readRequest(browser, wire, { versions: [1], capabilities });
       if (!read.ok) throw new Error(read.reason);
       const message = read.message as Message;
@@ -100,6 +108,12 @@ test("a change carries the session's CSRF token and a read does not", async () =
       kind,
       kind === "work.hold" ? csrfToken : null,
     ]);
+});
+
+test("the list of a person's own topics carries the CSRF token", async () => {
+  const { viewer, seen } = await live(() => ["error", {}]);
+  expect(await viewer.ownTopics(signal)).toEqual({ topics: [], more: false });
+  expect(seen).toContainEqual(["topic.own", csrfToken]);
 });
 
 test("a session without a CSRF token sends no change", async () => {

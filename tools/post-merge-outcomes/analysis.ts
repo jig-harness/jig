@@ -10,7 +10,7 @@ import {
   type Attributes,
   type Change,
   type History,
-  normalizeTarget,
+  buildTargetResolver,
 } from "./model.ts";
 import { pathMatcher } from "./paths.ts";
 import type { Protocol } from "./protocol.ts";
@@ -144,6 +144,7 @@ interface PreparedChange {
   repairType: "type" | "fallback" | null;
   reverts?: number | undefined;
   repairs?: number | undefined;
+  correctedRepair?: number | undefined;
   plannedFollowUp?: number | undefined;
 }
 
@@ -220,41 +221,6 @@ function bandFor(lines: number, p: Protocol): Band {
   return "large";
 }
 
-function buildTargetResolver(prepared: readonly PreparedChange[]) {
-  const byId = new Map<string, number[]>();
-  const shas: { sha: string; order: number }[] = [];
-  for (const entry of prepared) {
-    const list = byId.get(entry.change.id) ?? [];
-    list.push(entry.order);
-    byId.set(entry.change.id, list);
-    shas.push({
-      sha: entry.change.mergeCommit.toLowerCase(),
-      order: entry.order,
-    });
-    for (const sha of entry.change.commits ?? [])
-      shas.push({ sha: sha.toLowerCase(), order: entry.order });
-  }
-  return (
-    raw: string,
-  ): { order?: number; reason?: "not-found" | "ambiguous" } => {
-    const normalized = normalizeTarget(raw);
-    const idHits = byId.get(normalized);
-    if (idHits !== undefined) {
-      return idHits.length === 1
-        ? { order: idHits[0] as number }
-        : { reason: "ambiguous" };
-    }
-    const text = raw.trim().toLowerCase();
-    if (!/^[0-9a-f]{7,64}$/.test(text)) return { reason: "not-found" };
-    const matchedOrders = new Set<number>();
-    for (const item of shas)
-      if (item.sha.startsWith(text)) matchedOrders.add(item.order);
-    if (matchedOrders.size === 1)
-      return { order: [...matchedOrders][0] as number };
-    return { reason: matchedOrders.size > 1 ? "ambiguous" : "not-found" };
-  };
-}
-
 function resolveStatements(prepared: readonly PreparedChange[]): Unmatched {
   const resolveTarget = buildTargetResolver(prepared);
   const unmatched: Unmatched = {
@@ -289,6 +255,12 @@ function resolveStatements(prepared: readonly PreparedChange[]): Unmatched {
       entry.change,
       unmatched.repairs,
     );
+    if (entry.change.repairs === undefined)
+      entry.correctedRepair = assign(
+        entry.change.correctedRepair,
+        entry.change,
+        unmatched.repairs,
+      );
     entry.plannedFollowUp = assign(
       entry.change.plannedFollowUp,
       entry.change,
@@ -792,7 +764,10 @@ function indexStatements(prepared: readonly PreparedChange[]): {
       push(revertsTo, entry.reverts, entry);
       continue;
     }
-    if (entry.repairs !== undefined) push(repairsTo, entry.repairs, entry);
+    // A later correction contributes a stated repair and leaves the original
+    // change's eligibility for the line-based study intact.
+    const repair = entry.repairs ?? entry.correctedRepair;
+    if (repair !== undefined) push(repairsTo, repair, entry);
   }
   return { revertsTo, repairsTo, plannedTo };
 }

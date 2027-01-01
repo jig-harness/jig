@@ -252,6 +252,7 @@ export function createViewerAuthority(
       ...(grant.forgeLogins ? { forgeLogins: grant.forgeLogins } : {}),
       ...(grant.workIdentities ? { workIdentities: grant.workIdentities } : {}),
       tokenId: token.tokenId,
+      forAgent: token.forAgent !== undefined,
       grantRevision: grant.grantRevision,
       grantExpiresAtMs: Math.min(
         firstEnd(grant),

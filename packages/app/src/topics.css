@@ -1,0 +1,159 @@
+/* The page of a topic. Its list and its frame are those of the Inbox. */
+[data-section="topics"] .work-detail > * + * {
+  margin-block-start: 22px;
+}
+[data-section="topics"] .topic-head {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+[data-section="topics"] .work-detail .topic-head h2 {
+  margin-block: 0;
+}
+[data-section="topics"] .work-detail > .topic-news,
+[data-section="topics"] .work-detail > .topic-news + .topic-head {
+  margin-block-start: 0;
+}
+[data-section="topics"]
+  :is(.topic-head, .topic-part, .inbox-row, .detail-back)
+  :is(h2, a, dd, p) {
+  overflow-wrap: anywhere;
+}
+/* Each title and question runs in the direction of its own words. */
+[data-section="topics"] :is(.topic-head h2, .record-title, .topic-question) {
+  unicode-bidi: plaintext;
+}
+[data-section="topics"] :is(h2, h3):focus {
+  outline: none;
+}
+[data-section="topics"] .inbox-row .inbox-stage:not([data-stage]) {
+  color: var(--muted);
+}
+.topic-switch {
+  font-size: 14px;
+}
+.inbox-stage.inbox-stage[data-stage="waits"] {
+  color: var(--warning);
+}
+.topic-part {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.topic-part[hidden] {
+  display: none;
+}
+.topic-part h3 {
+  font-size: 17px;
+}
+.topic-foot {
+  gap: 0;
+  padding-block-start: 22px;
+  border-block-start: 1px solid var(--line);
+}
+/* It has no height without words, since a hidden one is not read out later. */
+.topic-said:not(:empty) {
+  margin-block-start: 10px;
+}
+.topic-brief {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.topic-brief dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.topic-brief dd {
+  margin: 0 0 10px;
+}
+.topic-text {
+  min-inline-size: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  unicode-bidi: plaintext;
+  white-space: pre-wrap;
+}
+.topic-rows {
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.topic-rows > li {
+  padding-block: 12px;
+  border-block-start: 1px solid var(--line);
+}
+.topic-row {
+  display: grid;
+  grid-template-columns: 3.2em minmax(0, 1fr);
+  font-size: 14px;
+}
+.topic-row > div {
+  display: grid;
+  gap: 4px;
+}
+.topic-row p {
+  font-size: 13px;
+}
+.topic-question {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 620;
+  line-height: 1.4;
+}
+.topic-entry {
+  display: grid;
+  gap: 4px;
+}
+.topic-entry > .muted {
+  font-size: 13px;
+}
+.answer-option.topic-chosen {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+/* It floats, so that what it tells of moves nothing. */
+.topic-news {
+  position: sticky;
+  z-index: 2;
+  inset-block-start: 8px;
+  display: grid;
+  justify-items: center;
+  block-size: 0;
+}
+.topic-news .button {
+  block-size: max-content;
+  border-color: var(--accent);
+  background: var(--raised);
+}
+.topic-news > p {
+  block-size: max-content;
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+[data-section="topics"] .detail-top:has(> .topic-back) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+[data-section="topics"] .detail-back.topic-back {
+  display: block;
+  overflow: hidden;
+  max-inline-size: 100%;
+  line-height: 44px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .topic-question {
+    padding-block: 6px;
+  }
+  .topic-part .button {
+    min-block-size: 44px;
+  }
+}

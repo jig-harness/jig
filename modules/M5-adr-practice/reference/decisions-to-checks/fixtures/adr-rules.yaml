@@ -9,9 +9,10 @@
 #   - require-nearby: a `pattern` that must be accompanied by a `follow_check`
 #                     pattern within a few lines (a required companion)
 #
-# Write patterns UNQUOTED or in SINGLE quotes so the text is the regex verbatim
-# (double quotes invite YAML backslash-escaping surprises). Patterns are POSIX
-# ERE (grep -E / awk).
+# YAML reads an unquoted [0-9] as a list. For a regex, put it in quotes.
+#   pattern: '[0-9]'
+# Prefer single quotes for every pattern and follow_check. They preserve
+# backslashes, leading brackets, POSIX classes and literal comment marks.
 
 version: 1
 generated_from: docs/adr/

@@ -16,7 +16,7 @@
 // - A server may disable the worker permanently via `X-Jig-Service-Worker: off`.
 // - Push notification clicks open only validated same-origin relative paths
 //   starting with `/` and never perform writes.
-import { isSafePushTargetPath } from "@jig/protocol/web-push";
+import { isSafePushTargetPath, QUESTIONS_PATH } from "@jig/protocol/web-push";
 
 /** Prefix of every Cache Storage bucket owned by Relay. */
 const CACHE_PREFIX = "jig-relay-";
@@ -201,7 +201,10 @@ export function resolvePushClickUrl(
 ): string {
   const fallback = new URL("/", sameOrigin).href;
   if (!isSafePushTargetPath(rawPath)) return fallback;
-  if (!/^\/#(?:health|inbox|merge|work)(?:\/[A-Za-z0-9._%:-]+)?$/.test(rawPath))
+  if (
+    rawPath !== QUESTIONS_PATH &&
+    !/^\/#(?:health|inbox|merge|work)(?:\/[A-Za-z0-9._%:-]+)?$/.test(rawPath)
+  )
     return fallback;
   return new URL(rawPath, fallback).href;
 }

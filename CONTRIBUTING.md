@@ -42,6 +42,31 @@ the repository, and a contributor can skip them.
   A file that must name the version a change ships in (a `since:`) names
   `next`, which the release replaces.
 
+### Repair origins
+
+When you merge a fix into `main`, keep its `fix:` subject and the pull request
+number, for example `fix: restore the summary (#124)`. Copy the
+[repair origin](GLOSSARY.md#repair-origin) into the final squash message. Put
+a blank line before it and use one line in one of these forms.
+
+- `Repair-Origin: #123 (reproduced on the earlier base)` when you established
+  which change introduced the defect. You can also use an unambiguous lowercase
+  hexadecimal commit ID of 7 to 40 characters.
+- `Repair-Origin: none` when no change introduced the defect.
+- `Repair-Origin: unknown` when you could not establish which change did.
+
+Fetch with `git fetch origin` and run the [landed repair report](tools/post-merge-outcomes/README.md#checking-landed-repairs)
+during the post-merge pass. It lists fixes that
+need attention and exits successfully. To supply a forgotten statement, open
+a follow-up pull request with a `chore:` title. When you choose **Squash and
+merge**, put the [two correction lines](tools/post-merge-outcomes/README.md#checking-landed-repairs)
+in the final commit message before confirming the squash. Fetch again
+with `git fetch origin` before rerunning the report.
+
+When reverting a change, state the reverted change as its repair origin, as
+the [revert instructions](plugin/skills/resolve-conflicts/references/repair-origin.md)
+describe.
+
 ## Parallel workspaces
 
 Jig is worked in many [worktrees](GLOSSARY.md) of one clone at once, each
@@ -1260,7 +1285,16 @@ A release goes like this:
    `tools/plugin/channel.ts`). Each run catches up, so a version a failed run
    left behind arrives with the next one.
 6. A maintainer promotes a version to `stable` once it has proven itself on
-   `latest`, and rolls `stable` back when a promoted version turns out bad:
+   `latest`, and rolls `stable` back when a promoted version turns out bad.
+   Before a promotion, read the site's pages Security, Safeguards, and Models
+   and learning against that version, correct them, and add its tag to
+   `READ_AT` in `website/src/lib/security.ts`. That change must be on `main`
+   first: the site is built from there, and refuses to describe a version
+   nobody has read the pages against. If a corrected sentence no longer holds
+   for the version `stable` carries now, take that version's tag out of
+   `READ_AT` in the same change, and raise `OLDEST` in
+   `website/src/lib/repository.ts` if it names that version: the published
+   site then stays as it is until the promotion. Then:
 
    ```sh
    bun tools/plugin/channel.ts status          # each channel, and what latest has that stable lacks

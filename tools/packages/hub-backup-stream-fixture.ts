@@ -1,6 +1,7 @@
 // Scope: many backups taken one after another while the Hub writes as fast as
 // it can. Each must succeed and restore, or refuse as `hub-busy`, never as
 // `recovery-unsafe` with advice to stop and restore.
+import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,24 +16,56 @@ import { ALICE, frame } from "./hub-viewer-requests.ts";
 const REPO = "example-owner/sample";
 const HOLD_MS = 360_000;
 
-/** How many backups one Hub takes. A restore replays every write made after its
- * backup, so the restores of twice as many replay four times as much: the
- * fifty are dealt to the Hubs of two test files. The writers cannot slow down
+/** How many backups each Hub takes: fifty in all, on the Hubs of three test
+ * files. A restore replays every write made after its backup, so the restores
+ * of twice as many replay four times as much. The writers cannot slow down
  * instead, as a backup only meets the race when writes land between its reads
  * of the log. */
-const BACKUPS = 25;
+export const BACKUPS = 21;
+/** The Hub with the long log spends its time on the writes, so it takes few. */
+export const LONG_LOG_BACKUPS = 8;
 // Provision, serve, 20 dispatches, the backup processes beside the load, and a
 // restore for each (sized like hub-restore.test.ts: base + 5 s each).
-export const BACKUPS_TIMEOUT_MS = 60_000 + BACKUPS * 5_000;
+const timeoutMs = (backups: number) => 60_000 + backups * 5_000;
+export const BACKUPS_TIMEOUT_MS = timeoutMs(BACKUPS);
+/** What the long log had when its Hub took twenty-five backups. The base has no
+ * room for the added writes, so eight backups alone would leave too little. */
+export const LONG_LOG_TIMEOUT_MS = timeoutMs(25);
 
 /** Extra host and work writes added after the first successful backup so the
- * second Hub's log grows at least as long as the one that fifty backups leave. */
-export const LONGER_LOG = { host: 450, work: 900 };
+ * long log grows at least as long as the one that fifty backups leave. */
+const LONGER_LOG = { host: 450, work: 900 };
+/** About as many writes as land beside seventeen more backups, which this Hub
+ * does not take. How many do land there depends on the speed of the writers. */
+const SEVENTEEN_BACKUPS = { host: 170, work: 340 };
+/** What the Hub with the long log adds, one wait after the other, and what the
+ * first restore then replays at least, on any machine: the 1,860 writes are all
+ * answered after the first backup, and each is an entry of its own. Ten are
+ * left out for answers under way at the start. With the writes that land beside
+ * the backups it is usually 2,000 or more, which nothing here promises. */
+export const LONG_LOG = {
+  writes: [LONGER_LOG, SEVENTEEN_BACKUPS],
+  replaysAtLeast: 1_850,
+};
+
+const sumIn = (path: string, column: string, table: string) => {
+  using db = new Database(path, { readonly: true });
+  return Number(
+    db.query(`SELECT sum(${column}) FROM ${table}`).values()[0]?.[0],
+  );
+};
+/** How many entries of the log a restore of this backup replays. */
+const replayedBy = (backup: string, log: string) =>
+  sumIn(log, "seq", "anchor_head") -
+  sumIn(backup, "applied_seq", "partition_head");
 
 /** Takes the backups beside the writes, kills the Hub and restores them. The
- * writes `afterFirst` come between the first backup and the second, so that
- * one restore replays them all without each of the others doing so too. */
-export async function backUpBesideWrites(afterFirst?: typeof LONGER_LOG) {
+ * writes of `longLog` come between the first backup and the second, so that one
+ * restore replays them all without each of the others doing so too. */
+export async function backUpBesideWrites(
+  backups: number,
+  longLog?: typeof LONG_LOG,
+) {
   await withProgram(
     async ({ cwd, config, clock, run, runBeside, serve, enrollment }) => {
       const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
@@ -170,7 +203,7 @@ export async function backUpBesideWrites(afterFirst?: typeof LONGER_LOG) {
               // Wait until both partitions are actively writing.
               await moreWrites({ host: 5, work: 5 }, 10_000);
 
-              for (let k = 1; k <= BACKUPS; k++) {
+              for (let k = 1; k <= backups; k++) {
                 const target = join(cwd, `busy-backup-${k}.sqlite`);
                 const result = await runBeside("backup", { overrides }, [
                   target,
@@ -178,8 +211,9 @@ export async function backUpBesideWrites(afterFirst?: typeof LONGER_LOG) {
                 if (result.exitCode === 0) {
                   expect(existsSync(target)).toBe(true);
                   succeeded.push(target);
-                  if (afterFirst && succeeded.length === 1)
-                    await moreWrites(afterFirst, 60_000);
+                  if (succeeded.length === 1)
+                    for (const more of longLog?.writes ?? [])
+                      await moreWrites(more, 60_000);
                 } else {
                   expect(result.stderr).toContain("hub-busy");
                   expect(result.stderr).not.toContain("recovery-unsafe");
@@ -197,8 +231,13 @@ export async function backUpBesideWrites(afterFirst?: typeof LONGER_LOG) {
           { ...start, crash: true },
         );
 
-        expect(succeeded.length + busy.length).toBe(BACKUPS);
-        expect(succeeded.length).toBeGreaterThanOrEqual(BACKUPS * 0.8);
+        expect(succeeded.length + busy.length).toBe(backups);
+        expect(succeeded.length).toBeGreaterThanOrEqual(backups * 0.8);
+
+        if (longLog)
+          expect(
+            replayedBy(String(succeeded[0]), logPath),
+          ).toBeGreaterThanOrEqual(longLog.replaysAtLeast);
 
         // Every backup that succeeded must restore cleanly, from the log that the
         // killed Hub left, with every write that followed it.

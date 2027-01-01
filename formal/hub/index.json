@@ -1838,11 +1838,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "621cd8f9bf2b1ccae0621f7512b80075c3be9d44b643e7ae6139bbc4f4b6b46f",
+      "specSha256": "86b18c63c47b09a795ebb266b882c1b2fb73d1eb5c813d27ae83bc4aa20775ac",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Built on feed and auth as context only: a message answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it; the host route is not built.",
-      "unchangedReason": "A message stays context only: it answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it"
+      "unchangedReason": "A new question is refused before anything is stored. A message stays context only: it answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it"
     },
     {
       "id": "OP-EXT-13",
@@ -2166,11 +2166,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "dd3861d1e51c2ad05fb8cfff394c9a1066236eacd2961920d2c41f18ef5af2c1",
+      "specSha256": "c4baa7d08e355b3d7346bdd42c28609493d7cf6346ec8ce689bd946b1aaa95e1",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "No model covers this operation. The text now bounds how often and how fast a host starts over with new keys and a fresh challenge; what the Hub decides for one request is unchanged."
     },
     {
       "id": "OP-ID-03",
@@ -2202,11 +2203,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6ef2659100e21471590be5b318853d9a32a5bb1b7e04d48cff6fda32bc6ba4e9",
+      "specSha256": "be2e3656f90af1829aba5f324265bfab8d8d0f966640c2fb54bc35b3cc44d31a",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "No model covers this operation. The Hub now starts neither commit of a redemption whose request deadline has passed, so it only refuses more; one approval still gives at most one enrollment, and a host redeems again only after the Hub shows the approval as open."
     },
     {
       "id": "OP-ID-06",
@@ -2267,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "af254193660e1e54294b81e2ca5ba559536475616a9342001ab847e3751f162b",
+      "specSha256": "13804304607eb3e448fc66f3e7463e5f9acca18fefedc4e48da113cab6a5d79f",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The routes, their fields and their decisions are as before; the text names which confirmation of the operator the time belongs to."
+      "unchangedReason": "The operation is as before. The text of the two routes beside it now also names the reply's stopped, which they already send, and says that only a confirmation that covers the project counts."
     },
     {
       "id": "OP-ID-12",
@@ -2403,10 +2405,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "c431b0f69816ba9353588f89b85bd49ccb015a2e08245c597f8d81c52e1c24ba",
+      "specSha256": "1c0859b160b75435376445d072394b55e05cc669990a1251d1ce6486327c653f",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The greeting names one more capability that a grant may carry; no state, transition or guard of the modelled greeting changes."
+      "unchangedReason": "The optional reviewLogins field adds reply data derived from the current grant and leaves the instance-boundary model's instance key, grant guard, and read transition unchanged."
     },
     {
       "id": "OP-VIEW-02",

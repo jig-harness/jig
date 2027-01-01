@@ -14,9 +14,11 @@ import {
   standingChecks,
 } from "../drives/round.ts";
 import { first, type Queries, storedInteger } from "./connection.ts";
+import { goesOn } from "./ended-waits.ts";
+import type { WaitsBefore } from "./pull-waits.ts";
 import { openPullsWithLatest } from "./readiness-attempt.ts";
 import { readSpeaksUntil } from "./round-waits.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, jsonOrNone } from "./records.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
 
@@ -37,6 +39,9 @@ interface Standing {
   readonly baseSha: string;
   readonly baseBranch: string | null;
   readonly waits: readonly Waiting[];
+  /** Since when the pull waits for this without a break, where none of these
+   * waits says so: another commit or run begins those anew. */
+  readonly began?: number;
 }
 
 const REASONS: Readonly<Record<StandingWait, true>> = {
@@ -55,6 +60,53 @@ function standingOf(db: Queries, ref: SourceItemRef) {
   if (!event) return undefined;
   const { version: _version, ...body } = event.body;
   return { revision: event.revision, body: body as unknown as Standing };
+}
+
+/** What the kept record of a wait calls these. A refused comparison has none. */
+const KEPT_REASON = {
+  "base-red": "base-red",
+  "unrelated-check": "checks",
+} as const;
+const keptReason = (reason: StandingWait) =>
+  reason === "base-red" || reason === "unrelated-check"
+    ? KEPT_REASON[reason]
+    : undefined;
+
+const startOf = ({ began, waits }: Standing) =>
+  began ?? Math.min(...waits.map(({ since }) => since));
+
+/** Since when the pull waits for a check that no change of its own repairs. */
+export function standingStretch(db: Queries, ref: SourceItemRef) {
+  const known = standingOf(db, ref)?.body;
+  const reason = known && keptReason(known.reason);
+  const sinceMs = known && startOf(known);
+  return reason && Number.isSafeInteger(sinceMs)
+    ? { reason, sinceMs: Number(sinceMs) }
+    : undefined;
+}
+
+/** The same wait with its start before this comparison and these runs. */
+function withStart(
+  now: Standing | undefined,
+  known: Standing | undefined,
+  { open, atMs }: WaitsBefore,
+): Standing | undefined {
+  const reason = now && keptReason(now.reason);
+  if (!reason) return now;
+  const { began: _began, ...rest } = now;
+  const wait = open[reason];
+  const isSameRun =
+    known?.reason === now.reason &&
+    now.waits.some(({ check, since }) =>
+      known.waits.some(
+        (one) => one.since === since && isDeepStrictEqual(one.check, check),
+      ),
+    );
+  return wait &&
+    (isSameRun || goesOn(wait, atMs)) &&
+    wait.sinceMs !== startOf(rest)
+    ? { ...rest, began: wait.sinceMs }
+    : rest;
 }
 
 /** The facts of a read and what they ask for. */
@@ -163,9 +215,15 @@ export function recordStandingWait(
   ref: SourceItemRef,
   read: Decided | undefined,
   nowMs: number,
+  /** What the pull waited for until this read. */
+  before: WaitsBefore,
 ): void {
   const known = standingOf(db, ref);
-  const now = read && waitingNow(db, ref, read, known?.body, nowMs);
+  const now = withStart(
+    read && waitingNow(db, ref, read, known?.body, nowMs),
+    known?.body,
+    before,
+  );
   if (isDeepStrictEqual(now, known?.body)) return;
   if (now)
     appendEvent(db, {
@@ -176,10 +234,18 @@ export function recordStandingWait(
       occurredAtMs: nowMs,
       body: { ...now },
     });
-  if (known)
-    db.run(sql`DELETE FROM event_record WHERE p=${ref.partition}
-      AND family=${STANDING_WAIT} AND entity=${ref.item}
-      AND revision<=${known.revision}`);
+  if (known) dropUntil(db, ref, known.revision);
+}
+
+const dropUntil = (db: Queries, ref: SourceItemRef, revision: number) =>
+  db.run(sql`DELETE FROM event_record WHERE p=${ref.partition}
+    AND family=${STANDING_WAIT} AND entity=${ref.item}
+    AND revision<=${revision}`);
+
+/** The pull is closed or merged, so it waits for nothing. */
+export function endStandingWait(db: Queries, ref: SourceItemRef): void {
+  const known = latestEvent(db, ref.partition, STANDING_WAIT, ref.item);
+  if (known) dropUntil(db, ref, known.revision);
 }
 
 /** The stored wait that this decision goes on with, for the same comparison. A
@@ -238,13 +304,14 @@ export function standingHandoff(
  * read of the forge. */
 export function standingWaitDeadlinesAfter(fromMs: number) {
   const since = sql`CAST(json_extract(w.value,'$.since') AS INTEGER)`;
+  const body = jsonOrNone(sql`e.body`);
   return sql`
     SELECT i.p AS partition,i.item,${since}+${REPAIR_READ_BOUND_MS} AS at
     FROM ${openPullsWithLatest(STANDING_WAIT)}
-    CROSS JOIN json_each(e.body,'$.waits') AS w
+    CROSS JOIN json_each(${body},'$.waits') AS w
     WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_state='open'
       AND ${since}>${fromMs - REPAIR_READ_BOUND_MS}
-      AND i.head_sha=json_extract(e.body,'$.headSha')
+      AND i.head_sha=json_extract(${body},'$.headSha')
   `;
 }
 

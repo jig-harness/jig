@@ -2,8 +2,10 @@
 // whether a purge ended it. The row names those of its own time. Its work can
 // be in another one by now, and a purge of either one takes the row.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "../connection.ts";
-import { parseStoredJson } from "../records.ts";
+import { HubStorageError, type Queries } from "../connection.ts";
+import { openedByIndex } from "../publication.ts";
+import { takeoverOfWork } from "../pull-takeover.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { SourceItemRef } from "../source-model.ts";
 import { sourceItemOf } from "../work-id.ts";
 import {
@@ -13,16 +15,64 @@ import {
   presentRepositories,
   repositoryPartitions,
 } from "./boundary.ts";
-import { measurementPurges, purgeReader } from "./erased.ts";
-import { fields } from "./model.ts";
+import { measurementPurges, pullPurges, purgeReader } from "./erased.ts";
+import { type Fields, fields } from "./model.ts";
 
 /** An empty text names no repository. */
-export const isName = (value: unknown): value is string =>
+const isName = (value: unknown): value is string =>
   typeof value === "string" && value !== "";
 
 /** Any other list of names can't be read. An empty one says that none is known. */
 export const isNames = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every(isName);
+
+/** What is read, or undefined where a stored row is damaged. */
+export function readable<Value>(read: () => Value): Value | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (
+      error instanceof HubStorageError &&
+      (error.code === "invalid-database" || error.code === "invalid-input")
+    )
+      return undefined;
+    throw error;
+  }
+}
+
+export interface StoredRow {
+  readonly binding: string;
+  readonly body: string;
+}
+
+/** A kept row of the first version and the repositories it names, those of the
+ * binding and those that were too many for it. Undefined when any part of it can't
+ * be read, or can't be written again as it is. */
+export function keptRowIn<
+  Kept extends { readonly repositories?: readonly string[] },
+>({ binding, body }: StoredRow, isWhole: (record: Fields) => boolean) {
+  const names = parseStoredJson(binding);
+  const record = fields(parseStoredJson(body));
+  if (
+    !isNames(names) ||
+    record?.version !== 1 ||
+    (record.repositories !== undefined && !isNames(record.repositories)) ||
+    !isWhole(record) ||
+    readable(() => canonicalJson(record)) === undefined
+  )
+    return undefined;
+  const { repositories = [], ...kept } = record as unknown as Kept;
+  return { record: kept as Kept, names: [...names, ...repositories] };
+}
+
+/** The repositories that a wait for a place names. An older row has none, and
+ * undefined says that they can't be read. */
+export function placeNames(
+  body: Fields | undefined,
+): readonly string[] | undefined {
+  const { repositories: names = [] } = body ?? {};
+  return isNames(names) ? names : undefined;
+}
 
 /** The forge of a repository's partition. */
 function forgeOf(partition: string): unknown {
@@ -33,7 +83,7 @@ function forgeOf(partition: string): unknown {
 /** The repositories of single items: the one each has now, in its own row, and
  * the one that its key names. An issue of a forge is keyed by its repository,
  * while the namespace of another tracker is a team or a project. */
-export function itemRepositories(
+function itemRepositories(
   tx: Queries,
   items: readonly SourceItemRef[],
 ): (item: SourceItemRef | undefined) => readonly string[] {
@@ -105,9 +155,55 @@ export function repositoriesNow(
   ];
 }
 
+/** The issue that an owner named when this pull request was handed over. */
+function takenIssue(tx: Queries, pullId: string): string | undefined {
+  try {
+    return takeoverOfWork(tx, pullId)?.issue;
+  } catch (error) {
+    if (error instanceof HubStorageError && error.code === "invalid-database")
+      return undefined;
+    throw error;
+  }
+}
+
+/** Whether the purge of a pull request ended what this work had at a time. That
+ * is the pull request's own work, and the issue behind it: an attempt that opened
+ * a pull request belongs to that one, and any other attempt of the issue to each
+ * of its pull requests, because nobody can say which one it led to. */
+export function endedWithPull(tx: Queries, workIds: readonly string[]) {
+  const purges = pullPurges(tx);
+  const issues = purges.length
+    ? [...new Set(workIds)].filter((workId) => workId.startsWith("issue:"))
+    : [];
+  const opened = Map.groupBy(
+    issues.length ? openedByIndex(tx, issues) : [],
+    ({ workId }) => workId,
+  );
+  const taken = new Map(
+    issues.length
+      ? purges.map(({ pullId }) => [pullId, takenIssue(tx, pullId)])
+      : [],
+  );
+  return (workId: string, atMs: number, attempt?: number): boolean => {
+    const all = opened.get(workId) ?? [];
+    const own = all.filter((pull) => pull.attempt === attempt);
+    return purges.some(
+      ({ pullId, throughMs }) =>
+        atMs <= throughMs &&
+        (pullId === workId ||
+          (own.length > 0 ? own : all).some((pull) => pull.pullId === pullId) ||
+          (own.length === 0 && taken.get(pullId) === workId)),
+    );
+  };
+}
+
 /** The last time that any purge reaches to. */
 export const lastPurge = (tx: Queries) =>
   Math.max(0, ...measurementPurges(tx).map(({ throughMs }) => throughMs));
+
+/** The last time that a purge of a repository or a pull request reaches to. */
+export const lastPurgeOfAny = (tx: Queries) =>
+  Math.max(lastPurge(tx), ...pullPurges(tx).map(({ throughMs }) => throughMs));
 
 /** Whether a purge ended what these repositories had at a time. With no name at
  * all, it may be the purged repository's as well. */
@@ -116,4 +212,41 @@ export function coveredBy(tx: Queries) {
   const last = lastPurge(tx);
   return (names: readonly string[], atMs: number) =>
     names.length > 0 ? purgeAt(names, atMs) !== undefined : atMs <= last;
+}
+
+export interface KeptParent {
+  readonly ref?: SourceItemRef;
+  readonly names: readonly string[];
+}
+
+/** The item that a kept parent names, null when the row keeps none, and
+ * undefined when nobody can say what it names. */
+export function parentIn(
+  body: Fields | undefined,
+): KeptParent | null | undefined {
+  const stated = body?.parent;
+  if (stated === undefined || stated === null) return null;
+  const { id, repository } = fields(stated) ?? {};
+  const ref = typeof id === "string" ? sourceItemOf(id) : undefined;
+  if (!ref) return undefined;
+  if (repository === undefined) return { ref, names: [] };
+  return isName(repository) ? { ref, names: [repository] } : undefined;
+}
+
+/** Whether a purge ended the parent that a row keeps, among all of these. One
+ * that nobody can read may be of the purged repository. */
+export function parentsEnded(
+  tx: Queries,
+  parents: readonly (KeptParent | null | undefined)[],
+) {
+  const ofParent = itemRepositories(
+    tx,
+    parents.flatMap((parent) => parent?.ref ?? []),
+  );
+  const covered = coveredBy(tx);
+  const last = lastPurge(tx);
+  return (parent: KeptParent | null | undefined, atMs: number): boolean =>
+    parent
+      ? covered([...parent.names, ...ofParent(parent.ref)], atMs)
+      : parent === undefined && atMs <= last;
 }

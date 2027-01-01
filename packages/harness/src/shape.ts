@@ -20,6 +20,16 @@ export type Read<R> = R extends Reader<infer T> ? T : never;
 
 export type Fields = Readonly<Record<string, unknown>>;
 
+/** A closed object's reader, with the reader of each field it takes and the names of those that may be missing. */
+export type ClosedReader<T> = Reader<T> & {
+  readonly fields: Shape;
+  readonly optional: readonly string[];
+};
+/** A list's reader, with the reader of its entries. */
+export type ListReader<T> = Reader<readonly T[]> & {
+  readonly item: Reader<T>;
+};
+
 const read = <T>(value: T): Parsed<T> => ({ ok: true, value });
 const wrong = (at: string): { readonly ok: false; readonly at: string } => ({
   ok: false,
@@ -62,9 +72,12 @@ export const whole = (least: number): Reader<number> =>
       Number.isSafeInteger(value) && (value as number) >= least,
   );
 
-export const listOf =
-  <T>(item: Reader<T>, least = 0, most = 64): Reader<readonly T[]> =>
-  (value, at) => {
+export function listOf<T>(
+  item: Reader<T>,
+  least = 0,
+  most = 64,
+): ListReader<T> {
+  const reader: Reader<readonly T[]> = (value, at) => {
     if (!Array.isArray(value) || value.length < least || value.length > most)
       return wrong(at);
     const out: T[] = [];
@@ -75,14 +88,16 @@ export const listOf =
     }
     return read(out);
   };
+  return Object.assign(reader, { item });
+}
 
 /** An object with every `required` key, any `optional` one, and no other. */
 export function closed<
   R extends Shape,
   O extends Shape = Readonly<Record<never, never>>,
->(required: R, optional?: O): Reader<Values<R> & Partial<Values<O>>> {
+>(required: R, optional?: O): ClosedReader<Values<R> & Partial<Values<O>>> {
   const known: Shape = { ...required, ...optional };
-  return (value, at) => {
+  const reader: Reader<Values<R> & Partial<Values<O>>> = (value, at) => {
     const object = fields(value, at);
     if (!object.ok) return object;
     const given = object.value;
@@ -100,6 +115,10 @@ export function closed<
     }
     return read(out as Values<R> & Partial<Values<O>>);
   };
+  return Object.assign(reader, {
+    fields: known,
+    optional: Object.keys(optional ?? {}),
+  });
 }
 
 /** The JSON in `body` read by `reader`; `at` names the document in the answer. */

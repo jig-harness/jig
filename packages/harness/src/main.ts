@@ -341,6 +341,15 @@ const COMMANDS: Readonly<
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);
   },
+  // An agent's own topic in the Hub, and the questions it asks there.
+  topic: async (args) => {
+    const { runTopic } = await import("./topic/main.ts");
+    return runTopic("topic", args);
+  },
+  decision: async (args) => {
+    const { runTopic } = await import("./topic/main.ts");
+    return runTopic("decision", args);
+  },
   run: async (args) => {
     const { runLocal } = await import("./local/run.ts");
     return runLocal(args, place());

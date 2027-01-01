@@ -49,6 +49,8 @@ function useInstalledPrograms(dir: string, scratch: string) {
       join(harness, "release.pub"),
       "--git",
       requireUnshimmedGit(),
+      "--bun",
+      process.execPath,
       ...TOOL_IDS.flatMap((id) => [
         "--tool",
         `${id}=${join(dir, "plugin-package/plugin")},${process.execPath}`,
@@ -57,6 +59,31 @@ function useInstalledPrograms(dir: string, scratch: string) {
     options,
   );
   expectSpawnExit(jig, 0, "install the signed harness and its plugin");
+
+  // The release lists every agent tool, more than the plugin's launcher knows.
+  const plugin = join(dir, "plugin-package/plugin");
+  const command = join(home, ".local/bin/jig");
+  const launcher = [
+    process.execPath,
+    "--no-env-file",
+    `--config=${join(plugin, "runtime/bunfig.toml")}`,
+    join(plugin, "runtime/standalone-harness.ts"),
+  ];
+  const again = ["--release", harness];
+  again.push("--trust-key", join(harness, "release.pub"));
+  for (const [what, line] of [
+    ["the jig command", [command, "verify"]],
+    ["the plugin's launcher", [...launcher, "--", "verify"]],
+    [
+      "the plugin's launcher on the release folder",
+      [
+        ...[...launcher, ...again, "--", "install", ...again],
+        ...["--git", requireUnshimmedGit()],
+        ...["--tool", `claude-code=${plugin},${process.execPath}`],
+      ],
+    ],
+  ] as const)
+    expectSpawnExit(Bun.spawnSync([...line], options), 0, what);
 
   const config = join(home, "hub.json");
   const database = join(home, "hub.sqlite");

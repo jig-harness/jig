@@ -16,6 +16,7 @@ import {
   WORK_ACCOUNTS_MAX,
   workAccountsOf,
 } from "../core/viewer/ports.ts";
+import { reviewLoginsOf } from "../core/viewer/review-logins.ts";
 import type { TokenActor } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type {
@@ -69,6 +70,12 @@ function workAccounts(access: ViewerAccess, requested: boolean | undefined) {
   return workIdentities.length ? { workIdentities } : {};
 }
 
+/** The person's login at each repository owner, for their own page. */
+const reviewLogins = (access: ViewerAccess, requested: boolean | undefined) =>
+  requested && access.audience === "browser" && access.principalKind === "human"
+    ? { reviewLogins: reviewLoginsOf(access) }
+    : {};
+
 /** Where the viewer may act, unless that is wherever they may read. Only the
  * parts of an access can differ in it. */
 function operateRepositories(access: ViewerAccess) {
@@ -108,6 +115,7 @@ export function viewerHandlers(
       ...(request.operateRepositories && access.audience === "browser"
         ? operateRepositories(access)
         : {}),
+      ...reviewLogins(access, request.reviewLogins),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
       access.principalKind === "human" &&

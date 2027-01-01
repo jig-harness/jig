@@ -3,9 +3,7 @@
 // that one program and none of its children; the attempt's guard ends those.
 import type { AgentEnd } from "./agent.ts";
 import { programProblem } from "./installed.ts";
-
-/** util-linux's `setpriv`, at its one fixed place: nothing is looked up on PATH. */
-const SETPRIV = "/usr/bin/setpriv";
+import { SETPRIV } from "./isolation-command.ts";
 
 /** How a program is started so that it dies with the harness. */
 export interface Tied {

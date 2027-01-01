@@ -5,7 +5,7 @@ status: approved
 description: "On the hosted hub, membership of a topic is a second source of access beside repository rights and enough to sign in; the person asked and the topic's owner answer its questions, the hub decides which questions are protected, and an agent may only report what a person typed"
 lifecycle: permanent
 version: "1.0"
-last_updated: 2026-12-29
+last_updated: 2026-12-31
 owner: maintainers
 decision_date: 2026-12-29
 supersedes: ~
@@ -24,8 +24,12 @@ tags: [adr, hub, topics, access, answers, security]
 
 **Status:** Approved · **Date:** 2026-12-29 · **Deciders:** Jig's maintainers
 
-Nothing in this record is built yet. It says what the code has to hold once
-topics are built.
+The question-kind classifier and its four ordinary kinds (`scope`,
+`next-item`, `design`, `naming`) are on `main` (#5666), and schema 14's
+storage tables, readers and Hub-local random person numbers (#5702) are in
+place. A session with a token for an agent creates a topic and asks questions in
+it (#5712), and the hub takes a person's answer to one (#5713). Sharing and
+tasks are not built; this record says what their code has to hold.
 
 ## Context
 
@@ -260,11 +264,11 @@ Each of these has a dated entry that links back here.
 
 ### Before sharing is built
 
-**Sharing is not built before each of these points is settled.** Only the point on
-notices can already touch the first release: an owner who can read no repository
-any more. It is settled before the first notice about a topic is sent. The first
-storage and the first release do not need the other points: there each topic has
-one owner and is private. The recommendations are not decisions.
+**Sharing is not built before each of these points is settled.** The point on
+notices can already touch the first release, through an owner who can read no
+repository any more, and is settled. The first storage and the first release do
+not need the other points: there each topic has one owner and is private. The
+recommendations are not decisions.
 
 - **Whether an invited person is a second tenant.**
   [ADR-0016 v1.14](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--one-persons-several-github-owners-are-one-hubs-scope-v114)
@@ -287,12 +291,15 @@ one owner and is private. The recommendations are not decisions.
   repository which that person may not read. Recommended: when a question cites a
   page that the person asked could not see before, the owner confirms once, with
   the page in view, before the question is sent.
-- **Notices for somebody who has only topics.** Today [the hub ends a device's
-  notices](../../design/hub-mobile.md#one-number-on-the-icon) when its person
-  can read no repository any more. A person who has topics and no repository
-  would get none. Recommended: a subscription stays while the person can read a
-  repository or belongs to a topic. It ends when both are gone, and at once when
-  the administrator revokes the person.
+- **Notices for somebody who has only topics.** A device keeps its subscription
+  while its person's access stands and they can read a repository or belong to a
+  topic, in whatever role. It ends when both are gone, and at once when the
+  administrator revokes the person, whatever topics there are. When the hub cannot read who belongs to a topic, it sends nothing and
+  deletes nothing. A topic gives no notice about a repository: each of those
+  still needs the right to that repository when it is sent
+  ([when a device's notices end](../../design/hub-mobile.md#when-a-devices-notices-end)).
+  Whoever the hub gives no terms at all cannot open Jig today, so their devices
+  end too. When membership alone lets somebody sign in, this rule moves with it.
 - **How an owner names somebody whom the hub has never seen,** and how the hub
   knows that person again at sign-in.
 - **Two points that this record answers, but on which the maintainer has not
@@ -306,8 +313,11 @@ one owner and is private. The recommendations are not decisions.
 - **How a program's token is limited to operations that the person names.** The
   design has this limit, and the token's terms do not hold it yet. It is due
   before a program gets a token for a topic.
-- **Which kinds of question may be ordinary.** The design does not name them. A
-  kind that is not on the list is protected.
+- **Which kinds of question may be ordinary.** On `main` since #5666: four
+  kinds may be ordinary (`scope`, `next-item`, `design`, `naming`) in
+  `packages/hub/src/topics/questions.ts` (closed topic shapes in
+  `packages/protocol/src/topics.ts`). Any other or unknown kind, any non-Decide
+  act, or any irreversible or unstated option is protected.
 - **How Jig proves that no agent reaches a browser,** and what the passkey step
   looks like.
 - **Which agent programs can hand typed messages to Jig** before the agent reads
@@ -315,9 +325,14 @@ one owner and is private. The recommendations are not decisions.
 - **How a chat account is linked to a Jig sign-in, and who sends a topic's chat
   message.** Both are named in
   [ADR-0022](ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md#amendments).
-- **How the permanent log names a person without their name.** This is settled
-  with the storage, and
-  [no writer ships before it is](../../design/topics-and-decisions-schema.md).
+- **How the permanent log names a person without their name.** Settled in #5702:
+  topic tables and the permanent recovery log hold a Hub-local `person:<32-hex>`
+  number of 128 random bits (and `session:<32-hex>` for session columns), bound
+  directly and only in erasable `recovery_evidence` (`topic-person:<num>`,
+  revision 1) outside `recovery_entry` with zero binding rows in the permanent
+  log
+  ([schema chapter](../../design/topics-and-decisions-schema.md#tables-records-or-files),
+  [hub storage](../../design/hub-storage/README.md#topic-person-numbers)).
 - **Who sees an epic's topic, and how a person picks a row in a report.** Both are
   named in
   [the notebooks design](../../design/post-hub-experience.md#decided-on-2026-12-29).

@@ -492,6 +492,20 @@ test("answers stage privately, keep terminal prompter for partial flags and clea
       lstatSync(collected.jobPath, { throwIfNoEntry: false }),
     ).toBeUndefined();
 
+    const codexOnly = await collectAgentsJob({
+      installed: join(dir, "a".repeat(40)),
+      repository: "Example-Owner/Sample",
+      hubRead: { file: callerFile },
+      dispatcherRead: { token: tokens.dispatcherRead },
+      publish: { token: tokens.publish },
+      availableAgents: ["codex"],
+      stageDir,
+      fetch: makeGithubFetch(),
+    });
+    expect(codexOnly.job.agent).toBe("codex");
+    expect(codexOnly.job.agentSignIn).toBeUndefined();
+    cleanupStagedAgents(stageDir);
+
     await expect(
       collectAgentsJob({
         installed: join(dir, "a".repeat(40)),

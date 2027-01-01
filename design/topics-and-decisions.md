@@ -8,7 +8,14 @@ has a number, a link, an owner and its evidence. A person answers it on a
 phone, in the Hub or in chat. A colleague can read along, comment, answer what
 is asked of them and take the work over.
 
-This is a proposal. Nothing here is built, and it needs the
+This is an active design. The question-kind classifier and its four ordinary
+kinds (`scope`, `next-item`, `design`, `naming`) are on `main` (#5666), and
+schema 14's storage tables, readers and Hub-local random person numbers (#5702)
+are in place. An agent's session keeps a topic and asks up to five questions with
+`jig topic` and `jig decision ask` (#5712). A person answers on the
+question's card in the Inbox, with one press (#5713). A session waits for
+answers with `jig topic wait`, and the owner's next one takes the lead (#5714).
+The remaining work still needs the
 [changes to earlier decisions](#what-this-changes-in-earlier-decisions) first.
 It extends the [orchestration notebook](../GLOSSARY.md) and the
 [notebooks planned for the Hub](post-hub-experience.md)
@@ -128,7 +135,8 @@ before anything is counted, sorted or paged.
   A token that an administrator's command made never reaches a topic. When a
   refresh replaces a token, the new one keeps the right, the named topics and
   those its predecessor created. A token issued separately has only what the
-  person names for it. The person also says whether a token is for an agent or
+  person names for it. To name one, the person picks it by title among their own
+  open topics when they make the token. The person also says whether a token is for an agent or
   for a program. Without an answer it counts as a program's
   ([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md#how-the-hub-tells-who-reports)).
 - **An owner cannot leave without a successor.** When an owner's access ends
@@ -150,8 +158,9 @@ when the agent left them out.
 Each question also says whether named work stands still because of it, and
 whether each option can be undone. The card shows whose claim it is: "The agent
 on pine calls this a choice that can be undone." **The Hub, not the agent,
-decides whether a question is protected.** The Hub holds the list of kinds that
-may be ordinary, and the agent's kind only picks from it. A question is
+decides whether a question is protected.** The Hub holds the closed list of kinds that may be ordinary (`scope`,
+`next-item`, `design`, `naming`, on `main` since #5666), and the agent's kind
+only picks from it. A question is
 protected when its kind is not on that list, when its act is `Authorize`, or
 when an option does not say it can be undone.
 
@@ -237,15 +246,17 @@ An answer on a phone must not wait until somebody types in the agent's chat.
   command ends a few minutes after the last answer, or when every question it
   named has ended: answered, withdrawn, expired or closed. The agent program
   then continues that session. It also ends, and says why, when the session
-  loses the lead or the person loses access, when the person cancels it, and
+  loses the lead or the person loses access, when the person archives the topic
+  or cancels the command, and
   at the time limit below, whether or not the machine could reach the Hub. A
   comment does not end it.
 - **In the first release a wait ends with the token's life,** 24 hours at most,
-  because an agent cannot renew its token. An answer that comes later, or that
+  because an agent cannot renew its token. The command ends 30 seconds before it,
+  to fetch what came until then. An answer that comes later, or that
   the session has not read by then, is kept, and the topic's next session picks
   it up. Once agents can renew their tokens, a wait lasts seven days at most.
 - **Not every agent program continues** a session when a command ends. There
-  the card says "Recorded. The agent on pine has not read it yet", and the
+  the card says "Recorded. The agent on pine has not received it yet", and the
   person continues the chat.
 - **Later,** a button *Continue this topic* starts the leading session on its
   own machine.
@@ -253,9 +264,11 @@ An answer on a phone must not wait until somebody types in the agent's chat.
 #### How a person hears of a question
 
 Questions asked in one call send one push notice to the person asked: "3
-questions wait". So does a reported answer. A notice names no topic and quotes
-nothing. The Hub's [notices](hub-mobile.md) belong to a repository today, so a
-topic needs its own kind.
+questions wait". A question whose time passes sends one more. A notice names no
+topic and quotes nothing, and a press opens the questions. It is a
+[kind of its own](hub-mobile.md#notices-that-an-agents-questions-wait), which a
+person switches on for each device, and it needs no repository. A reported answer
+sends one too, to the person whose answer it is.
 
 #### Reported answers
 
@@ -275,10 +288,24 @@ session may report them, when all of this holds:
    questions that they may not see.
 4. Where the agent program can hand typed messages to Jig before the agent
    reads them, Jig keeps the message itself, and the report has to point at it.
+   *This is not built yet.* Until then the card says: "The quote comes from the
+   agent. Jig did not see the message itself."
 5. The report names one option for each question. When the message does not say
    which, Jig asks the person instead of recording an answer.
-6. The card says "Reported by the agent on pine". The person is told and can
-   change it at once.
+6. The card says "Reported by the agent". The person is told and can change it
+   at once.
+7. The question has no answer yet. A report changes none, also not one that was
+   reported before. Only the person does.
+
+One report holds one message. An answer that may not count is left out, the
+others are recorded, and the reply names what was left out and why. If none may
+count, nothing is written. The message is a text beside the log that can be
+erased. The session does not hear its own report as news, but the next one does,
+also when the first one has confirmed later answers. It stays unread until a
+session after the one that reported it confirms it, or until the person changes
+the answer: then only the change is news.
+A page or front that is older than reported answers is told "somebody answered
+this", and never that the person did.
 
 This prevents mistakes. It is no proof against a hostile agent on the same
 machine, which is why the second row of the table above has no such way.
@@ -346,7 +373,7 @@ People share the topic, not the agent's session.
 - **A comment is for people** unless its writer turns on *Tell the agent*. Then
   the leading session reads it the next time it runs, marked as information
   from somebody else. It is never an order, and it starts and pays for nothing.
-  The comment says whether the agent has read it.
+  The comment says whether the agent has received it.
 - Nobody types into another person's agent, and no credentials are shared. An
   agent acts with its owner's rights, so writing to it would mean using them.
 
@@ -477,12 +504,20 @@ like the one in the menu, so it does not read as part of the name.
 
 | State | Words |
 | --- | --- |
-| Evidence changed while reading | "This question now cites version 3. You read version 2. Nothing was sent." Both stand side by side. |
+| Evidence changed while reading | "This question now cites version 3. You read version 2." Both stand side by side. |
 | Somebody was first | "Sam answered this today. Your answer was not recorded." |
+| Reported by the agent | "Reported by the agent today at 16:05, from your chat with it." The message stands below it, as the agent quoted it. |
+| Reported by the agent, for somebody else | "Reported by the agent today, as the answer of Sam." No word of the message. |
+| The agent's report was first | "“One page” was reported by the agent today at 16:05, from your chat with it. Your answer was not recorded. Press again to change it." |
+| No connection | "No connection to Jig. Your answer was not sent." |
+| No connection, after a reply that was lost | "No connection to Jig. Your earlier answer may be recorded or not. Sending it again is safe." |
 | Its basis changed | "D41 was answered differently after this. Please check that your answer still holds." |
 | Task reopened | "Open again. The old key still works, so step 3 is not done." |
 | No access, or absent | "This is not here. Either it does not exist, or it is not shared with you." |
-| Machine off | "pine has not reported since 14:10. Your answer is recorded, and the agent there has not read it yet." |
+| Empty topic | "Nothing stands here yet. The brief and the questions follow once an agent writes them." |
+| Nobody leads | "No agent leads this topic." |
+| Archived topic | "This topic is archived. It stays readable, and takes no question and no answer until its owner takes it back." |
+| Machine off | "pine has not reported since 14:10. Your answer is recorded, and the agent there has not received it yet." |
 
 ### For agents and programs
 
@@ -670,7 +705,9 @@ agent used it. The trial of step 3 goes on only when, over two weeks:
 | Limit | Value to start with |
 | --- | --- |
 | Questions per topic | 60 an hour, 100 open |
-| Wording of one question | 8 KiB, as today, so 40 KiB for one call |
+| Writes per topic | 240 an hour, because each stays in the permanent log |
+| New topics per person | 20 an hour |
+| Wording of one question | 8 KiB, as today, so 40 KiB for one call. With its effects one question has 12 KiB, and one call 48 KiB |
 | One shelf version | 64 MB (the largest measured was 31 MB) |
 | Shelf versions per person | 200 a day |
 
@@ -706,8 +743,8 @@ Each line names the test that would catch its breach.
 14. **No reply joins a duration with a person.** A scan covers every operation,
     except a person's own figures. A week with a rare kind beside a common one
     gives away neither count nor time of the rare one.
-15. **An erased person is a number.** After the erasure, neither the database
-    nor the log holds the name.
+15. **An erased person is a number.** Once the joining entry is erased, nothing
+    that topics wrote says whose number it is.
 
 ## What this changes in earlier decisions
 

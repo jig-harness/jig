@@ -5,6 +5,7 @@
 // looks here first. Such a reader sees no write, so an answer cannot go stale.
 // Any other connection has no facts and reads every time.
 import type { Queries } from "./connection.ts";
+import { sharedRead } from "./past-damage.ts";
 import type { AgentRunRow, OpenedPull } from "./publication.ts";
 import type { SourceEvent, StoredEvent } from "./source-events.ts";
 import type { FacetedRow } from "./source-items.ts";
@@ -89,7 +90,7 @@ export const eventKey = (partition: string, family: string, entity: string) =>
 export const runKey = (workId: string, attempt: number) =>
   `${workId}\n${attempt}`;
 
-const FACTS = "item-facts";
+export const FACTS = "item-facts";
 
 /** The facts of the items a pinned reader has prepared. */
 export const itemFacts = (db: Queries): ItemFacts | undefined =>
@@ -111,6 +112,15 @@ export const noFacts = (): ItemFacts => ({
   runs: new Map(),
   wishes: new Map(),
 });
+
+/** Add what a read of other items found. */
+export function addFacts(facts: ItemFacts, added: ItemFacts) {
+  for (const id of added.prepared) facts.prepared.add(id);
+  for (const name of Object.keys(added) as (keyof ItemFacts)[])
+    if (name !== "prepared")
+      for (const [key, value] of added[name])
+        (facts[name] as Map<string, unknown>).set(key, value);
+}
 
 /** Keep these facts, in place of any others. */
 export const keepFacts = (db: Queries, facts: ItemFacts) =>
@@ -135,6 +145,6 @@ export function once<Value>(
   const { pinned } = db;
   if (!pinned) return read();
   const name = JSON.stringify(key);
-  if (!pinned.has(name)) pinned.set(name, read());
+  if (!pinned.has(name)) pinned.set(name, sharedRead(db, read));
   return pinned.get(name) as Value;
 }
