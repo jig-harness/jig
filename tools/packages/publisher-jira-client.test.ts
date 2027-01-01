@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import {
   rateRefusal,
   throttledRefusal,
-} from "../../packages/dispatcher/src/effects/ledger.ts";
+} from "../../packages/dispatcher/src/effects/rate-refusal.ts";
 import { ProgramFailed } from "../../packages/dispatcher/src/host/process.ts";
 import { jiraClient } from "../../packages/dispatcher/src/publisher/jira.ts";
 import { JiraRefused } from "../../packages/dispatcher/src/publisher/jira-rest.ts";
@@ -165,6 +165,7 @@ test("a claim's reads and writes, each once, and every body is JSON", async () =
       name: "Start Progress",
       toStatusId: "3",
       toStatusName: "In Progress",
+      toStatusCategory: "indeterminate",
       fields: [],
     },
   ]);
@@ -195,7 +196,7 @@ test("a claim's reads and writes, each once, and every body is JSON", async () =
         id: "30002",
         createdAtMs: T0 + 2_000,
         author,
-        items: [{ fieldId: "status", from: "1", to: "3" }],
+        items: [{ fieldId: "status", from: "1", fromText: "To Do", to: "3" }],
       },
     ],
   });
@@ -777,15 +778,15 @@ test("what cannot be read of a change is kept as such, and never as no change", 
         items: [
           { fieldId: "Link", from: null, to: "PROJ-2" },
           { fieldId: "status", from: null, to: "" },
-          { fieldId: "", from: "1", to: null },
-          { fieldId: "", from: null, to: null },
+          { fieldId: "", from: "1", to: "" },
+          { fieldId: "", from: "", to: "" },
         ],
       },
       {
         id: "2",
         createdAtMs: Number.NaN,
         author: { accountId: "a", accountType: null },
-        items: [{ fieldId: "", from: null, to: null }],
+        items: [{ fieldId: "", from: "", to: "" }],
       },
     ],
   });
@@ -861,7 +862,8 @@ test("an issue of another project, and one that is not shown whole, is no issue 
 });
 
 test("what Jira leaves out of a transition counts against it", async () => {
-  const to = { id: "3", name: "In Progress" };
+  const statusCategory = { key: "indeterminate" };
+  const to = { id: "3", name: "In Progress", statusCategory };
   const answer = async (transition: object) => {
     await using jira = answering(() =>
       Response.json({ transitions: [transition] }),
@@ -875,6 +877,7 @@ test("what Jira leaves out of a transition counts against it", async () => {
       name: "Start",
       toStatusId: "3",
       toStatusName: "In Progress",
+      toStatusCategory: "indeterminate",
       fields: [
         {
           fieldId: "reason",
@@ -885,7 +888,12 @@ test("what Jira leaves out of a transition counts against it", async () => {
       ],
     },
   ]);
-  for (const changed of [{ id: 21 }, { to: {} }, { fields: undefined }])
+  for (const changed of [
+    { id: 21 },
+    { to: {} },
+    { to: { ...to, statusCategory: undefined } },
+    { fields: undefined },
+  ])
     expect(await failure(answer({ ...whole, ...changed }))).toBeInstanceOf(
       Unanswered,
     );

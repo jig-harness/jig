@@ -23,6 +23,7 @@ const errorPolicy: Partial<
   "method-not-allowed": [405, 2],
   "stale-revision": [409, 5],
   "key-reused": [409, 5],
+  "lease-lost": [409, 5],
   "work-stopped": [409, 5],
   "budget-exhausted": [409, 5],
   "cursor-expired": [410, 5],
@@ -82,10 +83,19 @@ function decodeUtf8(decoder: TextDecoder, bytes?: Uint8Array): string {
 
 /** The most a request of this call may carry. A whole team names up to 200
  * machines, which do not fit what every other call has. */
-export const viewerBodyLimit = (route: string): number =>
-  route === "teams.create" || route === "teams.replace"
-    ? TEAM_BODY_BYTES
-    : VIEWER_BODY_BYTES;
+export function viewerBodyLimit(route: string): number {
+  switch (route) {
+    case "teams.create":
+    case "teams.replace":
+      return TEAM_BODY_BYTES;
+    case "decision.ask":
+      return 64 * 1024;
+    case "topic.write":
+      return 32 * 1024;
+    default:
+      return VIEWER_BODY_BYTES;
+  }
+}
 
 /** Transport limits apply to the decoded body, including a chunked response. */
 export function viewerReplyLimit(route: string): number {
@@ -105,6 +115,7 @@ export function viewerReplyLimit(route: string): number {
 export function viewerDeadlineMs(route: string): number {
   switch (route) {
     case "viewer.changes":
+    case "topic.wait":
       return 40_000;
     case "export.page":
       return 15_000;
@@ -118,6 +129,9 @@ export function viewerDeadlineMs(route: string): number {
     case "work.release":
     case "work.retry":
     case "work.stop":
+    case "topic.read":
+    case "topic.write":
+    case "decision.ask":
       return 5_000;
     // Whoever a write narrows has it in every partition before the answer.
     case "teams.create":

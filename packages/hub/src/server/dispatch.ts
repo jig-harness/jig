@@ -13,6 +13,7 @@ import {
   PAUSED_LANE_HEADER,
   VIEWER_ICONS_ACCEPT,
   PULL_STANDING_HEADER,
+  TOKEN_AGENT_HEADER,
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
@@ -58,6 +59,7 @@ import {
   withoutShownOccurrence,
   withoutHubQuestions,
   attemptDeclineFields,
+  withoutTokenAgent,
   withoutTokenRenewals,
   withoutWebhookRefusals,
   withoutReviewerHealth,
@@ -418,7 +420,10 @@ async function dispatchMessage(
       withQuestions,
       request.attemptDecline,
     );
-    const reply = withHealthOptIns(request, withDeclines);
+    const withHealth = withHealthOptIns(request, withDeclines);
+    const reply = request.tokenAgent
+      ? withHealth
+      : withoutTokenAgent(withHealth);
     checkReply(reply, route, correlation.replyTo);
     return tool
       ? {
@@ -536,6 +541,7 @@ async function authenticateRequest(
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
+    tokenAgent: headers.get(TOKEN_AGENT_HEADER) === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
     reviewerHealth: headers.get("x-jig-reviewer-health") === "1",

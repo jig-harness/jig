@@ -543,7 +543,7 @@ test("an earlier commit's answered request leaves no receipt on the new card", (
       first.sent[0] as (typeof first.sent)[number],
     );
     await second.press("Merge");
-    expect(second.view.root.textContent).toContain("Needs your action · 1");
+    expect(second.view.root.textContent).toContain("Pull requests · 1");
     second.set([]);
     expect(second.view.root.textContent).toContain("Recent outcomes · 0");
     second.view.dispose();

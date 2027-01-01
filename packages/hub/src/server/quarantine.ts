@@ -29,6 +29,8 @@ const QUARANTINE_OPERATIONS = new Set([
   "effect.reconcile",
   "effect.sent-text",
   "effect.escalate",
+  "jira-claim.facts",
+  "jira-claim.stop",
   "tracker.observed",
   "forge.observed",
   "ci.observed",

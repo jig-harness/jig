@@ -12,7 +12,7 @@ import {
   UNKNOWN_KEY,
 } from "./boundary.ts";
 import { dayInPages, forgetDay, reopenDay } from "./day-pages.ts";
-import { isPurged } from "./erased.ts";
+import { isPurged, namesLeft } from "./erased.ts";
 import {
   countedAt,
   countedSql,
@@ -35,6 +35,7 @@ import {
   monthTotals,
   type Move,
   movedTotals,
+  purgeMark,
   storedDays,
   storedTotals,
   type Total,
@@ -107,8 +108,9 @@ interface Concern {
 }
 
 /** Whether a total can be worked out, and what becomes of one that cannot: it
- * is withdrawn if something behind it changed, and stands as it is if not. */
-type Standing = "known" | "withdrawn" | "unchanged";
+ * is withdrawn if something behind it changed, and stands as it is if not. One
+ * that a purge covers is not stored at all. */
+type Standing = "known" | "withdrawn" | "unchanged" | "purged";
 
 const unknown = (boundary: string, concern: Concern | undefined): Standing =>
   concern?.boundaries.has(boundary) === false ? "unchanged" : "withdrawn";
@@ -129,6 +131,20 @@ export function store(
       revision=period_summary.revision+1,stats=excluded.stats,withdrawn_ms=excluded.withdrawn_ms
     WHERE period_summary.withdrawn_ms IS NULL
       AND (period_summary.stats<>excluded.stats OR excluded.withdrawn_ms IS NOT NULL)`);
+}
+
+/** Store nothing of a total that a purge covers: the purge alone says that the
+ * period is not whole for that repository. Those that shared the work get a mark
+ * instead, since no purge names them. */
+export function endPurged(
+  tx: Queries,
+  period: Period,
+  total: Pick<Total, "boundary" | "measure" | "dimensions">,
+  nowMs: number,
+) {
+  const left = namesLeft(tx, boundaryOf(total.boundary), period.startMs);
+  if (left.length > 0)
+    store(tx, period, purgeMark(boundaryKey(left), total), undefined, nowMs);
 }
 
 /** Bring the stored totals of a period in line with what it holds now. A total
@@ -157,6 +173,10 @@ function reconcile(
   for (const total of groups.values()) {
     const standing = standingOf(total, before.get(totalKey(total)) ?? EMPTY);
     if (standing === "unchanged") continue;
+    if (standing === "purged") {
+      endPurged(tx, period, total, nowMs);
+      continue;
+    }
     const stats = standing === "known" ? total.stats : undefined;
     store(tx, period, total, stats, nowMs);
   }
@@ -200,7 +220,7 @@ function settleDay(
     { partition, resolution: "day", startMs },
     totals,
     ({ kind, boundary, stats }, before) => {
-      if (isPurged(tx, boundaryOf(boundary), startMs)) return "withdrawn";
+      if (isPurged(tx, boundaryOf(boundary), startMs)) return "purged";
       // Evidence of an old day may be gone, so fewer figures are not trusted.
       // But the history of an issue leaves the unknown ones once it is bound.
       const mayLeave = kind === "delivery" && boundary === UNKNOWN_KEY;
@@ -248,6 +268,7 @@ export function settleMonth(
     { partition, resolution: "month", startMs },
     totals,
     (total) => {
+      if (isPurged(tx, boundaryOf(total.boundary), startMs)) return "purged";
       if (withdrawn.get(total) !== undefined) return "withdrawn";
       return whole ? "known" : unknown(total.boundary, concern);
     },

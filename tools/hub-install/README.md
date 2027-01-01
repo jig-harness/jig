@@ -1,8 +1,97 @@
 # Build and install hub programs from a clone
 
 Run this from a trusted Jig checkout on Linux as the person who owns the
-checkout. It needs the repository's Bun version at a root-owned path, Git, `cp --reflink=auto`, `flock`, and
-`sudo`. Install the dependencies for the checked-out commit first.
+checkout. Install the dependencies for the checked-out commit first. The
+installer lists missing machine prerequisites and how to remedy them before
+it builds programs, writes installation files or sets up accounts and services.
+
+## Machine prerequisites
+
+- Linux booted with systemd (`systemctl` and `loginctl`). Sign in as the
+  checkout owner and close other people's sessions. The installer uses `sudo`
+  for the protected install and its service-account access checks. The host's
+  sudo policy still controls authentication, logging and any first-use marker.
+- Git (`git`), GitHub CLI (`gh`), `openssl`, a copy command (`cp` with
+  `--reflink=auto`), util-linux (`flock`, `runuser`, and `setpriv` at
+  `/usr/bin/setpriv`), and the system `getent` and `useradd` tools. Install
+  them with the system package manager.
+- The checkout's `bun` version in a root-owned system location outside home
+  directories. Run the installer with that Bun. It must be readable and
+  executable by both `jig-hub` and `jig-agents`. The hub service's
+  `ProtectHome` hides `/home`, `/root` and `/run/user`.
+- Claude Code (`claude`) or Codex (`codex`). If you installed it in your
+  home directory, reinstall it system-wide from the vendor's distribution,
+  with a root-owned executable in a directory that `sudo` searches, such
+  as `/usr/bin`. The agents' account must be able to read and execute
+  the chosen CLI, Git and GitHub CLI. Use `--agent` to choose a particular
+  tool. The installer's prompt offers the CLIs that passed the checks.
+- Tailscale (`tailscale`), running and connected to the private network with
+  a DNS name. Start `tailscaled` and connect with `tailscale up` if needed.
+  HTTPS port 8450 must be free in Tailscale Serve or already routed privately
+  to the installer's front socket, with Funnel off.
+- A clean install needs free loopback ports 8080 and 8081, and no conflicting
+  service accounts, home directories, configuration, install markers or
+  systemd files. Wait for any other installer to finish. For a repeat install,
+  keep the installer-owned files and use the same commit.
+- The distribution's bubblewrap at `/usr/bin/bwrap`. It must be able to create
+  the agent's isolation, including its user namespace.
+
+The access check uses the service account's local user and primary group when
+it exists. Before a first install it uses 65534 as both the user and group
+number, with no supplementary groups. This checks access without creating
+an account. Access granted to a particular user or group, such as a file
+access control list, can only be verified once the account exists. The check tests
+read and execute permissions without starting Bun, Git, GitHub CLI or an
+agent CLI under those identities.
+
+The installer also starts bubblewrap once to try the agent's isolation. It does
+so as `jig-agents` when that account exists, with the groups and limits the
+machine sets for it. Before a first install it can only try it as you, and says
+so. After it has made the accounts it starts the user manager of `jig-agents`,
+waits until it runs, and tries again as `jig-agents`. If either fails, it stops
+before it starts a Jig service. The accounts and the installed programs stay.
+Correct what it names, then run the same command again.
+
+If `sudo` still remembers your sign-in, these checks use it and ask for no
+password.
+
+### When bubblewrap cannot start the isolation
+
+On Ubuntu 24.04, AppArmor or another host policy can deny the user namespace
+that bubblewrap needs. Container runtimes can also deny namespace creation.
+Ask the machine owner to check the applicable policy and retest the installer
+after an authorized change. The owner can choose a distribution-supported
+AppArmor profile for `/usr/bin/bwrap`. It changes what any invocation of that
+executable can do, including invocations outside Jig. Prefer a profile that
+confines the programs bubblewrap starts, where the distribution supplies one.
+A kernel setting that relaxes the user-namespace restriction applies across
+the host and changes what unrelated programs can do. The [Ubuntu 24.04
+release notes](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
+describe the scope of these settings.
+
+On Ubuntu 24.04, the machine owner can choose Ubuntu's
+`bwrap-userns-restrict` profile for `/usr/bin/bwrap`. It allows bubblewrap to
+create a user namespace and confines the programs it starts. The
+`apparmor-profiles` package calls its profiles experimental. Download and
+extract the package to load only the bubblewrap profile and leave the
+package's other experimental profiles inactive. If the owner chooses this
+remedy, run the following and then retry the installer.
+
+```sh
+sudo apt-get update
+(
+  set -e
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  cd "$work"
+  apt-get download apparmor-profiles
+  dpkg-deb --extract apparmor-profiles_*.deb .
+  sudo install -m 0644 usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+  sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+)
+```
+
+## Run the installer
 
 ```sh
 bun install --frozen-lockfile
@@ -19,14 +108,57 @@ runs. Keep it private and retain it with the machine's installation state.
 The final copy uses `sudo` and places the programs in the root-owned
 `/opt/jig/<commit>` directory by renaming a complete staging directory. This
 directory holds the hub, front, dispatcher, dashboard app, plugin package,
-and signed standalone `jig` release. Use `harness/release.pub` from that
-directory as the `--trust-key` for `jig install` and `harness/` as
-`--release`. The plugin root is `plugin-package/plugin`.
+and signed standalone harness release. The commands printed during agent
+setup use the full path of the compiled harness in that directory.
 
 Run the same command after an interruption. It clears unfinished staging
 directories, keeps a completed installation of the same commit, and
-refuses to replace an installation from a different commit. This step
-leaves service setup and hub provisioning to the caller.
+refuses to replace an installation from a different commit. The installer
+then prepares the selected agent for the repository you name.
+
+## Repositories that install packages
+
+If workspace setup creates directories such as `node_modules`, the machine
+owner needs to allow them before the Hub offers work. Each named directory
+applies to **every repository** using this machine's agents. Each run of
+agent setup empties the list and reports any names it removed.
+
+From the machine owner's shell, open a shell as the agents' account.
+
+```sh
+sudo -u jig-agents -H /bin/sh
+```
+
+Run the dependency command printed during agent setup. It changes to the
+agents' private dispatcher directory and runs the compiled harness by its
+full path with the release, trust key, Git, GitHub CLI, Bun and selected agent.
+Replace `<name>` with the folder name, such as `node_modules`, and add a
+`--dependencies=<name>` option for each additional name. Repeat this step
+after each run of agent setup. See
+[The workspace of an attempt](../../packages/hub/README.md#the-workspace-of-an-attempt).
+
+## Harness clean-up
+
+The installer reports the scheduler it finds for the agents' account and
+whether the harness refreshed, skipped or could not refresh the `jig-gc` and
+`jig-clients` jobs. It refreshes existing jobs. `jig-clients` schedules agent
+client update checks.
+
+Without a working `jig-gc` job, scheduled harness collection does not run.
+The dispatcher still cleans up eligible attempt folders after the Hub marks
+them safe to prune. A repository with no `gc.kinds` declares no repository
+collection kinds, even when registered with the job.
+
+If `jig-gc` is missing or could not refresh, make sure the agents' account
+has a working user systemd manager or a running cron service with `crontab`.
+The repository must have `.config/jig.yaml` committed on its default branch
+first. A working job can still need a registration for this clone. If Jig
+reports that the job belongs to another Jig home, ask the machine owner to
+resolve which home should own the job first.
+In the agents' shell above, run the printed `gc install --yes --repo` command.
+It names the installed harness and the agents' clone by full path. The
+command registers the clone and writes the job. See
+[the standalone harness guide](../../packages/README.md#the-standalone-harness).
 
 ## Sign in with your company
 
@@ -198,8 +330,9 @@ The hub reads on as the old account until the new one is taken, and after a
 change that was refused. After a stop, run the same command again: once the new
 account's sign-in is kept, it takes no other before that change is finished, and
 it keeps the secret that the account signed in with. It succeeds only when the
-sign-in renews. Nothing claims a Jira issue yet, so
-nothing checks here that no claim is open. A sign-in of a write app is not
+sign-in renews. Nothing checks here that no claim is open: a claim of the old
+account cannot be taken back as the new one, so take `pickupLabel` out and let
+the work on the site's issues end first. A sign-in of a write app is not
 changed by this.
 
 `off` stops the renewal, deletes the folder with its secrets, ends the bindings,
@@ -211,7 +344,10 @@ keep Jira: settle that, and run it again.
 It also fails, and says so, when a folder of a `read` app that no settings name,
 or a timer that somebody made by hand, is still there; it touches neither. It
 cannot end the consent: remove the app under *Connected apps* in the Atlassian
-account. Run `off` before you go back to an older release.
+account. Run `off` before you go back to an older release. If a dispatcher works
+on Jira issues, first take `pickupLabel` out and let the open Jira work end. Then
+take the `jira` section out of its `publisher.json`: an older dispatcher does not
+start with it ([Claiming Jira issues](../../packages/hub/README.md#claiming-jira-issues)).
 
 `doctor.ts`, as above, adds `jira` lines where Jira is set up: whether the
 settings agree, the app's secret, the sign-in and the token are private, the

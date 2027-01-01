@@ -61,7 +61,7 @@ describe("a report", () => {
     });
     scratch.advance(5_000);
     expect(await send(batch)).toEqual(original);
-    await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+    await hub.restart();
     await connector.machine.restart();
     expect(await send(batch)).toEqual(original);
     expect(rows.observed()).toEqual([["a", 1]]);
@@ -240,7 +240,7 @@ test.each([0, 360_000])("allows intake after %i ms", async (elapsed) => {
     "restored-intake-hold",
   );
   expect(await hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  await hub.restart(0, "restore");
   const deadline = scratch.clock.now() + 360_000;
   scratch.advance(elapsed);
   const quarantine = {
@@ -354,7 +354,7 @@ describe("the transport", () => {
     using scratch = enrollmentScratch();
     await using hub = await openHub(scratch, "hub");
     const { enrollmentFile, hostId } = await enrollConnector(scratch, hub);
-    await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+    await hub.restart(0, "restore");
     const send = createHubTransport({
       enrollmentFile,
       target: { hubInstanceId: "hub", credentialId: hostId },

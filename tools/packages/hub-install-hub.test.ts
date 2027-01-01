@@ -20,6 +20,7 @@ import {
 } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isolationProbeCommand } from "../../packages/harness/src/isolation-command.ts";
 import { createPrivateKey } from "node:crypto";
 import { createFront } from "../../packages/front/src/front.ts";
 import { readConfig as readFrontConfig } from "../../packages/front/src/config.ts";
@@ -756,8 +757,7 @@ test("bubblewrap preflight checks the fixed system executable and its trust prop
     // A non-writable executable owned by expectedOwner is probed directly by path.
     chmodSync(bin, 0o755);
     expect(bubblewrapProblem(okRunner, bin, uid)).toBeUndefined();
-    expect(seen.length).toBe(1);
-    expect(seen[0]?.[0]).toBe(bin);
+    expect(seen).toEqual([isolationProbeCommand(bin)]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

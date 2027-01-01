@@ -764,3 +764,110 @@ test("lib/'s vendored YAML parser is the pinned js-yaml build", () => {
     readFileSync(join(import.meta.dir, "vendor", "js-yaml.LICENSE"), "utf8"),
   ).toBe(readFileSync(join(pinned, "LICENSE"), "utf8"));
 });
+
+test("privileged triggers pair checkout and execution across all jobs regardless of condition case", () => {
+  for (const event of [
+    "pull_request_target",
+    "issue_comment",
+    "workflow_run",
+  ]) {
+    for (const name of [event, event.toUpperCase()]) {
+      const path = written(
+        "jobs.yml",
+        `on: [push, ${event}]
+jobs:
+  fetch:
+    if: github.event_name == '${name}'
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: refs/pull/42/head }
+  build:
+    steps:
+      - run: make
+`,
+      );
+      expect([name, prTargetSafety([path], {}).code]).toEqual([name, 1]);
+    }
+  }
+});
+test("mixed triggers keep a base checkout, and comments are not triggers", () => {
+  const path = written(
+    "base.yml",
+    `on: {pull_request_target: {}, workflow_run: {}}
+jobs:
+  base:
+    if: github.event_name == 'pull_request_target'
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '\${{ github.event.pull_request.base.sha }}'}
+  follow:
+    if: github.event_name == 'workflow_run'
+    steps:
+      - run: true
+`,
+  );
+  expect(prTargetSafety([path], {}).code).toBe(0);
+  const ordinary = written(
+    "ordinary.yml",
+    "on: pull_request # issue_comment and workflow_run\njobs: {j: {steps: [{with: {ref: refs/pull/7/head}}, {run: true}]}}",
+  );
+  expect(prTargetSafety([ordinary], {}).code).toBe(0);
+});
+
+test("a PR-only SHA in a shared workflow cannot hide a pull ref, run head or fallback", () => {
+  const pr = `\${{ github.event.pull_request.head.sha }}`;
+  const lint = (on: string, ref: string) =>
+    prTargetSafety(
+      [
+        written(
+          "shared.yml",
+          `on: [pull_request, ${on}]
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${ref}'}
+  next:
+    steps: [{run: true}]
+`,
+        ),
+      ],
+      {},
+    ).code;
+  expect(lint("workflow_run", pr)).toBe(0);
+  expect(lint("pull_request_target", pr)).toBe(1);
+  expect(lint("issue_comment", "refs/pull/42/head")).toBe(1);
+  expect(
+    lint("workflow_run", `\${{ github.event.workflow_run.head_sha }}`),
+  ).toBe(1);
+  expect(
+    lint(
+      "workflow_run",
+      `\${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}`,
+    ),
+  ).toBe(1);
+});
+
+test("a reusable workflow naming pull_request_target is judged as its caller's event", () => {
+  const lint = (ref: string) =>
+    prTargetSafety(
+      [
+        written(
+          "called.yml",
+          `on: workflow_call
+jobs:
+  review:
+    if: github.event_name == 'pull_request_target'
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '\${{ github.event.pull_request.${ref}.sha }}'}
+      - run: make
+`,
+        ),
+      ],
+      {},
+    ).code;
+  expect(lint("head")).toBe(1);
+  expect(lint("base")).toBe(0);
+});

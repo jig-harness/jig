@@ -5,6 +5,7 @@ import { h, replaceWithFocus, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import {
   priorityMark,
+  readyReason,
   recordIdentity,
   recordTitle,
   statusBadges,
@@ -74,6 +75,7 @@ function report(
   host: string | undefined,
   now: number,
   accounts?: readonly AccountBudget[],
+  ci = "Checks",
 ): HTMLElement {
   const fact = (name: string, value: string | HTMLElement, style = "") =>
     h("span", "", `${name} `, h("b", style, value));
@@ -92,7 +94,7 @@ function report(
       fact("Last contact", clock(lastContactAtMs, now)),
     ciStatus &&
       ciStatus !== "unknown" &&
-      fact("Checks", words(ciStatus), ciStatus === "failed" ? "bad" : ""),
+      fact(ci, words(ciStatus), ciStatus === "failed" ? "bad" : ""),
     fact("Last update", readableTime(age(updatedAtMs, now))),
   );
 }
@@ -149,11 +151,12 @@ export function tableRow(
     );
   state.classList.add("record-state");
   const time = elapsed(row, now);
+  const note = readyReason(row, listed ? Infinity : now);
   return h(
     "li",
     `work-row record-columns${active ? " selected" : ""}`,
     priorityMark(row.priority) ?? h("span", "record-priority none"),
-    h("div", "record-name", title, recordIdentity(row, repoIcons)),
+    h("div", "record-name", title, recordIdentity(row, repoIcons), ...note),
     state,
     diffCell(row),
     roundsCell(row),
@@ -168,6 +171,7 @@ export function tableRow(
       (row.hostId && hosts.get(row.hostId)) || undefined,
       now,
       accounts,
+      note.length ? "Required checks" : "Checks",
     ),
   );
 }

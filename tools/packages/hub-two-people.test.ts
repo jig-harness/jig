@@ -125,6 +125,26 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "teams.replace 0": NEVER,
   "teams.remove 0": NEVER,
   "teams.history 0": NEVER,
+  // Neither has a topic here. hub-topic-own.test.ts has those.
+  "topic.own 0": ["200", "200", "200"],
+  "topic.list 0": ["200", "200", "200"],
+  "topic.page 0": SAME,
+  "topic.question 0": SAME,
+  "topic.archive 0": SAME,
+  // Neither has a token for an agent here. hub-topic-access.test.ts has those.
+  "topic.read 0": NEVER,
+  "topic.read 1": NEVER,
+  "topic.wait 0": NEVER,
+  "topic.write 0": NEVER,
+  "topic.write 1": NEVER,
+  "decision.ask 0": NEVER,
+  // Nobody asked them anything. hub-decision-answers.test.ts has who was asked.
+  "decision.list 0": ["200", "200", "200"],
+  "decision.list 1": SAME,
+  "decision.answer 0": SAME,
+  "decision.tell 0": SAME,
+  "decision.tell 1": SAME,
+  "decision.later 0": SAME,
 };
 const NOT_PASSED = "auth browser health.check 0";
 /** A token opens no session and makes no other token. */

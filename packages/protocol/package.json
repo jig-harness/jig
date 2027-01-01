@@ -16,6 +16,7 @@
     "./enrollment-failure": "./src/enrollment-failure.ts",
     "./effect-journal": "./src/effect-journal.ts",
     "./merge-readiness": "./src/merge-readiness.ts",
+    "./ready-check-note": "./src/ready-check-note.ts",
     "./package-digest": "./src/package-digest.ts",
     "./token-file": "./src/token-file.ts",
     "./pinned-tools": "./src/pinned-tools.ts",
@@ -41,6 +42,7 @@
     "./work-diff": "./src/work-diff.ts",
     "./write-check": "./src/write-check.ts",
     "./sent-text": "./src/sent-text.ts",
+    "./jira-claim": "./src/jira-claim.ts",
     "./work-rounds": "./src/work-rounds.ts",
     "./web-push": "./src/web-push.ts",
     "./working-set": "./src/working-set.ts",
@@ -58,6 +60,11 @@
     "./bindings/worker": "./src/bindings/worker.ts",
     "./bindings/admin": "./src/bindings/admin.ts",
     "./binding-runtime": "./src/contract/binding-runtime.ts",
+    "./decision-calls": "./src/decision-calls.ts",
+    "./topic-calls": "./src/topic-calls.ts",
+    "./topic-own": "./src/topic-own.ts",
+    "./topic-page": "./src/topic-page.ts",
+    "./topics": "./src/topics.ts",
     "./owner-chores": "./src/owner-chores.ts"
   },
   "scripts": {

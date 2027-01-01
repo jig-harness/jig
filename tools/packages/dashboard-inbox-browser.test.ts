@@ -25,7 +25,7 @@ import {
 import { assignment, branch } from "../design/hub-storage-fixture.ts";
 import { hold as adminHold } from "../design/hub-storage-recovery-fixture.ts";
 import { buildPackage } from "./build-package.ts";
-import { routeAsAlice } from "./dashboard-browser-fixture.ts";
+import { launchOptions, routeAsAlice } from "./dashboard-browser-fixture.ts";
 import { openLedger, PATCH, push } from "./hub-effects-fixture.ts";
 import {
   enrollmentScratch,
@@ -372,7 +372,7 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
     },
   );
 
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const browser = await chromium.launch(launchOptions());
   try {
     const page = await browser.newPage({
       viewport: { width: 1280, height: 800 },
@@ -400,15 +400,17 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
           "Did the branch push for “Fix auth header” arrive?",
           "Publish “Export weekly report”?",
           "Check the follow-up of “Repair cache invalidation”?",
-          "“Ship clean export” can’t be merged here now",
           "Try “Retry billing job” again?",
+          "“Ship clean export” can’t be merged here now",
         ]);
         const listText =
           (await page.locator(".inbox-list").textContent()) ?? "";
-        expect(listText).toContain("Needs your action · 5");
+        expect(listText).toContain("Waits for you · 4");
+        expect(listText).toContain("Pull requests · 1");
         expect(listText).toContain("Not covered yet");
         const inboxTabText =
-          (await page.locator('nav a[href="#inbox"]').textContent()) ?? "";
+          (await page.locator('.relay-nav a[href="#inbox"]').textContent()) ??
+          "";
         expect(inboxTabText).toContain("5");
         // A repaint between the look-up and the read leaves a node without a
         // style, so the read looks again until one has it.

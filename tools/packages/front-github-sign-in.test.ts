@@ -1,7 +1,7 @@
 // Scope: the front's part in the dashboard's sign-in through the Hub's GitHub
 // App: which requests it passes to GitHub, with which fields, and what of
 // GitHub's answer reaches the page. The Hub is never asked.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -147,6 +147,29 @@ test("a token step passes only the flow's fields, and the tokens go to the page"
       },
     },
   ]);
+});
+
+test("the tokens of a step reach only the page: the Hub is not asked, and nothing is logged or cached", async () => {
+  using page = await front();
+  const outputs = [
+    ...(["log", "info", "warn", "error"] as const).map((name) =>
+      spyOn(console, name),
+    ),
+    spyOn(process.stdout, "write"),
+    spyOn(process.stderr, "write"),
+  ];
+  try {
+    const response = await page.post("/github/access-token", {
+      grant_type: DEVICE_GRANT,
+      device_code: "abc123",
+    });
+    expect(await response.text()).toContain("ghu_");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(hubAsked).toBe(0);
+    for (const output of outputs) expect(output).not.toHaveBeenCalled();
+  } finally {
+    for (const output of outputs) output.mockRestore();
+  }
 });
 
 test("another site, an unknown field, a stranger or a front without an App asks GitHub nothing", async () => {

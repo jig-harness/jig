@@ -46,6 +46,8 @@ export interface JiraHistoryEntry {
     readonly fieldId: string;
     readonly from: string | null;
     readonly to: string | null;
+    /** The name of `from`, where Jira gives one. */
+    readonly fromText?: string;
   }[];
 }
 
@@ -155,7 +157,7 @@ function isUsable(evidence: JiraClaimEvidence) {
 /** Whether everything new that was read from Jira can be understood, as far as
  * it can touch the claim: the values of other fields need not be IDs.
  * What cannot be is left out below, so a stop still shows beside it. */
-const isWhole = ({ intent, history, markers }: JiraClaimEvidence) =>
+export const isReadable = ({ intent, history, markers }: JiraClaimEvidence) =>
   history.entries.every(
     (entry) =>
       isEntry(entry) &&
@@ -409,7 +411,7 @@ function missing(
   changes: readonly Change[],
 ): string | null {
   const { history, markers } = evidence;
-  if (!isWhole(evidence))
+  if (!isReadable(evidence))
     return "A part of what Jira sent about the issue cannot be understood.";
   if (history.complete !== true)
     return "The issue's history was not read to its end.";
@@ -436,7 +438,7 @@ const isAlone = (
   changes: readonly Change[],
   foreign: readonly Finding[],
 ) =>
-  isWhole(evidence) &&
+  isReadable(evidence) &&
   evidence.history.complete === true &&
   evidence.markers.complete === true &&
   foreign.length === 0 &&

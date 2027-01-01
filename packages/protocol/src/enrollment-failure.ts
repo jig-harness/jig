@@ -7,7 +7,8 @@ export type EnrollmentFailureCode =
   | "hub-unreachable"
   | "unverified-reply"
   | "join-denied"
-  | "join-expired";
+  | "join-expired"
+  | "join-uncertain";
 
 export class EnrollmentFailure extends Error {
   readonly code: string;

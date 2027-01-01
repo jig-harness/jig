@@ -70,7 +70,8 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
   const databasePath = join(f.dir, "backup.sqlite");
   const backup = () => f.db.query("VACUUM INTO ?").run(databasePath);
   if (!scenario.backupAfter) backup();
-  const hub = await open(f, { now: clock.now });
+  using resources = new DisposableStack();
+  const hub = resources.use(await open(f, { now: clock.now }));
   const consume = scenario.bare
     ? undefined
     : await reserveLaunch(hub, LIFETIME);
@@ -106,7 +107,7 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
     },
   );
   if (!next.ok) throw new Error(next.code);
-  const recovered = next.value;
+  const recovered = resources.use(next.value);
   if (consume)
     expect(await recovered.consumeEffect(consume)).toMatchObject({
       ok: false,
@@ -114,7 +115,15 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
     });
   // The host greeted the restored Hub and learned its authority generation.
   const greeted = consume && { ...consume, ...afterRestore };
-  return { hub, recovered, consume: greeted, clock, databasePath };
+  const owned = resources.move();
+  return {
+    hub,
+    recovered,
+    consume: greeted,
+    clock,
+    databasePath,
+    [Symbol.dispose]: () => owned.dispose(),
+  };
 }
 
 type Restored = Awaited<ReturnType<typeof restore>>;
@@ -322,7 +331,7 @@ async function storageRefusal(restored: Restored) {
 for (const how of ["escalate", "burn"] as const) {
   test(`a restored consumed effect keeps the Hub closed past the deadline until it is ${how === "burn" ? "settled" : "escalated"}`, async () => {
     using f = recoveryFixture();
-    const restored = await restore(f);
+    using restored = await restore(f);
     const { recovered, clock } = restored;
     const ends = 200 + SIX_MINUTES;
     const served = await serve(restored);
@@ -393,7 +402,7 @@ test("an offer from before the backup cannot be claimed after a restore", async 
 
 test("a restore with no outstanding effect reopens at the deadline and later effects do not close it", async () => {
   using f = recoveryFixture();
-  const restored = await restore(f, { bare: true });
+  using restored = await restore(f, { bare: true });
   const { recovered, clock } = restored;
   const ends = 200 + SIX_MINUTES;
   const claim = {
@@ -439,7 +448,7 @@ test.each([
   async (kind, status) => {
     using f = recoveryFixture();
     const ahead = 1_000_000;
-    const restored = await restore(f, {
+    using restored = await restore(f, {
       hubMs: ahead,
       backupAfter: true,
       edit: (backup) =>
@@ -474,12 +483,12 @@ test("a restored reservation expires before admissions reopen, also under a fast
   using f = recoveryFixture();
   const ahead = 1_000_000;
   const ends = ahead + 60_000;
-  const restored = await restore(f, {
+  using restored = await restore(f, {
     hubMs: ahead,
     effect: false,
     backupAfter: true,
   });
-  using recovered = restored.recovered;
+  const { recovered } = restored;
   restored.clock.nowMs = ends - 1;
   expect(recovered.quarantine()).toEqual({ active: true, endsAtMs: ends });
   expect(await storageRefusal(restored)).toBe(CODE);
@@ -490,7 +499,7 @@ test("a restored reservation expires before admissions reopen, also under a fast
 
 test("a restart after the deadline keeps holding an effect nobody examined", async () => {
   using f = recoveryFixture();
-  const restored = await restore(f);
+  using restored = await restore(f);
   const { recovered, clock, databasePath } = restored;
   clock.nowMs = 200 + SIX_MINUTES;
   const restarted = await storage.recoverHubStorage(
@@ -524,7 +533,7 @@ test("a lease renewal during quarantine is answered for each lease and extends n
     },
     "sample/widgets",
   );
-  const restored = await restore(f, { effect: false, ownerLease: true });
+  using restored = await restore(f, { effect: false, ownerLease: true });
   const { clock, databasePath } = restored;
   const served = await serve(restored);
   const stored = () => {

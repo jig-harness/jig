@@ -498,8 +498,7 @@ const holdCards = (
     (item) => item.workId === workId && item.inboxId.startsWith("hold:"),
   );
 
-test("decision table: open, closed, unmanaged merged, none, Hub holds, and done never produce a person-hold card", async () => {
-  // Open PR with viewer hold (in force, released, expired) and administrator hold
+test("decision table: an open PR with a viewer or administrator hold has no person-hold card", async () => {
   {
     using f = recoveryFixture();
     using w = await createWorld(f);
@@ -517,8 +516,9 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
     await w.adminHold("admin-open-1");
     expect(holdCards(w.snapshot().inbox)).toEqual([]);
   }
+}, 30_000);
 
-  // Closed (unmerged) PR with viewer hold (in force, released, expired) and administrator hold
+test("decision table: a closed unmerged PR with a viewer or administrator hold has no person-hold card", async () => {
   {
     using f = recoveryFixture();
     using w = await createWorld(f);
@@ -532,17 +532,19 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
     await w.adminHold("admin-closed-1");
     expect(holdCards(w.snapshot().inbox)).toEqual([]);
   }
+}, 30_000);
 
-  // Never-offered open or closed PR with admin hold: release still matches main (no work_order created)
-  for (const state of ["open", "closed"] as const) {
+for (const state of ["open", "closed"] as const) {
+  test(`decision table: a never-offered ${state} PR cannot release an administrator hold`, async () => {
     using f = recoveryFixture();
     using w = await createWorld(f);
     if (state === "closed") await w.readPull("closed");
     const adminId = await w.adminHold(`admin-unoffered-${state}`);
     expect((await w.viewerRelease(adminId)).ok).toBe(false);
-  }
+  }, 30_000);
+}
 
-  // Unmanaged merged PR with administrator hold (viewer cannot hold unmanaged PR): no follow-up exists
+test("decision table: an unmanaged merged PR has no person-hold card", async () => {
   {
     using f = recoveryFixture();
     using w = await createWorld(f, { managed: false });
@@ -551,8 +553,9 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
     await w.adminHold("admin-unmanaged-1");
     expect(holdCards(w.snapshot().inbox)).toEqual([]);
   }
+}, 30_000);
 
-  // Merged managed PR with Hub refusal hold: only existing refused: card, no hold: card
+test("decision table: a Hub refusal has a refusal card and no person-hold card", async () => {
   {
     using f = recoveryFixture();
     using w = await createWorld(f);
@@ -571,8 +574,9 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
     expect((await w.viewerRelease(refusalId)).ok).toBe(true);
     expect(w.snapshot().inbox.filter((i) => i.workId === PULL)).toEqual([]);
   }
+}, 30_000);
 
-  // Merged managed PR with Hub question hold: only existing question: card, no hold: card
+test("decision table: a Hub question keeps its question card without a person-hold card", async () => {
   {
     using f = recoveryFixture();
     using w = await createWorld(f);
@@ -593,8 +597,9 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
     ).toHaveLength(1);
     expect(holdCards(afterHold)).toEqual([]);
   }
+}, 30_000);
 
-  // Merged managed PR with follow-up done: neither viewer nor administrator hold produces a card
+test("decision table: a completed follow-up has no person-hold card", async () => {
   {
     using f = recoveryFixture();
     using w = await createWorld(f);
@@ -605,8 +610,9 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
     await w.adminHold("admin-done-1");
     expect(holdCards(w.snapshot().inbox)).toEqual([]);
   }
+}, 30_000);
 
-  // Merged managed PR with a stop alone, or hold aimed only at the linked issue: no hold: card
+test("decision table: a stop or a hold on the linked issue has no person-hold card", async () => {
   {
     using f = recoveryFixture();
     using w = await createWorld(f);

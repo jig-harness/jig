@@ -295,6 +295,11 @@ for (const [name, change, refusal] of [
     "UPDATE database_origin SET commits=commits-1",
     "The Hub database was replaced",
   ],
+  [
+    "a database that another release upgraded",
+    "UPDATE hub_schema SET version=version+1",
+    "unsupported Hub version",
+  ],
 ] as const)
   test.skipIf(!address)(
     `a new read session on ${name} reads nothing from it`,

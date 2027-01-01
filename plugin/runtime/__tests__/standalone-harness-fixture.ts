@@ -98,8 +98,16 @@ function canonical(value: unknown): string {
   );
 }
 
-/** The manifest body of a release whose one build has `digest`. */
-function manifestBody(digest: string) {
+/** What a later release says of an agent tool this launcher has no name for: it asks for an operation no release here offers. */
+const UNKNOWN_TOOL = {
+  id: "next-tool",
+  pluginVersion: "9.0.0",
+  pluginDigest: sha256("another plugin"),
+  requires: ["next.duty"],
+};
+
+/** The manifest body of a release whose one build has `digest`; a newer one lists a tool this launcher does not know. */
+function manifestBody(digest: string, isNewer: boolean) {
   return {
     sequence: 3,
     protocolVersion: 1,
@@ -115,6 +123,7 @@ function manifestBody(digest: string) {
         pluginDigest: sha256("a plugin"),
         requires: ["harness.handshake"],
       },
+      ...(isNewer ? [UNKNOWN_TOOL] : []),
     ],
   };
 }
@@ -165,6 +174,8 @@ function recordBody(binary: string, manifestPath: string, manifest: string) {
 type RecordBody = ReturnType<typeof recordBody>;
 
 export interface InstallOptions {
+  /** The release lists a tool this launcher does not know beside its own. */
+  isNewer?: boolean;
   /** The folder the installation's root is made in. */
   parent?: string;
   /** The shell lines that answer the handshake. */
@@ -223,7 +234,10 @@ export class Installation {
       options.program ?? program(options.reply ?? READY),
       { mode: 0o700 },
     );
-    const body = manifestBody(sha256(readFileSync(this.binary)));
+    const body = manifestBody(
+      sha256(readFileSync(this.binary)),
+      options.isNewer === true,
+    );
     const manifest =
       options.signed?.(body) ??
       signedManifest(options.manifest?.(body) ?? body);

@@ -9,7 +9,7 @@ import type {
 import { withRepairs } from "./copy.ts";
 import type { gitRepository } from "./git.ts";
 import { comparisonMoved } from "./prepare-round.ts";
-import { rateRefusal } from "../effects/ledger.ts";
+import { rateRefusal } from "../effects/rate-refusal.ts";
 import { signatureRetries } from "../host/hub.ts";
 import {
   GitHubRateLimited,

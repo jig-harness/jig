@@ -225,6 +225,68 @@ warning until the harness is installed.
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
 script for that shell.
 
+### Upgrade when the installed launcher refuses
+
+The installed launcher may refuse a release that lists an unfamiliar tool, or
+the installation record after `jig clients` updated an agent program. In
+either case, run the installed harness program directly once. Use a new
+temporary directory outside any checkout. The harness refuses from your home
+directory because the installation record is inside it. `jig clients rollback`
+does not help, because it writes the same field into the record as the update.
+
+If you use a Jig home other than `~/.jig`, first run `export JIG_HOME=` with
+its absolute path. The steps below read the record with `jq`; without `jq`,
+use the block after them instead.
+
+```sh
+work=$(mktemp -d /tmp/jig-upgrade.XXXXXX) && cd "$work"
+record="${JIG_HOME:-$HOME/.jig}/harness/installation.json"
+installed_jig=$(jq -er '.harness.path' "$record")
+jq -r '.tools[] | [.id, .pluginRoot, .program] | @tsv' "$record"
+```
+
+If creating or entering the directory fails, stop there. The table printed by
+`jq` gives the installed tool IDs, their current plugin roots and their program
+paths.
+
+Without `jq`, print the record and read the same values from it:
+
+```sh
+work=$(mktemp -d /tmp/jig-upgrade.XXXXXX) && cd "$work"
+record="${JIG_HOME:-$HOME/.jig}/harness/installation.json"
+cat "$record"
+```
+
+Set `installed_jig` to the `path` under `harness`, in quotes. Each entry under
+`tools` has the tool's `id`, `pluginRoot` and `program`.
+
+Use the absolute path to the signed successor release. For each listed ID,
+pass one `--tool <id>=<new plugin root>,<program>`. Use the plugin root that
+matches the successor's manifest and keep the recorded plugin copies until
+the upgrade finishes. You can reuse the recorded program path if the
+program is staying in place, as one that `jig clients` updated is.
+
+With only Claude Code installed, for example, set `release`, `claude_plugin`
+and `claude_program` to those absolute paths, then run
+
+```sh
+"$installed_jig" upgrade --release "$release" \
+  --tool "claude-code=$claude_plugin,$claude_program"
+```
+
+With Claude Code and Antigravity installed, also set `antigravity_plugin`
+and `antigravity_program`, then run
+
+```sh
+"$installed_jig" upgrade --release "$release" \
+  --tool "claude-code=$claude_plugin,$claude_program" \
+  --tool "antigravity=$antigravity_plugin,$antigravity_program"
+```
+
+Check the refreshed launcher with `jig verify`, or with
+`~/.local/bin/jig verify` if `jig` is not on your `PATH`. The temporary
+directory is empty and can be removed.
+
 ## The standalone harness
 
 The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)

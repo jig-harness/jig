@@ -22,6 +22,19 @@ when it is ready" and walk away.
 - **D26:** An installation with one host and one owner may opt in to sending
   merges with the publisher's existing GitHub identity.
 
+## Decision of 2026-12-29
+
+On the Hub, Merge will be a tab of the Inbox and no page of its own, because a
+pull request that is ready is one more thing that waits for a person
+([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md),
+[design](topics-and-decisions.md#in-the-dashboard)). The act, its words and its
+checks stay as this page has them. The switch **Merge when ready** stands in
+Work too, where pull requests that are not ready are found: in the details of an
+open one, below Hold, Stop and Dispatch, with the words and reasons it has here.
+Work has no **Merge** button. A ready pull request has a link to the place where
+it is merged. The tab is not built yet: until it is, Merge stays a page
+([#5648](https://github.com/jig-harness/jig/issues/5648)).
+
 ## What the person sees
 
 The [Relay prototype](prototypes/relay-dashboard/README.md#try-a-merge) decides

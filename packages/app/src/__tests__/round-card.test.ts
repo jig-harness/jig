@@ -76,6 +76,26 @@ test.each([
     "A machine refused this head and base as moved, and neither changed in time — needs a person",
     "machine found that this commit or its base had moved",
   ],
+  [
+    "Every machine needs an update before one can repair its conflict — needs a person",
+    "whoever runs one has to install it",
+  ],
+  [
+    "Every machine needs an update before it can take this — needs a person",
+    "whoever runs one has to install it",
+  ],
+  [
+    "No agent allowed by dispatch.allowed_providers serves this — needs a person",
+    "dispatch.allowed_providers",
+  ],
+  [
+    "Jig could not use base-branch settings — needs a person",
+    ".config/jig.yaml",
+  ],
+  [
+    "No machine took the repair round that is due — needs a person",
+    "has to free or connect one",
+  ],
   ["Something newer", "Jig recorded no reason"],
 ])("%s has a sentence of its own", (lead, said) => {
   expect(whyOf({ ...stopped, summary: `${lead}: PR #7 · Export` })).toContain(
@@ -764,4 +784,14 @@ test("terminal outcomes keep the round button's act name", async () => {
       actions.dispose();
     }
   }
+});
+
+test("outdated machines on a non-conflict round do not claim a conflict", () => {
+  const why = whyOf({
+    ...stopped,
+    summary:
+      "Every machine needs an update before it can take this — needs a person: PR #7 · Export",
+  });
+  expect(why).toContain("whoever runs one has to install it");
+  expect(why).not.toContain("conflict");
 });

@@ -508,16 +508,14 @@ export class LiveViewer {
     this.#call("health.stall", {}, signal);
   readonly healthUse = (signal: AbortSignal) =>
     this.#call("health.use", {}, signal);
-
   healthDeliveries = (days: 7 | 14, signal: AbortSignal) =>
     this.#call("health.deliveries", { days }, signal);
-
   readonly workDiff = (workId: string, signal: AbortSignal) =>
     this.#call("work.diff", { workId }, signal);
-
-  workRounds(workId: string, signal: AbortSignal) {
-    return this.#call("work.rounds", { workId }, signal);
-  }
+  readonly workRounds = (workId: string, signal: AbortSignal) =>
+    this.#call("work.rounds", { workId }, signal);
+  readonly ownTopics = (signal: AbortSignal) =>
+    this.#call("topic.own", {}, signal);
 
   tokens(pageCursor: string | undefined, signal: AbortSignal) {
     // The Hub asks for the synchronizer token on every token route.

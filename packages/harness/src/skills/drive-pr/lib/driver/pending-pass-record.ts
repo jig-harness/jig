@@ -50,19 +50,22 @@ export function fallbackPath(stateDir: string, token: string): string {
 function writeFallback(
   held: readonly DriveLock[],
   pass: PendingPassRecord,
-): boolean {
+): "recorded" | "lost" | "failed" {
+  // A read-only database refuses before it has looked at the owners, and a
+  // file under this driver's token would hide the takeover.
+  if (lostLock(held) !== undefined) return "lost";
   try {
     for (const lock of held) {
-      if (lock.nonce === undefined) return false;
+      if (lock.nonce === undefined) return "failed";
       const path = fallbackPath(lock.stateDir, lock.nonce);
       const temporary = `${path}.${process.pid}.tmp`;
       writeFileSync(temporary, JSON.stringify(pass), { mode: 0o600 });
       renameSync(temporary, path);
     }
-    return true;
+    return "recorded";
   } catch (error) {
     swallow(error, "the fallback pass recheck could not be recorded");
-    return false;
+    return "failed";
   }
 }
 
@@ -133,6 +136,19 @@ function recordedPass(row: LockRow, stateDir: string) {
   if (stored === "unreadable" || fallback === "unreadable") return "unreadable";
   if (stored.token !== fallback.token) return "unreadable";
   return fallback.pgid === undefined ? stored : fallback;
+}
+
+/** The held lock whose row is no longer this driver's; `undefined` when each still is, or none can be read. */
+export function lostLock(held: readonly DriveLock[]): DriveLock | undefined {
+  try {
+    return held.find(
+      (lock) =>
+        readLockRow(driveDb(lock.stateDir), lock.name)?.token !== lock.nonce,
+    );
+  } catch (error) {
+    swallow(error, "the owner of the drive locks could not be read");
+    return undefined;
+  }
 }
 
 /** Update both exact acquisitions together, or preserve their existing records; `"lost"`: one is no longer this driver's. */
@@ -209,7 +225,7 @@ export function rememberPendingPass(
   // The database row can stay readable after an UPDATE failure (for example,
   // a transient SQLite write failure). In that case this token-bound file is
   // the durable fail-closed barrier that acquisition checks below.
-  return writeFallback(held, record) ? "recorded" : "failed";
+  return writeFallback(held, record);
 }
 
 /** Drop the record of a pass that was witnessed gone after all. */

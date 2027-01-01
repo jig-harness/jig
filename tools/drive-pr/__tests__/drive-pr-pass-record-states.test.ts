@@ -7,6 +7,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { lockIdentity } from "../../../plugin/shared/liveness.ts";
 import {
   acquire,
@@ -34,6 +35,7 @@ import {
   killDriverAt,
   livingAgents,
   type PassBreak,
+  STORAGE_THEN,
   writeDriverHook,
 } from "./pass-record-fixtures.ts";
 import { lockRow, putLock, removeLock } from "./state-rows.ts";
@@ -137,6 +139,21 @@ describe("the record of a pass", () => {
     expect(lockRow(stateDir, other.name)?.detail).toBeNull();
   });
 
+  it("is written nowhere after the start either, when a read-only database hides the loss", () => {
+    const { stateDir } = fixture("lost-read-only");
+    const [lock, other] = taken(stateDir);
+    expect(rememberPendingPass([lock, other], PASS, RUNNING)).toBe("recorded");
+    putLock(stateDir, other.name, { token: "another" });
+    const { db } = driveDb(stateDir);
+    db.run("PRAGMA query_only = 1");
+    try {
+      expect(rememberPendingPass([lock, other], STARTED, RUNNING)).toBe("lost");
+    } finally {
+      db.run("PRAGMA query_only = 0");
+    }
+    expect(fallbacks(stateDir)).toEqual([]);
+  });
+
   it.each(["its own", "a lost"])(
     "is written nowhere before the start beside %s lock while the storage is busy",
     (whose) => {
@@ -181,7 +198,12 @@ describe("the record of a pass", () => {
     expect(reasonOf(lock)).toBeNull();
   });
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(
+    skipsOnWindows(
+      "process-lifecycle",
+      "what is left of a pass is found by its POSIX process group and ended by a signal",
+    ),
+  )(
     "is the row's beside a file of the same pass that names no group",
     async () => {
       const { stateDir } = fixture("no-group");
@@ -321,6 +343,49 @@ describe.skipIf(process.platform !== "linux")(
     }, 60_000);
   },
 );
+
+describe.skipIf(process.platform !== "linux").each([
+  ["the pull request's", "pr-drive-999"],
+  ["the tree's", "pr-drive-worktree-*"],
+])("a driver that loses %s lock right after the start", (_, lost) => {
+  it.each(STORAGE_THEN)(
+    "ends the agent that ignores the first signal before it lets go of the other lock, the storage %s",
+    async (then) => {
+      const at = fixture(`late-${lost.length}-${then}`);
+      const drive = (stubborn: boolean) => [
+        "--no-head-sync",
+        "--max-rounds",
+        "2",
+        "--",
+        ...agentCommand(at.dir, false, stubborn),
+      ];
+      const r = await runDriveIn(at.dir, at.stateDir, drive(true), at.tree, {
+        preload: writeDriverHook(at.dir),
+        env: { JIG_LOSE: lost, JIG_THEN: then },
+      });
+      expect(existsSync(join(at.dir, "worked-on"))).toBe(false);
+      expect(existsSync(join(at.dir, "released-early"))).toBe(false);
+      expect(livingAgents(at.dir)).toEqual([]);
+      expect(agentRuns(at.dir)).toHaveLength(1);
+      // Where no write lands, the row it still holds cannot be deleted either,
+      // and that failed release is its exit.
+      expectSpawnExit({ ...r, stdout: null }, then === "writable" ? 11 : 1);
+      expect(r.stderr).toContain("the pass was stopped; not driving further");
+      expect(fallbacks(at.stateDir)).toEqual([]);
+      const { db } = driveDb(at.stateDir);
+      const owner = db.query("SELECT token FROM locks WHERE name GLOB ?");
+      expect(owner.get(lost)).toEqual({ token: "another" });
+      writeFileSync(join(at.dir, "release"), "");
+      const next = await runDriveIn(at.dir, at.stateDir, drive(false), at.tree);
+      const later = agentRuns(at.dir).slice(1);
+      expect(later.flatMap((run) => run.beside)).toEqual([]);
+      // Only an unrelated process of this user that cannot be read may refuse it.
+      if (later.length === 0)
+        expect(next.stderr).toContain("could not be inspected");
+    },
+    90_000,
+  );
+});
 
 describe.skipIf(process.platform !== "linux")(
   "a host without /proc (macOS)",

@@ -82,6 +82,10 @@ export class QuestionPanel {
     this.#send.tabIndex = -1;
   }
 
+  get hasDraft(): boolean {
+    return this.#option !== undefined && this.#form?.disabled === false;
+  }
+
   /** `item` is the open question while it waits and the Hub has confirmed it. */
   update(state: LiveState, item: ViewerInboxItem | undefined): void {
     this.#state = state;

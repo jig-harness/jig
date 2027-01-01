@@ -83,6 +83,7 @@ export interface RawPullOptions {
   readonly head?: string | null;
   readonly headTip?: string | null;
   readonly baseTip?: string | null;
+  readonly baseName?: string;
   readonly comparedBase?: string | null;
   readonly comparedHead?: string | null;
   readonly includePotentialMerge?: boolean;
@@ -103,6 +104,7 @@ export function rawPull(options: RawPullOptions = {}) {
     head = HEAD,
     headTip = head,
     baseTip = BASE_1,
+    baseName = "main",
     comparedBase = BASE_0,
     comparedHead = head,
     includePotentialMerge = true,
@@ -132,7 +134,7 @@ export function rawPull(options: RawPullOptions = {}) {
     headRefName: "change",
     headRepository: { databaseId: "repository" },
     baseRefOid: comparedBase,
-    baseRefName: "main",
+    baseRefName: baseName,
     baseRef: baseTip === null ? null : { target: { oid: baseTip } },
     ...(includePotentialMerge
       ? { potentialMergeCommit: { parents: { nodes: parents } } }
@@ -269,6 +271,7 @@ export async function setupPull(
       );
   };
 
+  let isTogether = false;
   const ingest = async (
     options: RawPullOptions,
     policy: string | null = policyText,
@@ -276,12 +279,13 @@ export async function setupPull(
   ) => {
     const raw = rawPull(options);
     const { facts, pullReadiness } = readFromRaw(raw, nowMs, policy, extra);
+    const read = readCommit(hub.captureSourceTarget(pull), facts.reads, {
+      pullReadiness,
+    });
     expect(
-      await hub.recordTrustedRead(
-        readCommit(hub.captureSourceTarget(pull), facts.reads, {
-          pullReadiness,
-        }),
-      ),
+      await (isTogether
+        ? hub.recordReadsTogether((reads) => reads.recordTrustedRead(read))
+        : hub.recordTrustedRead(read)),
     ).toEqual(accepted);
     return pullReadiness;
   };
@@ -372,6 +376,10 @@ export async function setupPull(
       return nowMs;
     },
     ingest,
+    /** From now on the reads are recorded as those of one pass are. */
+    readTogether() {
+      isTogether = true;
+    },
     baseMove: async (shaTag: string) =>
       expect(
         await hub.recordWebhookDelivery({

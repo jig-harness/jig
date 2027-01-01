@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { viewerLimiter } from "../limit.ts";
+import { heldPolls, viewerLimiter } from "../limit.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -68,4 +68,28 @@ test("the active-caller bound answers hub-busy with a retry delay", () => {
     code: "hub-busy",
     retryMs: 2_000,
   });
+});
+
+test("waits hold 32 slots of the polls and 16 for one person, and spend nothing of theirs", () => {
+  const { admit, admitWait } = heldPolls(() => NOW);
+  const held: ((() => void) | undefined)[] = [];
+  for (let wait = 0; wait < 16; wait++) held.push(admitWait("alice"));
+  expect(admitWait("alice")).toBeUndefined();
+  for (let wait = 0; wait < 16; wait++) held.push(admitWait("bob"));
+  expect(held).not.toContain(undefined);
+  expect(admitWait("carol")).toBeUndefined();
+
+  // Alice's own 24 requests are all there, and 64 polls of pages.
+  for (let request = 0; request < 24; request++)
+    admitted(admit("alice", request < 8));
+  for (let poll = 8; poll < 64; poll++)
+    admitted(admit(`viewer-${Math.floor(poll / 8)}`, true));
+  expect(admit("late", true)).toMatchObject(busy);
+
+  // A freed place goes to whoever asks next, and a page may take it too.
+  held[0]?.();
+  admitted(admit("late", true));
+  expect(admitWait("carol")).toBeUndefined();
+  held[1]?.();
+  expect(admitWait("carol")).toBeFunction();
 });

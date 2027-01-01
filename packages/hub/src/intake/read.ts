@@ -166,6 +166,9 @@ export type TargetAnswer =
         TrustedReadCommit["reviewThreads"],
         undefined
       >;
+      readonly reviewThreadsShown?: NonNullable<
+        TrustedReadCommit["reviewThreadsShown"]
+      >;
       readonly epicWork?: EpicWorkEvidence;
       readonly issueType?: string | null;
       readonly issueTypeUnread?: true;

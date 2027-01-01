@@ -329,19 +329,34 @@ test("settings without a Jira site are the object they were", () => {
   });
 });
 
-test("a Jira issue is refused as before, and nothing uses the client", () => {
+test("whatever can write to Jira is reached through the claim's one port", () => {
   const work = `issue:${SITE}:10001:20001`;
-  const words = "Unsupported source: this host has no tracker of kind jira";
-  expect(unsupportedSource(work)).toBe(words);
-  expect(() => trackerKind(work)).toThrow(words);
-  // Only the settings know of Jira, so no request can be made for it.
+  expect(unsupportedSource(work)).toBeUndefined();
+  expect(trackerKind(work)).toBe("jira");
   const root = join(import.meta.dir, "../../packages/dispatcher/src");
-  const users = readdirSync(root, { recursive: true, encoding: "utf8" })
+  const sources = readdirSync(root, { recursive: true, encoding: "utf8" })
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
-    .filter((name) =>
-      /from "[^"]*\/jira(?:-rest)?\.ts"/.test(
-        readFileSync(join(root, name), "utf8"),
-      ),
-    );
-  expect(users).toEqual(["publisher/jira.ts"]);
+    .map((name) => [name, readFileSync(join(root, name), "utf8")] as const);
+  const usersOf = (file: string) =>
+    sources
+      .filter(([, text]) => text.includes(`/${file}.ts"`))
+      .map(([name]) => name)
+      .toSorted();
+  // Whatever can ask or write to Jira is used by the claim, its undo and the
+  // port that a host has only with settings for a site.
+  const claim = ["host/jira-claim-undo.ts", "host/jira-claim.ts"];
+  const port = "host/jira-port.ts";
+  const look = "publisher/jira-claim-look.ts";
+  expect(usersOf("jira-port")).toEqual(["host/publication.ts"]);
+  expect(usersOf("jira-claim-undo")).toEqual([port]);
+  expect(usersOf("jira-claim-wait")).toEqual(claim);
+  expect(usersOf("jira-claim-look")).toEqual([...claim, port]);
+  expect(usersOf("jira-claim-history")).toEqual([...claim, port, look]);
+  expect(usersOf("jira")).toEqual([
+    ...claim,
+    port,
+    "publisher/description-notice.ts",
+    look,
+  ]);
+  expect(usersOf("jira-rest")).toEqual([...claim, "publisher/jira.ts"]);
 });

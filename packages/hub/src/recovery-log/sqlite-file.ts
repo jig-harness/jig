@@ -30,6 +30,7 @@ import {
 import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
   buildCopyFromSource,
+  type CopyOptions,
   type CopySupport,
   reconcileCopyOnOpen,
   syncSqliteRecoveryCopyWith,
@@ -228,16 +229,13 @@ interface LastWrite {
 
 export type SqliteLogFile = ReturnType<typeof openLogFile>;
 
-export interface SqliteLogOptions {
+export interface SqliteLogOptions extends CopyOptions {
   /** Receives what made the log refuse a call that answers `unavailable` or
    * `invalid-anchor-evidence`. */
   readonly onFault?: (fault: RecoveryLogFault) => void;
   /** The payload bytes that one recovery may read into memory, 512 MiB unless
    * given. Entries up to the caller's checkpoint do not count. */
   readonly maxTailBytes?: number;
-  /** A synchronous copy on another disk. Every write reaches it before it is
-   * acknowledged. */
-  readonly copyPath?: string;
 }
 
 function connect(path: string) {
@@ -373,7 +371,8 @@ function faultOfPair(
 /** Open the log and its copy, or neither. SQLite folds a log whose connections
  * nobody closed when the process ends, without a note, and the next start would
  * refuse it. */
-function connectBoth(given: string, copyGiven: string | undefined) {
+function connectBoth(given: string, options: CopyOptions) {
+  const { copyPath: copyGiven, leaveCopy = false } = options;
   const closes: (() => void)[] = [];
   const open = (path: string) => {
     const connection = connect(path);
@@ -403,8 +402,13 @@ function connectBoth(given: string, copyGiven: string | undefined) {
     const { needsFold } = reconcileCopyOnOpen(log.db, copy.db, path, copyPath, {
       countChanges,
       settledChanges,
+      leaveCopy,
     });
-    return { log, copy, needsFold };
+    if (!leaveCopy) return { log, copy, needsFold };
+    closes.shift();
+    copy.wal.close();
+    copy.close();
+    return { log, needsFold };
   } catch (error) {
     closeAll(closes);
     const fault = faultOf(error, at);
@@ -427,7 +431,7 @@ function copySupport(): CopySupport {
 
 /** Open a log that provisioning created, and refuse any other file. */
 export function openLogFile(given: string, options: SqliteLogOptions = {}) {
-  const { log, copy, needsFold } = connectBoth(given, options.copyPath);
+  const { log, copy, needsFold } = connectBoth(given, options);
   const { path, close, keeper, opened, wal, db: primary } = log;
   const copyPath = copy?.path;
   const copyDb = copy?.db;

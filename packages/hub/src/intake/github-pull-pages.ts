@@ -12,6 +12,7 @@ import { pullFacts } from "./github-facts.ts";
 import {
   againstBaseTip,
   comparisonMoved,
+  namedReviewers,
   readReadiness,
   reviewPoints,
   sameAcrossPages,
@@ -382,6 +383,7 @@ export class PullRead<F extends PullPageFound> {
         pull: combined,
         threads: this.threads.nodes,
         timeline: this.#timeline.nodes,
+        reviewers: this.#managed ? namedReviewers(found.policy) : undefined,
       },
       {
         forgeId: session.forgeId,

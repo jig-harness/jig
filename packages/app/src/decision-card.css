@@ -1,0 +1,101 @@
+/* The card of an agent's question in a topic. Its status line and the line at
+ * the button keep room for the longest of their words, so an event moves
+ * nothing. */
+.decision-card .decision-status {
+  display: grid;
+  align-content: center;
+  min-block-size: calc(4.5em + 20px);
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--raised);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.decision-card h2:focus {
+  outline: none;
+}
+.decision-card :is(input, button, textarea, summary) {
+  scroll-margin-block: 5em;
+}
+.decision-card .answer-option .agent-words {
+  margin-block-start: 3px;
+}
+.decision-card .decision-send {
+  inline-size: 100%;
+  min-block-size: 46px;
+}
+/* A long name ends in dots, and stands whole on the chosen option. */
+.decision-card .decision-send > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.decision-card .button[aria-disabled] {
+  cursor: default;
+  opacity: 0.6;
+}
+.decision-card .button.primary[aria-disabled]:hover {
+  filter: none;
+}
+.decision-card .decision-note {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.decision-card .decision-note:has(+ .decision-send) {
+  min-block-size: 4.5em;
+}
+.decision-card .decision-acts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.decision-card .decision-acts .button {
+  inline-size: 100%;
+}
+.decision-card .decision-words textarea {
+  inline-size: 100%;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+.decision-card .decision-words > .button {
+  margin-block: 10px;
+}
+.decision-card .decision-below {
+  display: grid;
+  gap: 14px;
+}
+.decision-card .decision-versions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.decision-card .decision-versions h3 {
+  font-size: 15px;
+}
+.decision-card .decision-versions ul {
+  margin: 8px 0 0;
+}
+.inbox-stage.inbox-stage[data-stage="Stops work"] {
+  color: var(--warning);
+}
+.inbox-stage.inbox-stage:is([data-stage="Answered"], [data-stage="Received"]) {
+  color: var(--accent);
+}
+
+@media (max-width: 760px) {
+  .decision-card .decision-status {
+    min-block-size: calc(6em + 20px);
+  }
+  .decision-card .decision-note:has(+ .decision-send) {
+    min-block-size: 6em;
+  }
+  .decision-card .decision-versions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

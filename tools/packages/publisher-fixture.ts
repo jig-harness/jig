@@ -33,7 +33,7 @@ import {
   type WorkResult,
 } from "../../packages/dispatcher/src/publisher/publish.ts";
 import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
-import { throttledRefusal } from "../../packages/dispatcher/src/effects/ledger.ts";
+import { throttledRefusal } from "../../packages/dispatcher/src/effects/rate-refusal.ts";
 
 export const REPO = "sample/widgets";
 export const BRANCH = "jig/issue-7-1";

@@ -795,6 +795,8 @@ export function startStandInJira(
   };
   return {
     url: server.url.href,
+    /** Answers without a connection. */
+    answer: (request: Request) => server.fetch(request),
     issues,
     requests,
     faults,
@@ -856,6 +858,7 @@ export const jiraConfig = (
 export async function openJiraHub(
   options: {
     pageSize?: number;
+    writable?: boolean;
     hasToken?: boolean;
     callsPerHour?: number;
     hasTwoProjects?: boolean;

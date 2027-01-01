@@ -1,15 +1,13 @@
 # Jira Cloud as a source of the hosted Hub: design
 
 **What problem this solves.** The hosted Hub reads issues from GitHub,
-Linear and Jira Cloud, and starts work on those of GitHub and Linear only. A team that tracks its work in Jira Cloud cannot have the Hub
-pick up its issues, claim them and report back on them. The skills and the
-local dispatcher already have a Jira Cloud adapter, but the Hub and its
-dispatcher cannot use it. With this built, a team keeps its code on GitHub
+Linear and Jira Cloud, and starts work on them. A Jira issue it claims, but it
+does not report back on it after the merge yet. With this built, a team keeps its code on GitHub
 and its issues in Jira Cloud, and the Hub serves those issues as it serves
 Linear's.
 
 This is the design of [plan.md](plan.md) item 65. Steps 1 to 4 of its
-[build order](#build-order) are built, and of step 5 the consent, the callback
+[build order](#build-order) and step 6 are built, and of step 5 the consent, the callback
 on the Hub's machine, the setup check, the renewal with its budget, and the alarm
 for a sign-in that needs a person.
 
@@ -155,14 +153,15 @@ two of them apart. The lease, the effect ledger and the marker do.
 
 1. **The Hub's lease is the lock.** The Hub grants one exclusive
    tracker-assignment lease per issue; the source instance joins its key.
-2. **The dispatcher reads the issue by key before it claims,** never by
-   search, and refuses when the issue is in progress or assigned to
-   someone else.
+2. **The dispatcher reads the issue by its ID before it claims,** never by
+   search, and refuses when the issue is in progress, already in the
+   configured status, or assigned to anybody.
 3. **The dispatcher writes the claim:** it records the intent in its effect
    ledger, then sets the assignee, moves the issue to its in-progress
    status and adds a marker comment naming the lease.
-   For an issue a person assigned to the served identity, the assignee is
-   already set, and the dispatcher writes only the status and the marker.
+   The first version starts work from the pickup label only, so it refuses an
+   issue that a person has assigned to the served identity. Starting from an
+   assignment comes later ([#5626](https://github.com/jig-harness/jig/issues/5626)).
 4. **It checks the claim in the issue's history,** looking only at entries
    that the read before the intent did not show, by their ID and never by
    their time alone. The claim is proved when the history was read to its end
@@ -188,7 +187,7 @@ two of them apart. The lease, the effect ledger and the marker do.
      is a marker with another Hub's ID, whoever wrote it, or one with this
      Hub's ID and a lease it never gave out that the Hub's account or an app
      wrote: the project stops until the operator confirms again that nothing
-     else serves it. Another Hub's account can look like a person's, so its
+     else serves it ([below](#stopping-a-project)). Another Hub's account can look like a person's, so its
      marker counts whoever the author is. The first case may be a customer's
      automation rule that acts as the Hub's account; the history cannot tell
      it from another server, so it stops the project too.
@@ -248,8 +247,164 @@ the claim without an agent.
 it is other work. Once the Hub has read it there, the old project's copy no
 longer counts as current: no offer is made on it, and the old attempt gets no
 write, no agent and no push, also after the issue was moved back. The Hub sees
-only the projects it serves. For any other project, the dispatcher will have to
-compare the issue's project before each write, once it takes Jira issues.
+only the projects it serves. So the dispatcher compares the issue's project before
+each write and before the launch, and a moved issue ends the claim.
+
+#### The claim, step by step
+
+The dispatcher's part up to the proof is
+[`jira-claim.ts`](../packages/dispatcher/src/host/jira-claim.ts), and taking a
+failed claim back is
+[`jira-claim-undo.ts`](../packages/dispatcher/src/host/jira-claim-undo.ts). The
+host's attempts reach both through
+[`jira-port.ts`](../packages/dispatcher/src/host/jira-port.ts), as they reach
+Linear's claim through its port.
+
+1. **Before anything is written:** the token's account, the issue by its ID, the
+   transitions that Jira offers and the whole history. The claim is refused when
+   the issue is closed, assigned, in progress or held, when it is already in the
+   configured status, whatever that status's category, when not exactly one
+   transition leads to the configured status, when that status closes an issue,
+   or when the transition requires a field without a default. The reason names
+   what Jira offers. It is refused as well while a write of an earlier attempt is
+   not settled, and needs a person while the marker of an earlier claim of this
+   Hub still stands on the issue: that claim ended without taking everything back.
+   This goes before every other refusal for what the issue or its workflow shows,
+   unless the issue is closed or somebody else has it. Comments that Jig could not
+   read to their end do not say that no marker is there. An issue
+   that is assigned to the Hub's account without such a marker is refused like any
+   other: a dispatcher that ended between the two leaves that, and so does a person.
+   The account is checked again whenever the token file holds another token.
+2. **The intent goes to disk,** and only if the lease outlasts the deadline of a
+   request to Jira.
+3. **Each write follows a look** at the history, the comments and the issue, in
+   this order, inside the ledger's admission. The issue comes last, so a change
+   that the history shows late still shows there. If something is not as this
+   claim left it, the write is not sent. Nor is it when the Hub says that the
+   project was stopped meanwhile, for whatever reason: the look asks that too.
+4. **Each write is settled by what Jira shows,** with the time of its history
+   entry, or of the comment. The dispatcher reads at once and then after 1, 2, 4,
+   8, 15, 30 and 60 seconds, two minutes in all, also when Jira answers with a
+   limit or not at all. It stops at once when Jira asks to be left alone for
+   longer. The last request may take 20 seconds more. If the write still does not
+   show, its ledger entry stays open and keeps the issue locked, and no agent
+   starts. The wait takes no turn in the effect ledger: the host's other launches
+   and writes go on in their own order, and nothing else settles this one entry.
+5. **The proof is one more look,** and the launch has to ask for it again
+   directly before it is handed over, because setting up a workspace takes a
+   while. That last look is one single look in the ledger's turn. If it shows
+   nothing certain, the launch is not handed over, and the look is repeated
+   outside the turn.
+
+**Taking it back.** When no agent starts, also because the Hub refused the
+launch, the attempt takes back the status, then the assignee, then the marker,
+while it still holds the lease. The status and the assignee are done or left each
+by itself. The marker goes only when nothing else of the claim stands, or when
+what stands is somebody else's.
+
+- **Before each write** it reads the history, the comments, the Hub's facts and
+  the issue, and then the comments once more, as the last request before the
+  write. A marker that is new there starts the look again. So a person's change
+  can be replaced only between the last read of the issue and the write.
+- **The status** goes back only if Jira offers exactly one transition to the old
+  one, and that one needs nothing filled in. **The marker** goes only if the
+  comment still has exactly Jig's words, and stays while the undo of a field may
+  still arrive, because it keeps other servers off the issue. It also stays
+  beside a status or an assignee that Jig could not take back: if the Hub never
+  gets the word, the next claim knows by it whose they are, and asks a person.
+- **The record is on disk before each write.** The Hub admits a write of one name
+  once for each attempt, and the claim has used the names, so an undo has no
+  entry in the ledger; the claim's own record takes its place. An undo without an
+  answer is looked for, for two minutes and again after a restart, and never sent
+  a second time.
+- **What stays needs a person,** who is told the part and the reason: Jira's own
+  words, somebody's change, or the value that an undo replaced. Beside another
+  server's marker or an unexplained change by the Hub's account everything stays,
+  and the Hub hears of it, also after the lease: it decides whether somebody has
+  had the issue since. After a silence it is told again for two minutes. If it has
+  not taken that in by then, the hold says what was found and that the project is
+  not stopped, also when the claim wrote nothing. The issue is held then, and only
+  a person releases it. The Hub cuts a long hold, so its words begin with that
+  evidence, then name what an undo replaced and what stands, and end with the
+  reason of an agent that had refused. While the lease holds, a Hub that does not
+  take the hold is told again by the host's next process. Once the Hub has said
+  that the lease is over, it would hold nothing, so it is not asked. A Hub in
+  quarantine renews no lease but takes a hold, so it is asked. Evidence that met
+  a silence stays with the host, also after the lease, and its next process tells
+  it. After a refusal for good it does not.
+  An issue that somebody took over is theirs, and needs no other word.
+
+**After a restart.** The next process never goes on with a claim. It settles each
+write from what Jira shows, waits for the history as the claim does, tells the Hub
+the evidence that it had not told, and takes the claim back while the lease lasts.
+A write that nobody can prove stays with the ledger's own question to a person and
+keeps the issue locked. That may be one that never went out: the process ended
+between the ledger's record and the write. After an ended lease nothing is written
+any more. The marker, or the assignee, then keeps the next claim off the issue.
+
+**When the consent ends** during a claim, no agent starts, what stands is told to a
+person, and nothing is written later behind their back. If the host is started
+again with the consent renewed for the same account, it takes the claim back. With
+another account it leaves everything and names the reason.
+
+After a limit at any other step the dispatcher waits as long as Jira asks, within
+the lease it was granted, looks at the issue again and takes the same step. The
+marker is a comment with one line that a program can read,
+`[jig-claim hub=<Hub's ID> lease=<lease ID>]`.
+
+#### Stopping a project
+
+The dispatcher tells the Hub what it found, by the ID and time of the comment
+or history entry and one of two reasons: a claim marker of another server, or a
+change by the Hub's own account that no write in the ledger explains. The Hub
+then offers and claims nothing new in that project, and admits no launch of an
+attempt that had claimed an issue there and not launched yet: that attempt ends
+without an agent. That costs the issue no try, unless it is the third such end
+in a row. What was launched goes on, and so do the site's other projects.
+
+- **What a report can do.** It names no project: the Hub takes the project from
+  the issue that the dispatcher holds, or held last, a lease of. So whatever
+  somebody writes into Jira stops one project at most, and no report starts one.
+  A report names no server, so nobody can say from it how many others there are.
+- **What a person sees.** `bind-source list` and `doctor` name the project, the
+  command that confirms, and every piece of evidence the Hub keeps: its reason,
+  its issue, its ID and its time. The answer to a confirmation names them again,
+  also one that came in at the last moment. Health has room for the first piece
+  and the number of the others, and refers to `doctor`.
+- **When more came than is listed.** The Hub keeps 50 pieces for a project. Of a
+  51st it keeps only the mark that more came. It does not count them, because the
+  same piece may be told again. `list`, `doctor`, Health and the answer to the
+  confirmation then say that the rest is not listed and that the confirmation
+  covers it too, up to five minutes before the confirmation. Without the mark
+  none of them speaks of more. So one word helps however much came before these
+  five minutes. A piece from within them that is not listed stops the project
+  once more. If the word covered only the 50, the others would stop the project
+  again after each word.
+- **What a confirmation covers.** One word of the operator speaks for all
+  configured projects of the site, so `list` and `doctor` name the other stopped
+  ones before it. They cannot show a project that is not configured, so the word
+  does not cover it: if it is stopped, it stays so with its evidence, and the
+  time from which on evidence counts there stays that of the last word that
+  covered it. Once it is configured again it is shown, and needs a word. The
+  first word that covers it ends its own time, so no stop comes back after each
+  word. After a confirmation, evidence from more than five minutes before it is
+  old, in every project that it covers. The margin is there because the Hub's clock may run ahead of Jira's: without it a
+  new marker could look old. Evidence within the margin that had stopped the
+  project is known by its ID. Newer evidence stops the project again, and so does
+  a known comment that was edited since. Binding the project, also for one more
+  repository, counts as the operator's word like a confirmation.
+- **What a confirmation never covers.** Evidence is settled with its own time or
+  the time of the confirmation, whichever is earlier. So a report dated in the
+  future, by mistake or by a lie, stops the project but settles nothing that
+  Jira dates after the confirmation, not even under the same ID. The margin does
+  not count here. The Hub does not refuse such a report, because its own clock may
+  be the one that is behind. In that case the same evidence stops the project
+  again until the Hub's clock has passed its time.
+- **What the dispatcher asks first.** Whether the project is stopped now, from
+  when on evidence counts, what is settled, and which of the lease IDs it found in
+  markers this Hub gave out.
+  Only those IDs are asked for. A Hub that does not know the question refuses
+  it, and the claim ends without an agent.
 
 ### Writing back
 
@@ -311,7 +466,9 @@ came twice, the count is the one Jira names, and each page began with the entry
 that ended the one before. An entry that Jira shows late, or a deleted comment,
 moves the others while they are read.
 
-Nothing calls this yet: the dispatcher still refuses an issue of a Jira site.
+Only the claim uses this. A dispatcher without a `jira` section declines each
+issue of the site, and every dispatcher declines the follow-up of its merge until
+[step 7](#build-order).
 
 ### Signing in
 
@@ -425,9 +582,8 @@ one yet, so the live proof of step 7 files one with the scopes above alone.
 account, is a command of its own. It works only while no claim or write on
 that site is open, keeps the earlier IDs as the Hub's own for reading history,
 and then asks for every consent again, or on a move to a service account for
-its credentials instead. `change-jira-account` does it for one app. Nothing
-claims a Jira issue yet, so the check for an open claim or write comes with the
-claims.
+its credentials instead. `change-jira-account` does it for one app. The check for
+an open claim or write is not built: the operator lets that work end first.
 
 **A site without a public address** loses nothing here: the callback is opened
 by the operator's browser, not by Atlassian, so the browser reaching the front
@@ -1135,7 +1291,7 @@ serves GitHub and Linear issues as before.
      budget.
    - A dispatcher's report of its sign-in, the
      command that changes the account, and the install step.
-6. **The dispatcher claims on Jira,** through the steps above, with race
+6. **The dispatcher claims on Jira** (built), through the steps above, with race
    tests: a concurrent assignment, a lost answer, a transition Jira does
    not offer, and history that shows a write late.
 7. **Write-back:** statuses on publication, the pull request comment and

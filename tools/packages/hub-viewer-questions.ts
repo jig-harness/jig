@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
 import { mountedRoutes } from "../../packages/hub/src/server/routes.ts";
 import type { TestHub } from "./hub-enrollment-fixture.ts";
+import { question } from "./hub-topic-requests.ts";
 import { tool } from "./hub-viewer-fixture.ts";
 import { frame } from "./hub-viewer-requests.ts";
 import { FORGE } from "./hub-work-fixture.ts";
@@ -40,6 +41,9 @@ const write = (workId: string) => ({
 const teamWrite = { teamId: "absent", idempotencyKey: "from-outside" };
 
 /** What each route is asked about hidden work: once or in several forms. */
+const topic = { topicId: `topic_${"0".repeat(32)}` };
+const askId = `ask_${"0".repeat(32)}`;
+const read = { askId, revision: 1, digest: DIGEST };
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
   "api.describe": () => [{}],
@@ -162,6 +166,50 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   ],
   "teams.remove": () => [{ ...teamWrite, expectedTeamRevision: 9 }],
   "teams.history": () => [{}],
+  // It takes nothing to ask with: hub-topic-own.test.ts.
+  "topic.own": () => [{}],
+  // hub-topic-page.test.ts has whoever has a part in a topic.
+  "topic.list": () => [{}],
+  "topic.page": () => [topic],
+  "topic.question": () => [{ ...topic, number: 1 }],
+  "topic.archive": () => [
+    { ...topic, archived: true, idempotencyKey: "other" },
+  ],
+  // Only a token for an agent gets further: hub-topic-access.test.ts.
+  "topic.read": () => [{ view: "find" }, { view: "brief", ...topic }],
+  "topic.wait": () => [
+    { ...topic, term: 1, leadKey: "k".repeat(43), after: 0, waitMs: 0 },
+  ],
+  "topic.write": () => [
+    { act: "create", title: "Mine", idempotencyKey: "other" },
+    { act: "lead", ...topic, revision: 1, idempotencyKey: "other" },
+  ],
+  "decision.ask": () => [
+    {
+      ...topic,
+      revision: 1,
+      term: 1,
+      leadKey: "k".repeat(43),
+      idempotencyKey: "other",
+      questions: [question("Q1")],
+    },
+  ],
+  // hub-decision-answers.test.ts has whoever was asked something.
+  "decision.list": () => [{}, { askId }],
+  "decision.answer": () => [
+    { ...read, answerSeen: 0, option: "o1", idempotencyKey: "other" },
+  ],
+  "decision.tell": () => [
+    {
+      act: "words",
+      text: "Mine",
+      ...read,
+      answerSeen: 0,
+      idempotencyKey: "other",
+    },
+    { act: "explain", ...read, answerSeen: 0, idempotencyKey: "other" },
+  ],
+  "decision.later": () => [{ askId, later: true }],
 };
 
 /** Every route a viewer reaches, on both listeners. */

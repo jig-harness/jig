@@ -539,12 +539,21 @@ test("cached hold-all policy refreshes when .config/jig.yaml removes the label, 
       target: issueTarget(String(REPO_ID), "12"),
     }),
   ).toEqual(REFRESHED);
-  await pickups.evaluate(signal);
+  const retryAt = await pickups.evaluate(signal);
+  expect(retryAt).toBe(on.scratch.clock.now() + 60_000);
   expect((await on.feed.poll(null)).events).toEqual([]);
 
-  // Policy changes on the base branch to rename the hold label: even though
-  // the cached policy held every candidate, evaluate() refreshes base and offers.
+  // Policy changes on the base branch to rename the hold label: repeated passes
+  // stay quiet inside the one-minute retry window, then evaluate() refreshes
+  // base at the deadline and offers even though the cached policy held every candidate.
   policyYaml = "ci:\n  hold_label: 'ci:paused'\n";
+  const baseReads = () =>
+    on.reads.requests.filter(({ operation }) => operation === "JigBase").length;
+  const before = baseReads();
+  await pickups.evaluate(signal);
+  expect(baseReads()).toBe(before);
+  expect((await on.feed.poll(null)).events).toEqual([]);
+  on.scratch.advance(60_000);
   await pickups.evaluate(signal);
   expect((await on.feed.poll(null)).events).toHaveLength(1);
 
