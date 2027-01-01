@@ -1,7 +1,9 @@
+import { availableParallelism } from "node:os";
 // Scope: how a document of Jira's reaches an agent as text: each kind of node,
 // in a description and in a comment, what an address or a name from Jira cannot
 // do to that text, and that the proof of a claim still reads as before.
-import { expect, test } from "bun:test";
+import { Worker } from "node:worker_threads";
+import { afterAll, expect, test } from "bun:test";
 import {
   CUT,
   snapshotBody,
@@ -12,30 +14,27 @@ import {
   isMarkerText,
   markerText,
 } from "../../packages/dispatcher/src/publisher/jira-claim-look.ts";
-import { jiraClient } from "../../packages/dispatcher/src/publisher/jira.ts";
-import * as F from "./hub-jira-fixture.ts";
-import { dice } from "./jira-claim-fixture.ts";
+import { Defect } from "../../plugin/shared/outcome.ts";
+import {
+  type GrowthKind,
+  URL_A,
+  cell,
+  doc,
+  growthCases,
+  item,
+  line,
+  node,
+  row,
+  text,
+} from "./publisher-jira-agent-text-fixtures.ts";
+import {
+  type WorkKind,
+  type WorkResult,
+  type WorkValue,
+  documentWork,
+} from "./publisher-jira-document-work.ts";
 
 const ISSUE = "20001";
-const doc = (...content: unknown[]) => ({ type: "doc", version: 1, content });
-const node = (type: string, attrs?: object, ...content: unknown[]) => ({
-  type,
-  ...(attrs ? { attrs } : {}),
-  ...(content.length > 0 ? { content } : {}),
-});
-const text = (words: string, href?: unknown, ...others: object[]) => ({
-  ...{ type: "text", text: words },
-  marks: [
-    ...others,
-    ...(href === undefined ? [] : [{ type: "link", attrs: { href } }]),
-  ],
-});
-const line = (...content: unknown[]) =>
-  node("paragraph", undefined, ...content);
-const item = (...content: unknown[]) => node("listItem", undefined, ...content);
-const cell = (...content: unknown[]) =>
-  node("tableCell", undefined, ...content);
-const URL_A = "https://docs.example/plan?a=1#top";
 const LINKED = { marks: [{ type: "link", attrs: { href: URL_A } }] };
 
 /** Everything that the client reads of one issue with this document. */
@@ -43,6 +42,12 @@ async function readBoth(
   body: unknown,
   isLeftOut: (text: string) => boolean = () => false,
 ) {
+  // Load the HTTP fixtures only when the integration cases need them so
+  // their heap does not contribute to the renderer's CPU samples.
+  const [{ jiraClient }, F] = await Promise.all([
+    import("../../packages/dispatcher/src/publisher/jira.ts"),
+    import("./hub-jira-fixture.ts"),
+  ]);
   const fields = {
     ...{ project: { id: F.PROJECT_ID }, summary: "x", assignee: null },
     ...{ status: { id: "1", name: "To Do", statusCategory: { key: "new" } } },
@@ -73,9 +78,6 @@ async function readBoth(
   };
 }
 
-/** A table of one row. */
-const row = (...cells: unknown[]) =>
-  node("table", {}, node("tableRow", undefined, ...cells));
 const URL_BAR = "https://docs.example/a|b?c=d|e";
 
 const KINDS: readonly [name: string, content: unknown[], shown: string][] = [
@@ -604,6 +606,105 @@ const KINDS: readonly [name: string, content: unknown[], shown: string][] = [
   ],
 ];
 
+const GROWTH_SIZE = 8_000;
+
+const workers: Worker[] = [];
+const measurements = {
+  cpu: new Map<string, Promise<WorkValue | Error>>(),
+  counts: new Map<string, Promise<WorkValue | Error>>(),
+};
+
+afterAll(async () => {
+  await Promise.all(workers.map((worker) => worker.terminate()));
+});
+
+function startMeasurements(kind: WorkKind, first: string, group: GrowthKind) {
+  const cases = growthCases.filter(
+    ([name, , growth]) =>
+      name !== first &&
+      (kind === "cpu" ? growth === group : growth !== "strings"),
+  );
+  const names = [first, ...cases.map(([name]) => name)];
+  const lanes = Math.min(availableParallelism(), 6, names.length);
+  for (let lane = 0; lane < lanes; lane += 1) {
+    const batch = names.filter((_, index) => index % lanes === lane);
+    const results = new Map(
+      batch.map((name) => [name, Promise.withResolvers<WorkValue | Error>()]),
+    );
+    for (const [name, result] of results)
+      measurements[kind].set(name, result.promise);
+    const worker = new Worker(
+      new URL("./publisher-jira-document-work.ts", import.meta.url),
+      {
+        workerData: {
+          job: "jira-document-work",
+          kind,
+          names: batch,
+          size: GROWTH_SIZE,
+        },
+      },
+    );
+    workers.push(worker);
+    worker.on("message", ([name, value]: WorkResult) =>
+      results.get(name)?.resolve(value),
+    );
+    const failed = (error: Error) => {
+      for (const result of results.values()) result.resolve(error);
+    };
+    worker.once("error", failed);
+    worker.once("exit", (code) =>
+      failed(new Error(`Jira measurement worker exited ${code}`)),
+    );
+  }
+}
+
+async function measured(kind: WorkKind, name: string, group: GrowthKind) {
+  const cases = measurements[kind];
+  if (!cases.has(name)) startMeasurements(kind, name, group);
+  const result = await cases.get(name);
+  if (result instanceof Error) throw result;
+  if (result === undefined)
+    throw new Defect(`Missing Jira measurement: ${name}`);
+  return result;
+}
+
+// A worker samples one kind of input so its heap history comes from
+// comparable renders.
+const cpuCases = (["strings", "leaves", "trees"] as const).flatMap((kind) =>
+  growthCases.filter(([, , growth]) => growth === kind),
+);
+
+test.each(cpuCases)(
+  "rendering CPU work grows with the input: %s",
+  async (name, _, growth) => {
+    const ratio = await measured("cpu", name, growth);
+    if (typeof ratio !== "number")
+      throw new Defect(`Missing Jira CPU ratio: ${name}`);
+    expect(ratio).toBeLessThan(9);
+  },
+);
+
+test.each(growthCases)(
+  "rendering reads and output grow with the input: %s",
+  async (name, of, growth) => {
+    const growsByNodes = growth !== "strings";
+    const counts = growsByNodes
+      ? await measured("counts", name, growth)
+      : ([
+          documentWork(doc(of(GROWTH_SIZE))),
+          documentWork(doc(of(4 * GROWTH_SIZE))),
+        ] as const);
+    if (typeof counts === "number")
+      throw new Defect(`Missing Jira document counts: ${name}`);
+    const [one, four] = counts;
+    expect(one.reads).toBeGreaterThan(growsByNodes ? GROWTH_SIZE : 0);
+    // Longer strings do not add fields to read.
+    const readLimit = growsByNodes ? 5 : 2;
+    expect(four.reads).toBeLessThan(readLimit * one.reads);
+    expect(four.length).toBeLessThan(5 * Math.max(1, one.length));
+  },
+);
+
 test.each(KINDS)(
   "%s: in the description and in a comment",
   async (_, content, shown) => {
@@ -629,6 +730,7 @@ test("no description is an empty text, and one that is no document says so", asy
 });
 
 test("the words of people stay as they were, letter for letter", async () => {
+  const { dice } = await import("./jira-claim-fixture.ts");
   const roll = dice(83);
   const words = [
     " a",
@@ -821,116 +923,6 @@ test("the indent of a list in a list ends somewhere", () => {
   expect(lines.slice(0, 3)).toEqual(["- a", "  - a", "    - a"]);
   expect(lines.at(-1)).toBe(`${" ".repeat(16)}- a`);
 });
-
-/** Documents that grow with `size`: a long run of one sign wherever Jira can
- * put a text, many nodes beside each other, and nodes in each other. */
-function* hostile(): Generator<[name: string, of: (size: number) => unknown]> {
-  const signs = [
-    " ",
-    "\r",
-    "\u2028",
-    "|",
-    "\\",
-    "https://",
-    "\n",
-    "\t",
-    " \n",
-    "a ",
-    "[",
-    "]",
-    "@",
-    "(",
-    "\u200d",
-    "👍",
-  ];
-  const places: Record<string, (run: string) => unknown> = {
-    "a text": (run) => line(text(run), text("a"), text(run)),
-    "a cell": (run) => row(cell(line(text(run), text("a"), text(run)))),
-    "a link": (run) => line(text(run, run), text("a", run), text("b", "x")),
-    "a card": (run) => line(node("inlineCard", { url: `a${run}a` })),
-    "a mention": (run) => line(node("mention", { id: run, text: `${run}a` })),
-    "a date": (run) => line(node("date", { timestamp: `1${run}` })),
-    "a picture": (run) => line(node("media", { alt: `a${run}a`, url: run })),
-    "a title": (run) => node("expand", { title: `a${run}a` }),
-    "a kind": (run) => node(`a${run}a`),
-  };
-  for (const [place, of] of Object.entries(places))
-    for (const sign of signs)
-      yield [
-        `a run of ${JSON.stringify(sign)} in ${place}`,
-        (size) => of(sign.repeat(size)),
-      ];
-  const many = (size: number, of: (at: number) => unknown) =>
-    Array.from({ length: size }, (_, at) => of(at));
-  const wide: Record<string, (at: number) => unknown> = {
-    texts: () => text(" "),
-    "linked texts": () => text("a", URL_A),
-    "links in turn": (at) => text("a", at % 2 ? URL_A : "x"),
-    breaks: () => node("hardBreak"),
-    cards: () => node("inlineCard", { url: URL_A }),
-    "unknown nodes": () => node("hologram"),
-    cells: () => cell(line(text("a"))),
-    items: () => item(line(text("a"))),
-  };
-  for (const [name, of] of Object.entries(wide)) {
-    yield [`many ${name}`, (size) => line(...many(size, of))];
-    yield [`many ${name} in a cell`, (size) => row(cell(...many(size, of)))];
-  }
-  yield [
-    "many marks",
-    (size) => line({ ...text("a"), marks: many(size, () => ({ type: "em" })) }),
-  ];
-  const nests = ["blockquote", "bulletList", "orderedList", "listItem"];
-  for (const kind of [
-    ...nests,
-    "taskList",
-    "table",
-    "tableRow",
-    "tableCell",
-    "expand",
-    "hologram",
-  ])
-    yield [
-      `${kind} in ${kind}`,
-      (size) => {
-        let deep: unknown = line(text("a"));
-        for (let at = 0; at < size; at += 1)
-          deep = node(kind, {}, line(text("a")), deep);
-        return deep;
-      },
-    ];
-  yield [
-    "lists in items",
-    (size) => {
-      let deep: unknown = line(text("a"));
-      for (let at = 0; at < size; at += 1)
-        deep = node("bulletList", undefined, item(line(text("a")), deep));
-      return deep;
-    },
-  ];
-}
-
-test.each([...hostile()])(
-  "the work grows with the size of a document, and no faster: %s",
-  (_, of) => {
-    const SIZE = 8_000;
-    const best = (document: unknown) => {
-      let least = Number.POSITIVE_INFINITY;
-      // One run may meet the collector. What grows too fast is slow in each.
-      for (let count = 0; count < 3; count += 1) {
-        const started = performance.now();
-        agentText(document);
-        least = Math.min(least, performance.now() - started);
-      }
-      return least;
-    };
-    const one = best(doc(of(SIZE)));
-    const four = best(doc(of(4 * SIZE)));
-    // Four times the size costs 4 times the work, or 16 times when each part
-    // looks at all the others. The rest is for what is too short to measure.
-    expect(four).toBeLessThan(9 * one + 15);
-  },
-);
 
 test("a document nested deeper than any stack is read whole", () => {
   for (const kind of ["blockquote", "bulletList", "tableCell", "hologram"]) {
