@@ -329,10 +329,16 @@ agent tool makes for its subagents, with no configuration, and removes an
 idle one with git. On a machine that names Orca's command, it also closes
 the terminal tabs Jig opened for runs ([run tabs](GLOSSARY.md)). It closes a tab
 whose run was killed once the tab's shell runs nothing and has been idle for
-at least a day. Other worktrees, scratch directories and tool state are
-reported only, because collecting them needs the tools that create and use
-them to take part. Old receipts can be collected, keeping the latest
-report for each repository and kind.
+at least a day. Jig can remove an idle test folder once every process
+recorded for it has ended.
+In the development build, Jig can remove eligible Git worktrees under folders
+a person has declared inactive and approved for cleanup. It can also
+[prune ignored paths it recognizes as rebuildable](packages/harness/src/gc/README.md#pruning-kept-worktrees),
+such as dependency directories and tagged caches, from clean, idle worktrees it keeps.
+
+Jig keeps the checkouts of worktrees it marks as report-only. It reports
+and keeps unverified scratch and expired drive state. Old receipts can be
+collected, keeping the latest report for each repository and kind.
 
 - **Practice:** [M12](modules/M12-parallel-agent-ergonomics/)
 - **On the roadmap:** a runnable workspace lifecycle for other runtimes

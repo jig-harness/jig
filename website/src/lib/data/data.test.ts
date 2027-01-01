@@ -450,6 +450,12 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(jobsByModule(f).get("M5")).toEqual(["guide", "catch", "knowledge"]);
   });
 
+  test("the plan and file stage lists epic planning as available", () => {
+    const actors = f.pipeline.find((s) => s.id === "a5")?.actors;
+    expect(actors).toContainEqual({ kind: "skill", name: "plan-epic" });
+    expect(actors?.filter((a) => a.kind === "todo")).toEqual([]);
+  });
+
   test("follow-up runners reach the site", () => {
     const actors = f.line.find((s) => s.id === "b7")?.actors ?? [];
     expect(actors.some((a) => "name" in a && a.name === "main")).toBe(false);

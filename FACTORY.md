@@ -224,13 +224,13 @@ The skills that run stations at this level:
 | [`red-team`](plugin/skills/red-team/SKILL.md) | Requirements and architecture: an adversarial review by personas, each in a fresh context, in one report |
 | [`design-brief-builder`](plugin/skills/design-brief-builder/SKILL.md) | Prototype: the brief for an external design session, and the returned bundle merged and checked |
 | [`review`](plugin/skills/review/SKILL.md) | Every stage: a plan or a document reviewed against the repository's decisions |
+| [`plan-epic`](plugin/skills/plan-epic/README.md) | Writes a plan for an epic's issues and records which ones depend on others in the issue tracker |
 
 A person sets the intent, accepts each stage's artifact and takes the
 decisions `decide` escalates.
 
 On the roadmap: [the greenfield kickoff](ROADMAP.md#3-the-kickoff-family),
-which starts a new repository from nothing, and
-[epic planning on the tracker](ROADMAP.md#later).
+which starts a new repository from nothing.
 
 This part of the factory hands the line its work:
 

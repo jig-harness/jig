@@ -162,6 +162,7 @@ const DESIGN_STAGE: Record<string, number> = {
   explain: 1,
   adr: 3,
   "design-brief-builder": 4,
+  "plan-epic": 5,
 };
 
 /**
@@ -170,7 +171,6 @@ const DESIGN_STAGE: Record<string, number> = {
  * named here is one of those links.
  */
 export const NOT_BUILT: Record<string, Actor[]> = {
-  a5: [{ kind: "todo", item: "Later", text: "epic planning on the tracker" }],
   b6: [
     {
       kind: "todo",
