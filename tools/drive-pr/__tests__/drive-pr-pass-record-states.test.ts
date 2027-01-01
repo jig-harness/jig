@@ -7,6 +7,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { lockIdentity } from "../../../plugin/shared/liveness.ts";
 import {
   acquire,
@@ -197,7 +198,12 @@ describe("the record of a pass", () => {
     expect(reasonOf(lock)).toBeNull();
   });
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(
+    skipsOnWindows(
+      "process-lifecycle",
+      "what is left of a pass is found by its POSIX process group and ended by a signal",
+    ),
+  )(
     "is the row's beside a file of the same pass that names no group",
     async () => {
       const { stateDir } = fixture("no-group");
