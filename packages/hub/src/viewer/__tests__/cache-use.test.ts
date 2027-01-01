@@ -42,6 +42,7 @@ const request: HubRequest = {
   },
   deadlineAtMs: NOON + 100,
   signal: new AbortController().signal,
+  passed: () => false,
   query: "",
   recoveryEpoch: 1,
   message: { kind: "health.caching", v: 1, id: "ask", payload: {} },
