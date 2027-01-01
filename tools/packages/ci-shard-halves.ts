@@ -46,6 +46,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/agent-question.test.ts": 23.44,
   "tools/packages/dashboard-topics-browser.test.ts": 18,
   "tools/packages/dispatcher-host-refusal.test.ts": 71.16,
+  "tools/packages/first-run-answer-kills.test.ts": 65,
   "tools/packages/first-run-full-disk-controls.test.ts": 30.77,
   "tools/packages/first-run-full-disk.test.ts": 35.11,
   "tools/packages/first-run-held.test.ts": 65.71,

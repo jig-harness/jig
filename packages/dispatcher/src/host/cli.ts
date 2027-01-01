@@ -70,6 +70,7 @@ type Effects = (
   | "ledger"
   | "finish"
   | "refuses"
+  | "discardUnfinishedAnswer"
   | "over"
   | "linear"
   | "ownIssues"

@@ -793,7 +793,8 @@ export function createPublisher(options: PublisherOptions) {
     const { claim } = request;
     const asked = questions.of(claim);
     if (asked) return questions.tell(request, asked.question);
-    const kept = keptResult(claim, publications.of(instanceId, claim));
+    const publication = publications.of(instanceId, claim);
+    const kept = keptResult(claim, publication, history());
     if (kept) return publish({ ...request, ...kept }, true);
     request.proposed?.();
     return finish(

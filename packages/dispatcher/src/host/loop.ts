@@ -371,9 +371,10 @@ export async function runHost(
    * until its agent has surely ended and the Hub has its result. */
   function resumePublication(
     slot: Slot,
-    { offer, grant }: EndingAttempt,
+    held: Extract<Held, { phase: "launched" }>,
     resume: NonNullable<ReturnType<ResumePublication>>,
   ) {
+    const { offer, grant } = held;
     const place = seats.hold();
     const stoppedAttempt = new AbortController();
     const signal = AbortSignal.any([ending, stoppedAttempt.signal]);
@@ -388,6 +389,9 @@ export async function runHost(
     const renewNow = () => {
       if (isProposed) lease.renewNow();
     };
+    // The Hub never had the result, so nothing was written for it, and the
+    // tracker's claim goes back as after an agent that did not answer.
+    const isUnheard = () => !isProposed && reason === "host-shutdown";
     const ended = (async () => {
       try {
         {
@@ -412,8 +416,12 @@ export async function runHost(
             signal,
           );
         }
-        if (!ending.aborted)
-          await attempts.release(slot, offer, grant, reason, false);
+        const undone = isUnheard() ? await giveBack(held) : undefined;
+        if (undone === "worker-exit-pending")
+          return await waitForWorkerExit(slot, held);
+        const end = undone ? endAfterUndo[undone] : reason;
+        if (end && !ending.aborted)
+          await attempts.release(slot, offer, grant, end, false);
       } finally {
         place.leave();
       }
