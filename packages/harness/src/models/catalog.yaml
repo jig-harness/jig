@@ -585,7 +585,7 @@ models:
       value: "Google's most capable reasoning model, for long work in the background and deep verification"
       from: choosing
     caution:
-      value: "A cache write costs 1.25 times the input price since 12 January 2027. Google keeps what it wrote for at least five minutes"
+      value: "A cache write costs 1.25 times the input price since 12 January 2027. It is kept for five minutes by default, which Google does not guarantee"
       from: caching
     suits:
       value: "Background runs of several hours, deep research, security audits"
@@ -749,7 +749,7 @@ models:
       value: "Speed and efficiency for everyday coding and agent work"
       from: model
     caution:
-      value: "A cache write costs 1.25 times the input price since 12 January 2027. Google keeps what it wrote for at least five minutes"
+      value: "A cache write costs 1.25 times the input price since 12 January 2027. It is kept for five minutes by default, which Google does not guarantee"
       from: caching
     suits:
       value: "Everyday coding"
