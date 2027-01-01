@@ -291,15 +291,17 @@ test("each person sees what they may merge or are asked to review, and the rest 
   const link = "See them in Work";
   // Said only where one of them is not listed.
   const team = "Reviews asked of a team are not listed here.";
+  const unknown =
+    "Jig cannot tell which login is yours for some repositories. To look for review requests there, open Work and choose Everyone.";
   expect(await seen("merges")).toEqual([
     ["Change 1", "Change 2"],
-    [`3 open pull requests not ready to merge. ${team} ${link}`],
+    [`3 open pull requests not ready to merge. ${team} ${unknown} ${link}`],
     ["2", "2", "", "", "2"],
   ]);
   expect(await seen("reads")).toEqual([
     [],
     [
-      `3 open pull requests not ready to merge. 2 open pull requests ready for somebody who may merge. ${team} ${link}`,
+      `3 open pull requests not ready to merge. 2 open pull requests ready for somebody who may merge. ${team} ${unknown} ${link}`,
     ],
     ["", "", "", "", ""],
   ]);

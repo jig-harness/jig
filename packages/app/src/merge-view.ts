@@ -166,6 +166,7 @@ export interface MergeListState {
   /** Set where the list is a tab of the Inbox. */
   readonly tab?:
     | {
+        readonly current: boolean;
         /** What waits for the person, by its work. */
         readonly waiting: ReadonlyMap<string, ViewerInboxItem>;
         readonly elsewhere: Elsewhere;
@@ -196,8 +197,9 @@ export function elsewhereLine({ tab }: MergeListState): HTMLElement[] {
     forOthers && `${pulls(forOthers)} ready for somebody who may merge.`,
     automatic && `${pulls(automatic)} with auto-merge on.`,
     ofTeams && "Reviews asked of a team are not listed here.",
-    unknownLogin &&
-      "Jig cannot tell which login is yours for some repositories. Review requests there are only in Work, under Everyone.",
+    tab.current &&
+      unknownLogin &&
+      "Jig cannot tell which login is yours for some repositories. To look for review requests there, open Work and choose Everyone.",
   ].filter(Boolean);
   if (!said.length) return [];
   const work = link("See them in Work", "#work?work=pulls");

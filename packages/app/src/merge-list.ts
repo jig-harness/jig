@@ -162,6 +162,8 @@ export class MergeList {
     if (!unfiltered || (!state.tab && index > 1))
       return "No pull requests match.";
     if (!state.tab) return "No open pull requests in your repositories.";
+    if (state.tab.elsewhere.unknownLogin)
+      return "No pull requests are listed here.";
     if (state.paged || state.tab.waiting.size)
       return "No pull requests for you on this page.";
     return "No pull request waits for you.";
@@ -293,6 +295,7 @@ export class MergeList {
       tracking: order.tracking,
       ranked,
       tab: {
+        current: state.current,
         waiting,
         arrivals: order.arrivals,
         elsewhere: elsewhereCounts(state, pulls, [

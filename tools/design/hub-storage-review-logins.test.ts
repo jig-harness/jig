@@ -4,6 +4,10 @@
 // logins change under an open page.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import {
+  isViewerHelloReply,
+  type ViewerHelloReply,
+} from "@jig/protocol/contract";
 import type { WorkIdentities } from "../../packages/hub/src/core/viewer/ports.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -16,6 +20,7 @@ import { openReviews, type Reviews } from "../packages/hub-review-page.ts";
 import {
   asAlice,
   bearer,
+  frame,
   hello,
   terms,
 } from "../packages/hub-viewer-requests.ts";
@@ -283,6 +288,161 @@ test("a page that does not ask is told what it was told before", async () => {
   );
   expect(token.status).toBe(200);
   expect(token.payload).not.toHaveProperty("reviewLogins");
+});
+
+// The GitHub limits are 39 characters for owners and logins, and 100 for
+// repository names. A shared prefix keeps the fixture in wire order.
+const largeGrant = Array.from({ length: 500 }, (_, i) => {
+  const index = String(i).padStart(3, "0");
+  const owner = `owner${index.padStart(34, "a")}`;
+  return {
+    owner,
+    id: `login${index.padStart(34, "a")}`,
+    source: FORGE,
+    repositoryId: String(1000 + i),
+    repoId: `${owner}/${"r".repeat(100)}`,
+  };
+});
+
+const greetingBytes = 128 * 1024;
+
+const allowLarge = (
+  hub: TestHub,
+  entries: typeof largeGrant,
+  capabilities: readonly ("work.read" | "work.operate")[] = ["work.read"],
+) =>
+  hub.admin.allowViewer({
+    ...terms,
+    capabilities,
+    repositories: entries.map(({ repoId }) => repoId),
+    forgeLogins: Object.fromEntries(
+      entries.map(({ owner, id }) => [owner, id]),
+    ),
+  });
+
+async function wireGreeting(hub: TestHub, requested: boolean, extraId = "") {
+  const answer = await fetch(`${hub.listeners.feed?.origin}/feed/hello`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...asAlice,
+      "x-jig-active-work": "1",
+      ...(requested ? { "x-jig-review-logins": "1" } : {}),
+    },
+    body: JSON.stringify({
+      ...frame("viewer.hello", {
+        clientKind: "browser",
+        protocolVersions: [1],
+      }),
+      id: `request${extraId}`,
+    }),
+  });
+  const wire = await answer.text();
+  const message: unknown = JSON.parse(wire);
+  assert(answer.ok && isViewerHelloReply(message), wire);
+  return { wire, message };
+}
+
+function withLogins(
+  message: ViewerHelloReply,
+  entries: typeof largeGrant,
+  id = message.id,
+) {
+  const { githubPickupLabel, ...payload } = message.payload;
+  return JSON.stringify({
+    ...message,
+    id,
+    payload: {
+      ...payload,
+      reviewLogins: entries.map(({ owner, id, source }) => ({
+        source,
+        id,
+        owners: [owner],
+      })),
+      githubPickupLabel,
+    },
+  });
+}
+
+test("a whole Hub opens and refreshes the dashboard for 500 owners with maximum-length logins", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", { repositories: largeGrant });
+  const first = largeGrant[0];
+  assert(first);
+  assert(
+    (await hub.hub.addPartition(repoPartition(FORGE, first.repositoryId))).ok,
+  );
+  await keepPull(hub, scratch.clock.now(), undefined, {
+    repository: first,
+    facts: { requestedReviewers: [first.id] },
+  });
+
+  const wide = await allowLarge(hub, largeGrant);
+  const unknown = { listed: [], unknownLogin: true };
+  await using page = await openReviews(hub, scratch);
+  await page.settled(wide.grantRevision, unknown);
+  expect(page.viewer.state.authority?.reviewLogins).toBeUndefined();
+
+  const narrow = await allowLarge(hub, [first]);
+  await page.settled(narrow.grantRevision, {
+    listed: [`pull:${FORGE}:${first.repositoryId}:7`],
+    unknownLogin: false,
+  });
+  page.painted();
+
+  const widened = await allowLarge(hub, largeGrant);
+  await page.settled(widened.grantRevision, unknown);
+  expect(page.viewer.state.authority?.reviewLogins).toBeUndefined();
+  page.painted();
+
+  const renewed = await allowLarge(hub, largeGrant, [
+    "work.read",
+    "work.operate",
+  ]);
+  await page.settled(renewed.grantRevision, unknown);
+  expect(page.viewer.state.authority?.reviewLogins).toBeUndefined();
+  const painted = page.painted();
+  expect(painted.length).toBeGreaterThan(0);
+  expect(painted.every((reviews) => Bun.deepEquals(reviews, unknown))).toBe(
+    true,
+  );
+}, 30_000);
+
+test("hello keeps its exact wire bytes through the limit and omits only the logins one byte over", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", {
+    repositories: largeGrant,
+    githubPickupLabel: "réparer",
+  });
+  const capabilities = ["work.read", "work.operate"] as const;
+  const ordinary = largeGrant.slice(0, 2);
+  await allowLarge(hub, ordinary, capabilities);
+  const old = await wireGreeting(hub, false);
+  const usual = await wireGreeting(hub, true);
+  expect(usual.wire).toBe(withLogins(old.message, ordinary, usual.message.id));
+
+  await allowLarge(hub, largeGrant, capabilities);
+  const large = await wireGreeting(hub, false);
+  const excess =
+    Buffer.byteLength(withLogins(large.message, largeGrant)) - greetingBytes;
+  expect(excess).toBeGreaterThan(0);
+  // Remove only ASCII bytes, keeping the three distinguishing digits.
+  const entries = largeGrant.map((one, i) => {
+    const shave = Math.max(0, Math.min(34, excess - i * 34));
+    return { ...one, id: one.id.slice(shave) };
+  });
+  await allowLarge(hub, entries, capabilities);
+  const exact = await wireGreeting(hub, true);
+  expect(Buffer.byteLength(exact.wire)).toBe(greetingBytes);
+
+  const legacy = await wireGreeting(hub, false, "x");
+  const oneOver = withLogins(legacy.message, entries);
+  expect(oneOver.length).toBe(greetingBytes);
+  expect(Buffer.byteLength(oneOver)).toBe(greetingBytes + 1);
+  const over = await wireGreeting(hub, true, "x");
+  expect(over.wire).toBe(
+    JSON.stringify({ ...legacy.message, id: over.message.id }),
+  );
 });
 
 /** Numbers that a seed repeats. */
