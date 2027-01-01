@@ -69,6 +69,7 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "health.check": "nothing",
   "health.use": "id to the whole fleet",
   "health.stall": "nothing",
+  "health.caching": "nothing",
   "health.totals": "nothing",
   "health.deliveries": "nothing",
   "priorities.status": "nothing",

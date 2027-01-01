@@ -86,6 +86,7 @@ const TOLD: Readonly<Record<string, string>> = {
   "export.start 1": "403 outside-scope",
   "export.page 0": "403 outside-scope",
   "health.use 0": "200",
+  "health.caching 0": "200",
   "health.stall 0": UNSERVED,
   "health.totals 0": "200 repository",
   "health.deliveries 0": "200 repository",

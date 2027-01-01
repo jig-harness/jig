@@ -4,6 +4,7 @@
 // on. A count nobody stated stays absent. No text of a prompt or an answer is
 // kept.
 import { StringDecoder } from "node:string_decoder";
+import { cacheMisses, type ConversationAnswer } from "./cache-misses.ts";
 import { type Fields, fields, parseJson, whole } from "./shape.ts";
 import type { ToolId } from "./tools.ts";
 
@@ -24,6 +25,8 @@ export interface RunCount {
   readonly models: readonly Used[];
   /** Answers of a model, those of sub-agents included where the program shows them. */
   readonly calls?: number | undefined;
+  /** How many of those answers had lost the prompt cache. */
+  readonly cacheMisses?: number | undefined;
   /** Whether the counts hold what sub-agents used. */
   readonly includesChildren: boolean;
   /** Turns, as the program counts them. */
@@ -33,9 +36,7 @@ export interface RunCount {
 }
 
 /** One answer of a model that passed through the harness; without `used` when it named no usage. */
-export interface PassedAnswer {
-  readonly used?: Used | undefined;
-}
+export type PassedAnswer = ConversationAnswer;
 
 export interface Meter {
   /** Whether `chunk` changed the count. */
@@ -203,11 +204,19 @@ function claudeMeter(): Meter {
   /** The answers since, some of which have not stated their usage yet. */
   const since = new Map<string, Used | undefined>();
   const current = new Map<unknown, { id: string; model: string }>();
+  /** The sub-agent that each answer is of, by the tool use that started it. */
+  const threads = new Map<string, string>();
   const stated = () => [...since.values()].flatMap((used) => used ?? []);
 
-  const answered = (id: string, model: string, usage: Fields): void => {
-    if (model !== NO_MODEL && !counted.has(id))
-      since.set(id, claudeAnswer(usage, model, since.get(id)));
+  const answered = (
+    id: string,
+    model: string,
+    usage: Fields,
+    thread: unknown,
+  ): void => {
+    if (model === NO_MODEL || counted.has(id)) return;
+    since.set(id, claudeAnswer(usage, model, since.get(id)));
+    threads.set(id, wordOf(thread) ?? "");
   };
   const streamed = (event: Fields, thread: unknown): void => {
     const usage = objectOf(event.usage);
@@ -216,10 +225,10 @@ function claudeMeter(): Meter {
     if (event.type === "message_start" && started !== undefined) {
       const model = wordOf(message?.model) ?? "unknown";
       current.set(thread, { id: started, model });
-      answered(started, model, objectOf(message?.usage) ?? {});
+      answered(started, model, objectOf(message?.usage) ?? {}, thread);
     } else if (event.type === "message_delta" && usage !== undefined) {
       const answer = current.get(thread);
-      if (answer) answered(answer.id, answer.model, usage);
+      if (answer) answered(answer.id, answer.model, usage, thread);
     }
   };
   const ended = (line: Fields): void => {
@@ -250,6 +259,7 @@ function claudeMeter(): Meter {
           id,
           wordOf(message?.model) ?? "unknown",
           objectOf(message?.usage) ?? {},
+          thread,
         );
     }
     return true;
@@ -258,19 +268,22 @@ function claudeMeter(): Meter {
     write: lineReader(take, (start) => {
       hasGap ||= !start.includes('"type":"user"');
     }),
-    read: () =>
-      totals === undefined && stated().length === 0
-        ? undefined
-        : {
-            models: byModel([...(totals ?? []), ...stated()]),
-            calls:
-              totals === undefined || areAll(counted.values(), totals)
-                ? counted.size + since.size
-                : undefined,
-            includesChildren: true,
-            turns: results > 0 ? turns : undefined,
-            isWhole: totals !== undefined && since.size === 0 && !hasGap,
-          },
+    read() {
+      if (totals === undefined && stated().length === 0) return undefined;
+      const hasAll = totals === undefined || areAll(counted.values(), totals);
+      const answers = [...counted, ...since].map(([id, used]) => ({
+        conversation: threads.get(id),
+        used,
+      }));
+      return {
+        models: byModel([...(totals ?? []), ...stated()]),
+        calls: hasAll ? answers.length : undefined,
+        cacheMisses: hasAll ? cacheMisses(answers) : undefined,
+        includesChildren: true,
+        turns: results > 0 ? turns : undefined,
+        isWhole: totals !== undefined && since.size === 0 && !hasGap,
+      };
+    },
   };
 }
 
@@ -334,6 +347,7 @@ function codexMeter(model: string, answers: readonly PassedAnswer[]): Meter {
       return {
         models: byModel(used),
         calls: answers.length,
+        cacheMisses: cacheMisses(answers),
         includesChildren: true,
         turns: ended,
         isWhole: ended !== undefined && used.length === answers.length,
@@ -392,6 +406,9 @@ function opencodeMeter(model: string): Meter {
         : {
             models: byModel(steps),
             calls: steps.length,
+            cacheMisses: hasGap
+              ? undefined
+              : cacheMisses(steps.map((used) => ({ used }))),
             includesChildren: false,
             isWhole: isOver && !hasGap,
           },

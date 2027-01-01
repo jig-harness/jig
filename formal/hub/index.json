@@ -2001,10 +2001,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "8baa97e8744e4286f025116651760685be0eebd7d08c77abf8efde6003201ce9",
+      "specSha256": "49070ad6780b2176b03c7d0d2633565584dd10ec02c14f5883d80ee4dbfbd902",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Adds optional proposal work.result field reviewAnswers; effect admission, proposal idempotency, and lease invariants are unchanged."
+      "unchangedReason": "Adds optional proposal work.result field reviewAnswers and optional usage field cacheMisses, both measurement data that an older Hub gets the same result without; effect admission, proposal idempotency, and lease invariants are unchanged."
     },
     {
       "id": "OP-HOST-08",

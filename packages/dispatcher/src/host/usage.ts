@@ -53,7 +53,11 @@ export function measuredIn(root: string, grant: Grant): Measured | undefined {
   )
     return undefined;
   const measured = {
-    usage: file.usage,
+    // The harness keeps this count beside the others, for older dispatchers.
+    usage:
+      file.cacheMisses === undefined
+        ? file.usage
+        : { ...(file.usage as object), cacheMisses: file.cacheMisses },
     runEvidence: {
       runId: runOf(grant),
       stage: file.stage,

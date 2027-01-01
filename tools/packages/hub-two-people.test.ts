@@ -78,6 +78,7 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "export.start 1": NEVER,
   "export.page 0": NEVER,
   "health.use 0": [NO, NO, "200 host"],
+  "health.caching 0": [NO, NO, "200"],
   "health.stall 0": [NO, NO, NONE],
   "health.totals 0": [NO, NO, "200 repository"],
   "health.deliveries 0": [NO, NO, "200 repository"],

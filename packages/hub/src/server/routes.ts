@@ -34,6 +34,7 @@ import {
   HEALTH_STALL_PATH,
   HEALTH_STALL_ROUTE,
 } from "@jig/protocol/health-stall";
+import { HEALTH_CACHING_ROUTE } from "@jig/protocol/cache-use";
 import {
   INBOX_POST_PATH,
   MAX_INBOX_POST_BYTES,
@@ -271,6 +272,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   mountBinding(tables, "browser", {
     name: "health-stall",
     routes: { [HEALTH_STALL_ROUTE.name]: HEALTH_STALL_ROUTE },
+  });
+  mountBinding(tables, "browser", {
+    name: "health-caching",
+    routes: { [HEALTH_CACHING_ROUTE.name]: HEALTH_CACHING_ROUTE },
   });
   for (const audience of ["browser", "cli"] as const) {
     mountBinding(tables, audience, { name: "beside", routes: BESIDE_ROUTES });

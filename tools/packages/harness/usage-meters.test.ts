@@ -52,6 +52,7 @@ describe("Claude Code", () => {
       ],
       // Claude Code's own small request is in the total and in no answer.
       calls: undefined,
+      cacheMisses: undefined,
       includesChildren: true,
       turns: 4,
       isWhole: true,
@@ -110,6 +111,7 @@ describe("Claude Code", () => {
           },
         ],
         calls: 6,
+        cacheMisses: 0,
         includesChildren: true,
         isWhole: false,
       },
@@ -205,6 +207,7 @@ describe("Codex", () => {
         },
       ],
       calls: 5,
+      cacheMisses: 0,
       includesChildren: true,
       turns: 1,
       isWhole: true,
@@ -246,6 +249,7 @@ describe("OpenCode", () => {
         },
       ],
       calls: 13,
+      cacheMisses: 0,
       includesChildren: false,
       isWhole: true,
     });

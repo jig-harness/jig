@@ -11,6 +11,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import type { RecoveryStore, StoreReader } from "./recovery-store.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import type { MeasurementReader } from "./measurement/boundary.ts";
+import { readCacheUse } from "./measurement/caching.ts";
 import {
   type CycleQuery,
   type KeptOpenings,
@@ -57,6 +58,8 @@ export type ReadStorage = ReturnType<typeof workItemOperations> &
       reader: MeasurementReader,
       days: 7 | 14,
     ) => ReturnType<typeof readDeliveredUsage>;
+    /** What the last days' runs read from the prompt cache, line by line. */
+    readonly cacheUse: () => ReturnType<typeof readCacheUse>;
     readonly healthTotals: (
       reader: MeasurementReader,
       query: CycleQuery,
@@ -196,6 +199,7 @@ export function viewerRead(
       ) => readQuery(() => readEndedWork(db, reader, hostId, outcome, nowMs));
       const deliveredUsage = (reader: MeasurementReader, days: 7 | 14) =>
         readDeliveredUsage(db, reader, days, nowMs);
+      const cacheUse = () => readCacheUse(db, readRows, nowMs);
       const healthTotals = (reader: MeasurementReader, query: CycleQuery) =>
         readHealthTotals(
           db,
@@ -229,6 +233,7 @@ export function viewerRead(
           rowRounds,
           endedWork,
           deliveredUsage,
+          cacheUse,
           healthTotals,
           attemptRecords: recordsFor,
           ...(past ? { damaged: past.found, unlisted: past.unlisted } : {}),

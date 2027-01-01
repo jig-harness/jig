@@ -286,3 +286,38 @@ export function deliveriesOf(
     })),
   };
 }
+
+export function cachingOf(stamp: Stamp): ViewerAnswer<"health.caching"> {
+  const model = (
+    provider: string,
+    name: string,
+    runs: number,
+    calls: number,
+    cachedTokens: number,
+    freshTokens: number,
+    losses: number,
+  ) => ({
+    provider,
+    model: name,
+    runs,
+    statedRuns: runs,
+    cachedTokens,
+    freshTokens,
+    calledRuns: runs,
+    calls,
+    calledFreshTokens: freshTokens,
+    watchedRuns: runs,
+    losingRuns: losses,
+    losses,
+  });
+  return {
+    ...stamp,
+    sinceMs: stamp.serverTimeMs - 7 * DAY_MS,
+    withheld: false,
+    modelsLeftOut: 0,
+    models: [
+      model("anthropic", "claude-opus-5-6", 96, 4_100, 236e6, 13e6, 3),
+      model("openai", "gpt-6.2-sol", 41, 1_700, 88e6, 4.1e6, 0),
+    ],
+  };
+}

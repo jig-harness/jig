@@ -52,6 +52,7 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "export.page": ({ cursor }) => [{ cursor }],
   "health.check": () => [{}],
   "health.use": () => [{}],
+  "health.caching": () => [{}],
   "health.stall": () => [{}],
   "health.totals": () => [{ days: 7 }],
   "health.deliveries": () => [{ days: 7 }],

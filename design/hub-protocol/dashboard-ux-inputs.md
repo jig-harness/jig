@@ -190,10 +190,14 @@ Stage 3b must close the following cutover parity gaps against the initial
    [hub holds](../hub-resilience.md) (`health.hubCircuitBreakers.holds`)
    with age and next probe, current probe expiry or operator action,
    separate host `circuitBreakerStates[]`, and escalated effects
-   (`health.escalatedEffects`). Per-model, prompt-cache hit-rate and per-stage
-   breakdown charts are **post-cutover** (`OP-EXT-14` `analytics.export` /
-   Health v2), fed by the day-one `usage.tokenBreakdown[]` capture persisted on
-   every `OP-HOST-07` (`work.result`).
+   (`health.escalatedEffects`). The share of input read from the prompt cache,
+   and how often it was lost, come by model from an additive read outside the
+   frozen contract (`health.caching`,
+   [cache-use.ts](../../packages/protocol/src/cache-use.ts)), and tokens per
+   stage of a delivered change from another (`health.deliveries`). Both are
+   fed by the `usage` persisted on every `OP-HOST-07` (`work.result`). Charts
+   of them over time are **post-cutover** (`OP-EXT-14` `analytics.export` /
+   Health v2).
 
 ---
 

@@ -88,6 +88,7 @@ const BESIDE = new Map<string, string>([
   ["host POST /v1/jira-claim/facts", "jira-claim.facts"],
   ["host POST /v1/jira-claim/stop", "jira-claim.stop"],
   ...Object.entries({
+    "/feed/health/caching": "health.caching",
     "/feed/health/deliveries": "health.deliveries",
     "/feed/health/stall": "health.stall",
     "/feed/health/totals": "health.totals",

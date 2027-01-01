@@ -109,6 +109,7 @@ describe("the demo's hub", () => {
     }
     for (const kind of [
       "health.use",
+      "health.caching",
       "health.stall",
       "priorities.status",
       "rollout.status",

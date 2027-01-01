@@ -21,6 +21,7 @@ import {
   Refusal,
 } from "./acts.ts";
 import {
+  cachingOf,
   deliveriesOf,
   hostsOf,
   prioritiesOf,
@@ -589,6 +590,7 @@ export class DemoHub {
     "health.deliveries": ({ days }) => deliveriesOf(days, this.#stamp),
     "health.stall": () => ({ ...this.#stamp, worst: null }),
     "health.use": () => useOf(this.#team, this.#stamp),
+    "health.caching": () => cachingOf(this.#stamp),
     "rollout.status": () => rolloutOf(this.#stamp),
     "priorities.status": () => prioritiesOf(this.#team, this.#stamp),
     "inbox.list": () => ({
