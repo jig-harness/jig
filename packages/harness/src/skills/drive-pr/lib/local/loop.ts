@@ -375,9 +375,9 @@ function resolvedReplyThreads(
   }
 }
 
-/** A review round whose outcomes leave threads to a person: the threads, or `null`. */
-function leftToPerson(reply: RoundReply, outputRoot: string): string | null {
-  if (reply.kind !== "review.proposed") return null;
+/** The threads a review round's outcomes leave to a person. */
+function leftToPerson(reply: RoundReply, outputRoot: string): string[] {
+  if (reply.kind !== "review.proposed") return [];
   const resolved = reply.payload.threadOutcomes.some(
     (t) => t.disposition === "rejected",
   )
@@ -389,9 +389,7 @@ function leftToPerson(reply: RoundReply, outputRoot: string): string | null {
       t.disposition === "needs-human" ||
       (t.disposition === "rejected" && !resolved?.has(t.threadId)),
   );
-  return left.length === 0
-    ? null
-    : left.map((t) => `${t.threadId} (${t.disposition})`).join(", ");
+  return left.map((t) => `${t.threadId} (${t.disposition})`);
 }
 
 async function oneRound(
@@ -510,12 +508,18 @@ async function published(
   if (!out.ok) return finish(run, "INDETERMINATE", out.reason);
   run.lastRefusal = null;
   run.narrative.push(`round ${r.round} ${r.task}: ${r.reply.payload.summary}`);
-  const left = leftToPerson(r.reply, opts.outputRoot);
-  if (left !== null)
+  const left = [
+    ...out.held.map(
+      (id) =>
+        `${id} (a severe finding: a person must decide it or confirm its severity; nothing was posted there)`,
+    ),
+    ...leftToPerson(r.reply, opts.outputRoot),
+  ];
+  if (left.length > 0)
     return finish(
       run,
       "HITL_PARKED",
-      `review threads left to a person: ${left}`,
+      `review threads left to a person: ${left.join(", ")}`,
     );
   const written = await writeLedger(run, r.task);
   return written.ok ? null : finish(run, "INDETERMINATE", written.reason);

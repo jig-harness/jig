@@ -79,6 +79,10 @@ export function headMarker(head: string): string {
 
 const HEAD_MARKER = /<!-- drive-pr-merge-ready: ([0-9a-f]{7,64}) -->$/;
 
+/** Whether `body` is an announcement as its writer posts it: its first line, and a head marker at its end. */
+export const isReadyComment = (body: string): boolean =>
+  body.startsWith(OPENER) && HEAD_MARKER.test(body.trimEnd());
+
 /** An announcement written before it carried a record: its head, from the marker it ends with. */
 function legacyAnnouncement(
   body: string,

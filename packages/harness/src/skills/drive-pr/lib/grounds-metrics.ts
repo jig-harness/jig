@@ -18,6 +18,12 @@ import {
   type GroundStatus,
 } from "../../../../../../plugin/shared/drive/finding-grounds.ts";
 import type { PrSample, ThreadSample } from "./sample.ts";
+import {
+  computeRulingMetrics,
+  renderRulingMetrics,
+  type RulingMetrics,
+} from "./ruling-metrics.ts";
+import type { ArbiterRuling } from "./state/rulings.ts";
 import type { RecordedLadderVerdict } from "./state/ladder-verdict-model.ts";
 import type { SummaryFinding } from "../summary-findings.ts";
 
@@ -54,6 +60,8 @@ export type SummaryClaim = Pick<
 export interface GroundsReplayInput {
   /** Verdicts and their comparisons from the policy that decided each finding. */
   ladderVerdicts?: readonly RecordedLadderVerdict[];
+  /** The arbiter's rulings this clone holds; absent when the drive state could not be read. */
+  rulings?: readonly ArbiterRuling[];
   /** The reviewers' summary-only findings, which have no thread. */
   summaryFindings?: readonly SummaryClaim[];
   /** Why the summary-only findings could not be read; the report then says so. */
@@ -91,6 +99,8 @@ export interface GroundsMetrics {
   thresholds: GroundsThresholds | null;
   byAuthor: Record<string, ReviewerGrounds>;
   replay: GroundsReplay;
+  /** The rulings on those severe claims (`ruling-metrics.ts`); absent when none could be read. */
+  rulings?: RulingMetrics;
 }
 
 function ladderReplayOf(
@@ -239,6 +249,7 @@ export function computeGroundsMetrics(
       ? (input.summaryProblem ?? "summary findings not read")
       : null;
   const grounded = total(buckets, (b) => b.grounded);
+  const claims = severeClaims(sample, input.summaryFindings ?? []);
   return {
     scope:
       summaryProblem === null ? "inline-threads-and-summary" : "inline-threads",
@@ -254,6 +265,14 @@ export function computeGroundsMetrics(
     replay: {
       ladder: ladderReplayOf(ungrounded),
     },
+    ...(input.rulings === undefined
+      ? {}
+      : {
+          rulings: computeRulingMetrics(
+            input.rulings,
+            new Set(claims.map((claim) => claim.key)),
+          ),
+        }),
   };
 }
 
@@ -294,5 +313,6 @@ export function renderGroundsMetrics(m: GroundsMetrics): string[] {
     "  simulation (NOT applied — what the ladder would have done had ungrounded severe claims been read one severity lower):",
   );
   lines.push(`    ladder   ${renderLadderReplay(m.replay.ladder)}`);
+  if (m.rulings !== undefined) lines.push(renderRulingMetrics(m.rulings));
   return lines;
 }

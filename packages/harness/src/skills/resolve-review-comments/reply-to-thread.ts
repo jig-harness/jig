@@ -59,7 +59,13 @@ import {
   proofRefusal,
   type ThreadPull,
 } from "../../shared/review-threads/agent-thread.ts";
+import { openingOutcome } from "../../shared/drive/outcome.ts";
 import { readThreadPull } from "../../shared/review-threads/resolution-reply.ts";
+import {
+  assertReplyAdmitted,
+  confirmThreadAnswer,
+  type DeclineRecheck,
+} from "../../shared/review-threads/decline-gate.ts";
 import { assertThreadPrOpen } from "../../shared/review-threads/thread-liveness.ts";
 
 /**
@@ -379,6 +385,7 @@ async function postReply(
   threadId: string,
   postBody: string,
   comment: AgentComment,
+  recheck: DeclineRecheck | undefined,
 ): Promise<number> {
   // The request document is built as JSON and delivered on stdin
   // (`--input -`), never through `gh api -f`/`-F`: `-f body=@-` sends the
@@ -416,7 +423,10 @@ async function postReply(
     {
       stdin: request,
       stderr: "inherit",
-      beforeStart: () => assertPostAllowed(),
+      beforeStart: async () => {
+        await recheck?.();
+        await assertPostAllowed();
+      },
     },
   );
   if (r.timedOut) {
@@ -429,6 +439,9 @@ async function postReply(
   const [url = "", stored = ""] = r.stdout.split("\n");
   process.stdout.write(`${url}\n`);
   recordPosted("reply-to-thread", url, stored, comment);
+  const outcome = openingOutcome(postBody);
+  if (url !== "" && (outcome === "rejected" || outcome === "wont-fix"))
+    await confirmThreadAnswer("reply-to-thread", threadId, outcome);
   return 0;
 }
 
@@ -470,6 +483,11 @@ export async function main(): Promise<number> {
   const body = await readReplyBody(options);
   validateReplyBody(body, options.requireOutcome);
   validateReplyMarkers(body);
+  const recheck = await assertReplyAdmitted(
+    "reply-to-thread",
+    threadId,
+    openingOutcome(body),
+  );
   const proof = replyProof(options, body);
   if (proof !== undefined) {
     const { address } = await provenPull(threadId, proof);
@@ -477,12 +495,14 @@ export async function main(): Promise<number> {
       threadId,
       `${body.trimEnd()}\n\n${proofLine(address, proof)}`,
       { kind: "answer", ...proof },
+      recheck,
     );
   }
   return postReply(
     threadId,
     options.requireOutcome ? body : `${body}\n\n${NO_OUTCOME_MARKER}`,
     { kind: "reply" },
+    recheck,
   );
 }
 

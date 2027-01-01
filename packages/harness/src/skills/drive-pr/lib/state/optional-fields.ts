@@ -12,6 +12,7 @@ import { isOptionalLadderVerdicts } from "./ladder-verdict-model.ts";
 import { isOptionalResolvedParks } from "./resolution-receipt.ts";
 import { isOptionalCircuit } from "./circuit-breaker.ts";
 import { isOptionalLedgerRoundEvidence } from "./ledger-round-evidence.ts";
+import { isOptionalSevereDeclines } from "./severe-decline-model.ts";
 import { isOptionalSummaryAnswers } from "./summary-answer-model.ts";
 
 /**
@@ -33,6 +34,7 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalEvents(s.events),
     isOptionalCiActions(s.ciActions),
     isOptionalRulings(s.rulings),
+    isOptionalSevereDeclines(s.severeDeclines),
     isOptionalLadderVerdicts(s.ladderVerdicts),
     isOptionalSummaryAnswers(s.summaryAnswers),
     isOptionalResolvedParks(s.resolvedParks),

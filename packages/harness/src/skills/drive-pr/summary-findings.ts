@@ -8,11 +8,6 @@ export { MARKER_SAFE_FINGERPRINT } from "../../../../../plugin/shared/review-sum
 import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import {
-  repositoryAuthorTrust,
-  verifyGitHubComments,
-  type VerifiedAuthor,
-} from "../../shared/trusted-authors.ts";
-import {
   formatJson,
   isPrettyJson,
 } from "../../../../../plugin/shared/json-out.ts";
@@ -20,7 +15,6 @@ import {
   compactSummaryReport,
   separateProbeArgs,
 } from "../../shared/summary-compact.ts";
-import { resolveLogin } from "./lib/state/ledger-forge.ts";
 import { announcePolicyBaseForCaller } from "./lib/driver/policy-base.ts";
 /**
  * Enumerate the review findings that exist ONLY in the reviewer's summary
@@ -96,8 +90,13 @@ import {
   reviewerExpected,
   stickyMarker,
 } from "../../../../../plugin/shared/drive/overlay.ts";
-import { ghCall } from "../../../../../plugin/shared/drive/proc.ts";
-import { type PagedRead, slurpPages } from "./lib/paged-read.ts";
+import {
+  ghText,
+  issueCommentsFor,
+  type IssueComment,
+  slurpSummaryComments,
+  withSummaryDeclineEvidence,
+} from "./lib/summary-comments.ts";
 import {
   type BacklogEntry,
   type BodyFinding,
@@ -144,7 +143,6 @@ import {
   collectAddressedOutcomes,
   findExactMarkers,
 } from "./lib/summary-addressed.ts";
-import { outcomeOf } from "../../../../../plugin/shared/review-summary/answer-markers.ts";
 
 export { collectAddressed, findExactMarkers };
 export {
@@ -552,70 +550,12 @@ export function classify(input: ClassifyInput): SummaryReport {
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
 
-interface IssueComment extends VerifiedAuthor {
-  id: number;
-  body: string;
-  user: { login: string };
-  author_association: string;
-}
 interface ReviewComment {
   path: string;
   /** Null once the anchor goes outdated; falls back to a bare-path match. */
   line: number | null;
   body: string;
   user: { login: string };
-}
-
-/**
- * Every outbound call is bounded. `drive-status.ts`'s poll `--timeout` only
- * measures BETWEEN calls, so an accepted-but-never-completed connection here
- * would hang the unattended driver past every deadline it advertises.
- *
- * The call goes through `shared/drive/proc.ts` like every other `gh` call, so there is
- * one deadline implementation, and the raw-gh sweep covers this file too.
- */
-async function gh(args: string[], answer = ghCall(args)): Promise<string> {
-  const r = await answer;
-  if (r.code !== 0) {
-    throw new Error(
-      `gh ${args.join(" ")} failed: ${
-        r.stderr.trim() ||
-        (r.timedOut
-          ? "killed by the GH_CALL_TIMEOUT deadline"
-          : `exit ${r.code}`)
-      }`,
-    );
-  }
-  return r.stdout;
-}
-
-/** Every page of `path` (`gh api --paginate --slurp`), read as `read` says. */
-function slurp(path: string, read: PagedRead): Promise<string> {
-  const args = ["api", "--paginate", "--slurp", path];
-  return gh(args, slurpPages(path, read));
-}
-
-/** A report observes comments; checking a marker before posting a reply guards the post. */
-async function issueCommentsFor(
-  repo: string,
-  prNumber: number,
-  checkFingerprintsArg: string | undefined,
-): Promise<IssueComment[]> {
-  const comments: IssueComment[] = JSON.parse(
-    await slurp(
-      `repos/${repo}/issues/${prNumber}/comments?per_page=100`,
-      checkFingerprintsArg === undefined ? "observed" : "guarding",
-    ),
-  ).flat();
-  const possibleAnswer = (c: IssueComment) =>
-    !isReviewerLogin(c.user?.login ?? "") && outcomeOf(c.body ?? "") !== null;
-  if (!comments.some(possibleAnswer)) return comments;
-  return verifyGitHubComments(
-    comments,
-    repositoryAuthorTrust(repo),
-    possibleAnswer,
-    await resolveLogin(10),
-  );
 }
 
 /**
@@ -654,7 +594,7 @@ function structuralStickyEvidence(sticky: IssueComment | undefined): {
 async function resolvePrNumber(argv: string[]): Promise<number | undefined> {
   const pr =
     argv.find((a) => /^\d+$/.test(a)) ??
-    (await gh(["pr", "view", "--json", "number", "-q", ".number"])).trim();
+    (await ghText(["pr", "view", "--json", "number", "-q", ".number"])).trim();
   const prNumber = Number.parseInt(pr, 10);
   return Number.isFinite(prNumber) ? prNumber : undefined;
 }
@@ -834,7 +774,7 @@ async function stickySummaryReport(
   if (!sticky || stickyBody === null) return emptyReport(prNumber);
 
   const reviewComments: ReviewComment[] = JSON.parse(
-    await slurp(
+    await slurpSummaryComments(
       `repos/${repo}/pulls/${prNumber}/comments?per_page=100`,
       "observed",
     ),
@@ -903,7 +843,7 @@ export async function readSummaryReport(
       return { report: emptyReport(prNumber), failure: null };
 
     const issueComments =
-      comments ?? (await issueCommentsFor(repo, prNumber, undefined));
+      comments ?? (await issueCommentsFor(repo, prNumber, "observed"));
     const bodyFormat = reviewBodyFormat();
     let report: SummaryReport | null;
     if (bodyFormat !== undefined)
@@ -949,6 +889,9 @@ export async function readSummaryReport(
   }
 }
 
+const summaryCommentRead = (checkFingerprintsArg: string | undefined) =>
+  checkFingerprintsArg === undefined ? "observed" : "guarding";
+
 export async function executeSummaryFindings(
   inputArgv: readonly string[] = process.argv.slice(2),
 ): Promise<number> {
@@ -984,6 +927,7 @@ export async function executeSummaryFindings(
     );
     return 1;
   }
+  const declineEvidence = argv.includes("--decline-evidence");
   const prNumber = await resolvePrNumber(argv);
   if (prNumber === undefined) {
     printCliErr("summary-findings: could not resolve a PR number");
@@ -1033,7 +977,8 @@ export async function executeSummaryFindings(
   const issueComments = await issueCommentsFor(
     repo,
     prNumber,
-    checkFingerprintsArg,
+    summaryCommentRead(checkFingerprintsArg),
+    declineEvidence,
   );
 
   // Preserve the legacy round-qualified marker behavior for manual retries.
@@ -1063,7 +1008,18 @@ export async function executeSummaryFindings(
     printCliErr(`summary-findings: ${summary.failure}`);
     return 1;
   }
-  printCliOut(formatJson(compactSummaryReport(summary.report), pretty));
+  const compact = compactSummaryReport(summary.report);
+  printCliOut(
+    formatJson(
+      await withSummaryDeclineEvidence(
+        compact,
+        issueComments,
+        repo,
+        declineEvidence,
+      ),
+      pretty,
+    ),
+  );
   return 0;
 }
 

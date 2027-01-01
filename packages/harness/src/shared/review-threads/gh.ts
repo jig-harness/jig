@@ -79,7 +79,7 @@ function failExited(argv: string[], r: RunResult): never {
 export async function ghOrExit(
   label: string,
   args: string[],
-  opts: { deadlineFactor?: number } = {},
+  opts: { deadlineFactor?: number; beforeStart?: () => Promise<void> } = {},
 ): Promise<string> {
   const factor = opts.deadlineFactor ?? 1;
   const baseSeconds = ghCallTimeoutSeconds();
@@ -98,7 +98,7 @@ export async function ghOrExit(
     );
   }
   const argv = ["gh", ...args];
-  const r = await run(argv, { timeoutSec });
+  const r = await run(argv, { ...opts, timeoutSec });
   // A killed child's partial stdout is NOT an answer — returning it would
   // hand the caller a truncated document to parse as if it were complete.
   if (r.timedOut)

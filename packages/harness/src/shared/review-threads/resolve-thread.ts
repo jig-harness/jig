@@ -7,13 +7,15 @@
  *   THREAD_NODE_ID = the `threadId` field from list-unresolved-threads.ts
  *
  * Precondition (skill invariant): only call AFTER a fix or a reply is posted —
- * never resolve a thread with no audit trail.
+ * never resolve a thread with no audit trail. In a drive, a severe finding
+ * declined without an agreeing ruling stays open (`decline-gate.ts`, exit 7).
  */
 
 import {
   printCliErr,
   writeCliStdout,
 } from "../../../../../plugin/shared/cli.ts";
+import { assertResolveAdmitted, confirmThreadAnswer } from "./decline-gate.ts";
 import { ghOrExit } from "./gh.ts";
 import { assertThreadPrOpen } from "./thread-liveness.ts";
 import { assertResolutionReply } from "./resolution-reply.ts";
@@ -30,9 +32,11 @@ export async function executeResolveThread(
   }
 
   await assertResolutionReply(threadId);
+  const recheck = await assertResolveAdmitted("resolve-thread", threadId);
   await assertThreadPrOpen("resolve-thread", threadId);
-  writeCliStdout(
-    await ghOrExit("resolve-thread", [
+  const resolved = await ghOrExit(
+    "resolve-thread",
+    [
       "api",
       "graphql",
       "-f",
@@ -44,7 +48,11 @@ mutation($threadId:ID!){
       `threadId=${threadId}`,
       "-q",
       ".data.resolveReviewThread.thread.isResolved",
-    ]),
+    ],
+    recheck === undefined ? {} : { beforeStart: recheck },
   );
+  if (resolved.trim() === "true")
+    await confirmThreadAnswer("resolve-thread", threadId);
+  writeCliStdout(resolved);
   return 0;
 }

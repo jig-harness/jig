@@ -13,7 +13,7 @@ import { delimiter, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
-import { lockRow, putLock } from "./state-rows.ts";
+import { lockRow, putLock, writeState } from "./state-rows.ts";
 import {
   type Ledger,
   ledgerFromState,
@@ -141,6 +141,69 @@ describe("the ledger written from the drive state", () => {
     expect(l?.parked.map((p) => [p.key, p.reason])).toEqual([
       ["PRRT_x", "Which schema does the store keep?"],
     ]);
+  });
+
+  it("decline proof mirrors a recorded ruling before the drive exits", async () => {
+    const forge = fakeForge([], { login: "drive-bot" });
+    try {
+      const r = await runScript(
+        forge,
+        "drive-state.ts",
+        ["rule", "999"],
+        { DRIVE_PR_LEDGER_DRIVER: driverEnv(CLONE) },
+        JSON.stringify({ key: "PRRT_a", verdict: "rejected" }),
+      );
+      expectSpawnExit(r, 0);
+      const [l] = [...ledgersOn(forge).values()];
+      expect(l?.rulings).toMatchObject([
+        { key: "PRRT_a", verdict: "rejected" },
+      ]);
+    } finally {
+      forge.close();
+    }
+  });
+
+  it("decline proof mirrors confirmation of a pending reply", async () => {
+    const forge = fakeForge([], { login: "drive-bot" });
+    try {
+      const row = {
+        key: "PRRT_a",
+        kind: "thread",
+        url: "https://example.invalid/thread",
+        severity: "high",
+        outcome: "rejected",
+        status: "pending",
+        ruledBy: "arbiter",
+        round: 1,
+        attempts: 1,
+        attemptsHead: "",
+        at: "2026-01-01T00:00:00Z",
+      };
+      writeState(scopedStateDir(forge.stateDir, forge.repo), "999", {
+        ...freshState(999),
+        severeDeclines: [row],
+      });
+      const result = await runScript(
+        forge,
+        "drive-state.ts",
+        [
+          "admit-answer",
+          "999",
+          "--kind",
+          "posted-thread",
+          "--key",
+          "PRRT_a",
+          "--outcome",
+          "rejected",
+        ],
+        { DRIVE_PR_LEDGER_DRIVER: driverEnv(CLONE) },
+      );
+      expectSpawnExit(result, 0);
+      const [l] = [...ledgersOn(forge).values()];
+      expect(l?.severeDeclines).toMatchObject([{ ...row, status: "declined" }]);
+    } finally {
+      forge.close();
+    }
   });
 
   it("rebuilds from the newer read when the ledger moved under the write", async () => {

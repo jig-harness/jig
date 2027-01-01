@@ -37,8 +37,10 @@
  * failed (the message names it; re-run to complete it); 2 usage or a body
  * whose outcome is not a reply outcome; 3 refused: the autonomy level is
  * not `wide` for a new reply, the class is one a person must decide, or
- * the reply already posted no longer stands.
+ * the reply already posted no longer stands; 7 a severe finding, which no
+ * provisional `rejected` or `wont-fix` may close: nothing was posted.
  */
+import { RULING_OWED_EXIT } from "../../shared/review-threads/decline-gate.ts";
 import { scriptArgv, skillScript } from "./lib/scripts.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -174,6 +176,14 @@ async function existingReply(
   };
 }
 
+/** A severe finding is never declined provisionally: a person decides it. */
+function refuseSevere(thread: string): never {
+  fail(
+    RULING_OWED_EXIT,
+    `provisional-reply: ${thread} is a severe finding, which no provisional **rejected** or **wont-fix** may close, and it stays open. Park it for a person (drive-state.ts park --class human-decision), which its '${PROVISIONAL_CLASS}' ruling allows, repeat a person's own decline of it with reply-to-thread.ts and resolve it, or answer **deferred** where a deferral is right.`,
+  );
+}
+
 async function post(thread: string, body: string): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "provisional-reply-"));
   const file = join(dir, "reply.md");
@@ -192,6 +202,7 @@ async function post(thread: string, body: string): Promise<string> {
       },
     );
     const url = r.stdout.trim();
+    if (r.code === RULING_OWED_EXIT) refuseSevere(thread);
     if (r.code !== 0 || url === "")
       fail(1, `provisional-reply: posting the reply failed (exit ${r.code})`);
     return url;
@@ -328,6 +339,7 @@ export async function main(): Promise<number> {
     timeoutSec: helperTimeoutSeconds(),
     stderr: "inherit",
   });
+  if (resolved.code === RULING_OWED_EXIT) refuseSevere(a.thread);
   if (resolved.code !== 0)
     fail(
       1,

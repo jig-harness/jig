@@ -612,6 +612,7 @@ if [ -n "$delete_id" ] && [ "$delete_id" != "pending" ]; then
 fi
 
 if [ "$has_input" -eq 1 ]; then
+  if [ -f "$F/fail-summary-post" ]; then exit 1; fi
   if [ -f "$F/dirty-on-post" ]; then
     echo "an edit no round shipped, landed during the POST" > leftover-post.txt
   fi
@@ -832,6 +833,25 @@ case "\${1:-}" in
   *) echo "gh-stub: unhandled command $*" >&2; exit 1 ;;
 esac
 
+if [[ "$query" == *"on IssueComment"* ]]; then
+  jq -c '{data:{node:(.[0] | {author:{login:(.user.login | rtrimstr("[bot]")),__typename:"Bot"},body,lastEditedAt:null,editor:null})}}' "$F/issue-comments.json"
+  exit 0
+fi
+if [[ "$query" == *"reviews(first:100, after:"*"editor { login }"* ]]; then
+  jq -c '{data:{repository:{pullRequest:{reviews:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[.[] |
+    {author:{login:(.user.login | rtrimstr("[bot]")),__typename:"Bot"},body,submittedAt:.submitted_at,lastEditedAt:(.edited_at // null),
+     editor:(if .editor then {login:.editor} else null end)}]}}}}}' "$F/reviews.json"
+  exit 0
+fi
+if [[ "$query" == *"editor { login }"* && "$query" == *"pullRequest { number state repository"* ]]; then
+  tid=""
+  for a in "$@"; do case "$a" in threadId=*) tid="\${a#threadId=}" ;; esac; done
+  jq -c --arg id "$tid" '(.data.repository.pullRequest.reviewThreads.nodes | map(select(.id == $id)) | first) as $t |
+    {data:{viewer:{login:"drive-user"},node:($t | .pullRequest = {number:999,state:"OPEN",repository:{nameWithOwner:"example-org/example-repo"}} |
+      .comments.nodes |= (to_entries | map(.value + {id:("PRRC_" + $id + "_" + (.key|tostring)),editor:null})))}}' "$F/threads.json"
+  exit 0
+fi
+
 if [[ "$query" == *"viewer { login }"* ]]; then
   tid=""
   for a in "$@"; do case "$a" in threadId=*) tid="\${a#threadId=}" ;; esac; done
@@ -995,6 +1015,9 @@ for a in "$@"; do
     *issues/*/comments*)
       if [ "$announce_sweep" -eq 1 ]; then swept "$F/issue-comments.json"
       else emit "$F/issue-comments.json"; fi
+      if [ -f "$F/edit-after-issue-read.json" ]; then
+        mv "$F/edit-after-issue-read.json" "$F/issue-comments.json"
+      fi
       exit 0 ;;
     *pulls/*/comments*)  emit "$F/pull-comments.json"; exit 0 ;;
     *pulls/*/reviews*)   emit "$F/reviews.json"; exit 0 ;;

@@ -3,12 +3,16 @@
  * loop's tests drive it against a recorded forge, and `gh-forge.ts` is the
  * implementation over `gh` and `git` with the person's own credentials.
  */
+import type { FindingFacts } from "../state/decline-ruling.ts";
 import type { Ledger } from "../state/ledger.ts";
 
 export interface ThreadComment {
   author: string;
   body: string;
   createdAtMs: number;
+  severity?: FindingFacts["severity"];
+  lastEditedAt?: string | null;
+  editor?: string | null;
 }
 
 /** One unresolved review thread; its revision is its comment count, so a new comment is a new revision. */
@@ -52,6 +56,11 @@ export type ForgeRead =
   | { ok: true; view: PrView }
   | { ok: false; reason: string };
 export type ForgeWrite = { ok: true } | { ok: false; reason: string };
+
+/** What a round's publication did; `held` names the severe threads it left to a person. */
+export type Publication =
+  | { ok: true; held: string[] }
+  | Extract<ForgeWrite, { ok: false }>;
 
 export type LedgerGeneration =
   | { ok: true; generation: number }

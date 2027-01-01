@@ -76,6 +76,10 @@
  *                                      resolving it here would reverse what the
  *                                      marker's own writer deliberately chose
  *                                      not to do.
+ *                                      A severe finding declined in a drive
+ *                                      without an agreeing ruling is refused
+ *                                      its resolve and stays open, action
+ *                                      `ruling-owed`.
  *   accepted / moot                 -> re-held via `drive-state.ts hold
  *                                      --unconfirmed --comment-url <url>`
  *                                      (insert-if-absent by (key, outcome,
@@ -142,6 +146,7 @@ import {
   readTimeoutEnv,
   resolvePr,
 } from "../../../../../plugin/shared/drive/proc.ts";
+import { RULING_OWED_EXIT } from "../../shared/review-threads/decline-gate.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import {
   runListUnresolvedThreads,
@@ -635,6 +640,11 @@ async function main(
             // of what this pass's outcome decision considered, full stop.
             const cleanedUp = await releaseStaleHoldIfSeen(pr, thread);
             if (!cleanedUp) hadErrors = 1;
+          } else if (mutation.code === RULING_OWED_EXIT) {
+            // Refused, not failed: the check named the finding and what it
+            // owes, and the next pass or a person settles it.
+            action = "ruling-owed";
+            leftOpen += 1;
           } else {
             printCliErr(
               `reconcile-replied-threads.ts: resolve-thread.ts failed for #${pr} thread ${thread.threadId} — left unresolved, continuing`,

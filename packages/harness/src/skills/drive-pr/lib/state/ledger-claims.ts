@@ -57,7 +57,7 @@ export function takeoverKey(generation: number): string {
   return `takeover:${generation}`;
 }
 
-const CLAIM_TEXT =
+export const CLAIM_TEXT =
   "**Drive claim** · `drive-pr-takeover-claim` · a driver in another clone claims the drive of this pull request: a takeover from a driver whose ledger heartbeat is older than the lease window or whose run the claiming host shows ended, or a start where no driver of that clone held it. Of the claims on one ledger generation the earliest wins; a driver that finds a newer claim than its own stops at its next check, at most one ledger beat later.";
 
 /**

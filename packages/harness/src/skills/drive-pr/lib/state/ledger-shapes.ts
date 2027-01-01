@@ -176,6 +176,10 @@ const ciAction = s.object({
 const rulingBase = {
   key,
   contextAt: s.optional(text),
+  // Published unrestricted, as the stable ledger accepted them before they
+  // existed; the decline rule reads them (`decline-ruling.ts`).
+  ruledBy: s.optional(s.unknown()),
+  passAnswer: s.optional(s.unknown()),
   round: s.number(),
   at: text,
 };
@@ -275,6 +279,9 @@ const payloadFields = <const V extends readonly number[]>(
     events: s.optional(s.array(event)),
     ciActions: s.optional(s.array(ciAction, { maxItems: 10 })),
     rulings: s.optional(s.array(ruling)),
+    // Published unrestricted for the same reason; the reader checks it
+    // (`severe-decline-model.ts`).
+    severeDeclines: s.optional(s.unknown()),
     summaryAnswers: s.optional(s.unknown()),
     resolvedParks: s.optional(s.array(receipt)),
     // Published unrestricted on v1, as the stable ledger accepted unknown keys

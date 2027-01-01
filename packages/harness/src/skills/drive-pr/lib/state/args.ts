@@ -59,6 +59,11 @@ export function usage(): void {
   reverse-decision [PR]             a person's reversal of a provisional decision, JSON on stdin
   record-event [PR]                 a self-restart or re-arm, JSON on stdin
   rule         [PR]                 the arbiter's ruling on a thread, JSON on stdin
+  admit-answer [PR] --kind thread --key K [--outcome O] | --kind finding (answers on stdin)
+                                    may the drive decline this finding? 7: not without an agreeing ruling
+  admit-answer [PR] --kind posted-thread --key K [--outcome O] | --kind posted-finding (answers on stdin)
+                                    the admitted answer was posted: record its decline as delivered
+  check-answer [PR]                 admit-answer's question again right before the write; records nothing
   record-grounds [PR]               the pass's grounds judgment of a severe finding, {key,severity,grounds} on stdin
   unpark       [PR] --key K [--key K …] [--stdin]  unpark keys
   parked-keys  [PR]                 newline-delimited keys

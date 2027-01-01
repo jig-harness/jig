@@ -38,6 +38,9 @@ import {
 } from "../drive-pr/__tests__/drive-local-fixtures.ts";
 import { sampleReviewOrder } from "./review-answers-fixture.ts";
 
+/** A reviewer's comment as the forge reads it, with the severity it states. */
+const medium = (body: string, createdAtMs = 1) =>
+  ({ author: "reviewer", body, severity: "medium", createdAtMs }) as const;
 const writeDraft = (outDir: string, replies: unknown[]) =>
   writeFileSync(join(outDir, REPLIES_DRAFT), JSON.stringify({ replies }));
 
@@ -319,7 +322,7 @@ describe("point 1 (local): rejected draft, mixed round and local forge rule", ()
       threadRevision: 1,
       path: "a.txt",
       line: 1,
-      comments: [{ author: "reviewer", body: "Wrong claim.", createdAtMs: 1 }],
+      comments: [medium("Wrong claim.")],
     };
     const runCase = async (resolveThread: boolean) => {
       const afterReply = {
@@ -397,9 +400,7 @@ describe("point 1 (local): rejected draft, mixed round and local forge rule", ()
       threadRevision: 1,
       path: "a.txt",
       line: 1,
-      comments: [
-        { author: "reviewer", body: "Please guard null.", createdAtMs: 1 },
-      ],
+      comments: [medium("Please guard null.")],
     };
     const botThread = {
       threadId: "PRRT_BOT",
@@ -481,14 +482,14 @@ describe("point 1 (local): rejected draft, mixed round and local forge rule", ()
       threadRevision: 1,
       path: "a.txt",
       line: 1,
-      comments: [{ author: "reviewer", body: "Fix this bug.", createdAtMs: 1 }],
+      comments: [medium("Fix this bug.")],
     };
     const threadB = {
       threadId: "PRRT_B",
       threadRevision: 1,
       path: "b.txt",
       line: 1,
-      comments: [{ author: "reviewer", body: "Wrong claim.", createdAtMs: 2 }],
+      comments: [medium("Wrong claim.", 2)],
     };
     const mixedRoot = driveScratch("drive-local-mixed-rejected-");
     try {
@@ -695,9 +696,7 @@ describe("point 1 (local): rejected draft, mixed round and local forge rule", ()
             threadId: "PRRT_ONLY",
             threadRevision: 1,
             resolved: false,
-            comments: [
-              { author: "reviewer", body: "Wrong claim.", createdAtMs: 1 },
-            ],
+            comments: [medium("Wrong claim.")],
           },
         ],
         failedChecks: [
@@ -827,7 +826,7 @@ printf '{"result":"Repaired gates and rejected PRRT_ONLY.","usage":{"input_token
       threadRevision: 1,
       path: "a.txt",
       line: 1,
-      comments: [{ author: "reviewer", body: "Wrong claim.", createdAtMs: 1 }],
+      comments: [medium("Wrong claim.")],
     };
 
     // Case 3a: generated/formatting commit with no fixed thread through runLocalLoop.

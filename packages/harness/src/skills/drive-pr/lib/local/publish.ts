@@ -10,16 +10,20 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
+import { openingOutcome } from "../../../../shared/drive/outcome.ts";
+import { isDeclineOutcome } from "../state/severe-decline-model.ts";
+import { needsRuling } from "../state/decline-ruling.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { isReply } from "../round-tasks/review.ts";
 import type {
   ArtifactRef,
+  ReviewProposedReply,
   ReviewReplyContent,
   RoundOrder,
   RoundReply,
 } from "../round-tasks/orders.ts";
 import { diffSince, headOf, sha256Digest } from "../round-tasks/workspace.ts";
-import type { Forge, ForgeWrite, ReviewThread } from "./forge.ts";
+import type { Forge, ForgeWrite, Publication, ReviewThread } from "./forge.ts";
 
 type Proposed = Exclude<RoundReply, { kind: "worker.refused" }>;
 
@@ -176,42 +180,70 @@ async function resolveReply(
   return ownership.ok ? forge.resolveThread(r.threadId) : ownership;
 }
 
+function unruledSevereReply(
+  body: string,
+  rejected: boolean,
+  thread: ReviewThread,
+): boolean {
+  return (
+    (rejected || isDeclineOutcome(openingOutcome(body))) &&
+    (thread.comments.length === 0 ||
+      thread.comments.some(
+        (c) => c.severity === undefined || needsRuling(c.severity),
+      ))
+  );
+}
+
 async function postReply(
   publication: ReplyPublication,
   r: Reply,
-): Promise<ForgeWrite> {
+  rejected: boolean,
+): Promise<Publication> {
   const { forge, ctx, pr, head } = publication;
   const before = await readThread(forge, pr, head, r.threadId);
   if (!before.ok) return before;
   if (before.thread.threadRevision !== r.threadRevision)
     return { ok: false, reason: `thread ${r.threadId} changed before reply` };
+  // No one has ruled, so nothing may close it. A reply that leaves the thread
+  // open only informs the person who decides.
+  if (r.resolve === true && unruledSevereReply(r.body, rejected, before.thread))
+    return { ok: true, held: [r.threadId] };
   const ownership = await ctx.checkOwnership();
   if (!ownership.ok) return ownership;
   const posted = await forge.replyToThread(r.threadId, r.body);
-  return posted.ok && r.resolve === true
-    ? resolveReply(publication, r, before.thread)
-    : posted;
+  const done =
+    posted.ok && r.resolve === true
+      ? await resolveReply(publication, r, before.thread)
+      : posted;
+  return done.ok ? { ok: true, held: [] } : done;
 }
 
 async function postReplies(
-  reply: Proposed,
+  reply: ReviewProposedReply,
   publication: ReplyPublication,
-): Promise<ForgeWrite> {
+): Promise<Publication> {
   const raw = artifactBytes(
     publication.ctx.outputRoot,
     reply.payload.artifacts,
     "review-reply",
   );
-  if (raw.kind === "absent") return { ok: true };
+  if (raw.kind === "absent") return { ok: true, held: [] };
   if (raw.kind === "bad") return { ok: false, reason: raw.why };
   const replies = repliesOf(raw.bytes);
   if (replies === null)
     return { ok: false, reason: "the review-reply artifact holds no replies" };
+  const rejected = new Set(
+    reply.payload.threadOutcomes.flatMap((t) =>
+      t.disposition === "rejected" ? [t.threadId] : [],
+    ),
+  );
+  const held: string[] = [];
   for (const r of replies) {
-    const posted = await postReply(publication, r);
+    const posted = await postReply(publication, r, rejected.has(r.threadId));
     if (!posted.ok) return posted;
+    held.push(...posted.held);
   }
-  return { ok: true };
+  return { ok: true, held };
 }
 
 /** Publish one proposal. */
@@ -220,7 +252,7 @@ export async function publish(
   order: RoundOrder,
   ctx: PublishContext,
   forge: Forge,
-): Promise<ForgeWrite> {
+): Promise<Publication> {
   const hasPatch = reply.payload.artifacts.some((a) => a.kind === "patch");
   const head = hasPatch ? await headOf(ctx.workspace) : order.payload.headSha;
   if (head === null) return { ok: false, reason: "cannot read proposed head" };
@@ -230,5 +262,5 @@ export async function publish(
   }
   return reply.kind === "review.proposed"
     ? postReplies(reply, { forge, ctx, pr: order.payload.prNumber, head })
-    : { ok: true };
+    : { ok: true, held: [] };
 }

@@ -11,10 +11,26 @@
  * drive ledger is read and written by the kept ledger client
  * (`../state/ledger-forge.ts`), with its trust and write-race rules.
  */
-import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
+import { recordAgentComment } from "../../../../shared/review-threads/agent-receipts.ts";
+import {
+  isRecord,
+  valueAt,
+} from "../../../../../../../plugin/shared/guards.ts";
+import {
+  attempt,
+  JigError,
+} from "../../../../../../../plugin/shared/outcome.ts";
 import { parseMs } from "../../../../../../../plugin/shared/time.ts";
-import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
+import {
+  fail,
+  printCliErr,
+} from "../../../../../../../plugin/shared/drive/cli.ts";
 import { ghCall, git } from "../../../../../../../plugin/shared/drive/proc.ts";
+import {
+  findingWords,
+  isForgeDateTime,
+  severityOfComment,
+} from "../state/decline-ruling.ts";
 import { newerClaim } from "../state/ledger.ts";
 import { resolveStateDir } from "../state/store.ts";
 import {
@@ -49,8 +65,8 @@ const FAILED = new Set([
   "ERROR",
 ]);
 
-const THREADS_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path line comments(first:50){totalCount nodes{author{login} body createdAt}}}}}}}`;
-const REPLY_MUTATION = `mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}`;
+const THREADS_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path line comments(first:50){totalCount nodes{author{login __typename} body createdAt lastEditedAt editor{login}}}}}}}}`;
+const REPLY_MUTATION = `mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id body}}}`;
 const RESOLVE_MUTATION = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}`;
 
 type GhAnswer = { ok: true; value: unknown } | { ok: false; reason: string };
@@ -75,6 +91,22 @@ async function ghJson(args: string[], stdin?: string): Promise<GhAnswer> {
 async function ghWrite(args: string[], stdin?: string): Promise<ForgeWrite> {
   const r = await ghJson(args, stdin);
   return r.ok ? { ok: true } : r;
+}
+
+/** Mark the reply just stored as the loop's, so that no later reader takes it for the person's. */
+function leaveReceipt(answer: unknown): void {
+  const reply = valueAt(answer, "data", "addPullRequestReviewThreadReply");
+  const id = valueAt(reply, "comment", "id");
+  const body = valueAt(reply, "comment", "body");
+  const left = attempt("unwritten", "the reply's receipt", () => {
+    if (typeof id !== "string" || typeof body !== "string")
+      throw new JigError("unwritten", "the answer names no comment");
+    recordAgentComment(id, body, { kind: "reply" });
+  });
+  if (!left.ok)
+    printCliErr(
+      `drive-local.ts: the reply was posted, but left no receipt (${left.failure.reason}); a later drive may take it for a person's.`,
+    );
 }
 
 /** One check of the rollup: pending, failed (with its run), or neither. */
@@ -153,6 +185,8 @@ function checksOf(rollup: unknown): {
 
 /** The unresolved threads of a threads answer, or why the answer does not hold them all. */
 function threadsOf(data: unknown): ReviewThread[] | string {
+  if (isRecord(data) && data.errors !== undefined)
+    return "the review-threads answer is incomplete";
   const page = (
     data as {
       data?: {
@@ -188,10 +222,8 @@ function threadsOf(data: unknown): ReviewThread[] | string {
         (c) =>
           isRecord(c) &&
           typeof c.body === "string" &&
-          typeof c.createdAt === "string" &&
-          Number.isFinite(parseMs(c.createdAt)) &&
-          (c.author === null ||
-            (isRecord(c.author) && typeof c.author.login === "string")),
+          isForgeDateTime(c.createdAt) &&
+          findingWords(c) !== null,
       )
     )
       return "an unresolved review thread has incomplete or malformed comments";
@@ -211,11 +243,20 @@ function threadNodes(nodes: unknown[]): ReviewThread[] {
         threadRevision: Math.max(1, Number(comments.totalCount) || list.length),
         ...(typeof t.path === "string" ? { path: t.path } : {}),
         line: typeof t.line === "number" ? t.line : null,
-        comments: list.filter(isRecord).map((c) => ({
-          author: String(isRecord(c.author) ? c.author.login : "ghost"),
-          body: String(c.body ?? "").slice(0, 8192) || "(empty)",
-          createdAtMs: Math.max(0, parseMs(String(c.createdAt)) || 0),
-        })),
+        comments: list.flatMap((c) => {
+          const words = findingWords(c);
+          if (!isRecord(c) || words === null) return [];
+          return [
+            {
+              author: words.login,
+              body: words.body.slice(0, 8192) || "(empty)",
+              createdAtMs: parseMs(String(c.createdAt)),
+              severity: severityOfComment(words),
+              lastEditedAt: words.editedAt,
+              editor: words.editor,
+            },
+          ];
+        }),
       },
     ];
   });
@@ -343,8 +384,8 @@ export async function ghForge(): Promise<Forge> {
         ? { ok: true }
         : { ok: false, reason: `git push: ${r.stderrTail.trim()}` };
     },
-    replyToThread(threadId, body) {
-      return ghWrite([
+    async replyToThread(threadId, body) {
+      const posted = await ghJson([
         "api",
         "graphql",
         "-f",
@@ -354,6 +395,9 @@ export async function ghForge(): Promise<Forge> {
         "-f",
         `body=${body}`,
       ]);
+      if (!posted.ok) return posted;
+      leaveReceipt(posted.value);
+      return { ok: true };
     },
     resolveThread(threadId) {
       return ghWrite([

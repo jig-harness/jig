@@ -63,6 +63,7 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
              thresholds none declared: a measurement only (--grounds-act-below and --grounds-min-claims declare them)
   simulation (NOT applied — what the ladder would have done had ungrounded severe claims been read one severity lower):
     ladder   unavailable (no comparisons were recorded with these findings' ladder verdicts; 1 without a recorded comparison) (simulated)
+  rulings    2 on severe findings · 1 against the pass · 0 not saying what the pass would have answered · 0 by the session itself
   defect-escape anchor: N/M declined findings escaped (≈X.X%), measured YYYY-MM-DD → YYYY-MM-DD — <baseline document> (policy: drive-pr references/loop-cost.md)
 ```
 
@@ -151,6 +152,12 @@ pass. When a matching pass judgment is unavailable, the report reads
 labelled fields on the finding. A summary entry and a thread by one reviewer
 at one line with one severity are read as one finding, so two different
 findings there can count once.
+
+The `rulings` line counts the rulings recorded on those severe findings, how
+many went against the outcome the pass would have given, how many do not say
+what that outcome was, and how many the calling session made in the review
+arbiter's place. It shows what the rule that a severe finding is declined only
+on a ruling costs, and how often it changes the answer.
 
 Jig ships no threshold for acting on the share. Declare your own before you
 read the replay, with `--grounds-act-below <percent>` and

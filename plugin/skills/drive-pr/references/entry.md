@@ -443,7 +443,7 @@ state directory holding all of it: read that file before acting.
 | `RE-ARMED AFTER AN INFRASTRUCTURE FAILURE PERSISTED` | The drive before this one stopped with [`CI_INFRA_PERSISTED`](../../../protocol/drive-exits.md): every failing check had failed on the infrastructure through its re-runs and head moves | Work the round as usual; nothing in the code needs repair for it, and the driver re-runs the checks once the review converges again |
 | `TAKEN OVER` | This drive replaced a wedged or dead driver; holds whose promised fix is not verified as pushed are listed: each thread re-held unconfirmed on its reply, each finding released, and apart those that could not be reopened; a failed reconciliation is said here | For a re-held thread, read the anchored code, make the promised fix if it is missing, then confirm it with the hold command shown; or supersede the reply with a fresh outcome. Triage a released finding afresh. Check each item that could not be reopened against the held batch first |
 | `RE-ARMED WITH HUMAN ANSWERS` | Every parked item was answered by the signed-in user or a verified repository writer and is unparked; every item has a `[kind] key — url` entry, answer bodies may be cut, and the file named on its third line holds every answer in full | Treat each answer as a person's verdict on its item: act on it, reply with the outcome it leads to, and resolve or hold as usual |
-| `RE-ARMED TO DECIDE PROVISIONALLY` | At the `wide` level, parked items of the class `escalated` that nobody answered are unparked, one `[kind] key` line each | Check each again first: the level read afresh (an off-hours window may have closed), and `decide`'s `wide` conditions (no sensitivity flag, no stakeholder category, no persisted-data or published-contract consequence; for a thread, a recorded `escalate` ruling of the class `escalated`). Where one fails, park the item again under its class (§ 4). Otherwise decide it this round, provisionally and with a reply outcome only: a thread with `provisional-reply.ts`, a finding with `decide`'s ruling recorded as `decide-provisional` (§ 8) |
+| `RE-ARMED TO DECIDE PROVISIONALLY` | At the `wide` level, parked items of the class `escalated` that nobody answered are unparked, one `[kind] key` line each | Check each again first: the level read afresh (an off-hours window may have closed), and `decide`'s `wide` conditions (no sensitivity flag, no stakeholder category, no persisted-data or published-contract consequence; for a thread, a recorded `escalate` ruling of the class `escalated`). Where one fails, park the item again under its class (§ 4). Otherwise decide it this round, provisionally and with a reply outcome only: a thread with `provisional-reply.ts`, a finding with `decide`'s ruling recorded as `decide-provisional` (§ 8). Never decline a `high` or `blocker` finding provisionally: defer it, or park it under `human-decision` |
 
 ### Autonomy: what the pass decides without a person
 
@@ -485,7 +485,7 @@ Never set `$DRIVE_PR_POLICY_BASE` or `$DRIVE_PR_POLICY_BOUND` yourself.
 | A technical choice `decide` rules reversible inside one pull request | Decide and record | Same | Same |
 | A technical choice `decide` would rule underdetermined | Rule it `underdetermined`: name the missing evidence in a spike issue, or a comment on the existing issue | Gather the missing evidence within the round's budget, then apply the ladder; a call it still cannot settle is escalated | Same |
 | A technical choice `decide`'s last row would escalate: no sensitivity flag, no stakeholder category, no persisted-data or published-contract consequence | Escalate | Escalate | Decide it, marked provisional: record it as `decide-provisional` (§ 8) |
-| A bot-review thread the arbiter rules `escalate` with `class: escalated` and no recorded human decision behind it | Park under `escalated` (§ 4) | Same | Reply provisionally with a reply outcome, resolve and record it (below) |
+| A bot-review thread the arbiter rules `escalate` with `class: escalated` and no recorded human decision behind it | Park under `escalated` (§ 4) | Same | Reply provisionally with a reply outcome, resolve and record it; on a `high` or `blocker` finding only `deferred`, else park it under `human-decision` (below) |
 | A bot-review thread the arbiter rules `escalate` with any other class | Park under its `class:` (§ 4) | Same | Same |
 | Unpark unanswered items after `HITL_PARKED` (conflict repair leaves them parked) | Never | Never | The re-arm hands `escalated` items with no person's answer to the first round to decide provisionally; any dispute or item of another class stays parked |
 
@@ -508,7 +508,17 @@ recorded for the thread (its `rule` record, § 4) is `escalate` with the
 class `escalated` and no person's decision behind it: park the thread under
 its class instead (§ 4). A re-run completes a reply already posted, with
 its posted outcome and at any level, and refuses (exit `3`) one a person
-commented after. The reply carries
+commented after.
+
+It also refuses `rejected` and `wont-fix` on a `high` or `blocker` finding
+(exit `7`), before anything is posted: an escalation is no ruling to decline
+it. Post `deferred` instead when a deferral is right. Otherwise park the
+finding under `human-decision`, which is allowed here although the ruling
+says `escalated`, so that no re-arm hands it back to be decided
+provisionally. Once the person answers, have the arbiter rule on their
+answer, record that ruling and act on it.
+
+The reply carries
 `**provisional**` after its outcome token and says how to reverse it. A
 thread standing on a provisional reply is never triaged again:
 `triage-thread.ts` refuses it (exit `3`), `reconcile-replied-threads.ts`

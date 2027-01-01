@@ -89,6 +89,10 @@ export interface QualifyingReply {
   reason: string;
 }
 
+/** The first token alone can describe a decline even when the reply lacks a reason. */
+export const openingOutcome = (body: string): string | undefined =>
+  /^\*\*([a-z-]+)\*\*/.exec(body)?.[1];
+
 /**
  * The outcome this body qualifies as, or `null` if it is not an answer at all.
  *

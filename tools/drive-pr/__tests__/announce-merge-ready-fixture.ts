@@ -26,6 +26,32 @@ import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 // announcement, which is the whole point of the guard.
 export const OPENER = "**Safe to merge from the driver's perspective.**";
 
+function seedAnnouncement(
+  dir: string,
+  stateDir: string,
+  head: string,
+  body?: string,
+  seedState?: (stateDir: string) => void,
+): void {
+  writeVerifiedSha(stateDir, head);
+  seedState?.(stateDir);
+  if (body === undefined) return;
+  const path = join(dir, "issue-comments.json");
+  const comments = JSON.parse(readFileSync(path, "utf8"));
+  comments.push({
+    id: 8,
+    body,
+    user: { login: "drive-user" },
+    author_association: "OWNER",
+    created_at: "2026-01-01T00:00:00Z",
+  });
+  writeFileSync(path, JSON.stringify(comments));
+}
+
+function readPosts(dir: string, posted: boolean): string {
+  return posted ? readFileSync(join(dir, "posted.jsonl"), "utf8") : "";
+}
+
 export async function announce(
   f: Fixture,
   paginateFails: boolean,
@@ -87,6 +113,10 @@ export async function announce(
     timeline?: unknown[];
     /** The stale announcement's writer can only read the repository. */
     readOnlyAnnouncer?: boolean;
+    /** A trusted ready announcement that is already standing for this head. */
+    existingBody?: string;
+    /** Changes the drive state after its verified head was seeded. */
+    seedState?: (stateDir: string) => void;
   } = {},
 ) {
   const cwd = opts.cwd ?? scratchClean.dir;
@@ -95,7 +125,13 @@ export async function announce(
   // gate. Tests in this block exercise the announcement's own later
   // fail-closed branches, so seed the exact-head pointer they require; the
   // dedicated negative probe below omits it deliberately.
-  writeVerifiedSha(stateDir, f.head ?? HEAD);
+  seedAnnouncement(
+    dir,
+    stateDir,
+    f.head ?? HEAD,
+    opts.existingBody,
+    opts.seedState,
+  );
   if (paginateFails) writeFileSync(join(dir, "paginate-fails"), "");
   if (opts.timeline !== undefined)
     writeFileSync(join(dir, "timeline.json"), JSON.stringify(opts.timeline));
@@ -169,7 +205,8 @@ export async function announce(
   const deleted = existsSync(join(dir, "deleted.jsonl"))
     ? readFileSync(join(dir, "deleted.jsonl"), "utf8").trim().split("\n")
     : [];
-  return { stdout, stderr, exitCode, posted, deleted };
+  const write = readPosts(dir, posted);
+  return { stdout, stderr, exitCode, posted, deleted, write };
 }
 
 // announce-merge-ready.ts calls drive-status.ts with no --no-head-sync (it is
