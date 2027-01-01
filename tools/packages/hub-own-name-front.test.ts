@@ -510,6 +510,35 @@ test("a certificate that cannot serve the name says why", () => {
   }
 });
 
+// Keep any duplicate allocations open until the kernel gives us a new port.
+function nextFrontPort(tried: ReadonlySet<number>): number {
+  const reservations: Bun.TCPSocketListener<undefined>[] = [];
+  try {
+    for (;;) {
+      const listener = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { data: () => undefined },
+      });
+      reservations.push(listener);
+      if (!tried.has(listener.port)) return listener.port;
+    }
+  } finally {
+    for (const listener of reservations) listener.stop(true);
+  }
+}
+
+async function frontReady(output: ReadableStream<Uint8Array>, origin: string) {
+  const ready = `"open":${JSON.stringify(origin)}`;
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of output.values({ preventCancel: true })) {
+    text += decoder.decode(chunk, { stream: true });
+    if (text.includes(ready)) return true;
+  }
+  return false;
+}
+
 test("the installed front listens on the one private address only", async () => {
   await prepareProtocol();
   using scratch = enrollmentScratch();
@@ -517,43 +546,93 @@ test("the installed front listens on the one private address only", async () => 
   const cwd = scratch.directory;
   await buildPackage(root, "packages/front", join(cwd, "front"));
   writeFileSync(join(cwd, "secret"), FRONT_SECRET, { mode: 0o600 });
-  const free = createServer();
-  const port = await listening(free);
-  await new Promise((resolve) => free.close(resolve));
   const config = {
     hubUrl: "http://127.0.0.1:1",
-    dashboardOrigin: `https://${NAME}:${port}`,
     frontSecretFile: join(cwd, "secret"),
     listenAddress: "127.0.0.1",
     tailscaleSocket: network.socket,
     ...files("first"),
   };
   const env = installEnv(cwd, join(cwd, "denied.log"));
-  const spawn = (overrides: object = {}) => {
+  const configure = (port: number, overrides: object) => {
     writeFileSync(
       join(cwd, "front.json"),
-      JSON.stringify({ ...config, ...overrides }),
+      JSON.stringify({
+        ...config,
+        dashboardOrigin: `https://${NAME}:${port}`,
+        ...overrides,
+      }),
     );
+  };
+  const spawn = <Stderr extends "pipe" | Bun.BunFile>(stderr: Stderr) => {
     return Bun.spawn(
       [
         ...[process.execPath, "--no-install", "--no-env-file"],
         ...["front/main.js", "start", "front.json"],
       ],
-      { cwd, env, stdout: "pipe", stderr: "pipe" },
+      { cwd, env, stdout: "pipe", stderr },
     );
   };
+  const start = async () => {
+    const deadline = performance.now() + 10_000;
+    const tried = new Set<number>();
+    let collision: Error | undefined;
+    while (tried.size < 3 && performance.now() < deadline) {
+      const port = nextFrontPort(tried);
+      tried.add(port);
+      configure(port, {});
+
+      // A file makes the front's words available even if a pipe stays open.
+      const stderrPath = join(cwd, `front-${port}.stderr`);
+      if (performance.now() >= deadline) break;
+      const child = spawn(Bun.file(stderrPath));
+      const ready = await within(
+        Promise.race([
+          frontReady(child.stdout, `https://${NAME}:${port}`),
+          child.exited.then(() => false),
+        ]),
+        Math.max(0, deadline - performance.now()),
+      );
+      if (ready && performance.now() < deadline) return { child, port };
+
+      child.kill("SIGKILL");
+      const stderr = readFileSync(stderrPath, "utf8").trimEnd();
+      const reason =
+        ready === false
+          ? "exited or closed stdout"
+          : "readiness deadline expired";
+      const error = new Error(
+        `front start on port ${port}: ${reason}\n${stderr}`,
+      );
+      if (
+        ready === undefined ||
+        !/^jig-front: listen\b.*\bEADDRINUSE\b/m.test(stderr)
+      ) {
+        throw error;
+      }
+      collision = error;
+      await within(child.exited, Math.max(0, deadline - performance.now()));
+    }
+    throw (
+      collision ?? new Error("front readiness deadline expired before launch")
+    );
+  };
+  const { child, port } = await start();
+  await using _front = {
+    async [Symbol.asyncDispose]() {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+      await child.exited;
+    },
+  };
   const refusal = async (overrides: object) => {
-    const child = spawn(overrides);
+    configure(port, overrides);
+    const child = spawn("pipe");
     const stderr = await child.stderr.text();
     const exitCode = (await within(child.exited, 5_000)) ?? null;
     expectSpawnExit({ exitCode, stdout: "", stderr }, 1, "a refused start");
     return stderr;
   };
-  const child = spawn();
-  const line = await within(child.stdout.getReader().read(), 10_000);
-  expect(new TextDecoder().decode(line?.value)).toContain(
-    config.dashboardOrigin,
-  );
   expect(await servedCertificate(port)).toBe("first");
   if (process.platform === "linux") {
     const elsewhere = Promise.withResolvers<string | undefined>();
@@ -561,8 +640,9 @@ test("the installed front listens on the one private address only", async () => 
     probe.on("error", (error) =>
       elsewhere.resolve("code" in error ? String(error.code) : error.message),
     );
-    expect(await elsewhere.promise).toBe("ECONNREFUSED");
+    const result = await elsewhere.promise;
     probe.destroy();
+    expect(result).toBe("ECONNREFUSED");
   }
   child.kill("SIGTERM");
   const exitCode = (await within(child.exited, 5_000)) ?? null;
