@@ -34,7 +34,7 @@ import {
 const MAX_WORDS = 4_000;
 
 /** A button that says it cannot be pressed, and keeps the focus all the same. */
-function allow(control: HTMLButtonElement, may: boolean): void {
+export function allow(control: HTMLButtonElement, may: boolean): void {
   if (may) control.removeAttribute("aria-disabled");
   else control.setAttribute("aria-disabled", "true");
 }

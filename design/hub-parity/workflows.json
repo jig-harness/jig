@@ -1214,6 +1214,20 @@
       "duties": [],
       "evidence": "local-work: the command asks a person and starts no work. tools/packages/hub-topic-cli.test.ts holds its behaviour.",
       "cases": ["local-work"]
+    },
+    {
+      "id": "cli:task",
+      "entryPoint": "jig task",
+      "inputs": "a task for the topic's owner, or one step with a task that is there",
+      "result": "hands the task over, changes it, opens it again with a reason or withdraws it",
+      "failures": [
+        "the task is not in the state that the step needs",
+        "another session has the lead",
+        "too many tasks are open"
+      ],
+      "duties": [],
+      "evidence": "local-work: the command hands a person something to do and starts no work. tools/packages/hub-task-cli.test.ts and hub-tasks.test.ts hold its behaviour.",
+      "cases": ["local-work"]
     }
   ]
 }

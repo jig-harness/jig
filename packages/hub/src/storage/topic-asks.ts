@@ -8,12 +8,16 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
+import { eventBody } from "./source-events.ts";
 import type {
   TopicAskDevice,
   TopicAskPolicy,
   TopicAskState,
 } from "./topics-reads.ts";
 import type { TextReference } from "./topic-texts.ts";
+
+/** A question of an agent, or a task that only a person can do. */
+export type AskKind = "decision" | "task";
 
 export interface PersonAsk {
   readonly askId: string;
@@ -37,7 +41,7 @@ export interface PersonAsk {
   readonly digest: string;
   readonly textObject: string;
   readonly answerNo: number;
-  /** Whether it waits for another question. */
+  /** Whether it waits for another question or task. */
   readonly waits: boolean;
   /** Whether this person owns the topic. */
   readonly owns: boolean;
@@ -67,21 +71,23 @@ interface Raw {
   readonly role: string;
 }
 
-const WAITS = sql`EXISTS (
+/** Whether `ask a` waits for another entry that is still open. A task that was
+ * opened again counts, so what waited for it waits once more. */
+export const WAITS = sql`EXISTS (
   SELECT 1 FROM ask_link l JOIN ask b ON b.p=l.p AND b.ask_id=l.ask_id
   WHERE l.p=a.p AND l.peer_id=a.ask_id AND l.relation='blocks'
     AND b.state NOT IN ('answered','done','withdrawn'))`;
 
-/** The questions that this person may see to answer: those that they were asked,
- * and as the owner those of the whole topic. */
-const theirs = (person: string) => sql`
+/** The questions, or the tasks, that this person may see to answer: those that
+ * they were asked, and as the owner those of the whole topic. */
+const theirs = (person: string, kind: AskKind) => sql`
   FROM ask a
   JOIN topic t ON t.p=a.p AND t.topic_id=a.topic_id AND t.state='active'
   JOIN topic_member m ON m.p=a.p AND m.principal=${person} AND m.topic_id=a.topic_id
   JOIN ask_revision r ON r.p=a.p AND r.ask_id=a.ask_id AND r.revision=a.revision
   JOIN topic_lead d ON d.p=a.p AND d.topic_id=a.topic_id AND d.term=(
     SELECT MAX(x.term) FROM topic_lead x WHERE x.p=a.p AND x.topic_id=a.topic_id)
-  WHERE a.p='work' AND a.kind='decision' AND (a.assignee=${person} OR m.role='owner')`;
+  WHERE a.p='work' AND a.kind=${kind} AND (a.assignee=${person} OR m.role='owner')`;
 
 const SELECTED = sql`SELECT a.ask_id,a.topic_id,t.seq,t.text_rev,t.text_digest,d.term,
   (SELECT MAX(s.seen_seq) FROM topic_lead s WHERE s.p=a.p AND s.topic_id=a.topic_id) AS seen_seq,
@@ -116,15 +122,16 @@ const toAsk = (row: Raw): PersonAsk => ({
   owns: row.role === "owner",
 });
 
-/** The question, or nothing: absent, hidden and frozen are one answer. */
+/** The question or task, or nothing: absent, hidden and frozen are one answer. */
 export function personAsk(
   db: Queries,
   person: string,
   askId: string,
+  kind: AskKind = "decision",
 ): PersonAsk | undefined {
   const row = first<Raw>(
     db,
-    sql`${SELECTED} ${theirs(person)} AND a.ask_id=${askId}`,
+    sql`${SELECTED} ${theirs(person, kind)} AND a.ask_id=${askId}`,
   );
   return row && toAsk(row);
 }
@@ -134,6 +141,7 @@ export function theirAsks(
   db: Queries,
   person: string,
   askIds: readonly string[],
+  kind: AskKind = "decision",
 ): ReadonlySet<string> {
   if (!askIds.length) return new Set();
   const named = sql.join(
@@ -143,14 +151,14 @@ export function theirAsks(
   return new Set(
     db
       .all<Pick<Raw, "ask_id">>(
-        sql`SELECT a.ask_id ${theirs(person)} AND a.ask_id IN (${named})`,
+        sql`SELECT a.ask_id ${theirs(person, kind)} AND a.ask_id IN (${named})`,
       )
       .map(({ ask_id }) => ask_id),
   );
 }
 
-const OPEN = (person: string) =>
-  sql`${theirs(person)} AND a.assignee=${person} AND a.closed_ms IS NULL AND NOT ${WAITS}`;
+const OPEN = (person: string, kind: AskKind) =>
+  sql`${theirs(person, kind)} AND a.assignee=${person} AND a.closed_ms IS NULL AND NOT ${WAITS}`;
 
 /** The mark after which the list of what waits goes on. It stays good when its
  * question is answered meanwhile. When that one was asked never changes, and it
@@ -165,12 +173,12 @@ export const markAfterAsk = ({
 /** What stands after the mark, in the order of `waitingAsks`. A question that is
  * not this person's gives no place, whether it exists or not. The list then
  * goes on with all that is due at the same time, so it leaves none out. */
-function afterMark(db: Queries, person: string, mark: string) {
+function afterMark(db: Queries, person: string, kind: AskKind, mark: string) {
   const [stopped = "", due = "", askId = ""] = mark.split(".");
   const placed = (text: string) => safeInteger(Number(text), "mark");
   const last = first<Pick<Raw, "asked_ms" | "number">>(
     db,
-    sql`SELECT a.asked_ms,a.number ${theirs(person)} AND a.ask_id=${askId}`,
+    sql`SELECT a.asked_ms,a.number ${theirs(person, kind)} AND a.ask_id=${askId}`,
   );
   const younger = last
     ? sql`(a.asked_ms,a.number,a.ask_id)>(${last.asked_ms},${last.number},${askId})`
@@ -190,17 +198,23 @@ export const waitingAsks = (
   person: string,
   limit: number,
   after?: string,
+  kind: AskKind = "decision",
 ): readonly PersonAsk[] =>
   db
     .all<Raw>(
-      sql`${SELECTED} ${OPEN(person)} ${after === undefined ? sql`` : afterMark(db, person, after)}
+      sql`${SELECTED} ${OPEN(person, kind)} ${after === undefined ? sql`` : afterMark(db, person, kind, after)}
         ORDER BY a.stopped DESC,a.due_ms NULLS LAST,a.asked_ms,a.number,a.ask_id LIMIT ${limit}`,
     )
     .map(toAsk);
 
-export const countWaitingAsks = (db: Queries, person: string): number =>
+export const countWaitingAsks = (
+  db: Queries,
+  person: string,
+  kind: AskKind = "decision",
+): number =>
   storedInteger(
-    first<{ n: bigint }>(db, sql`SELECT count(*) AS n ${OPEN(person)}`)?.n ?? 0,
+    first<{ n: bigint }>(db, sql`SELECT count(*) AS n ${OPEN(person, kind)}`)
+      ?.n ?? 0,
     "waiting questions",
   );
 
@@ -222,7 +236,7 @@ export const newlyWaiting = (
 ): readonly AskTimes[] =>
   db
     .all<Pick<Raw, "ask_id" | "asked_ms" | "due_ms"> & { batch_id: string }>(
-      sql`SELECT a.ask_id,a.batch_id,a.asked_ms,a.due_ms ${OPEN(person)}
+      sql`SELECT a.ask_id,a.batch_id,a.asked_ms,a.due_ms ${OPEN(person, "decision")}
         AND (a.asked_ms>=${sinceMs} OR (a.due_ms>=${sinceMs} AND a.due_ms<=${nowMs}))
         ORDER BY a.asked_ms,a.number,a.ask_id`,
     )
@@ -250,7 +264,7 @@ export const newlyReported = (
   db
     .all<{ ask_id: string; answer_no: bigint }>(
       sql`SELECT w.ask_id,w.answer_no FROM ask_answer w
-        JOIN (SELECT a.ask_id,a.answer_no ${theirs(person)} AND a.state='answered') a
+        JOIN (SELECT a.ask_id,a.answer_no ${theirs(person, "decision")} AND a.state='answered') a
           ON a.ask_id=w.ask_id AND a.answer_no=w.answer_no
         WHERE w.p='work' AND w.how='reported' AND w.actor=${person} AND w.recorded_ms>=${sinceMs}
         ORDER BY w.recorded_ms,w.ask_id`,
@@ -259,6 +273,47 @@ export const newlyReported = (
       askId: row.ask_id,
       answerNo: storedInteger(row.answer_no, "ask_answer.answer_no", 1),
     }));
+
+/** A task as a notice needs it. */
+export interface TaskTimes {
+  readonly askId: string;
+  /** The last "done" of a person. A task that was opened again is news again. */
+  readonly doneNo: number;
+  /** Since when it is open: since it was added, or opened again. */
+  readonly openSinceMs: number;
+  readonly askedAtMs: number;
+  readonly dueAtMs: number | null;
+}
+
+/** Of the tasks that wait for this person, what was added or opened again since
+ * `sinceMs`, or whose time ran out between then and `nowMs`. */
+export const newlyOpenTasks = (
+  db: Queries,
+  person: string,
+  sinceMs: number,
+  nowMs: number,
+): readonly TaskTimes[] => {
+  const since = sql`COALESCE((SELECT w.checked_ms FROM ask_answer w
+    WHERE w.p=a.p AND w.ask_id=a.ask_id AND w.answer_no=a.answer_no),a.asked_ms)`;
+  return db
+    .all<
+      Pick<Raw, "ask_id" | "answer_no" | "asked_ms" | "due_ms"> & {
+        since_ms: bigint;
+      }
+    >(
+      sql`SELECT a.ask_id,a.answer_no,a.asked_ms,a.due_ms,${since} AS since_ms ${OPEN(person, "task")}
+        AND (${since}>=${sinceMs} OR (a.due_ms>=${sinceMs} AND a.due_ms<=${nowMs}))
+        ORDER BY a.asked_ms,a.number,a.ask_id`,
+    )
+    .map((row) => ({
+      askId: row.ask_id,
+      doneNo: storedInteger(row.answer_no, "ask.answer_no"),
+      openSinceMs: storedInteger(row.since_ms, "ask_answer.checked_ms"),
+      askedAtMs: storedInteger(row.asked_ms, "ask.asked_ms"),
+      dueAtMs:
+        row.due_ms === null ? null : storedInteger(row.due_ms, "ask.due_ms"),
+    }));
+};
 
 /** Whether this person has any role in a topic. An archived topic can come back
  * and a frozen one can thaw, so both count. */
@@ -270,21 +325,34 @@ export const inAnyTopic = (db: Queries, person: string): boolean =>
       WHERE m.p='work' AND m.principal=${person} LIMIT 1`,
   ) !== undefined;
 
-/** What was answered since `sinceMs`, the last one first. */
+/** What was answered or done since `sinceMs`, the last one first. */
 export const answeredAsks = (
   db: Queries,
   person: string,
   sinceMs: number,
   limit: number,
+  kind: AskKind = "decision",
 ): readonly PersonAsk[] =>
   db
     .all<Raw>(
-      sql`${SELECTED} ${theirs(person)} AND a.state='answered' AND a.ask_id IN (
+      sql`${SELECTED} ${theirs(person, kind)} AND a.state=${kind === "task" ? "done" : "answered"} AND a.ask_id IN (
           SELECT w.ask_id FROM ask_answer w WHERE w.p='work' AND w.recorded_ms>${sinceMs})
         ORDER BY (SELECT MAX(w.recorded_ms) FROM ask_answer w
           WHERE w.p=a.p AND w.ask_id=a.ask_id) DESC,a.ask_id LIMIT ${limit}`,
     )
     .map(toAsk);
+
+/** What was written to a topic at this moment. */
+export const eventsAt = (db: Queries, topicId: string, atMs: number) =>
+  db
+    .all<{ revision: bigint; body: string }>(
+      sql`SELECT revision,body FROM event_record WHERE p='work' AND family='topic-event'
+        AND binding=${topicId} AND occurred_ms=${atMs}`,
+    )
+    .map(({ revision, body }) => ({
+      revision: Number(revision),
+      body: eventBody(body),
+    }));
 
 /** The partitions of the repositories and trackers that a question is about.
  * Whoever answers it needs the right to decide in each. */

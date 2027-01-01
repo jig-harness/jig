@@ -175,7 +175,7 @@ async function open(
       };
     },
     change: async (kind: string, payload: Record<string, unknown>) => {
-      if (kind === "decision.list")
+      if (kind === "decision.list" || kind === "task.list")
         return { waiting: [], settled: [], waitingInAll: 0 };
       if (kind === "working-set") return { repositories: chosen, revision: 1 };
       wishes.push({ kind, ...payload });

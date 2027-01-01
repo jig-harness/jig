@@ -55,6 +55,9 @@ export interface TopicSender {
   readonly operation:
     | "topic.write"
     | "decision.ask"
+    | "task.write"
+    | "task.done"
+    | "task.tell"
     | "decision.answer"
     | "decision.tell"
     | "topic.archive";
@@ -222,7 +225,7 @@ export function topicReceipts(mutate: RecoveryMutation, now: () => number) {
 /** What a person did on their page. It has limits of its own, so it never uses
  * up what agents may write. An answer that an agent reports is a write of the
  * agent. */
-const BY_PERSON = sql`(COALESCE(json_extract(body,'$.what'),'') IN ('answered','own-words','explain','archived','taken-back')
+const BY_PERSON = sql`(COALESCE(json_extract(body,'$.what'),'') IN ('answered','own-words','explain','task-done','task-words','archived','taken-back')
   AND json_extract(body,'$.reported') IS NULL)`;
 
 /** How many events agents may still write to the topic in this hour. */

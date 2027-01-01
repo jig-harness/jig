@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AGENT_TOKEN_NEEDED,
   DECISION_ASK_PATH,
+  TASK_WRITE_PATH,
   TOPIC_ARCHIVED,
   TOPIC_NOT_HERE,
   TOPIC_READ_PATH,
@@ -50,6 +51,7 @@ const PATHS = {
   "topic.wait": TOPIC_WAIT_PATH,
   "topic.write": TOPIC_WRITE_PATH,
   "decision.ask": DECISION_ASK_PATH,
+  "task.write": TASK_WRITE_PATH,
 } as const satisfies Record<keyof TopicCalls, string>;
 const ABSENT = `topic_${"0".repeat(32)}`;
 const create = (key: string) => ({

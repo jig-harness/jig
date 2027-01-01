@@ -1,7 +1,11 @@
 // Scope: the words of a topic, kept as erasable evidence beside the log: how a
 // text is named and written, and the one way to read it. Each text holds random
 // bytes, so its digest, which stays in the log, cannot be guessed from words.
-import type { AskedQuestion, TopicBrief } from "@jig/protocol/topic-calls";
+import type {
+  AskedQuestion,
+  TaskWording,
+  TopicBrief,
+} from "@jig/protocol/topic-calls";
 import { orderTopicOptions } from "../topics/questions.ts";
 import { digestBytes, success } from "../recovery-log/integrity.ts";
 import type {
@@ -26,6 +30,10 @@ export interface HeadText {
 export interface QuestionText {
   readonly question: Omit<AskedQuestion, "stopped" | "dueAtMs" | "device">;
   readonly optionKeys: Readonly<Record<string, string>>;
+}
+/** A task as an agent handed it over. */
+export interface TaskText {
+  readonly task: TaskWording;
 }
 export interface JournalText {
   readonly text: string;
@@ -71,7 +79,7 @@ export const entryTextObject = (seq: number, place: number, random: Random) =>
 export function textEvidence(
   objectId: string,
   revision: number,
-  words: HeadText | QuestionText | JournalText,
+  words: HeadText | QuestionText | TaskText | JournalText,
   random: Random,
 ): RecoveryEvidence {
   const bytes = new TextEncoder().encode(

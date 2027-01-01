@@ -32,7 +32,7 @@ type Group = {
   readonly entries: readonly Entry[];
   /** How many there are, where not all are listed. */
   readonly total?: number;
-  /** The rows of topic questions, which stand first. */
+  /** The rows of questions and tasks from topics, which stand first. */
   readonly questions?: readonly HTMLElement[];
   /** Whether more may wait than is listed. */
   readonly partial?: boolean;
@@ -70,6 +70,17 @@ export interface Listed {
         readonly unread: boolean;
       }
     | undefined;
+  /** The rows of the tasks from topics. */
+  readonly tasks?:
+    | {
+        readonly waiting: readonly HTMLElement[];
+        /** On a phone, those that a phone is not enough for. */
+        readonly computer: readonly HTMLElement[];
+        readonly settled: readonly HTMLElement[];
+        /** The last read failed, so these may be old or not all. */
+        readonly unread: boolean;
+      }
+    | undefined;
   /** From this device, and not confirmed yet. */
   readonly kept: boolean;
   /** Lines on work that has no item of its own. */
@@ -81,14 +92,23 @@ const ASIDE_UNKNOWN =
 
 const UNCOVERED_WORK =
   "No agent’s question from a topic waits for you. Not covered yet: questions about dispatched work.";
-const UNREAD_QUESTIONS =
-  "Jig could not read the agents’ questions just now, so this list may be old or miss some. This page tries again by itself.";
+const unreadWords = (what: string) =>
+  `Jig could not read ${what} just now, so this list may be old or miss some. This page tries again by itself.`;
 
-const unreadNote = () => h("p", "muted inbox-says", UNREAD_QUESTIONS);
+/** What of the topics could not be read, if anything. */
+function unreadNotes({ topics, tasks }: Listed): HTMLElement[] {
+  const failed = [
+    ...(topics?.unread ? ["the agents’ questions"] : []),
+    ...(tasks?.unread ? ["your tasks"] : []),
+  ];
+  return failed.length
+    ? [h("p", "muted inbox-says", unreadWords(failed.join(" and ")))]
+    : [];
+}
 
-function emptyText({ tab, asks, topics }: Listed): string {
-  // Nobody knows then whether the Hub has questions.
-  if (topics?.unread) return "";
+function emptyText({ tab, asks, topics, tasks }: Listed): string {
+  // Nobody knows then whether the Hub has some.
+  if (topics?.unread || tasks?.unread) return "";
   if (!asks && tab !== "tasks")
     return topics?.served ? UNCOVERED_WORK : UNCOVERED_QUESTIONS;
   return `No ${NOUNS[tab]} is shown in this group.`;
@@ -118,10 +138,11 @@ const isCutShort = ({ degraded, truncated }: Listed) => degraded || truncated;
 
 /** What waits for this person, but for pull requests. */
 function waitsGroup(listed: Listed, entries: readonly Entry[]): Group {
-  const { tab, asks, kept, unasked, topics } = listed;
-  const questions = topics?.waiting ?? [];
+  const { tab, asks, kept, unasked, topics, tasks } = listed;
+  const questions = [...(topics?.waiting ?? []), ...(tasks?.waiting ?? [])];
   const hasRows = entries.length + questions.length > 0;
-  const partial = isCutShort(listed) || topics?.unread === true;
+  const unread = unreadNotes(listed);
+  const partial = isCutShort(listed) || unread.length > 0;
   const covered = asks || tab === "tasks";
   const says = hasRows && covered ? "" : emptyText(listed);
   return {
@@ -134,7 +155,7 @@ function waitsGroup(listed: Listed, entries: readonly Entry[]): Group {
     counted: !kept && (hasRows || (!partial && covered)),
     notes: [
       ...(says ? [h("p", "muted inbox-says", says)] : []),
-      ...(topics?.unread && !hasRows ? [unreadNote()] : []),
+      ...(hasRows ? [] : unread),
       ...(topics?.asideUnknown
         ? [h("p", "muted inbox-says", ASIDE_UNKNOWN)]
         : []),
@@ -143,20 +164,21 @@ function waitsGroup(listed: Listed, entries: readonly Entry[]): Group {
   };
 }
 
-/** Says below everything that the questions could not be read, where it moves
- * no row that somebody is about to press. */
-function withUnread(groups: Group[]): Group[] {
+/** Says below everything what could not be read, where it moves no row that
+ * somebody is about to press. */
+function withUnread(groups: Group[], unread: HTMLElement[]): Group[] {
   const last = groups.at(-1);
   return last
     ? [
         ...groups.slice(0, -1),
-        { ...last, notes: [...(last.notes ?? []), unreadNote()] },
+        { ...last, notes: [...(last.notes ?? []), ...unread] },
       ]
     : groups;
 }
 
 function groupsOf(listed: Listed): Group[] {
-  const { tab, waiting, outcomes, kept, topics } = listed;
+  const { tab, waiting, outcomes, kept, topics, tasks } = listed;
+  const { computer = [], settled: done = [] } = tasks ?? {};
   const partial = isCutShort(listed);
   const { aside = [], settled: answered = [] } = topics ?? {};
   const isPull = ({ item }: Entry) => placeOf(item) === "pull";
@@ -166,6 +188,16 @@ function groupsOf(listed: Listed): Group[] {
   const settled = outcomes.filter(({ item }) => isIn(tab, item));
   const groups: Group[] = [
     waitsGroup(listed, own),
+    ...(computer.length
+      ? [
+          {
+            title: "Needs a computer",
+            sign: "system",
+            entries: [],
+            questions: computer,
+          } as const,
+        ]
+      : []),
     ...(pulls.length
       ? [
           {
@@ -192,10 +224,14 @@ function groupsOf(listed: Listed): Group[] {
           } as const,
         ]
       : []),
-    ...outcomeGroups(tab, settled, answered),
+    ...outcomeGroups(tab, settled, [...answered, ...done]),
   ];
-  const hasRows = own.length + (topics?.waiting.length ?? 0) > 0;
-  return topics?.unread && hasRows ? withUnread(groups) : groups;
+  const fromTopics =
+    (topics?.waiting.length ?? 0) + (tasks?.waiting.length ?? 0);
+  const unread = unreadNotes(listed);
+  return unread.length && own.length + fromTopics > 0
+    ? withUnread(groups, unread)
+    : groups;
 }
 
 export const groupSections = (

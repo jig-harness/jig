@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { theirItems } from "../inbox-pulls.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
+import { ViewerRefusal } from "../protocol.ts";
 import { mountRelay } from "../relay.ts";
 import { inboxHref, relayHref } from "../routes.ts";
 import { unaskedWork } from "../unasked-work.ts";
@@ -106,10 +107,18 @@ const stateOf = (
     ...over,
   }) as unknown as LiveState;
 
-/** The dashboard over this live feed. The list of Merges has pages of its own. */
+const NONE = { waiting: [], settled: [], waitingInAll: 0 };
+
+/** The dashboard over this live feed. The list of Merges has pages of its own.
+ * `tasks` is the Hub's answer to each read of the person's tasks. */
 function open(
   feed: readonly ViewerRowUpdate[],
-  { listed = feed, limit = 50, over = {} as Partial<LiveState> } = {},
+  {
+    listed = feed,
+    limit = 50,
+    over = {} as Partial<LiveState>,
+    tasks = async () => NONE,
+  } = {},
 ) {
   let state = stateOf(feed, over);
   const listeners = new Set<(next: LiveState) => void>();
@@ -149,10 +158,11 @@ function open(
       row: listed.find((row) => row.workId === workId),
     }),
     merge: async () => ({ ...scope, items: [] }),
-    change: async (kind: string) =>
-      kind === "decision.list"
-        ? { waiting: [], settled: [], waitingInAll: 0 }
-        : { repositories: null, revision: 1 },
+    change: async (kind: string) => {
+      if (kind === "decision.list") return NONE;
+      if (kind === "task.list") return tasks();
+      return { repositories: null, revision: 1 };
+    },
   } as unknown as LiveViewer;
   const root = document.createElement("div");
   document.body.append(root);
@@ -296,6 +306,53 @@ test("while the first live list still comes, each number says that there may be 
       }),
     );
     expect(page.numbers()).toEqual(everywhere("14"));
+  }));
+
+/** Waits at each hour: a review that is asked by name. */
+const one = pull(99, {
+  review: "name",
+  conflict: false,
+  draft: false,
+  byJig: false,
+  answered: false,
+  automatic: false,
+});
+
+test("a Hub from before tasks leaves each number as it is, at each read", () =>
+  withStorage(async () => {
+    let asked = 0;
+    using page = open([one], {
+      tasks: async () => {
+        asked += 1;
+        throw new ViewerRefusal("not-found");
+      },
+    });
+    for (const [read, now] of [NOW, NOW + 3_600_000].entries()) {
+      page.set(stateOf([one], { now, dataVersion: 2 + read }));
+      await until(() => asked === read + 1);
+      await Bun.sleep(5);
+      expect(page.numbers()).toEqual(everywhere("1"));
+      expect(await page.go(relayHref("work"))).toEqual(inWork("1"));
+      expect(await page.go(inboxHref())).toEqual(everywhere("1"));
+    }
+  }));
+
+test("after a failed read of the tasks each number that counts them says so, until the next one", () =>
+  withStorage(async () => {
+    let isBusy = true;
+    using page = open([one], {
+      tasks: async () => {
+        if (isBusy) throw new ViewerRefusal("hub-busy");
+        return NONE;
+      },
+    });
+    await until(() => page.numbers().menu === "1+");
+    // Merges counts no task.
+    expect(page.numbers()).toEqual({ ...everywhere("1+"), merges: "1" });
+    isBusy = false;
+    page.set(stateOf([one], { now: NOW + 60_000, dataVersion: 2 }));
+    await until(() => page.numbers().menu === "1");
+    expect(page.numbers()).toEqual(everywhere("1"));
   }));
 
 test("a review asked by name with a conflict is no second line about a decision", () => {

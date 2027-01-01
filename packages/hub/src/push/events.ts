@@ -10,6 +10,8 @@ import {
   type PushNotificationPayload,
   questionNotice,
   QUESTIONS_PATH,
+  TASKS_PATH,
+  taskNotice,
   type QuestionsTold,
 } from "@jig/protocol/web-push";
 import { awaitsApproval } from "../adapters/viewer/attempt-facts.ts";
@@ -36,6 +38,8 @@ export interface PushCandidateEvent {
   /** What a `topic-questions` notice says: a number, and nothing that was
    * asked. Such an event belongs to no repository, so its `repoId` is empty. */
   readonly questions?: QuestionsTold;
+  /** Whether these are tasks, which are told in words of their own. */
+  readonly areTasks?: true;
 }
 
 export interface PullReadyUpdate {
@@ -294,9 +298,11 @@ function questionsPayload(
   return {
     v: 1,
     kind: "topic-questions",
-    ...questionNotice(questions),
+    ...(events[0]?.areTasks
+      ? taskNotice(questions)
+      : questionNotice(questions)),
     tag: opaqueTag(instanceId, keys),
-    path: QUESTIONS_PATH,
+    path: events[0]?.areTasks ? TASKS_PATH : QUESTIONS_PATH,
     questions,
     ...badge,
   };

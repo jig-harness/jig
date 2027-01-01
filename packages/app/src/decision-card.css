@@ -113,3 +113,52 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The card of a task: the steps a person ticks for themselves, and what the
+ * agent said of the task. */
+.task-card .task-steps ol {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.task-card .task-steps label {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-block-size: 44px;
+  padding-block: 10px;
+}
+.task-card .task-steps input {
+  inline-size: 22px;
+  block-size: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.task-card .task-about {
+  display: grid;
+  grid-template-columns: minmax(6em, max-content) minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 14px;
+}
+.task-card .task-about dt {
+  color: var(--muted);
+}
+.task-card .task-about dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  white-space: pre-wrap;
+}
+.task-card .source-link {
+  overflow-wrap: anywhere;
+}
+.inbox-stage.inbox-stage[data-stage="Done"] {
+  color: var(--accent);
+}
+.inbox-stage.inbox-stage[data-stage="Open again"] {
+  color: var(--warning);
+}

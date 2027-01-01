@@ -71,6 +71,7 @@ const DECISIONS = {
   "priorities.status": "by-capability",
   "receipt.get": "by-capability",
   "request.show": "by-capability",
+  "task.write": "agent-token",
   "teams.create": "by-capability",
   "teams.history": "by-capability",
   "teams.list": "by-capability",

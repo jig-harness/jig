@@ -59,6 +59,7 @@ import {
   DECISION_ASK_PATH,
   MAX_ASK_BYTES,
   MAX_TOPIC_WRITE_BYTES,
+  TASK_WRITE_PATH,
   TOPIC_READ_PATH,
   TOPIC_WAIT_PATH,
   TOPIC_WRITE_PATH,
@@ -72,6 +73,12 @@ import {
   DECISION_TELL_PATH,
   MAX_TELL_BYTES,
 } from "@jig/protocol/decision-calls";
+import {
+  TASK_DONE_PATH,
+  TASK_LIST_PATH,
+  TASK_ROUTES,
+  TASK_TELL_PATH,
+} from "@jig/protocol/task-calls";
 import {
   TOPIC_ARCHIVE_PATH,
   TOPIC_LIST_PATH,
@@ -286,6 +293,8 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     name: "decisions",
     routes: DECISION_ROUTES,
   });
+  // So is the word that a task is done.
+  mountBinding(tables, "browser", { name: "tasks", routes: TASK_ROUTES });
   mountBinding(tables, "browser", {
     name: "topic-pages",
     routes: TOPIC_PAGE_ROUTES,
@@ -410,6 +419,8 @@ const SMALL_PATHS: ReadonlySet<string> = new Set([
   TOPIC_PAGE_PATH,
   TOPIC_QUESTION_PATH,
   TOPIC_ARCHIVE_PATH,
+  TASK_LIST_PATH,
+  TASK_DONE_PATH,
   "/feed/merge/withdraw",
   "/feed/work/dispatch",
   "/v1/epoch",
@@ -442,6 +453,9 @@ export function bodyLimit(listener: HubListener, path: string): number {
       return MAX_WORKING_SET_BYTES;
     case DECISION_ASK_PATH:
       return MAX_ASK_BYTES;
+    case TASK_WRITE_PATH:
+      return MAX_ASK_BYTES;
+    case TASK_TELL_PATH:
     case DECISION_TELL_PATH:
       return MAX_TELL_BYTES;
     case TOPIC_WRITE_PATH:

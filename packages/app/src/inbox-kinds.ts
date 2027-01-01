@@ -59,16 +59,18 @@ export const isPartial = (
 
 export type TabCounts = Readonly<Record<InboxTab, number>>;
 
-/** `questions` is how many questions from topics wait for this person. */
+/** `questions` and `handed` are how many questions and tasks
+ * from topics wait for this person. */
 export function countWaiting(
   items: readonly ViewerInboxItem[],
   questions = 0,
+  handed = 0,
 ): TabCounts {
   const held = (tab: InboxTab) => items.filter((item) => isIn(tab, item));
   return {
-    all: items.length + questions,
+    all: items.length + questions + handed,
     decisions: held("decisions").length + questions,
-    tasks: held("tasks").length,
+    tasks: held("tasks").length + handed,
     merges: held("merges").length,
   };
 }

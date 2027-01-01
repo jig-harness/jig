@@ -10,6 +10,7 @@ export interface TopicRow {
   /** The revision of its last event. */
   readonly revision: number;
   readonly lastDecision: number;
+  readonly lastTask: number;
   readonly textRevision: number;
   readonly textDigest: string;
   readonly changedAtMs: number;
@@ -32,6 +33,7 @@ interface Raw {
   readonly topic_id: string;
   readonly seq: bigint;
   readonly last_decision: bigint;
+  readonly last_task: bigint;
   readonly text_rev: bigint;
   readonly text_digest: string;
   readonly changed_ms: bigint;
@@ -48,7 +50,7 @@ const owned = (person: string, rest: SQL) => sql`
   WHERE m.p='work' AND m.principal=${person} AND m.role='owner' ${rest}`;
 
 const selected = (topics: SQL) => sql`
-  SELECT t.topic_id,t.seq,t.last_decision,t.text_rev,t.text_digest,t.changed_ms,
+  SELECT t.topic_id,t.seq,t.last_decision,t.last_task,t.text_rev,t.text_digest,t.changed_ms,
     (SELECT MAX(l.term) FROM topic_lead l WHERE l.p=t.p AND l.topic_id=t.topic_id) AS term,
     (SELECT l.key_digest FROM topic_lead l
       WHERE l.p=t.p AND l.topic_id=t.topic_id AND l.ended_ms IS NULL) AS key_digest,
@@ -64,6 +66,7 @@ function toTopic(row: Raw): TopicRow {
     topicId: row.topic_id,
     revision: storedInteger(row.seq, "topic.seq", 1),
     lastDecision: storedInteger(row.last_decision, "topic.last_decision"),
+    lastTask: storedInteger(row.last_task, "topic.last_task"),
     textRevision: storedInteger(row.text_rev, "topic.text_rev", 1),
     textDigest: row.text_digest,
     changedAtMs: storedInteger(row.changed_ms, "topic.changed_ms"),

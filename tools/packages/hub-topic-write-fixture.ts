@@ -28,6 +28,7 @@ const TOPIC_TABLES = [
   "ask",
   "ask_revision",
   "ask_answer",
+  "ask_link",
   "entry_comment",
   "topics_used",
 ] as const;
@@ -117,7 +118,7 @@ export async function openTopicHub(
       state.receipts = sorted(
         await rows(
           "replay",
-          "operation LIKE 'topic.%' OR operation LIKE 'decision.%'",
+          "operation LIKE 'topic.%' OR operation LIKE 'decision.%' OR operation LIKE 'task.%'",
         ),
       );
       return state;

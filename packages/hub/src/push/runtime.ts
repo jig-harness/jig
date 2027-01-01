@@ -96,6 +96,7 @@ export function optionalPushHandlers(input: {
     | "belongsToTopic"
     | "questionsToTell"
     | "reportsToTell"
+    | "tasksToTell"
   > & {
     ready(): Promise<boolean>;
   };

@@ -44,6 +44,7 @@ const noAccount = (): never => {
 /** Reads that the page signs like a change. They change nothing. */
 export type SignedRead =
   | "decision.list"
+  | "task.list"
   | "topic.list"
   | "topic.page"
   | "topic.question";
@@ -265,6 +266,8 @@ export const acts: { readonly [K in Change]: Act<K> } = {
   "decision.answer": noTopic,
   "decision.tell": noTopic,
   "decision.later": noTopic,
+  "task.done": noTopic,
+  "task.tell": noTopic,
   "topic.archive": noTopic,
   "write.check": noUnknownWrite,
   "write.settle": noUnknownWrite,

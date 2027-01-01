@@ -66,7 +66,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "       jig hub ",
-        "       jig hub\n       jig topic\n       jig decision\n       jig stdio",
+        "       jig hub\n       jig topic\n       jig decision\n       jig task\n       jig stdio",
       ],
     },
     reason:
@@ -104,7 +104,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "  hub ",
-        "  hub                         Read and control managed work through the private viewer origin.\n  topic                       Keep the topic of a session in the Hub: its brief, its history and its questions.\n  decision                    Ask a topic's owner one to five questions.\n  stdio                       Speak the hosted hub's worker protocol on standard input and output.",
+        "  hub                         Read and control managed work through the private viewer origin.\n  topic                       Keep the topic of a session in the Hub: its brief, its history, its questions and its tasks.\n  decision                    Ask a topic's owner one to five questions.\n  task                        Hand a topic's owner a task that ends on their word.\n  stdio                       Speak the hosted hub's worker protocol on standard input and output.",
       ],
     },
     reason:

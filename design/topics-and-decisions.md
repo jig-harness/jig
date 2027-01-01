@@ -15,6 +15,7 @@ are in place. An agent's session keeps a topic and asks up to five questions wit
 `jig topic` and `jig decision ask` (#5712). A person answers on the
 question's card in the Inbox, with one press (#5713). A session waits for
 answers with `jig topic wait`, and the owner's next one takes the lead (#5714).
+It hands a person a task with `jig task add`, which ends on their word (#5718).
 The remaining work still needs the
 [changes to earlier decisions](#what-this-changes-in-earlier-decisions) first.
 It extends the [orchestration notebook](../GLOSSARY.md) and the
@@ -312,10 +313,31 @@ machine, which is why the second row of the table above has no such way.
 
 ### Tasks
 
-A task lists its steps, the place, the minutes and what it holds up. **It ends
-on the person's word**, and the record says so. The leading session may look
+A task lists its steps, the place, the minutes and what it holds up. What the
+agent leaves out is named in one line, such as "Not stated: where, how long."
+**It ends on the person's word**, and
+the record says so: "Done, on your word". The leading session may look
 afterwards and reopen the task with a reason: "The old key still works, so step
-3 is open."
+3 is open." The person's word, the reason and their next word all stay in the
+history.
+
+- **No token can say that a task is done.** The call is one of the person's own
+  page, as for an answer.
+- **A question or a task can wait for a task** in the same topic. It is free
+  once the task is done or withdrawn. When the task is opened again, an open
+  question waits again. An answer already given stays, and nobody can change it
+  until the task is done again.
+- **A task revised while the person has it open says so**, and *Done* for the old
+  version is refused. *Read version 2* takes the place of *Done* until the new
+  version stands on the card.
+- **The card begins with where the task stands**, by the Hub's newest good read.
+  What the page remembers of a press only adds to that.
+- **Steps are text.** An address that begins with `https://` is a link that shows
+  the whole address, and nothing in a step is ever run. Jig refuses a step, or
+  words to the agent, that hold something in the form of a known token.
+- **Ticks are the person's own.** They stay on the device, and no agent reads them.
+- **A task is always ordinary.** Its *Done* approves nothing, so there is nothing
+  to protect.
 
 Later, a task can name a fact that the Hub already reads, such as a merged pull
 request or a closed issue, and end by itself. Jig never runs a command that an
@@ -512,7 +534,11 @@ like the one in the menu, so it does not read as part of the name.
 | No connection | "No connection to Jig. Your answer was not sent." |
 | No connection, after a reply that was lost | "No connection to Jig. Your earlier answer may be recorded or not. Sending it again is safe." |
 | Its basis changed | "D41 was answered differently after this. Please check that your answer still holds." |
-| Task reopened | "Open again. The old key still works, so step 3 is not done." |
+| Task done | "Done, on your word, today at 16:05. The agent has not received it yet." |
+| Task reopened | "Open again since today at 16:20." The agent's reason stands below it: "The old key still works, so step 3 is not done." |
+| Task changed while reading | "Waits for you. This task changed while you read it. Version 2 stands now, and you read version 1." |
+| Task, connected again after *Done* was not sent | "Waits for you. There was no connection to Jig. Your “Done” was not sent." Once the task shows a *Done*, the card says that instead. |
+| Task changed, after words whose reply was lost | "Waits for you. This task changed while you read it. Version 2 stands now, and you read version 1. Your earlier words may be recorded or not." |
 | No access, or absent | "This is not here. Either it does not exist, or it is not shared with you." |
 | Empty topic | "Nothing stands here yet. The brief and the questions follow once an agent writes them." |
 | Nobody leads | "No agent leads this topic." |
@@ -531,7 +557,7 @@ operations come later as [MCP](../GLOSSARY.md) tools, because the installed Hub
 | `jig topic read` | `hub_topic_read` | Find or resume a topic, or read one question, task or page |
 | `jig topic write` | `hub_topic_write` | Create a topic, take the owner's lead, update the brief, add to the journal, comment, withdraw a question, report an answer |
 | `jig decision ask` | `hub_decision_ask` | Ask one to five questions |
-| `jig task add` | `hub_task_add` | Hand over a task |
+| `jig task` | `hub_task_add` | Hand over a task, revise it, open it again with a reason, or withdraw it |
 | `jig shelf add` | `hub_shelf_add` | Add a checked page and get its exact version |
 
 - **Resuming is cheap.** The first reply holds the next act, counts, the first
@@ -708,6 +734,8 @@ agent used it. The trial of step 3 goes on only when, over two weeks:
 | Writes per topic | 240 an hour, because each stays in the permanent log |
 | New topics per person | 20 an hour |
 | Wording of one question | 8 KiB, as today, so 40 KiB for one call. With its effects one question has 12 KiB, and one call 48 KiB |
+| Tasks per topic | 60 an hour, 100 open |
+| Words of one task | 24 KiB, 64 steps of 512 characters each |
 | One shelf version | 64 MB (the largest measured was 31 MB) |
 | Shelf versions per person | 200 a day |
 

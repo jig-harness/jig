@@ -79,6 +79,13 @@ const BESIDE = new Map<string, string>([
       `decision.${name}`,
     ]),
   ),
+  ["feed POST /feed/tasks/write", "task.write"],
+  ...["list", "done", "tell"].flatMap((name) =>
+    viewer(`POST /feed/tasks/${name}`).map((at): [string, string] => [
+      at,
+      `task.${name}`,
+    ]),
+  ),
   ["feed POST /feed/export/start", "export.start"],
   ["feed POST /feed/export/page", "export.page"],
   ["host POST /v1/rollout/switch", "rollout.switch"],

@@ -46,6 +46,38 @@ export function topicText(
   return [...parts, revealProse(text.slice(from))];
 }
 
+const ADDRESS = /https:\/\/[^\s<>"'`]+/g;
+
+/** The address that a link opens, as the browser reads it, so letters that only
+ * look like others are seen. One with a name before an @ is no link: it shows
+ * one host and opens another. */
+function realAddress(text: string): string | undefined {
+  if (!URL.canParse(text)) return undefined;
+  const url = new URL(text);
+  if (url.username || url.password) return undefined;
+  return url.href === `${text}/` ? text : url.href;
+}
+
+/** The words of a task's step. Each address of the web is a link that shows
+ * where it goes, and nothing else is one. */
+export function stepText(text: string): (HTMLElement | string)[] {
+  const parts: (HTMLElement | string)[] = [];
+  let from = 0;
+  for (const match of text.matchAll(ADDRESS)) {
+    const [found] = match;
+    const closes = found.includes("(") ? /[.,;:!?\]}]+$/ : /[.,;:!?\])}]+$/;
+    const written = found.replace(closes, "");
+    const address = realAddress(written);
+    if (address === undefined) continue;
+    parts.push(
+      revealProse(text.slice(from, match.index)),
+      sourceLink(address, address),
+    );
+    from = match.index + written.length;
+  }
+  return [...parts, revealProse(text.slice(from))];
+}
+
 /** A paragraph of an agent's words. */
 export const spoken = (
   text: string | null,

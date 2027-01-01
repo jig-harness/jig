@@ -155,7 +155,8 @@ function optionName(text: QuestionText | undefined, key: string | null) {
 
 /** What a session that leads writes, by the kind that the Hub gives each event.
  * No sender names a kind. */
-const REPORTS = sql`json_extract(e.body,'$.what') IN ('created','lead-taken','brief-written','journal','asked')`;
+const REPORTS = sql`json_extract(e.body,'$.what') IN ('created','lead-taken','brief-written','journal','asked',
+  'task-added','task-revised','task-reopened','task-withdrawn')`;
 /** What the leading agent noted, and nothing of lead or access. */
 const NOTED = sql`json_extract(e.body,'$.what')='journal'`;
 

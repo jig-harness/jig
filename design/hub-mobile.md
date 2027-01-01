@@ -229,6 +229,13 @@ so they have a kind of their own, `topic-questions`:
   reports. The receipt names each answer (`topic-reported:<question>:<answer>`),
   so that reports of one moment are all told. An answer that they changed before
   the notice goes out is not counted.
+- **A task is told in the same way,** by the same switch, as in "1 task waits for
+  you": when it is handed over, each time the agent opens it again
+  (`topic-task:<task>:<number of the last "done">`), and once when its time passes
+  while it is open (`topic-task-due:<task>:<time>`). Questions and tasks of one
+  pass are two notices. A press opens `/#inbox?tab=tasks`. An installed copy of
+  the dashboard that does not know tasks yet calls them questions and opens its
+  start page.
 - **Only the person asked** is told, on the devices that chose this kind. Questions
   from before a device chose it, also in the same millisecond, or older than a
   day, are no news. When the time of such a question passes later, the reminder
@@ -238,7 +245,7 @@ so they have a kind of their own, `topic-questions`:
   device, when a question waits.
 - **Only a number leaves the Hub**, with whether the time has passed or the answers
   were reported. The worker makes
-  the words from them, and a press opens `/#inbox?tab=decisions`. An older worker
+  the words from them, and for questions, a press opens `/#inbox?tab=decisions`. An older worker
   shows nothing.
 
 `<databasePath>.push` holds since when a device wants these notices

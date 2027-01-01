@@ -1,7 +1,7 @@
 // Scope: the command definitions of the harness's own verbs (`uninstall`,
 // `upgrade`, `doctor`, `status`, `receipts`), and the commands listed in help
 // that run their own argument reading (`install`, `verify`, `version`, `run`,
-// `stdio`, `hub`, `topic`, `decision`). Kept apart from the verbs' implementations, so help,
+// `stdio`, `hub`, `topic`, `decision`, `task`). Kept apart from the verbs' implementations, so help,
 // completion and refusals never load them.
 import {
   argument,
@@ -160,11 +160,15 @@ export const listedCommands = {
   ),
   topic: listed(
     "topic",
-    message`Keep the topic of a session in the Hub: its brief, its history and its questions.`,
+    message`Keep the topic of a session in the Hub: its brief, its history, its questions and its tasks.`,
   ),
   decision: listed(
     "decision",
     message`Ask a topic's owner one to five questions.`,
+  ),
+  task: listed(
+    "task",
+    message`Hand a topic's owner a task that ends on their word.`,
   ),
 } as const;
 

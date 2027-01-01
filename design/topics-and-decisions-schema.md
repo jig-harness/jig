@@ -484,10 +484,13 @@ No table is rebuilt and nothing is written twice. `event_record`, `replay` and
   SQLite and 189 to 214 ms on PostgreSQL 18, and start verification (which
   checks whole-number columns of the existing tables on PostgreSQL) took about
   39 ms on SQLite and 227 ms on PostgreSQL 18.
-- **Open for release 2's writers and first routes:** nothing specifies yet when
-  a task is `protected` (the ordinary answer check excludes `policy='protected'`
-  for both decisions and tasks), the writer must refuse any link by which an
-  ordinary answer would close a protected question, and the storage readers
+- **A task is always `ordinary`.** Its "done" is a row of `ask_answer` with
+  `option_id='done'` and `outcome='on-word'`. When the leading session opens the
+  task again, the row stays, its `outcome` becomes `not-done`, and `checked_ms`
+  holds the time. A task needs no schema step.
+- **Open for release 2's writers and first routes:** the writer must refuse any
+  link by which an ordinary answer would close a protected question, and the
+  storage readers
   hand up raw `person:<32-hex>` numbers in their rows (`assignee`, `owner`,
   `keptBy`), which the first route must take out before replying.
 

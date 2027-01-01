@@ -479,6 +479,12 @@ export class DemoHub {
       waitingInAll: 0,
       settled: [],
     }),
+    "task.list": () => ({
+      serverTimeMs: this.#now(),
+      waiting: [],
+      waitingInAll: 0,
+      settled: [],
+    }),
     "work.list": (payload) => this.#list(payload),
     "work.show": ({ workId }) => {
       const item = find(this.#team, workId);

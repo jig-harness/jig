@@ -968,8 +968,9 @@ ordinary kinds (`scope`, `next-item`, `design`, `naming`) are on `main`
 (#5702) are in place. An agent's session keeps a topic and asks up to five
 questions (#5712), a person answers them in the Inbox (#5713) and reads each topic
 on a page of its own (#5717), and a session waits for the answer (#5714) or
-reports one that the person gave in its chat (#5719). Still open there: Jig keeps
-such a message itself, before the agent reads it.
+reports one that the person gave in its chat (#5719). It also hands a person a
+task that ends on their word (#5718). Still open for a reported answer: Jig keeps
+the person's message itself, before the agent reads it.
 
 First, and without a new table, the Inbox gets the tabs *All*, *Decisions*,
 *Tasks* and *Merges* and takes the place of the Merge page. Then the design's

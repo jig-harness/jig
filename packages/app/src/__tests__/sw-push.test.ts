@@ -175,6 +175,44 @@ describe("service worker push handler", () => {
     }
   });
 
+  test("says how many tasks wait, and leads to the tasks", async () => {
+    for (const [questions, title, body] of [
+      [
+        { count: 2, late: false },
+        "2 tasks wait for you",
+        "Open Jig to read them.",
+      ],
+      [
+        { count: 1, late: true },
+        "1 task waits for you past its time",
+        "Open Jig to read it.",
+      ],
+    ] as const) {
+      const sw = makePushWorker();
+      const path = "/#inbox?tab=tasks";
+      await sw.dispatch("push", {
+        data: {
+          json: () => ({
+            v: 1,
+            kind: "topic-questions",
+            title: "A task's secret title",
+            body: "Its first step",
+            tag: "questions:1",
+            path,
+            questions,
+          }),
+        },
+      });
+      expect(sw.shown).toMatchObject([
+        { title, options: { body, data: { path } } },
+      ]);
+      await sw.dispatch("notificationclick", {
+        notification: { data: { path }, close: () => undefined },
+      });
+      expect(sw.openedUrls).toEqual([`${ORIGIN}${path}`]);
+    }
+  });
+
   test("passes the same replacement tag to the browser on a replay", async () => {
     const sw = makePushWorker();
     const payload = {
@@ -358,6 +396,7 @@ describe("service worker notificationclick handler", () => {
       "/?token=untrusted",
       "/feed/work",
       "/#inbox?tab=decisions&then=other",
+      "/#inbox?tab=tasks&then=other",
       "/#inbox?tab=other",
       {},
       "http://127.0.0.1/admin",
