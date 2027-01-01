@@ -54,10 +54,14 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * `kept-removal`, `pull-purge`, `purged-totals` and `whole-purge` from local
  * runs beside `kept-runs`, `measurement-retention`, `older-base-conflict` and
  * `closing-unread` on 2026-12-30.
+ * `change-record` and `change-removal` use the median of green main runs
+ * 53066862686, 53065341510, 53056872904 and 53032720860. Each sample is
+ * divided by the ratio of observed to expected seconds for its measured peers.
  * The two SQLite-only files retain one second of startup. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "jira-claim": 76,
   "measurement-charges": 72,
+  "change-record": 72,
   "held-back": 71,
   "jira-listing": 69,
   "jira-stop-full-list": 68,
@@ -65,6 +69,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "held-back-stops": 66,
   "ended-waits": 64,
   outbound: 62,
+  "change-removal": 61,
   "held-dispatch": 61,
   "jira-keys-matrix": 61,
   "measurement-scope": 60,
