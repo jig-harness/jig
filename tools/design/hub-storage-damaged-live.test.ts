@@ -5,7 +5,12 @@
 import { expect, test } from "bun:test";
 import { readChangesInSlices } from "../../packages/hub/src/adapters/viewer/feed-read-slices.ts";
 import { REPAIR_READ_BOUND_MS } from "../../packages/hub/src/drives/round.ts";
+import { HubStorageError } from "../../packages/hub/src/storage/connection.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
+import {
+  type NoticeReads,
+  noticeReader,
+} from "../../packages/hub/src/storage/notice-reads.ts";
 import {
   access,
   BROKEN,
@@ -276,4 +281,125 @@ test("an open page is told of an issue while a request for one more round can't 
   const since = changed(f, hub, idOf(5));
   for (const ms of LATER)
     expect(ids(await toldSince(hub, since, ms))).toEqual([idOf(5)]);
+});
+
+/** Each item as the notices to devices read it. */
+function noticed(hub: RecoveredHubStorage, ...items: string[]) {
+  using past = hub.noticeReads(NOW);
+  return items.map((id) =>
+    past.read(
+      id,
+      hub,
+      (reads) => reads.workItem(id, [SEEN.repositoryId])?.workId,
+    ),
+  );
+}
+
+test("the notices to devices go past the damaged item alone, and a failure of the store ends them", async () => {
+  using f = recoveryFixture();
+  seedAll(f);
+  seedOffers(f);
+  const told: string[] = [];
+  using hub = await open(f, {
+    now: () => NOW,
+    onUnreadableWork: ({ workId }) => void told.push(workId),
+  });
+  seedForge(f);
+  const all = [pullOf(71), pullOf(73), idOf(5)];
+  expect(noticed(hub, ...all)).toEqual(all);
+  for (const [hurt, record, pull] of [
+    [idOf(1), offer, pullOf(71)],
+    [pullOf(73), takeover, pullOf(73)],
+  ] as const) {
+    told.length = 0;
+    const healthy = damage(f, hurt, record);
+    expect(noticed(hub, ...all)).toEqual(
+      all.map((id) => (id === pull ? "unreadable" : id)),
+    );
+    expect(new Set(told).has(idOf(5))).toBe(false);
+    damage(f, hurt, record, healthy);
+    expect(noticed(hub, ...all)).toEqual(all);
+  }
+  damage(f, idOf(1), offer);
+  told.length = 0;
+  for (const column of ["evidence", "target_body"]) {
+    const healthy = damage(f, idOf(2), opening(column));
+    expect(() => noticed(hub, ...all)).toThrow(
+      expect.objectContaining({ code: "storage-error" }),
+    );
+    damage(f, idOf(2), opening(column), healthy);
+  }
+  f.db.exec("ALTER TABLE attempt_recovery RENAME TO attempt_recovery_away");
+  expect(() => noticed(hub, ...all)).toThrow(
+    expect.objectContaining({ code: "storage-error" }),
+  );
+  f.db.exec("ALTER TABLE attempt_recovery_away RENAME TO attempt_recovery");
+  // Nor is one that is over when the item could be asked for again.
+  const away = {
+    ...hub,
+    workItem: () => {
+      throw new HubStorageError("storage-error", "the connection is lost");
+    },
+  };
+  using past = hub.noticeReads(NOW);
+  expect(() =>
+    past.read(idOf(5), away, ({ workItem }) => workItem(idOf(5), [])),
+  ).toThrow("the connection is lost");
+  expect(told).toEqual([]);
+  expect(noticed(hub, ...all)).toEqual(["unreadable", pullOf(73), idOf(5)]);
+});
+
+test("an item whose own records are whole is no damaged one for the notices, beside one that links to it", async () => {
+  using f = recoveryFixture();
+  seedAll(f);
+  seedOffers(f);
+  const told: string[] = [];
+  using hub = await open(f, {
+    now: () => NOW,
+    onUnreadableWork: ({ workId }) => void told.push(workId),
+  });
+  seedForge(f);
+  f.db.exec("UPDATE attempt SET terminal='completed' WHERE attempt_no=2");
+  f.db
+    .query("INSERT INTO item_edge VALUES (?,?,'damaged',?,?,'source',1)")
+    .run(
+      `repo:["github.com","${SEEN.repositoryId}"]`,
+      '["pull",73]',
+      "tracker:github.com",
+      JSON.stringify([SEEN.repositoryId, "1"]),
+    );
+  // Without the second read its notices would end at the other item's link.
+  expect(() => hub.workItem(idOf(1), [SEEN.repositoryId])).toThrow();
+  damage(f, pullOf(73), takeover);
+  expect(noticed(hub, pullOf(73), idOf(1))).toEqual(["unreadable", idOf(1)]);
+  expect(told).toEqual([pullOf(73)]);
+});
+
+test("the notices open one reader for all damaged items, only when they need it, and close it", () => {
+  const calls: string[] = [];
+  const db = { run: () => undefined, all: () => [] } as never;
+  const reads = noticeReader(
+    () => {
+      calls.push("open");
+      return { db, rows: () => [], close: () => void calls.push("close") };
+    },
+    () => false,
+    () => undefined,
+  );
+  const strict = {} as NoticeReads;
+  {
+    using past = reads(NOW);
+    expect(past.read(idOf(1), strict, () => "healthy")).toBe("healthy");
+    expect(calls).toEqual([]);
+    for (const id of [idOf(2), idOf(3)])
+      expect(
+        past.read(id, strict, (asked) => {
+          if (asked === strict)
+            throw new HubStorageError("invalid-database", "a damaged record");
+          return "past it";
+        }),
+      ).toBe("past it");
+    expect(calls).toEqual(["open"]);
+  }
+  expect(calls).toEqual(["open", "close"]);
 });

@@ -881,6 +881,7 @@ export async function recoverStorage(
         keepPushTransitions: writer.keepPushTransitions,
         snapshotWork: snapshotWork(readViewer),
         readViewer,
+        noticeReads: readers.noticeReads,
         recordNonce: writer.recordNonce,
         propagateGrant: (subject: string) =>
           propagateGrant(directory, subject, now),

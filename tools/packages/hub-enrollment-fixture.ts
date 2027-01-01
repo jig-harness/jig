@@ -116,6 +116,7 @@ import {
   rolloutStart,
   runCleanupStep,
   throwCollected,
+  unreadableWorkHook,
   verifiedHostsOf,
 } from "./hub-enrollment-helpers.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
@@ -243,6 +244,8 @@ export async function openHub(
     /** What the Hub reads of GitHub when an owner decides an effect. */
     readonly workDiff?: PullDiffReader;
     readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
+    /** Hears which damaged item a read went past. */
+    readonly onUnreadableWork?: HubRecoveryOptions["onUnreadableWork"];
     readonly forge?: HubIdentityOptions["forge"];
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
@@ -513,6 +516,7 @@ export async function openHub(
         now: scratch.clock.now,
         ...starting.recovery,
         pushTransitionKeys: fixturePushTransitions(options, repositories),
+        ...unreadableWorkHook(options),
       });
       assert(recovered.ok, JSON.stringify(recovered));
       const hub = recovered.value;

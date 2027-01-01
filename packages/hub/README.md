@@ -3729,6 +3729,21 @@ share: the write that opened a pull request or a hold. A person's damaged reques
 for one more round ends each read that shows a pull request. An order's damaged
 queue place ends the page of active work and a `work.list` by group.
 
+Notices to devices go on for every other item. The damaged one gets none, and the
+number of ready pull requests leaves it out from the Hub's next look at it. One
+that was counted before its record broke stays in the number until then, or until
+its last check runs out. An issue counts as damaged too while the handover or the
+end of its pull request can't be read, as on the Work page. Once the record is
+whole, the next change or full read of the item sends its notice, also where only
+time had passed meanwhile. A notice that already waited to be sent goes
+out then, if that is within an hour. The Hub still refuses to store a change of
+an item whose records it can't read: it judges the change by them, and keeps with
+it what was news. Stored without that, a change could lose its notice or send it
+twice. The source is read again later, so the change is stored once the record is
+whole. Damage in a record that several items share, a damaged request for one
+more round, and any failure of the disk or the database still hold up all
+notices. The Hub keeps its place, so they go out once the read works again.
+
 **Before you go back to an earlier release,** take `hub.export` and
 `teams.configure` out of every grant with `allow` while this release still runs,
 and revoke any live tokens that have them. That release does not know the two
