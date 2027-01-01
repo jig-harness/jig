@@ -87,7 +87,7 @@ async function openPairs(scratch: Scratch) {
       `INSERT INTO attempt VALUES ('work','${opener}',1,'${host}','boot',1,'lease-${opener}',${at},NULL,NULL,'completed',${at})`,
       `INSERT INTO attempt_recovery VALUES ('work','${opener}',1,'offer-${opener}',1)`,
       `INSERT INTO effect VALUES ('work','open-${opener}','${opener}',1,'${repositoryId.padStart(32, "0")}','forge.write',
-        ${json({ action: "pr-open", repo: repoId, branch: "jig/31" })},'digest',1,'confirmed-applied',
+        ${json({ action: "pr-open", repo: repoId, branch: "jig/31", headBranch: "jig/31", baseBranch: "main" })},'digest',1,'confirmed-applied',
         ${json({ appliedProof: { forgeRecordId: "31" } })},${at})`,
       `INSERT INTO event_record VALUES ('repo:["${FORGE}","${repositoryId}"]','pull-takeover','["pull",32]',1,'${keeper}',${at},${json(takeover)})`,
     ])
@@ -288,7 +288,7 @@ for (const repository of [WIDGETS, SECRETS])
     }
   }, 60_000);
 
-test("a request for one more round that can't be read ends the updates once a pull request is drawn", async () => {
+test("a request for one more round that can't be read holds back no other pull request", async () => {
   using scratch = enrollmentScratch();
   const hub = await openPairs(scratch);
   await using _hub = hub;
@@ -303,11 +303,49 @@ test("a request for one more round that can't be read ends the updates once a pu
     `INSERT INTO control_request VALUES ('work','again','${opened}','retry','person',1,'{ broken',NULL)`,
   ])
     write(hub, text);
-  // Each pull request asks for all of them, so no one item is the damaged one.
   await change(hub, handed, scratch.clock.now(), "Changed");
   for (const ms of LATER)
-    for (const { status, rows } of await pages.told(ms))
-      expect([ms, status, rows]).toEqual([ms, 500, []]);
+    for (const { status, rows } of await pages.told(ms)) {
+      expect([ms, status]).toEqual([ms, 200]);
+      expect(rows).toContainEqual(
+        expect.objectContaining({ workId: handed, title: "Changed" }),
+      );
+      for (const { workId } of rows.filter(isMarked))
+        expect(workId).toBe(opened);
+    }
+  // A page that is opened now shows the others too, and so does the list.
+  const headers = { ...page, ...asAlice };
+  const query = { views: ["work", "merge", "inbox"], limit: 200 };
+  for (const { status, payload } of [
+    await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      headers,
+      frame("viewer.snapshot", query),
+    ),
+    await ask(
+      hub,
+      "feed",
+      "/feed/work/list",
+      headers,
+      frame("work.list", { limit: 100 }),
+    ),
+  ]) {
+    const { rows, items } = payload as unknown as Record<
+      "rows" | "items",
+      Row[] | undefined
+    >;
+    const found = rows ?? items ?? [];
+    expect(status).toBe(200);
+    // The row of the damaged one stands too, as one that can't be read.
+    expect(found.map(({ workId }) => workId)).toEqual(
+      expect.arrayContaining([opened, handed]),
+    );
+    expect(found.filter(isMarked).map(({ workId }) => workId)).toEqual([
+      opened,
+    ]);
+  }
   write(hub, "DELETE FROM control_request WHERE request_id='again'");
   for (const { status, rows } of await pages.told(1)) {
     expect([status, rows.filter(isMarked)]).toEqual([200, []]);

@@ -20,7 +20,10 @@ import {
   storeWork,
   WIDGETS,
 } from "./hub-work-fixture.ts";
-import { seedWorkList } from "./hub-work-list-scale-fixture.ts";
+import {
+  manageListedPulls,
+  seedWorkList,
+} from "./hub-work-list-scale-fixture.ts";
 
 const active = { ...asAlice, "x-jig-active-work": "1" };
 
@@ -100,6 +103,33 @@ test("a dashboard with 1,000 pulls of its own reads the opening effects a fixed 
   expect(walks).toBeGreaterThan(0);
   expect(walks).toBeLessThan(20);
 }, 60_000);
+
+test.each(["a pull request's own facts", "a request for one more round"])(
+  "a dashboard past %s that can't be read asks for the rounds a fixed number of times",
+  async (damaged) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openDashboard(scratch);
+    manageListedPulls(hub, scratch.clock.now());
+    storeWork(hub, (db) => {
+      db.run("PRAGMA wal_autocheckpoint=0");
+      db.run(
+        damaged === "a request for one more round"
+          ? `INSERT INTO control_request VALUES ('work','again',
+              'pull:github.com:1001:100','retry','person',1,'{ broken',NULL)`
+          : `UPDATE source_item SET presence='{ broken'
+              WHERE item='["pull",100]'`,
+      );
+    });
+    using counted = countRuns();
+    await snapshot(hub, { limit: 200 });
+    const asked = [...counted.runs]
+      .filter(([text]) => text.includes("IS NOT NULL AS stopped"))
+      .reduce((sum, [, count]) => sum + count, 0);
+    expect(asked).toBeGreaterThan(0);
+    expect(asked).toBeLessThan(10);
+  },
+  60_000,
+);
 
 test("a pinned reader gives the same work as one that looks every opening up", async () => {
   using scratch = enrollmentScratch();

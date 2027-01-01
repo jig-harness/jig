@@ -10,6 +10,7 @@ import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { once } from "./item-facts.ts";
 import { horizons } from "./measurement/periods.ts";
+import { pastDamage } from "./past-damage.ts";
 import { jsonOrNone } from "./records.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { MAY_PROVE_UNSTARTED } from "./unstarted.ts";
@@ -35,6 +36,29 @@ const named = namedIn(sql`r.arguments`);
 const asksRound = asksRoundIn(sql`r.arguments`);
 /** A request for one more round that no stop has ended. */
 const standing = sql`${asksRound} AND r.disposition IS NULL`;
+/** The body of a request, where it is one of this pull request. No other is
+ * opened then, so a damaged one ends the read of its own pull request alone.
+ * Name the target nowhere else in the statement: SQLite would take it as given
+ * and open every body again. */
+const bodyOf = (workId: string) =>
+  sql`CASE WHEN r.target=${workId} THEN r.arguments END`;
+
+/** The pull requests that have a request whose body is no JSON. */
+const withDamagedRequest = (db: Queries): ReadonlySet<string> =>
+  once(
+    db,
+    ["damaged-round-requests"],
+    () =>
+      new Set(
+        db
+          .all<{ work: string }>(
+            sql`SELECT DISTINCT r.target AS work FROM control_request AS r
+              WHERE r.p='work' AND r.action='retry' AND r.target LIKE 'pull:%'
+                AND NOT json_valid(r.arguments)`,
+          )
+          .map(({ work }) => work),
+      ),
+  );
 
 /** When a person last asked for one of these rounds. Another head that the Hub
  * saw since then ends the request for good, and so does the end of the pull
@@ -78,44 +102,58 @@ interface AskedRound {
 }
 
 /** The newest of them after `sinceMs`. A pinned reader reads those of every
- * pull request at once, so it leaves out what is too old to be shown. */
+ * pull request at once, so it leaves out what is too old to be shown. Past
+ * damage it leaves out those that are no JSON too, and a pull request that has
+ * one is read alone, which ends the read of that one. */
 export const newestAskedRound = (
   db: Queries,
   workId: string,
   sinceMs: number,
-): AskedRound | undefined =>
-  once(
-    db,
-    ["asked-rounds"],
-    () =>
-      new Map(
-        db
-          .all<{
-            work: string;
-            named: string;
-            attempt: bigint | null;
-            at: bigint;
-            stopped: bigint;
-          }>(
-            sql`SELECT r.target AS work,${named} AS named,
-                CAST(json_extract(r.arguments,'$.attempt') AS INTEGER) AS attempt,
-                CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER) AS at,
-                r.disposition IS NOT NULL AS stopped
-              FROM control_request AS r WHERE ${asksRound}
-                AND CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER)>${sinceMs}
-              ${db.pinned ? sql`` : sql`AND r.target=${workId}`} ORDER BY at,r.request_id`,
-          )
-          .map(({ work, named, attempt, at, stopped }) => [
-            work,
-            {
-              named,
-              attempt: Number(attempt ?? 0),
-              atMs: storedInteger(at, "one more round request time"),
-              isStopped: Number(stopped) === 1,
-            },
-          ]),
-      ),
-  ).get(workId);
+): AskedRound | undefined => {
+  const isPast = pastDamage(db) !== undefined;
+  const isAlone = !db.pinned || (isPast && withDamagedRequest(db).has(workId));
+  const body = isPast ? jsonOrNone(sql`r.arguments`) : sql`r.arguments`;
+  const rows = isAlone
+    ? askedRounds(db, sinceMs, bodyOf(workId))
+    : once(db, ["asked-rounds"], () => askedRounds(db, sinceMs, body));
+  const row = rows.get(workId);
+  return (
+    row && {
+      named: row.named,
+      attempt: Number(row.attempt ?? 0),
+      atMs: storedInteger(row.at, "one more round request time"),
+      isStopped: Number(row.stopped) === 1,
+    }
+  );
+};
+
+interface AskedRow {
+  readonly work: string;
+  readonly named: string;
+  readonly attempt: bigint | null;
+  readonly at: bigint;
+  readonly stopped: bigint;
+}
+
+/** The newest row of each pull request. Whoever needs one decodes it, so a
+ * damaged time ends the read of its own pull request alone. */
+const askedRounds = (
+  db: Queries,
+  sinceMs: number,
+  body: SQL,
+): ReadonlyMap<string, AskedRow> =>
+  new Map(
+    db
+      .all<AskedRow>(
+        sql`SELECT r.target AS work,${namedIn(body)} AS named,
+            CAST(json_extract(${body},'$.attempt') AS INTEGER) AS attempt,
+            CAST(json_extract(${body},'$.recordedAtMs') AS INTEGER) AS at,
+            r.disposition IS NOT NULL AS stopped
+          FROM control_request AS r WHERE ${asksRoundIn(body)}
+            AND CAST(json_extract(${body},'$.recordedAtMs') AS INTEGER)>${sinceMs} ORDER BY at,r.request_id`,
+      )
+      .map((row) => [row.work, row]),
+  );
 
 /** Where the one more round stands that a person asked for: it runs or ended,
  * what it waits for first, or what came before it. With `waits` the decision
