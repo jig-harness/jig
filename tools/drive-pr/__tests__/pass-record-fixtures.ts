@@ -2,10 +2,17 @@
  * drive-pr suite: a real driver held at one exact step of a pass, for the
  * tests that kill it there (`drive-pr-pass-record*.test.ts`).
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { pidAlive } from "../../../plugin/shared/drive/proc.ts";
-import { spawnDriveIn } from "./drive-loop-harness.ts";
+import { runDriveIn, spawnDriveIn } from "./drive-loop-harness.ts";
 
 /** Where in a pass the driver is held, in the order a pass reaches them. */
 export const PASS_STEPS = [
@@ -158,6 +165,69 @@ async function until(done: () => boolean, what: string): Promise<void> {
     if (Date.now() > end) throw new Error(`the driver never reached: ${what}`);
     await Bun.sleep(20);
   }
+}
+
+/** Whether the system refuses this user what process `pid` was started with. */
+function isHidden(pid: string): boolean {
+  try {
+    readFileSync(`/proc/${pid}/environ`);
+    return false;
+  } catch (error) {
+    return ["EACCES", "EPERM"].includes(
+      (error as NodeJS.ErrnoException).code ?? "",
+    );
+  }
+}
+
+/** A process of this user that hides its environment, as one in a container does. */
+export async function startHidden(): Promise<Bun.Subprocess> {
+  const text = [
+    'import { dlopen } from "bun:ffi";',
+    'const args = ["int", "u64", "u64", "u64", "u64"];',
+    'const libc = dlopen("libc.so.6", { prctl: { args, returns: "int" } });',
+    "libc.symbols.prctl(4, 0, 0, 0, 0);", // PR_SET_DUMPABLE
+    'console.log("hidden");',
+    "await Bun.sleep(60_000);",
+  ];
+  const hidden = Bun.spawn([process.execPath, "-e", text.join("\n")], {
+    stdout: "pipe",
+  });
+  await hidden.stdout.getReader().read();
+  return hidden;
+}
+
+/** The processes a start refused over, when hiding from it is all that speaks against them. */
+function refusedOverHidden(dir: string, stderr: string): string[] {
+  const why = /pass processes could not be inspected: (.*)/.exec(stderr)?.[1];
+  const named = [...(why ?? "").matchAll(/pid (\d+) \(/g)].map(
+    ([, pid = ""]) => pid,
+  );
+  const refused = why?.match(/environ read failed \(E(ACCES|PERM)\)/g) ?? [];
+  const agents = agentRuns(dir).map((run) => String(run.pid));
+  return refused.length === named.length &&
+    !named.some((pid) => agents.includes(pid))
+    ? named
+    : [];
+}
+
+/**
+ * The next start after a kill. It rightly refuses over a process of this user
+ * that began since and that it cannot read, and another program's container
+ * beside this test is one. Only then it starts once more, as a person does
+ * when that program has ended: with the same processes but the hidden ones.
+ */
+export async function startAgain(
+  { dir, stateDir, tree }: { dir: string; stateDir: string; tree: string },
+  args: string[],
+): ReturnType<typeof runDriveIn> {
+  const first = await runDriveIn(dir, stateDir, args, tree);
+  if (refusedOverHidden(dir, first.stderr).length === 0) return first;
+  const root = mkdtempSync(join(dir, "proc-"));
+  for (const name of readdirSync("/proc"))
+    if (name === "self" || (/^\d+$/.test(name) && !isHidden(name)))
+      symlinkSync(`/proc/${name}`, join(root, name));
+  const env = { DRIVE_PR_PROC_ROOT: root };
+  return runDriveIn(dir, stateDir, args, tree, { env });
 }
 
 /** Start a driver, wait until it stands at `step`, and SIGKILL it there. */

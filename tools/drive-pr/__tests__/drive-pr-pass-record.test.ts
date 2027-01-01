@@ -16,6 +16,8 @@ import {
   killDriverAt,
   livingAgents,
   PASS_STEPS,
+  startAgain,
+  startHidden,
 } from "./pass-record-fixtures.ts";
 import { lockRow } from "./state-rows.ts";
 
@@ -76,7 +78,7 @@ it.skipIf(process.platform !== "linux").each(PASS_STEPS)(
     }
     writeFileSync(join(at.dir, "release"), "");
     while (livingAgents(at.dir).length > 0) await Bun.sleep(20);
-    const last = await runDriveIn(at.dir, at.stateDir, args, at.tree);
+    const last = await startAgain(at, args);
     expect(last.stderr).not.toContain("unwitnessed pass");
     const later = agentRuns(at.dir).slice(ran);
     expect(later.length).toBeGreaterThan(0);
@@ -86,6 +88,31 @@ it.skipIf(process.platform !== "linux").each(PASS_STEPS)(
       later.flatMap((run) => run.beside).filter((p) => !own.has(p)),
     ).toEqual([]);
     expect(lockRow(at.stateDir, "pr-drive-999")).toBeNull();
+  },
+  120_000,
+);
+
+it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
+  "a start after a kill refuses over a process it cannot read, and goes on without it",
+  async () => {
+    const at = fixture("record-hidden");
+    const args = drive(agentCommand(at.dir));
+    await killDriverAt("between record and start", at, args);
+    writeFileSync(join(at.dir, "release"), "");
+    const hidden = await startHidden();
+    try {
+      const next = await runDriveIn(at.dir, at.stateDir, args, at.tree);
+      expectSpawnExit({ ...next, stdout: null }, 11);
+      expect(next.stderr).toContain(`pid ${hidden.pid} (`);
+      expect(agentRuns(at.dir)).toEqual([]);
+      const last = await startAgain(at, args);
+      expect(last.stderr).not.toContain("unwitnessed pass");
+      expect(agentRuns(at.dir).length).toBeGreaterThan(0);
+      expect(lockRow(at.stateDir, "pr-drive-999")).toBeNull();
+    } finally {
+      hidden.kill("SIGKILL");
+      await hidden.exited;
+    }
   },
   120_000,
 );
