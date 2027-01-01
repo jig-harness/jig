@@ -2022,7 +2022,9 @@ configuration and restart the Hub:
 
 Amounts are US dollars in quotes, and prices are per million tokens. A price for
 cached tokens that you leave out counts as the input price; give `cacheWrite`
-when the provider charges more for it. `timeZone` says where the day starts, UTC
+when the provider charges more for it. An agent program that does not report what
+it wrote to the cache has those tokens counted as input: for such a model, give
+the price of a cache write as `input`. `timeZone` says where the day starts, UTC
 without it. Name each model as the runner does.
 
 The Hub adds up all hosts. A launch takes `perRun` from the day until the run has
