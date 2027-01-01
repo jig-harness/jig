@@ -106,6 +106,11 @@ const HURT = {
   "its last read": added(ALONE, "pull-readiness"),
   "a read without an answer": added(ALONE, "readiness-attempt"),
   "its end": added(OPENED, "pull-settlement"),
+  "a request for one more round": {
+    pull: OPENED,
+    hurt: `INSERT INTO control_request VALUES ('work','again','${pull(OPENED)}','retry','person',1,'${MARK}',NULL)`,
+    heal: "DELETE FROM control_request WHERE request_id='again'",
+  },
   "its merge wish": {
     pull: ALONE,
     hurt: `INSERT INTO merge_wish VALUES ('work','${pull(ALONE)}','wish','{}')`,
@@ -215,7 +220,7 @@ type Name = keyof typeof HURT;
 const SETS: readonly (readonly Name[])[] = [
   ...(Object.keys(HURT) as Name[]).map((name) => [name]),
   ["its handover", "its own facts"],
-  ["a read without an answer", "its handover"],
+  ["a request for one more round", "its handover"],
   ["its merge wish", "its end"],
 ];
 
@@ -274,11 +279,6 @@ for (const [name, hurt, heal] of [
     "the write that opened a pull request, which all share, is damaged",
     `UPDATE effect SET evidence='${MARK}'||evidence WHERE reservation='open-${OPENED}'`,
     `UPDATE effect SET evidence=substr(evidence,${MARK.length + 1}) WHERE reservation='open-${OPENED}'`,
-  ],
-  [
-    "a request for one more round is damaged",
-    `INSERT INTO control_request VALUES ('work','again','${pull(OPENED)}','retry','person',1,'${MARK}',NULL)`,
-    "DELETE FROM control_request WHERE request_id='again'",
   ],
   [
     "a table is gone",

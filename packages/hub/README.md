@@ -3729,8 +3729,10 @@ Hold, stop, retry and merge still refuse a damaged item. The Inbox opened alone
 and the totals of past runs end with an error. So does every read when the disk
 or the database fails, or when the damage is in a record that several items
 share: the write that opened a pull request or a hold. A person's damaged request
-for one more round ends each read that shows a pull request. An order's damaged
-queue place ends the page of active work and a `work.list` by group.
+for one more round costs only its own pull request, which is shown as an item
+that can't be read: no review rounds, and no notice of it goes to a device. The
+pull requests to merge, opened alone, still end with an error then. An order's
+damaged queue place ends the page of active work and a `work.list` by group.
 
 Notices to devices go on for every other item. The damaged one gets none, and the
 number of ready pull requests leaves it out from the Hub's next look at it. One
@@ -3743,9 +3745,9 @@ out then, if that is within an hour. The Hub still refuses to store a change of
 an item whose records it can't read: it judges the change by them, and keeps with
 it what was news. Stored without that, a change could lose its notice or send it
 twice. The source is read again later, so the change is stored once the record is
-whole. Damage in a record that several items share, a damaged request for one
-more round, and any failure of the disk or the database still hold up all
-notices. The Hub keeps its place, so they go out once the read works again.
+whole. Damage in a record that several items share, and any failure of the disk
+or the database, still hold up all notices. The Hub keeps its place, so they go
+out once the read works again.
 
 **Before you go back to an earlier release,** take `hub.export` and
 `teams.configure` out of every grant with `allow` while this release still runs,
