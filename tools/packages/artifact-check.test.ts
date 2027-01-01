@@ -132,6 +132,30 @@ describe.skipIf(
     }
   });
 
+  test("only the Hub can import the two names of node:sqlite that its backup uses", () => {
+    const hub = { ...MANIFEST, name: "@jig/hub" };
+    const problems = (program: string, manifest = hub, expected = "@jig/hub") =>
+      artifactProblems(artifact(undefined, program + GOOD, manifest), {
+        expectedPackage: expected,
+      }).join(" ");
+    const names = 'import { backup, DatabaseSync } from "node:sqlite";';
+    expect(problems(names)).toBe("");
+    for (const name of ["@jig/harness", "@jig/dispatcher", "@jig/front"])
+      expect(problems(names, { ...MANIFEST, name }, name)).toContain(
+        "imports node:sqlite; only these built-in modules",
+      );
+    for (const program of [
+      'import { StatementSync } from "node:sqlite";',
+      'import { backup, constants } from "node:sqlite";',
+      'import * as db from "node:sqlite";',
+      'import db from "node:sqlite";',
+      'export { backup } from "node:sqlite";',
+      'await import("node:sqlite");',
+      'import { backup } from "sqlite";',
+    ])
+      expect(problems(program)).toContain("sqlite");
+  });
+
   test("the Hub artifact can import its listener while offline execution still denies binds", () => {
     const manifest = { ...MANIFEST, name: "@jig/hub" };
     const options = { expectedPackage: "@jig/hub" };
@@ -581,9 +605,10 @@ describe.skipIf(
       expect(problems(name, listens)).not.toContain("imports node:net");
     for (const name of ["@jig/probe", "@jig/front"])
       expect(problems(name, listens)).toContain("imports node:net");
-    // In these two, the one file that is that way.
+    // In these two, the one file that is that way, and the doctor's probe,
+    // which opens a connection and sends nothing.
     for (const [name, only, module] of [
-      ["harness", ["model-gateway.ts"], "net"],
+      ["harness", ["connection-probe.ts", "model-gateway.ts"], "net"],
       ["harness", ["codex-gateway.ts", "held-hosts.ts"], "https?"],
       ["harness", ["held-hosts.ts"], "http2"],
       ["dispatcher", ["host/registry-gateway.ts"], "net"],

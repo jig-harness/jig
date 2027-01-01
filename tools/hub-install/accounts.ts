@@ -131,7 +131,7 @@ function ensureHome(account: Account, layoutHome: string): void {
   chmodSync(layoutHome, 0o700);
 }
 
-function accountAt(
+export function accountAt(
   runner: Runner,
   name: string,
   home: string,

@@ -6,7 +6,10 @@ import type {
   RecoveredHubStorage,
 } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
-import type { WorkRepository } from "../../storage/work-repositories.ts";
+import {
+  trackerKeyStamp,
+  type WorkRepository,
+} from "../../storage/work-repositories.ts";
 import { type CursorOwner, ownerOf } from "./cursor.ts";
 import type { FeedQuery } from "./feed-read-slices.ts";
 import { createInboxItems, type InboxSnapshot } from "./inbox-items.ts";
@@ -165,7 +168,18 @@ export function dashboardState(
     position: FeedPosition,
   ): Promise<DashboardState> => {
     const owner: CursorOwner = ownerOf(access, epoch);
-    const key = JSON.stringify([owner, query]);
+    const key = JSON.stringify([owner, query, trackerKeyStamp(scoped)]);
+    // What a read past damage finds is not kept, and it needs nothing kept.
+    if (storage.damaged)
+      return await read(
+        storage,
+        turn,
+        access,
+        scoped,
+        visible,
+        query,
+        position,
+      );
     const match = saved.get(key);
     if (
       match &&

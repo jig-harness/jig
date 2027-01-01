@@ -33,7 +33,7 @@ import {
   type WorkResult,
 } from "../../packages/dispatcher/src/publisher/publish.ts";
 import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
-import { throttledRefusal } from "../../packages/dispatcher/src/effects/ledger.ts";
+import { throttledRefusal } from "../../packages/dispatcher/src/effects/rate-refusal.ts";
 
 export const REPO = "sample/widgets";
 export const BRANCH = "jig/issue-7-1";
@@ -124,7 +124,13 @@ interface TrackerIssue {
   labels?: { name: string }[];
   readonly created_at: string;
   updated_at: string;
+  /** Somebody else wrote it, and not the publisher's account. */
+  readonly isForeign?: true;
 }
+
+/** The node ID that GitHub gives an issue. */
+const nodeIdOf = ({ number }: Pick<TrackerIssue, "number">) =>
+  `issue-node-${number}`;
 
 /** GitHub's refusal of one request for a rate limit. */
 export interface Throttle {
@@ -214,10 +220,19 @@ function scriptedForge(headOf: (branch: string) => string) {
   async function handleGraphql(request: Request) {
     const { query, variables } = (await request.json()) as {
       query: string;
-      variables: { id: string; body: string };
+      variables: { id: string; body: string; ids?: readonly string[] };
     };
     const throttled = throttle("POST", "/graphql", query);
     if (throttled) return throttleAnswer(throttled);
+    if (query.includes("query JigIssueAuthors"))
+      return Response.json({
+        data: {
+          nodes: variables.ids?.map((id) => {
+            const found = script.issues.find((one) => nodeIdOf(one) === id);
+            return found ? { id, viewerDidAuthor: !found.isForeign } : null;
+          }),
+        },
+      });
     if (variables.id !== script.reviewThread)
       return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
     if (query.includes("mutation JigReply")) {
@@ -295,7 +310,14 @@ function scriptedForge(headOf: (branch: string) => string) {
   ): Promise<Response | undefined> {
     if (pathname === `/repos/${REPO}/issues`) {
       if (request.method === "GET")
-        return Response.json([...script.issues].reverse());
+        return Response.json(
+          script.issues
+            .map(({ isForeign: _, ...one }) => ({
+              ...one,
+              node_id: nodeIdOf(one),
+            }))
+            .reverse(),
+        );
       const asked = (await request.json()) as { title: string; body: string };
       const at = nextIso();
       const created: TrackerIssue = {

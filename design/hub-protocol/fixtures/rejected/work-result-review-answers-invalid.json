@@ -1,0 +1,18 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "res-review-answers-02",
+  "payload": {
+    "idempotencyKey": "proposal:rev-answers-2",
+    "workId": "pull:github:1:7",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "proposal",
+    "outcome": "proposed",
+    "evidenceRevision": 1,
+    "reviewAnswers": [
+      { "threadId": "PRRT_1", "answer": "rejected", "body": "no text allowed" }
+    ],
+    "completedAtMs": 1765900040000
+  }
+}

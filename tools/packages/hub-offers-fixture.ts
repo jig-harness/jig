@@ -1,3 +1,4 @@
+import { claimRulesFor } from "../../packages/hub/src/program/claim-rules.ts";
 import { providerRefusalFor } from "../../packages/hub/src/program/provider-policy.ts";
 // Scope: a whole in-process Hub with one host that can join it, the governed
 // reads of one issue behind it, and what a host does with an offer.
@@ -113,6 +114,7 @@ export function feedOf(
 export async function openOffers({
   partition = true,
   withoutDeclines = false,
+  readCapacity,
   checkProviderPolicy = false,
   rollout,
   wrapLog,
@@ -121,18 +123,21 @@ export async function openOffers({
   dashboardApprovalHosts,
   agentQuestions,
   sourceInstanceClaimKeys = false,
+  payingAccounts,
   forgeId = FORGE,
   relay,
   pickupLabel,
   repositories = [{ repositoryId: String(REPO_ID), repoId: REPO }],
   scope = SCOPE,
 }: {
+  /** The call budget of the fixture forge. */
+  readCapacity?: number;
   /** The dashboard's files, where a test opens the page. */
   relay?: NonNullable<Parameters<typeof openHub>[2]>["relay"];
   /** Optional GitHub pickup label protected from follow-up label removals. */
   pickupLabel?: string;
   /** The repositories configured in the Hub, by ID and offer name. */
-  repositories?: readonly { repositoryId: string; repoId: string }[];
+  repositories?: NonNullable<Parameters<typeof openHub>[2]>["repositories"];
   /** The repository names the joining host's grant allows. */
   scope?: typeof SCOPE;
   /** The hosts whose agents are known not to reach the dashboard. */
@@ -140,6 +145,8 @@ export async function openOffers({
   agentQuestions?: (() => boolean) | undefined;
   /** Whether the stored claim keys name the source instance. */
   sourceInstanceClaimKeys?: boolean;
+  /** The accounts whose payers the administrator allowed. */
+  payingAccounts?: NonNullable<Parameters<typeof openHub>[2]>["payingAccounts"];
   /** The forge of the repository, where a test needs GitHub's own name. */
   forgeId?: string;
   /** The authors whose pull requests the Hub takes over. */
@@ -170,6 +177,7 @@ export async function openOffers({
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     ...(agentQuestions ? { agentQuestions } : {}),
     sourceInstanceClaimKeys,
+    payingAccounts,
     withoutDeclines,
     ...(checkProviderPolicy
       ? {
@@ -178,6 +186,10 @@ export async function openOffers({
           ) => providerRefusalFor(source)(...args),
         }
       : {}),
+    claimRules: {
+      isEpic: (...args) => claimRulesFor(sourceRef).isEpic(...args),
+      listedValues: (id) => claimRulesFor(sourceRef).listedValues(id),
+    },
     pickupLabels: ["ready"],
     githubParking: (repositoryId, scope) =>
       githubParkingFor(sourceRef)(repositoryId, scope),
@@ -198,6 +210,7 @@ export async function openOffers({
       get: (_, key) => Reflect.get(hub.hub, key, hub.hub),
     }),
     nowMs: scratch.clock.now,
+    ...(readCapacity === undefined ? {} : { capacity: readCapacity }),
     forgeId,
     ...(teamRepositories ? { teamRepositories } : {}),
     ...(takeOverAuthors ? { takeOverAuthors } : {}),

@@ -4,10 +4,11 @@
 // A refusal for a rate limit applied nothing, and throws `GitHubRateLimited`.
 import { withoutHubMark } from "@jig/protocol/hub-mark";
 import {
-  type EarlierComment,
+  type AuthoredComment,
+  claimsFollowup,
   type EarlierLine,
   earlierLineOf,
-  isVouched,
+  vouchedComments,
 } from "@jig/protocol/earlier-line";
 import {
   GitHubRateLimited,
@@ -112,6 +113,7 @@ export function githubApi(api: string, repo: string, token: () => string) {
     try {
       const response = await fetch(`${api}/repos/${repo}${path}`, {
         method,
+        keepalive: method.toUpperCase() === "GET",
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: bearer,
@@ -189,6 +191,37 @@ export function githubForge(api: string, repo: string, token: () => string) {
       .find((shown) => shown && matches(shown, branch, baseBranch));
   }
 
+  /** A permission that cannot be read never counts as one. Where it could still
+   * decide, this throws, and the host asks again later. */
+  async function provenLine(
+    comments: readonly AuthoredComment[],
+    forFollowup: boolean,
+    signal: AbortSignal,
+  ): Promise<EarlierLine> {
+    let failure: Unanswered = new Unanswered(
+      "GitHub did not say who can write",
+    );
+    const judged = await vouchedComments(
+      comments,
+      (body) => forFollowup && claimsFollowup(body),
+      async (login) => {
+        // Every further question would meet the same limit.
+        if (failure instanceof GitHubRateLimited) return undefined;
+        const path = `/collaborators/${encodeURIComponent(login)}/permission`;
+        try {
+          return readable(await ask(path, undefined, "GET", signal));
+        } catch (error) {
+          if (!(error instanceof Unanswered)) throw error;
+          failure = error;
+          return undefined;
+        }
+      },
+    );
+    const line = earlierLineOf(judged.comments);
+    if (judged.isUnread && line.followupUnproven) throw failure;
+    return line;
+  }
+
   async function create(pull: PullRequest): Promise<Opened> {
     const { status, body } = await ask("/pulls", {
       title: pull.title,
@@ -237,24 +270,30 @@ export function githubForge(api: string, repo: string, token: () => string) {
     create,
 
     /** What the earlier dispatcher line has recorded on a pull request by now.
-     * All pages together get the time of one request. */
-    async earlierLine(prNumber: number): Promise<EarlierLine> {
-      const comments: EarlierComment[] = [];
+     * All requests together get the time of one. Only `forFollowup` asks who
+     * may say that the follow-up is made: without it, nobody counts. */
+    async earlierLine(
+      prNumber: number,
+      forFollowup = false,
+    ): Promise<EarlierLine> {
+      const comments: AuthoredComment[] = [];
       const signal = AbortSignal.timeout(DEADLINE_MS);
       for (let page = 1; page <= COMMENT_PAGES; page += 1) {
         const path = `/issues/${prNumber}/comments?per_page=${COMMENTS}&page=${page}`;
         const shown = readable(await ask(path, undefined, "GET", signal));
         if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
         comments.push(
-          ...shown
-            .map(object)
-            .map(({ body, created_at, author_association, user }) => ({
+          ...shown.map(object).map(({ body, created_at, user }) => {
+            const { type: kind, id, login } = object(user);
+            return {
               body: String(body ?? ""),
               createdAt: String(created_at ?? ""),
-              vouched: isVouched(author_association, object(user).type),
-            })),
+              author: { kind, id, login },
+            };
+          }),
         );
-        if (shown.length < COMMENTS) return earlierLineOf(comments);
+        if (shown.length < COMMENTS)
+          return await provenLine(comments, forFollowup, signal);
       }
       throw new Unanswered(`#${prNumber} has too many comments to read`);
     },

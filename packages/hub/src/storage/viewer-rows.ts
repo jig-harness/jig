@@ -1,6 +1,6 @@
 // Scope: find the stored rows about viewers that no longer read as this
-// release writes them: grants, profiles, the group mapping, tokens, sessions
-// and work requests. It tells their kind and number and nothing they hold.
+// release writes them: grants, profiles, the group mapping, teams, tokens,
+// sessions and work requests. It tells their kind and number and nothing they hold.
 import { sql } from "drizzle-orm/sql";
 import type { GroupGrant } from "../core/viewer/group-access.ts";
 import {
@@ -8,6 +8,7 @@ import {
   type LiveViewerGrant,
   type ViewerTokenRecord,
 } from "../core/viewer/ports.ts";
+import { storedAgentTerms } from "../core/viewer/topic-reach.ts";
 import {
   HubStorageError,
   type Queries,
@@ -15,12 +16,14 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { parseStoredJson } from "./records.ts";
+import { teamOf } from "./team-records.ts";
 import { decodeRequest, type StoredControl } from "./viewer-request.ts";
 
 export const VIEWER_ROW_KINDS = [
   "grant",
   "profile",
   "group-mapping",
+  "team",
   "token",
   "session",
   "request",
@@ -91,7 +94,9 @@ type TokenField =
   | "requestKey";
 
 /** The fields that a reader of each kind relies on. */
-const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
+const FIELDS: Readonly<
+  Record<Exclude<ViewerRowKind, "request" | "team">, Check>
+> = {
   grant: shaped<GrantField>({
     version: oneOf(1),
     status: oneOf("active", "revoked"),
@@ -121,7 +126,7 @@ const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
         group: text,
         repositories: either(oneOf("all"), texts),
         capabilities: texts,
-        fleetScope: oneOf("none", "all"),
+        fleetScope: oneOf("none", "all", "team-scoped"),
       }),
     ),
     source: maybe(shaped({ issuer: text, groupClaim: text })),
@@ -136,6 +141,7 @@ const FIELDS: Readonly<Record<Exclude<ViewerRowKind, "request">, Check>> = {
     grantRevision: whole,
     requestKey: text,
     sessionHash: maybe(text),
+    forAgent: maybe((value) => storedAgentTerms(value) !== undefined),
     rotation: maybe(
       shaped<keyof NonNullable<ViewerTokenRecord["rotation"]>>({
         successorId: text,
@@ -169,7 +175,12 @@ type ReadPage = (after: string) => readonly CheckedRow[];
 
 /** The newest event of each person, which is the only one that is read. */
 const events =
-  (db: Queries, family: string, kind: keyof typeof FIELDS): ReadPage =>
+  (
+    db: Queries,
+    family: string,
+    kind: Exclude<ViewerRowKind, "request">,
+    isIntact: (id: string, body: string) => boolean,
+  ): ReadPage =>
   (after) =>
     db
       .all<{ id: string; body: string }>(
@@ -179,7 +190,10 @@ const events =
               WHERE p='directory' AND family=${family} AND entity=e.entity)
           ORDER BY entity LIMIT ${PAGE_ROWS}`,
       )
-      .map(({ id, body }) => ({ id, kind, intact: reads(kind, body) }));
+      .map(({ id, body }) => ({ id, kind, intact: isIntact(id, body) }));
+
+const shapes = (db: Queries, family: string, kind: keyof typeof FIELDS) =>
+  events(db, family, kind, (_id, body) => reads(kind, body));
 
 interface StoredCredential {
   readonly id: string;
@@ -233,9 +247,10 @@ export function viewerRowReads(read: Queries) {
     ): Promise<ReadonlyMap<ViewerRowKind, number>> {
       const damaged = new Map<ViewerRowKind, number>();
       for (const readPage of [
-        events(read, "viewer", "grant"),
-        events(read, "viewer-profile", "profile"),
-        events(read, "group-grants", "group-mapping"),
+        shapes(read, "viewer", "grant"),
+        shapes(read, "viewer-profile", "profile"),
+        shapes(read, "group-grants", "group-mapping"),
+        events(read, "team", "team", (id, body) => !!teamOf(id, body)),
         credentials(read),
         requests(read),
       ]) {

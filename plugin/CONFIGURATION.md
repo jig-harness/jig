@@ -193,6 +193,80 @@ field only to override the derivation:
 | Draft or Ready on opening | `drive.reviews_drafts: false` means Ready | How a pull request opens | `pull_requests.open_as` |
 | Agent runtime | The variables the runtime sets (`CLAUDECODE` for Claude Code, `CODEX_…` for Codex) | Which row of `routing.models` and `routing.efforts` a route is translated through | none |
 
+## Configuration a drive reads from the base branch
+
+The driver and its passes read the repository layer for these settings from
+`.config/jig.yaml` at the commit in `DRIVE_PR_POLICY_BASE`, the base of the
+pull request. When that base is not the integration branch (a stacked pull
+request), they read it from the integration branch, at the commit in
+`DRIVE_PR_POLICY_BOUND`. Nobody has reviewed the layer below yet, so it cannot
+drop a required check, name another reviewer or raise a limit for the layers
+above it. The user file, environment overrides and command-line options keep
+their usual precedence. Interactive sessions continue to use the working tree.
+
+`JIG_OVERLAY` still names another file. A file outside the checkout belongs to
+the host, where no pull request can edit it, and is read as it is. A file
+inside the checkout is read as the same commit holds it. A drive stops when the
+file that `JIG_OVERLAY` names does not exist there.
+
+A pull request that targets another long-lived branch, such as a release
+branch, is judged by the integration branch as well. To judge it by its own
+base, name that branch in `DRIVE_PR_BASE_BRANCH` for the run.
+
+- Reviewer identity and evidence come from `review.reviewer_app`,
+  `review.reviewer_check_pattern`, `review.reviewer_evidence`, `review.bots`,
+  `review.sticky_marker`, `review.reviewed_sha_marker`,
+  `review.skip_notice_marker` and `review.severity_formats`. The timing of the
+  Ready transition comes from `pull_requests.mark_ready`.
+- Code-scanning findings count as `review.code_scanning_severities` and
+  `review.scanner_apps` say.
+- CI certification uses `ci.required_checks` and `ci.hold_label` from the base.
+- The driver reads `drive.max_total_rounds` and `drive.max_wall_clock_hours`
+  from the base when it sets the launch's round and wall-clock limits, and
+  `drive.ci_repair_rounds`, `drive.pass_deadline_retries` and
+  `drive.pass_transport_retries` when it sets how often a pass may be tried
+  again.
+- The size budget (`pull_requests.size_budget`) and the growth signal
+  (`drive.growth_rounds`, `drive.growth_ratio`, `drive.growth_floor_lines`)
+  come from the same commit, always from `.config/jig.yaml` at the top of the
+  repository. They take no value from the host's files or from the environment.
+- A pass selects its local validation from `gates.command`,
+  `drive.validation_plan_command` and `drive.change_areas_catalog` on the base.
+  Commands run in the worktree so they can check the proposed changes.
+  The catalog setting selects the path. Catalog contents follow the reader's
+  own base lookup rules. The post-merge `followup` procedure reads its
+  validation-plan command from its working tree.
+
+The drive names a setting above once if the pull request proposes another value
+in the file that the drive reads. It does not name the size budget and the
+growth settings while `JIG_OVERLAY` names another file or `JIG_CONSUMER_ROOT` a
+folder below the top of the repository, nor any setting while the file lies
+outside the checkout. The new value takes effect once it lands
+on the branch that the drive reads. If the driver cannot read or validate the configuration of the base or,
+for a stacked pull request, of the integration branch, it stops and names the
+reason. It reads again for about 40 seconds first, so a short network failure
+does not end a drive. A spent GitHub rate limit is waited for between rounds
+when its reset is near, and otherwise stops the drive until the reset.
+A base that has no configuration file yet takes the ordinary defaults and the
+host's configuration layers. The drive stops instead when `.config/jig.yaml` is
+in the checkout but git does not track it there, or when its folder on the base
+is a link or a submodule (a link to a folder that the base holds without such a
+file is harmless). The drive would otherwise ask for no reviewer and no check.
+To drive such a repository, name a file outside it in `JIG_OVERLAY`, an empty
+one if nothing is to be set. A size budget behind such a link or submodule does
+not apply then, because the budget is only ever read from the repository.
+
+`drive.max_rounds` still supplies the checkout's default for `--max-rounds`.
+It sets the launch's budget within the base's total ceiling. Polling settings
+control how long or how often to look for evidence. `drive.reviews_drafts`
+supplies an explanation while waiting for the reviewer and helps choose how to
+open new pull requests. These settings use the checkout because they govern
+launch, timing or diagnostics. Configuration the gate command itself consumes,
+such as `gates.dispatch_fast`, is read by the command under its own rules.
+The review skill's `review.job_pattern` and `review.required_checks` describe
+its own publication checks and still use the checkout. The drive verifies its
+reviewer's evidence and the required CI checks independently.
+
 ## `gates`
 
 | Field | Type | When absent | Read by | What it does |
@@ -238,7 +312,7 @@ under the same key. The [epic closure sweep](skills/do-item/README.md#the-epic-c
 | `review.reviewer_check_pattern` | anchored regular expression | The known app's own (`^CodeRabbit$` for `coderabbitai`), else `^ai[ _-]?review(\s*\(.+\))?$`, used once a reviewer is expected | drive-pr, dispatch | Name of the posting reviewer's check run. Matched case-insensitively, so `^ai review$` also matches `AI Review`; POSIX classes such as `[[:space:]]` are accepted. Without `review.reviewer_app`, reviewer checks are recognised by name from any app and the summary comment is accepted only from `review.bots`. `DRIVE_PR_REVIEWER_CHECK` overrides it |
 | `review.reviewer_silent_pulls` | integer from 2 to 100 | 3 | hub | The number of distinct monitored heads on the managed base that must each have waited for the configured reviewer for at least 30 minutes. The hub monitors pull requests it opens or takes over, including those from configured authors. If GitHub shows no activity from that reviewer in the same interval, Jig holds new pickups and affected repair rounds until the reviewer reports again or no heads wait. Drafts count when `drive.reviews_drafts` is true or the reviewer has a pending check on the head. |
 | `review.reviewer_evidence` | `sticky` or `review_object` | The known app's own (`review_object` for `coderabbitai`), else `sticky` | drive-pr, dispatch | Where the reviewer records the commit it reviewed. `sticky`: a summary comment carrying `review.sticky_marker`, stamped with `review.reviewed_sha_marker`. `review_object`: the pull-request reviews `<app>[bot]` submits, each naming its commit, read with the reviewer's check run on the head: a review naming the head, or a run completed on the head with no later review, is a review of it, and the findings in those reviews' bodies that no thread carries (CodeRabbit's outside-diff, nitpick, duplicate and follow-up comments) are summary-only findings the drive answers before it converges (only for a reviewer whose built-in profile names a body format, today `coderabbitai`, whether it is the configured reviewer or a named draft-skipping reviewer; another review-object reviewer's bodies are not read); a run titled `Review paused…` or `Review skipped…` stops the drive with [`REVIEW_SKIPPED`](protocol/drive-exits.md), except a draft skip, which on a draft the drive marks Ready and waits on, and on a Ready PR waits on. With no check run, CodeRabbit's current skip comment from `<app>[bot]` is a draft skip only when it includes the `Draft PR not reviewed` heading. `review_object` needs `review.reviewer_app`, and where a reviewer is expected (`review.reviewer_app` or a check-run pattern is set), `arm-drive.ts` refuses it without an app, or `sticky` for an app known to submit reviews. `DRIVE_PR_REVIEWER_EVIDENCE` overrides it |
-| `review.draft_skipping_reviewers` | list of GitHub App slugs | none | drive-pr | Reviewers that skip draft pull requests. A drive that converges on a Ready pull request (one it just marked Ready included) waits until each has a check run on the head that started after the pull request was last marked Ready (the newest `ready_for_review` event on its timeline): a known app's run recognised by its check name, any other by its app. It then gates once more so what they posted is worked like any other round's findings, and only then reports convergence. The wait is bounded per head by `DRIVE_PR_READY_REVIEW_WAIT` (default 1800 seconds, `0` stops on the first reviewer that has not reported); when it is spent the drive exits `4`, or `1` when the forge could not be read. A reviewer that answers the Ready pull request with a run titled `Review paused…` or `Review skipped…` ends the drive at once with exit `4`. The wait comes before the CI hold is released and before a red final CI is repaired. Name only a reviewer that really runs on every Ready head: one that skips or pauses keeps the drive from converging. The merge-ready announcement (`announce-merge-ready.ts`) waits, exiting `4`, on the same condition. Listing the app that supplies the `review_object` evidence is redundant when convergence already waited for its run after the latest Ready mark. If the same commit is marked Ready again, a run after the new Ready mark is needed. Read only from the base branch's `.config/jig.yaml` (the commit in `$DRIVE_PR_POLICY_BASE`, which a standalone status gate, announcement or summary enumeration resolves itself), so the user file, `JIG_OVERLAY`, `JIG__` variables and the pull request's own file never set it; a stacked layer's list adds to the integration branch's. A drive that cannot read the base policy uses the list it last read there, or before that the list in its user or environment configuration (never the pull request's own checkout or an overlay), and says so; when neither names it, the drive fails closed (exit `1`) rather than converge without knowing which reviewers it must wait for. A named reviewer whose built-in profile names a review-body format has its review-body summary-only findings read beside the configured reviewer's. The first positive observation on a head gates once more, even when the drive had not waited, so findings posted between the converged gate and that check are read; the re-gate is bounded to one per head |
+| `review.draft_skipping_reviewers` | list of GitHub App slugs | none | drive-pr | Reviewers that skip draft pull requests. A drive that converges on a Ready pull request (one it just marked Ready included) waits until each has a check run on the head that started after the pull request was last marked Ready (the newest `ready_for_review` event on its timeline): a known app's run recognised by its check name, any other by its app. It then gates once more so what they posted is worked like any other round's findings, and only then reports convergence. The wait is bounded per head by `DRIVE_PR_READY_REVIEW_WAIT` (default 1800 seconds, `0` stops on the first reviewer that has not reported); when it is spent the drive exits `4`, or `1` when the forge could not be read. A reviewer that answers the Ready pull request with a run titled `Review paused…` or `Review skipped…` ends the drive at once with exit `4`. The wait comes before the CI hold is released and before a red final CI is repaired. Name only a reviewer that really runs on every Ready head: one that skips or pauses keeps the drive from converging. The merge-ready announcement (`announce-merge-ready.ts`) waits, exiting `4`, on the same condition. Listing the app that supplies the `review_object` evidence is redundant when convergence already waited for its run after the latest Ready mark. If the same commit is marked Ready again, a run after the new Ready mark is needed. Read only from the base branch's `.config/jig.yaml` (the commit in `$DRIVE_PR_POLICY_BASE`, which a standalone status gate, announcement or summary enumeration resolves itself), so the user file, `JIG_OVERLAY`, `JIG__` variables and the pull request's own file never set it; a stacked layer's list adds to the integration branch's. If the draft-skipping reviewer list cannot be read after the driver has validated its base configuration, the reader uses the list it last read there, or before that the list in its user or environment configuration (never the pull request's own checkout or an overlay), and says so; when neither names it, the drive fails closed (exit `1`) rather than converge without knowing which reviewers it must wait for. A named reviewer whose built-in profile names a review-body format has its review-body summary-only findings read beside the configured reviewer's. The first positive observation on a head gates once more, even when the drive had not waited, so findings posted between the converged gate and that check are read; the re-gate is bounded to one per head |
 | `review.reviewer_poll_max_seconds` | positive integer | `300` | drive-pr | Ceiling for the wait between polls on the same head in `AWAITING_REVIEWER` or `STALE_REVIEW`. It starts at `--interval` (30 seconds by default) and doubles after each poll until it reaches the ceiling. Set the ceiling at or below `--interval` to keep a fixed interval |
 | `review.sticky_marker` | text | The [reviewer markers](protocol/comment-markers.md#the-kinds-that-carry-markers) | drive-pr, dispatch | Text identifying the reviewer's summary comment. Read only when a reviewer is expected. `DRIVE_PR_STICKY_MARKER` overrides it |
 | `review.reviewed_sha_marker` | text | `ai-reviewed-sha` | drive-pr, dispatch | Marker for the commit the reviewer reviewed, inside that comment. Read only when a reviewer is expected. `DRIVE_PR_SHA_MARKER` overrides it |
@@ -811,6 +885,7 @@ not resolve it either.
 | `drive.load_guard_command` | shell command | No load guard | drive-pr | Waits until the machine can take a round's heavy checks. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. |
 | `drive.dependency_install` | map of recognized lockfile names to shell commands | Use the built-in frozen install for each recognized lockfile | drive-pr, resolve-conflicts | Replaces the command run from the lockfile's directory before validating a base merge that changed dependency inputs. Use a command that fails if the lockfile would need rewriting. A driver pass reads this setting from its trusted policy. The [repository commands chapter](protocol/repo-commands.md) gives the invocation and deadline. |
 | `drive.change_areas_catalog` | path, relative to the root or absolute | No catalog: `--area` unchecked, no area-based agent routing, no serialized areas | drive-pr, do-item, review, decide, work-batch, change-areas, resolve-conflicts, resolve-review-comments, dispatch | The repository's [change-area catalog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (YAML with an `areas:` map). The [change-areas](skills/change-areas/README.md) skill validates the whole catalog against [its schema](skills/change-areas/README.md#the-catalog) and resolves a change against it. The plugin reads each area's `paths` and `generated[].source` globs, `labels`, `tracker.labels` and `tracker.flags` (`linear:` is the older spelling of the `tracker:` block), `serialize` and `agent`, through one reader that refuses an area whose globs, labels, `tracker` block or `serialize` are malformed, with the field at fault; `agent` and the rest of the area are passed through unchecked. `resolve-conflicts` also reads each area's `generated[].outputs` and `command` (see `resolve_conflicts.generated`), and its history report proposes `serialize` for the areas its conflict hotspots lie in (`history.ts --propose-serialize`). The dispatcher reads the catalog from the default branch as the forge holds it, as it reads its `dispatch` section, so it must be a repository-relative path there; an area marked `serialize: true` has its pull requests driven one at a time, and no pickup whose footprint reaches it starts while other work in flight touches it, except that an [expedited pickup](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#expedited-pickup) (`dispatch.overlap.expedite`) is not held behind an open pull request ([`dispatch`](#dispatch)). `file-deferred.ts` (resolve-review-comments) reads each area's `tracker.labels` for the label of each group the label taxonomy requires beyond the size, from the areas covering the file a deferred finding's review thread is on. `do-item determine_agent --catalog` overrides it for one run |
+| `drive.change_areas_fields` | map with optional `area` and `validation` maps, each from a field name (non-empty, without whitespace or dots, not a built-in field, `__proto__`, `prototype` or `constructor`) to its type: `boolean`, `string`, `string[]`, or a nonempty list of distinct non-empty, non-whitespace strings | Only built-in catalog fields are accepted; unknown fields fail closed | change-areas, review, followup, file-issue | Extra fields the repository adds to its change-area catalog (`drive.change_areas_catalog`) on each area or its `validation` block, using the same `FieldExtensions` types a composer passes in code. Explicit composer `options.fields` win wholesale, and an explicit `--catalog` flag or composer `options.catalogPath` is standalone and does not read Jig configuration; otherwise `change-areas resolve`, `change-areas check`, `file-issue` (via `change-areas resolve`), and `followup` (when `drive.validation_plan_command` is unset) read this declaration from the merged configuration layers (user, repository `.config/jig.yaml`, environment). Where `change-areas resolve` is given a base (`--worktree --base`, a pull request's base branch, `--files` with `--base`; `followup` gives the commit of its policy branch), the repository file and the catalog are read from that base, never from the change: a branch cannot declare a field for itself, and a base without the catalog, or one this clone does not hold, is refused. `change-areas check` reads the checkout. `review` (when `drive.validation_plan_command` is unset) reads it from the trusted base snapshot with `JIG_USER_LAYER=off`. Undeclared catalog fields fail closed with their area and field name; built-in field redeclarations are rejected at their configuration path (`drive.change_areas_fields.<scope>.<field>`) |
 | `drive.status_poll.waiting_share` | number from 0 to 1 | `0.25` | drive-pr | Fraction of each GitHub quota below which waiting reads slow down. The status probe and the driver's optional final-CI and takeover polls use the more restrictive of REST core and GraphQL in the quota owner's local budget. Below the share, polling slows. At or below one fifth of the share (5% of either quota by default), optional polls wait for reset within their existing deadlines. Set the share to `0` to disable budget-based delays. The outbound cost ledger attributes the delay to the limiting window. Without a usable balance, unchanged evidence still backs off. |
 | `drive.status_poll.max_interval_seconds` | whole number of seconds from 5 to 3600 | `300` | drive-pr | Maximum interval for an unchanged pull request or a low balance, subject to the base interval set by `--interval`. A change in the observed head, checks, review or threads restores the base cadence, subject to the budget. A pause for a nearly exhausted budget may last longer, within the probe's wall-clock timeout. |
 | `drive.reviews_drafts` | `true`, `false` | Unknown | drive-pr, do-item | Whether the AI reviewer reviews draft pull requests. The drive uses it to explain a draft waiting for a review; `false` also makes new pull requests open Ready unless `pull_requests.open_as` says otherwise |
@@ -849,7 +924,8 @@ drive:
 **What you accept.** With bypass on, a pass can do anything this host's
 account can: use every credential it holds, push wherever those credentials
 may push, change any other checkout on the machine, and call anything the
-network lets it reach. So opt in after checking what that account reaches.
+network lets it reach. So opt in after checking what that account reaches:
+[`jig doctor` reports it](#what-a-pass-can-reach-from-this-host).
 Claude Code's `bypassPermissions` still honours explicit ask rules, tools that
 need a person and the checks before removing critical paths; Codex's flag runs
 with no sandbox and no approvals at all. The drive's command hook refuses
@@ -898,6 +974,50 @@ hooks there run and a `permissions.defaultMode` of `acceptEdits` applies, while
 `bypassPermissions` there and allow rules do not. Treat a drive of a pull request
 you do not trust as running that pull request's code on this host.
 
+### What a pass can reach from this host
+
+`jig doctor` probes what the pass of a standalone drive could reach if the
+drive were started from the same shell, for each recorded tool a drive has a
+pass for. Three checks per tool, `pass:<tool>:places`, `:network` and
+`:environment`, say what is:
+
+- **reachable** (a warning): a private place in the home directory opens for
+  reading (the tool's own folder, with its sign-in, among them), a connection to an address outside opens, or a variable named like
+  a credential is set;
+- **denied**: the probe itself was refused, or, on Linux, the pass has no
+  network interface but loopback. For the network this speaks of a direct connection
+  to that one address, not of others or of a relay inside the confinement;
+- **could not be tested**: the probe had no answer, a folder cannot be listed
+  but may still give a file by name, a place, or a folder a link to it leads through, is closed only by a mode that this
+  account owns and can change, a variable names a proxy where no direct
+  connection opens, or the tool's own configuration can put a
+  sandbox around a pass's commands (Codex without `drive.codex_bypass`), which
+  the doctor cannot look into.
+
+For Codex, the places and network checks report an account-reachable target as
+reachable by a pass only when `drive.codex_bypass: true` and
+`drive.codex_pass_args` is empty. With any `drive.codex_pass_args`, these
+targets are reported as "could not be tested" because the doctor has not tried
+the arguments against Codex. The environment check warns when a variable named
+like a credential is set, regardless of either setting.
+
+To ask about the network, each run opens one connection to `1.1.1.1`, port 443,
+sends nothing and closes it. With `jig doctor --offline`, Jig opens no
+connection of its own and asks Claude Code not to; the network check
+then says "could not be tested (switched off)", never "denied". Without it,
+Claude Code can go online when the doctor has it list its plugins.
+
+A place that does not exist is listed as not there. The list of places is
+fixed: a tool's folder moved by a variable such as `CODEX_HOME` is not on it.
+The doctor opens a place and closes it unread, and prints names, never a value. The report changes no exit code and
+stops no drive. It is probed on Linux and macOS and skipped elsewhere.
+
+It says what the operating system lets the pass do. Claude Code's permission
+rules can still refuse a single call, but a command they allow runs with the
+whole account's reach; a sandbox set in Claude Code's own settings is not
+looked at. A drive the dispatcher's service starts has that service's
+environment, not this shell's.
+
 ## `autonomy`
 
 How far an agent may decide without asking a person. The level changes
@@ -935,7 +1055,8 @@ the base branch's commit at its start and before every round, so a pull
 request retargeted at another base is read from the new one at the next
 round. When that commit or its file cannot be read (the base is not in the
 clone, git fails, the file does not parse or names an invalid ceiling or
-class list), the policy fails closed: the ceiling is `attended`, the only
+class list), the [driver stops with the reason](#configuration-a-drive-reads-from-the-base-branch).
+A pass that meets such a policy fails closed: the ceiling is `attended`, the only
 park classes are `escalated`, `human-decision` and `human-thread`, and the
 printed line tells the pass to park every new decision under
 `human-decision` until the policy reads; a deferral already decided is carried
@@ -1046,7 +1167,7 @@ it. Until then, opt in only to take part in that measurement.
 | `issue_tracker.labels.pattern_prefix` | text | `pattern:` | do-item, reflect, review-reflections | A recurring pattern's label is `<prefix><slug>`; a [reflection class](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reflection-class)'s issue is `<prefix><class>` |
 | `issue_tracker.labels.batch_sizes` | list of sizes | `[xs, small, medium]` | do-item, work-batch | Sizes whose issues the batch check may group into one pull request. Each entry is read as a size value or as the label of one, so the list keeps working whatever store the size facet is in |
 | `issue_tracker.labels.extractable_tails` | list of labels | `<hitl>`, `<hitl>:legal`, `<hitl>:tactical`, `<manual_ops>`, `<followup>` | do-item, accept-epic | Labels on open sub-issues an epic may hand off at closure. A configured list replaces the label defaults. The configured `ops_pending` state also identifies a person check |
-| `issue_tracker.person_checks` | issue key | The sweep refuses to transfer person checks | do-item | Key of the standing open issue that receives person-only checks and outstanding operator steps at epic closure, or when `do-item epic-sweep --settle-followups` settles an `ACCEPT-WITH-FOLLOWUPS` verdict |
+| `issue_tracker.person_checks` | issue key | The sweep refuses to transfer person checks | do-item | Key of the standing open issue that receives person-only checks and outstanding operator steps at epic closure, or when `do-item epic-sweep --settle-followups` closes an epic on an `ACCEPT-WITH-FOLLOWUPS` verdict |
 | `issue_tracker.types` | map from a [work type](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) to a list of labels | `bug`, `feature`, `improvement`, `task` and `spike`; `bug` marked by `issue_tracker.labels.bug`, each other type by `<type>` and `type:<type>` | do-item, drive-pr, file-issue, reflect, work-batch, dispatch, resolve-review-comments | The repository's work types and the labels that mark each. Its keys are the type set: a default type left out is dropped with its row in `do_item.work_types`, and a type outside the default list needs a complete row there. A type name is lowercase letters, digits, `-` and `_`; `unknown` is never one. Refused: a label listed under two types (ignoring case), a label the GitHub adapter uses for a workflow state or a priority (it removes those from an issue's labels), an empty map, and `bug` naming other labels than `issue_tracker.labels.bug` when both are set. `do-item determine_type` types an item by the first of: its type facet, as the work type whose entry lists it (or that it names); the tracker's own issue type matched to a type name ignoring case (GitHub's issue types; Linear has none); the title's Conventional Commits prefix where `pull_requests.title_format` is `conventional` (`fix` bug, `feat` feature, `chore` and `docs` task, `refactor` and `perf` improvement); else the item is `unknown`. Labels of two types on one item read as no type facet. The type facet reads them too: with a [label taxonomy](https://github.com/jig-harness/jig/blob/main/modules/M9-tasks-memory/README.md) its types are the type values, each kept as the label of its own name, and an entry's other labels read as the type of its key; without one, each type here is a type value, written as its first label and read from any of them. Set, it keeps type in labels until `issue_tracker.facets.type` names another store |
 | `issue_tracker.facets` | map from `type`, `priority` and `size` to `{ store, values, field, labels, prefix }` | On Jira and Linear, type and size as labels and priority in the tracker's own priority field; on Jira, a type or a size whose labels an `issue_tracker.jira.field_labels` entry gives in that entry's field. On GitHub Issues, each facet where detection finds it: in labels where a key above names its labels or any issue carries one; in the repository's own field where an issue has a value there (the issue type, the organization's Priority field, an Effort field whose options are the sizes); with neither, in that field where the organization has it, else in labels | do-item, drive-pr, file-issue, reflect, work-batch, dispatch, resolve-review-comments | Where the tracker keeps each [issue facet](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), an issue's type, priority and size. `store` is `native` (the tracker's own field: GitHub's or Jira's issue type; on GitHub the organization's Priority issue field, on Jira and Linear the priority field; Linear's estimate for size), `field` (a field that `field` names: on GitHub an issue field of the repository's organization, single-select, number or text; on Jira a custom field of the site by its name or its id, such as `customfield_10016`, single-line text, number, select, multi-select, checkbox or labels) or `label` (a label per value). `values` maps a canonical value (a type of the label taxonomy, `urgent` to `low`, a size of its size group) to the issue type, option or number that holds it, or to a list of them, read in any and written as the first (`feature: [Story, Improvement]`); a value it leaves out is kept under its own name, matched ignoring case. `labels` maps a value to its label, or to a list read in any and written as the first, or `prefix` makes each value's label the prefix followed by the value; by default a value's label is its own name, and on GitHub a priority's is `priority: <name>`. Which stores each adapter holds for each facet, and why it refuses the others, is in the Jig Protocol's [tracker facets chapter](protocol/tracker-facets.md#the-stores-each-adapter-holds); outside GitHub a priority kept in labels names its `labels` or a `prefix`. On Jira, a type kept in the issue types is filed as the standard issue type of its name, or the one `values` names (`feature: Story`); a type with no such issue type and no other name in `values`, an issue created under an Epic and a sub-task keep the type in its label beside `issue_tracker.jira.issue_type` or the sub-task type, and a type label wins over that fallback issue type, while any other two different values read as no type. A Jira issue always has an issue type, so a type its issue type holds cannot be removed. Jira changes an issue type by an edit only between issue types of one workflow and field configuration, so a type change crosses workflows only by a move in Jira: a change is refused before anything is written when the issue's edit screen lists the issue type choices and the new issue type is not among them, naming both issue types and the remedies (move the issue in Jira, or keep type in labels or a field); where the screen omits the issue type choice list, Jira decides and its rejection is explained afterward, while a screen that offers an empty list refuses every target. An issue whose type has no context for a facet's Jira field, which Jira leaves out of the issue, reads as having no value in it. A Jira field named by a name several fields of the site share is refused, naming each one's id, as is one field for two facets; before anything is written, a filing or a change whose field is not on the create or edit screen of the issue's type is refused, naming the facet, the field and the issue type, and an option is checked against the options of that screen. `do-item tracker facet-stores`, and the audit with it, reads the create screens of `issue_tracker.jira.issue_type`, the sub-task type (`issue_tracker.jira.subtask_type`, or the project's only one), each issue type a type is kept as and `issue_tracker.jira.pool_issue_types`, and names each one that lacks a facet's field, leaving out for size the issue types `issue_tracker.labels.epic_types` lists, which are asked no size. On Jira, filing can omit a facet kept in a custom field absent from the selected issue type's create screen. Supplying that facet still produces the screen diagnostic. The weekly sweep passes over a missing facet when its field is absent from both the create and edit screens, and reports the count by facet. `check-fields.ts move` refuses a destination with a create-screen gap. On Linear, a size kept in the estimate maps the sizes in order, smallest first, onto the team's estimate scale from 1 (exponential 1, 2, 4, 8, 16; Fibonacci 1, 2, 3, 5, 8; linear 1 to 5; T-shirt `XS`, `S`, `M`, `L`, `XL`, kept as 1, 2, 3, 5, 8; an extended scale adds two points, and a team that allows zero has 0), unless `values` names every size's point, as a number or on a T-shirt scale as its name (a list reads each point as the size and writes the first); a team with estimates off, a scale with fewer points than the sizes and a value that is no point of the scale are refused at the first read or write that needs the estimate, and an estimate no size has reads as no size. Refused when read: another facet or key, an entry with no `store`, a store the adapter cannot hold, a `values` or `labels` key outside the facet's values, an empty list, a name listed twice, two values given one tracker value or one label (counting every name in every list), a list for Linear's native priority, `labels` beside `prefix`, a label that is also a state's or another facet's, a store for size when the taxonomy has no size group, and labels or priorities that disagree with `issue_tracker.types`, `issue_tracker.github.priority_labels` or `issue_tracker.jira.priorities` where those are set too. When the taxonomy fails its lint, explicit type and size stores remain available for recovery reads such as `facet-stores` and `listLabels`; their facet slots are unreadable, facet writes are refused, and filing is refused. A value that names nothing in its store (an issue type the organization lacks, an option the field lacks) is refused at the write, before anything is written. `do-item tracker create` and `update` take `type`, `priority` and `size` and write each to its store, and refuse a label a label store owns among the labels they add, pointing at the facet. Every filing through the tracker requires the applicable facets and a label of each required taxonomy group and category. Priority is 1 to 4. An epic needs no size, whether it carries `issue_tracker.labels.epic` or its issue type appears in `issue_tracker.labels.epic_types`. A refusal names what the filing lacks before anything is written; an issue filed around that check (an issue form, `gh issue create`) is caught by `file-issue`'s weekly sweep (`check-fields.ts check`), and `check-fields.ts move` carries a repository's facets from one store to another, after which this section names the new stores. The skills read the facets, never the labels behind them. On GitHub, a facet this section does not name waits on detection before its first read or write: detection reads which of the facet's labels and native values the repository's issues carry and what its organization offers, answered from a cache on this machine for an hour (`JIG_FACET_CACHE_DIR`, or `JIG_FACET_CACHE=off`), keyed by repository and a salted hash of the credential. A facet whose issues carry both its labels and native values is in conflict: its reads and writes fail, naming both stores, until this section names one; a failed detection read fails them too, and never falls back to labels. A repository whose credential cannot read its organization's issue types and fields, or whose issue forms or people set native values beside labels, names every store here. `do-item tracker facet-stores` prints each facet's store and why it is in force (the reasons are in [the tracker facets chapter](protocol/tracker-facets.md#why-a-store-is-in-force)), the field a facet kept in labels could move to, a named store's health, and what detection and the organization's discovery saw, without moving any facet |
 | `issue_tracker.file_command` | text | Ask the user to file the issue | do-item, decide, resolve-review-comments, descar, github-actions, promote-memory, reflect, review-reflections | How an agent files a new issue by hand, such as a slash command. `/jig:file-issue` files it through the tracker scripts, with its labels checked against the label taxonomy |
@@ -1974,7 +2095,7 @@ These are set per machine or per run, not committed:
 
 | Variable | What it does |
 |----------|--------------|
-| `JIG_OVERLAY` | Path of the configuration file to read instead of the repository's own |
+| `JIG_OVERLAY` | Path of the configuration file to read instead of the repository's own. For the settings a drive reads from the base branch, a file inside the checkout is read as [the base has it](#configuration-a-drive-reads-from-the-base-branch) |
 | `JIG_CONSUMER_ROOT` | The repository root, instead of the nearest folder holding `.git` |
 | `JIG_HOME` | The folder holding the user layer's `jig.yaml` and the host-local files beside it (the dispatcher's `dispatch.yaml`, orchestration notebooks under `orchestrate/`, the [standalone harness](README.md#the-standalone-harness) under `harness/`), instead of `~/.jig` |
 | `JIG_USER_LAYER` | `off` leaves the user layer out (see [configuration layers](#configuration-layers)) |
@@ -1997,8 +2118,9 @@ These are set per machine or per run, not committed:
 | `DRIVE_PR_ATTACH` | `off` makes `drive.ts` drive the working tree as it stands, without attaching the pull request to it first (for a harness that prepares its own trees), and `attach-pr.ts --place` choose the tree without attaching; `on` or unset attaches ([which tree drives a PR](skills/drive-pr/README.md#which-working-tree-drives-it)) |
 | `DRIVE_PR_HANDOFF_TELLS_REFUSED` | Set by the driver, never by a person: `1` makes `drive-state.ts handoff` exit `76` (`LEDGER_REFUSED_EXIT`) when its guards refused the ledger write (a lost acquisition, a newer takeover claim, a ledger that is not the stopped driver's) instead of `0`, so the drive labels its pull request's state only after a ledger write of its own; unset, a refused write exits `0` as a landed one does. A write that was attempted and did not land exits `75` (`LEDGER_NOT_WRITTEN_EXIT`) either way |
 | `DRIVE_PR_LEDGER` | `off` makes `drive.ts` drive without the drive ledger on the pull request: no seeding from it, no check for another clone's driver, no writes; `on` or unset uses it ([where its state lives](skills/drive-pr/README.md#where-its-state-lives)) |
-| `DRIVE_PR_POLICY_BASE` | Set by the driver, never by a person: the commit of the pull request's base branch whose `.config/jig.yaml` the driver and its passes read `autonomy.max_level` and `autonomy.park_classes` from ([`autonomy`](#autonomy)); empty when the base cannot be resolved, which fails closed. The driver overwrites any inherited value |
-| `DRIVE_PR_POLICY_BOUND` | Set by the driver, never by a person, only when the pull request's base is not the integration branch (a stacked layer): the integration branch's commit whose policy bounds the base's. Unset otherwise; the driver removes any inherited value |
+| `DRIVE_PR_POLICY_BASE` | Set by the driver, never by a person: the commit of the pull request's base branch whose `.config/jig.yaml` the driver and its passes read `autonomy.max_level` and `autonomy.park_classes` from ([`autonomy`](#autonomy)); empty when the base cannot be resolved, which fails closed. The driver overwrites any inherited value. See also [configuration a drive reads from the base branch](#configuration-a-drive-reads-from-the-base-branch). |
+| `DRIVE_PR_POLICY_INTEGRATION_BRANCH` | Set by the driver to the integration branch it verified when resolving the policy base. When checks are derived from branch protection, this bounds the walk down the stack. |
+| `DRIVE_PR_POLICY_BOUND` | Set by the driver, never by a person, only when the pull request's base is not the integration branch (a stacked layer): the integration branch's commit whose policy bounds the base's. Empty otherwise; the driver replaces any inherited value |
 | `DRIVE_PR_STATE_DIR` | State root: rounds, locks and leases live in its database, `state.sqlite`, keyed by clone, and each clone's log and kept files in its `<clone-key>/` subdirectory. An inherited resolved clone directory is also accepted. A root holding a drive's files directly refuses until they are relocated. |
 | `JIG_VERIFICATION_FIT_LOG` | Where verification-fit verdicts are logged |
 | `DEV_DASHBOARD_DIR` | Overrides `fleet_health.snapshot_dir` |
@@ -2768,6 +2890,11 @@ drive:
   load_guard_command: "<your load-guard command>"  # returns once the machine can take heavy checks
   dependency_install: { "bun.lock": "bun install --frozen-lockfile" }
   change_areas_catalog: docs/change-areas.yaml
+  change_areas_fields:
+    area:
+      reviewRisk: [high]
+    validation:
+      separateSuite: boolean
   reviews_drafts: true
   status_poll:
     waiting_share: 0.25                  # waiting polls slow below this fraction of either REST core or GraphQL

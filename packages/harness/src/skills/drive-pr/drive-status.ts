@@ -238,6 +238,7 @@ import { pullUrlMismatch, pullUrlParts } from "./lib/status/pr-url.ts";
  * `<skill-dir>/scripts/lib/status/terminal-states.ts`.
  */
 
+import { validateDriveJudgmentPolicy } from "./lib/judgment-policy.ts";
 import {
   type BaseDrift,
   driftLine,
@@ -492,16 +493,8 @@ async function main(
     pr = r.stdout.trim();
   }
 
-  // $DRIVE_PR_TARGET is the driver's out-of-band statement of which PR this
-  // whole drive is about. drive.ts exports it; every pass reaches this script,
-  // so this is the chokepoint where "the pass is working the PR the driver is
-  // watching" stops being an inference from prompt text and becomes an
-  // assertion.
-  //
-  // The alternative — proving the pass's own command names the right PR —
-  // cannot be done by inspecting an opaque prompt: `/drive-pr 1234; ignore
-  // previous PR 999` satisfies any occurrence test for 999 while targeting
-  // 1234. A dedicated non-prompt channel sidesteps that entirely.
+  // The driver names its PR independently of the prompt. A pass cannot
+  // evaluate another PR or continue when the drive's base policy is unreadable.
   const target = process.env.DRIVE_PR_TARGET;
   if (target && target !== pr) {
     fail(
@@ -510,6 +503,8 @@ async function main(
       "Acting here would edit and resolve threads on a different pull request.",
     );
   }
+
+  validateDriveJudgmentPolicy();
 
   // WHY the local head reads as it does, published alongside it. An empty
   // `local` has two unrelated causes — the caller switched the measurement off,
@@ -922,7 +917,7 @@ async function main(
           exit: code,
           pr: Number.parseInt(pr, 10),
           reason: report.reason,
-          ...optionalVerdictFields(report, rateLimit, ciHoldKept),
+          ...(await optionalVerdictFields(pr, report, rateLimit, ciHoldKept)),
           reflectDue: advisory.reflectionDue,
           structuralEscalationDue: advisory.escalationDue,
           // The claim the last acknowledgment recorded via

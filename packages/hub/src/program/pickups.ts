@@ -1,8 +1,9 @@
+import { type PlaceNotes, placeNotes } from "../storage/place-waits.ts";
 import { reviewerHoldMessage } from "../storage/reviewer-health.ts";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: offers made without a command. After a decision that could matter, and
 // when a stored deadline passes, the Hub evaluates every open issue with the
-// pickup label (GitHub and Linear), offers each eligible one to a host that may
+// pickup label (of every configured tracker), offers each eligible one to a host that may
 // take it, and keeps why each of the others waits. Nothing else starts an
 // evaluation.
 import {
@@ -26,8 +27,8 @@ import type {
   RecoveredHubStorage,
   RepoHoldLabels,
 } from "../storage/index.ts";
-import type { PickupQuery } from "../storage/pickups.ts";
-import { reofferDispatches } from "./dispatch.ts";
+import type { KeptPickup, PickupQuery } from "../storage/pickups.ts";
+import { createHeldReads, reofferDispatches } from "./dispatch.ts";
 import {
   type HostChoices,
   hostChoice,
@@ -38,11 +39,14 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isWorkReadable,
   pickupTerms,
   repoName,
+  trackerSources,
 } from "./issue-offers.ts";
 import type { Priorities, PriorityOrder } from "./priorities.ts";
 import { BINDING_WAIT_MS, createPickupBindings } from "./pickup-bindings.ts";
+import { createPickupConfirmation } from "./pickup-confirmation.ts";
 import {
   type Answers,
   eligibilityInput,
@@ -51,7 +55,9 @@ import {
   isReturnedLinearDispatch,
   keptPickup,
   linearIssueNames,
+  mayBePickedUp,
   notForPickupText,
+  refusedPickup,
   type PickupCandidate,
   unboundTeam,
   UNREAD_BASE,
@@ -83,6 +89,7 @@ const RETRY_MS = 60_000;
 const READ_MS = 20_000;
 /** The most unknown dependencies read for one evaluation. */
 const MAX_READS = 100;
+const UNREAD_BASE_CAUSE = "The Hub could not read the managed base branch.";
 
 interface Looked {
   readonly meta: Pick<PickupWork, "nowMs" | "quarantine" | "hostReady">;
@@ -135,8 +142,8 @@ interface UnboundCandidate {
   readonly refusal?: RouteRefusal;
 }
 
-/** Split candidates into those eligible for evaluation and Linear items whose
- * team is unbound, or whose labels choose no confirmed repository. */
+/** Split candidates into those eligible for evaluation and tracker items whose
+ * team or project is unbound, or whose labels choose no confirmed repository. */
 function partitionByTeam(
   candidates: readonly PickupCandidate[],
   servedTeams: ReadonlyMap<string, ReadonlySet<string>>,
@@ -208,15 +215,17 @@ export function createPickups(options: PickupOptions) {
     clock,
     waitMs: bindingWaitMs,
   });
-  const { repositories, linear } = source;
+  const confirmation = createPickupConfirmation({
+    storage,
+    source,
+    clock,
+    retryMs: RETRY_MS,
+  });
+  const { repositories } = source;
   const githubLabel = options.label;
   let lastOfferedRepo: string | undefined;
-  const linearLabel =
-    linear && linear.teams.length > 0 ? linear.pickupLabel : undefined;
+  const settingsRetries = new Map<GithubRepository, BaseRetry>();
   const githubNames = issueNames(source);
-  const linearNames = linear
-    ? linearIssueNames(source.forgeId, linear)
-    : undefined;
   const githubQuery =
     repositories.length > 0
       ? {
@@ -226,36 +235,66 @@ export function createPickups(options: PickupOptions) {
           workIdOf: githubNames.workIdOf,
         }
       : undefined;
-  const linearQuery =
-    linear && linearNames && linear.teams.length > 0
-      ? {
-          partition: linearNames.partition,
-          repositoryIds: linear.teams.map(({ teamId }) => teamId),
-          ...(linearLabel === undefined ? {} : { label: linearLabel }),
-          workIdOf: linearNames.workIdOf,
-        }
-      : undefined;
+  const trackers = trackerSources(source).flatMap((tracker) => {
+    const { teams, pickupLabel: label } = tracker;
+    if (teams.length === 0) return [];
+    const names = linearIssueNames(source.forgeId, tracker);
+    const query: PickupQuery = {
+      partition: names.partition,
+      repositoryIds: teams.map(({ teamId }) => teamId),
+      ...(label === undefined ? {} : { label }),
+      workIdOf: names.workIdOf,
+    };
+    return [{ names, query }];
+  });
+
+  function pullEvidence({ names, issue }: PickupCandidate) {
+    const { repository } = names.resolve(issue.item);
+    const pulls = storage.linkedPullsInTheWay(issue.workId);
+    if (!pulls.length) return undefined;
+    const { holdLabelsObservedAtMs: _, ...base } =
+      source.reader.knownBase?.(repository) ?? {};
+    const links = pulls.map(({ issueDueAtMs: _due, ...pull }) => [
+      pull,
+      storage.captureSourceTarget(pull).watermark,
+    ]);
+    return JSON.stringify([
+      issue.watermark,
+      storage.repoHoldLabels(repository.repositoryId),
+      base,
+      links,
+    ]);
+  }
+
+  const readyForBase = (candidate: PickupCandidate) => {
+    const { workId } = candidate.issue;
+    return !confirmation.waitsForPull(workId, () => pullEvidence(candidate));
+  };
 
   /** The marked issues, and whether any host may be offered work now. */
   function look(choice: HostChoices): Looked {
     const github = githubQuery && storage.pickupWork(githubQuery);
-    const linearWork = linearQuery && storage.pickupWork(linearQuery);
+    const tracked = trackers.map(({ names, query }) => ({
+      names,
+      work: storage.pickupWork(query),
+    }));
     const base = github ??
-      linearWork ?? {
+      tracked[0]?.work ?? {
         nowMs: clock.wallMs(),
         quarantine: storage.quarantine(),
       };
     const githubIssues = github?.issues ?? [];
-    const linearIssues = linearWork?.issues ?? [];
     const candidates: PickupCandidate[] = [
       ...githubIssues.map((issue) => ({ names: githubNames, issue })),
-      ...(linearNames
-        ? linearIssues.map((issue) => ({
-            names: linearNames,
-            issue,
-            teamId: linearNames.nameOf(issue.item.item).repositoryId,
-          }))
-        : []),
+      ...tracked.flatMap(({ names, work }) =>
+        work.issues.map((issue) => ({
+          names,
+          issue: confirmation.waits(issue.workId)
+            ? { ...issue, current: false }
+            : issue,
+          teamId: names.nameOf(issue.item.item).repositoryId,
+        })),
+      ),
     ];
     return {
       meta: {
@@ -302,11 +341,39 @@ export function createPickups(options: PickupOptions) {
    * issue that was closed before the Hub knew its repository or team. */
   async function readBlockers(signal: AbortSignal): Promise<void> {
     const github = githubQuery && storage.unreadPickupBlockers(githubQuery);
-    const tracker = linearQuery && storage.unreadPickupBlockers(linearQuery);
+    const tracked = trackers.map(({ names, query }) => ({
+      names,
+      query,
+      unread: storage.unreadPickupBlockers(query),
+    }));
     if (github && githubQuery)
       await readPartitionBlockers(githubNames, githubQuery, github, signal);
-    if (tracker && linearQuery && linearNames)
-      await readPartitionBlockers(linearNames, linearQuery, tracker, signal);
+    for (const { names, query, unread } of tracked)
+      await readPartitionBlockers(names, query, unread, signal);
+  }
+
+  /** Read the issues about to be offered of which only their own newer list of
+   * closing pull requests can tell that none closes them. */
+  async function readClosers(
+    { candidates }: Looked,
+    offers: EligibilityResult["offers"],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const offered = new Set(offers.map(({ workId }) => workId));
+    const due = candidates.filter(
+      ({ issue: { workId } }) =>
+        offered.has(workId) && storage.closersDue(workId, clock.wallMs()),
+    );
+    for (const { names, issue } of due.slice(0, MAX_READS))
+      await source.refresher.refreshUnmoved(
+        {
+          partition: names.partition,
+          target: issue.item.item,
+          watermark: issue.watermark,
+        },
+        signal,
+        "pickup",
+      );
   }
 
   async function persistBaseHolds(
@@ -326,10 +393,27 @@ export function createPickups(options: PickupOptions) {
       await storage.recordRepoHoldLabels(repositoryId, holds, observedAtMs);
   }
 
-  async function readBases(wanted: ReadonlySet<string>, signal: AbortSignal) {
+  async function readBases(
+    wanted: ReadonlySet<string>,
+    offerRepos: ReadonlySet<string>,
+    signal: AbortSignal,
+  ) {
     const bases = new Map<GithubRepository, ManagedBase | string>();
     for (const repository of repositories) {
-      if (!wanted.has(repoName(repository))) continue;
+      const name = repoName(repository);
+      if (!wanted.has(name)) continue;
+      const prior = settingsRetries.get(repository);
+      const state = (): BaseState => ({
+        refreshOnly: !offerRepos.has(name),
+        holds: source.reader.holdLabels?.(repository.repositoryId),
+        known: source.reader.knownBase?.(repository),
+        nowMs: clock.wallMs(),
+      });
+      if (prior && retryWaiting(prior, state())) {
+        if (prior.refusal) bases.set(repository, prior.refusal);
+        continue;
+      }
+      settingsRetries.delete(repository);
       const base = await source.reader.base(
         repository,
         AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]),
@@ -337,11 +421,10 @@ export function createPickups(options: PickupOptions) {
       await persistBaseHolds(repository.repositoryId, base);
       bases.set(
         repository,
-        base.ok
-          ? base.value
-          : (base.failure.cause ??
-              "The Hub could not read the managed base branch."),
+        base.ok ? base.value : (base.failure.cause ?? UNREAD_BASE_CAUSE),
       );
+      const retry = nextRetry(base, state());
+      if (retry) settingsRetries.set(repository, retry);
     }
     return bases;
   }
@@ -352,6 +435,7 @@ export function createPickups(options: PickupOptions) {
     base: ManagedBase,
     wait: EligibilityResult["nextWaits"][string] | undefined,
     pickupPosition: number | undefined,
+    places: PlaceNotes,
   ) {
     const { issue, names } = candidate;
     const { repository, number, ...own } = names.resolve(issue.item);
@@ -364,11 +448,14 @@ export function createPickups(options: PickupOptions) {
         allowedProviders: base.allowedProviders,
         testPostgres: base.testPostgres,
       },
-      (host, lifetimeMs) =>
-        storage.offerWork({
+      async (host, lifetimeMs) => {
+        const watermark = await confirmation.confirm(own.source, issue);
+        if (watermark === undefined || !isWorkReadable(source, issue.workId))
+          return { ok: false };
+        const offered = await storage.offerWork({
           ...pickupTerms(own, host, {
             offerId: random(16).toString("hex"),
-            watermark: issue.watermark,
+            watermark,
             repo,
             number,
             ...base,
@@ -382,14 +469,25 @@ export function createPickups(options: PickupOptions) {
             ...(pickupPosition === undefined ? {} : { pickupPosition }),
             ...(wait ? { wait } : {}),
           },
-        }),
+        });
+        if (offered.ok) confirmation.offered(issue.workId);
+        else if (offered.code === "pull-open") {
+          const evidence = pullEvidence(candidate);
+          if (evidence !== undefined)
+            confirmation.pullRefused(issue.workId, evidence);
+        }
+        return offered;
+      },
       retries,
+      places,
     );
   }
 
-  function reviewerHolds(bases: Answers["bases"]) {
+  function reviewerHolds({ bases, granted }: Answers) {
     const holds = new Map<GithubRepository, string>();
-    for (const [repository, base] of bases) {
+    for (const repository of granted) {
+      const base =
+        bases.get(repository) ?? source.reader.knownBase?.(repository);
       if (typeof base !== "object") continue;
       const health = storage.reviewerHealth(
         source.forgeId,
@@ -420,11 +518,13 @@ export function createPickups(options: PickupOptions) {
   async function decide(
     choice: HostChoices,
     answers: Answers,
+    waits: ReadonlySet<string>,
+    places: PlaceNotes,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
     const looked = look(choice);
-    const holds = reviewerHolds(answers.bases);
+    const holds = reviewerHolds(answers);
     const decision = decidePickups(
-      looked.candidates,
+      looked.candidates.filter(({ issue }) => !waits.has(issue.workId)),
       looked.meta,
       {
         ...answers,
@@ -440,19 +540,50 @@ export function createPickups(options: PickupOptions) {
     const byWorkId = new Map(
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
-    const offered: string[] = [];
+    // An issue that waits for its pull request keeps its record.
+    const offered = [...waits];
+    const refused: KeptPickup[] = [];
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
+    /** Whether the issue waits for a host with room, by the settings read last:
+     * while none has room, they aren't read again. */
+    function noteRoom({ names, issue }: PickupCandidate) {
+      const { repository } = names.resolve(issue.item);
+      const known = source.reader.knownSettings?.(repository);
+      if (!known || !mayBePickedUp(issue, known)) return;
+      const picked = choice.pick(
+        repoName(repository),
+        undefined,
+        issue.workId,
+        false,
+        "pickup",
+        known.allowedProviders,
+        known.testPostgres,
+      );
+      if (!picked.host && picked.lacks) places[picked.lacks].push(issue.workId);
+    }
+    function waitForRoom(
+      offer: (typeof offers)[number],
+      candidate: PickupCandidate,
+      skipped: boolean,
+    ) {
+      const host = skipped && choice.pick(offer.repo, undefined, offer.workId);
+      if (!host || host.host) return withoutBase(offer);
+      noteRoom(candidate);
+      hostRefusals.set(offer.workId, host.why);
+      retries?.tried({ repo: offer.repo, workId: offer.workId }, host.why);
+      return withoutHost(offer);
+    }
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
       names.resolve(issue.item).repository;
     let failed = false;
-    for (const offer of offers) {
+    for (const offer of confirmation.inOrder(offers)) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
       if (!candidate || target.targetKind !== "pickup") continue;
       const base = answers.bases.get(repositoryOf(candidate));
       if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
-        waiting.push(withoutBase(offer));
+        waiting.push(waitForRoom(offer, candidate, base === undefined));
         failed = true;
         continue;
       }
@@ -461,12 +592,16 @@ export function createPickups(options: PickupOptions) {
         base,
         result.nextWaits[workId],
         positions.get(workId),
+        places,
       );
       // A slot frees without a decision of the Hub, so this looks again.
       if (typeof ok === "string") {
         hostRefusals.set(workId, ok);
         waiting.push(withoutHost(offer));
-      } else offered.push(workId);
+      } else {
+        offered.push(workId);
+        refused.push(...refusedPickup(candidate.issue, ok));
+      }
       if (ok === true) lastOfferedRepo = offer.repo;
       failed ||= ok !== true;
     }
@@ -503,7 +638,11 @@ export function createPickups(options: PickupOptions) {
             record: { ...entry.record, pickupPosition },
           }));
     });
-    const stored = await storage.keepPickups(kept, offered);
+    const stored = await storage.keepPickups(
+      [...kept, ...refused],
+      offered,
+      places,
+    );
     const { active, endsAtMs } = looked.meta.quarantine;
     return {
       dueAtMs: active ? endsAtMs : result.nextDeadlineMs,
@@ -529,9 +668,15 @@ export function createPickups(options: PickupOptions) {
   }
 
   /** Evaluate every marked issue once. Answers when to do it again if nothing
-   * is decided until then. */
-  async function evaluate(signal: AbortSignal): Promise<number | null> {
+   * is decided until then. The decision also keeps which dispatches wait for a
+   * place. */
+  async function evaluate(
+    signal: AbortSignal,
+    /** What the look at the dispatches found already. */
+    places: PlaceNotes = placeNotes(),
+  ): Promise<number | null> {
     retries?.begins("pickups");
+    confirmation.begins(signal);
     const choice = hostChoice(storage, clock.wallMs());
     await readBlockers(signal);
     const looked = look(choice);
@@ -564,39 +709,86 @@ export function createPickups(options: PickupOptions) {
       holdLabels: initialHoldLabels,
     };
     const offers = offersBeforeBases(looked, before);
+    await readClosers(looked, offers, signal);
+    // Asked once, so that no issue is decided without the base it needs.
+    const ready = looked.candidates.filter(readyForBase);
+    const workIds = new Set(ready.map(({ issue }) => issue.workId));
+    const ids = looked.candidates.map(({ issue }) => issue.workId);
+    const waits = new Set(ids.filter((id) => !workIds.has(id)));
+    const room = ready.filter(({ names, issue }) => {
+      const repo = repoName(names.resolve(issue.item).repository);
+      return choice.pick(repo, undefined, issue.workId).host;
+    });
+    const withRoom = new Set(room.map(({ issue }) => issue.workId));
+    const offerRepos = new Set(
+      offers.filter(({ workId }) => withRoom.has(workId)).map((o) => o.repo),
+    );
     const wanted = policyRefreshRepos(
-      offers.map(({ repo }) => repo),
-      looked.candidates,
+      offerRepos,
+      room,
       served,
       granted,
       initialHoldLabels,
     );
-    const bases = await readBases(wanted, signal);
+    const bases = await readBases(wanted, offerRepos, signal);
     if (signal.aborted) return null;
-    const { dueAtMs, failed } = await decide(choice, {
-      ...before,
-      bases,
-      holdLabels: readHoldLabels(),
-    });
+    const answers = { ...before, bases, holdLabels: readHoldLabels() };
+    const { dueAtMs, failed } = await decide(choice, answers, waits, places);
     await retries?.passed("pickups");
     const again =
       unsure || pending || failed || choice.awaited
         ? clock.wallMs() + (pending ? bindingWaitMs : RETRY_MS)
         : null;
-    return earlier(dueAtMs, again);
+    let next = earlier(earlier(dueAtMs, again), confirmation.retryAtMs());
+    for (const r of repositories)
+      if (wanted.has(repoName(r)))
+        next = earlier(next, settingsRetries.get(r)?.due ?? null);
+    return next;
   }
 
   return { evaluate };
 }
 
+interface BaseState {
+  refreshOnly: boolean;
+  holds: RepoHoldLabels | undefined;
+  known: ManagedBase | undefined;
+  nowMs: number;
+}
+type BaseRetry = NonNullable<ReturnType<typeof nextRetry>>;
+const sameHolds = (a: unknown, b: unknown) =>
+  Array.isArray(a) && Array.isArray(b)
+    ? a.length === b.length && a.every((l, i) => l === b[i])
+    : a === b;
+function retryWaiting({ due, refusal, state: p }: BaseRetry, s: BaseState) {
+  const left = due - s.nowMs;
+  if (left <= 0 || left > RETRY_MS) return false;
+  if (!refusal)
+    return s.refreshOnly && sameHolds(s.holds, p.holds) && s.known === p.known;
+  if (p.holds === null) return s.holds === null;
+  return s.known === p.known || s.known?.allowedProviders === undefined;
+}
+function nextRetry(
+  base: Awaited<ReturnType<IssueSource["reader"]["base"]>>,
+  state: BaseState,
+) {
+  const { code, cause } = base.ok ? {} : base.failure;
+  const refusal =
+    code === "invalid-reply" ? (cause ?? UNREAD_BASE_CAUSE) : undefined;
+  return refusal || (base.ok && state.refreshOnly)
+    ? { due: state.nowMs + RETRY_MS, refusal, state }
+    : undefined;
+}
+
 function policyRefreshRepos(
-  offerRepos: readonly string[],
+  offerRepos: Iterable<string>,
   candidates: readonly PickupCandidate[],
   served: ReadonlySet<GithubRepository>,
   granted: ReadonlySet<GithubRepository>,
   holdLabels: ReadonlyMap<GithubRepository, RepoHoldLabels>,
 ): ReadonlySet<string> {
   const wanted = new Set(offerRepos);
+  const baseHold = [DEFAULT_HOLD_LABELS[0] ?? "jig:hold"];
   for (const { names, issue } of candidates) {
     const { repository } = names.resolve(issue.item);
     if (!served.has(repository) || !granted.has(repository)) continue;
@@ -609,7 +801,7 @@ function policyRefreshRepos(
       issue.item.labels,
       holds ?? DEFAULT_HOLD_LABELS,
     );
-    if (matched !== undefined && matched !== DEFAULT_HOLD_LABELS[0])
+    if (matched && !matchedHoldLabel(issue.item.labels, baseHold))
       wanted.add(repoName(repository));
   }
   return wanted;
@@ -635,33 +827,39 @@ export function startPickups(
     source,
     label: githubLabel,
   });
+  const readHeld = createHeldReads(options, source);
   const stopping = new AbortController();
   const { signal } = stopping;
 
   async function evaluateWaiting(from: IssueSource) {
     await storage.endQuestions();
-    const retry = await reofferDispatches(options, from, signal);
-    const due = await evaluate(signal);
-    return earlier(due, retry);
+    const held = await readHeld(signal);
+    const places = placeNotes();
+    const retry = await reofferDispatches(options, from, signal, places);
+    const due = await evaluate(signal, places);
+    return earlier(earlier(due, retry), held);
   }
 
   async function run(from: IssueSource): Promise<void> {
     let seen: number | undefined;
     let dueAtMs: number | null = null;
+    let lastNowMs = clock.wallMs();
     while (!signal.aborted) {
       try {
         await observeLoopPass("pickups", async () => {
           const decisions = storage.decisions();
+          const nowMs = clock.wallMs();
           if (
             decisions !== seen ||
-            (dueAtMs !== null && dueAtMs <= clock.wallMs())
+            (dueAtMs !== null && (dueAtMs <= nowMs || nowMs < lastNowMs))
           ) {
             // Not counted as a look, so this asks again in a second.
             if (retries?.letsFirst("pickups")) return;
             // Read before the evaluation, so one made during it counts as new.
             seen = decisions;
+            lastNowMs = nowMs;
             dueAtMs = await evaluateWaiting(from);
-          }
+          } else lastNowMs = nowMs;
         });
       } catch {
         dueAtMs = clock.wallMs() + RETRY_MS;

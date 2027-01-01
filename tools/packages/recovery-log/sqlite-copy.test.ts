@@ -3,12 +3,15 @@ import { expect, test, beforeEach, afterEach, spyOn } from "bun:test";
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  truncateSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,8 +21,10 @@ import { reconcileCopyOnOpen } from "../../../packages/hub/src/recovery-log/sqli
 import { syncSqliteRecoveryCopy } from "../../../packages/hub/src/recovery-log/sqlite-file.ts";
 import {
   noteChanged,
+  noteChanging,
   sameFileSystem,
   stamp,
+  UnusableCopy,
 } from "../../../packages/hub/src/recovery-log/sqlite-place.ts";
 import {
   createSqliteRecoveryCopy,
@@ -140,6 +145,20 @@ test("a start refuses a log that is behind its copy", async () => {
   );
 });
 
+test("a new copy beside a Hub that serves does not stop its next write", async () => {
+  using log = openSqliteRecoveryLog(path);
+  const append = async (opId: string) =>
+    expect(await log.append(entry(opId, await readHead(log)))).toMatchObject({
+      ok: true,
+    });
+  await append("first");
+  const second = join(directory, "second.sqlite");
+  createSqliteRecoveryCopy(path, second);
+  await append("second");
+  using copy = openSqliteRecoveryLog(second);
+  expect((await readHead(copy)).seq).toBe(1);
+});
+
 test("a copy that misses the last entry is brought up to date", async () => {
   {
     using log = openSqliteRecoveryLog(path, { copyPath });
@@ -202,6 +221,167 @@ test.each([
     expect((await readHead(copy)).seq).toBe(1);
   },
 );
+
+/** Overwrite the page where a table begins, as a cut in the middle of a fold
+ * can, and note the file as the Hub's own. */
+function damage(file: string, table = "recovery_entry") {
+  const bytes = readFileSync(file);
+  using db = new Database(file, { readonly: true });
+  const page = Number(
+    db
+      .query("SELECT rootpage FROM sqlite_master WHERE name=?")
+      .values(table)[0]?.[0],
+  );
+  const { length } = bytes.fill(0xff, (page - 1) * 4096, page * 4096);
+  expect(length).toBeGreaterThanOrEqual(page * 4096);
+  writeFileSync(file, bytes);
+  noteChanged(file);
+}
+
+test.each([
+  ["the copy", ["copy"], "copy"],
+  ["the copy's first page", ["copy-head"], "copy"],
+  ["a copy cut to nothing", ["copy-empty"], "copy"],
+  ["a copy that lost its end", ["copy-short"], "copy"],
+  ["a copy of another format", ["copy-foreign"], "copy"],
+  ["the log", ["log"], "log"],
+  ["both files", ["log", "copy"], "log"],
+] as const)(
+  "with damage in %s, the refusal names the copy only beside a whole log",
+  async (_, broken, named) => {
+    for (const opId of ["first", "second"]) {
+      using log = openSqliteRecoveryLog(path, { copyPath });
+      const next = entry(opId, await readHead(log));
+      expect(await log.append(next)).toMatchObject({ ok: true });
+    }
+    for (const file of broken)
+      if (file === "log" || file === "copy")
+        damage(file === "log" ? path : copyPath);
+      else {
+        rmSync(`${copyPath}-wal`, { force: true });
+        if (file === "copy-head")
+          writeFileSync(copyPath, "damaged".repeat(1000));
+        else if (file === "copy-empty") truncateSync(copyPath);
+        else if (file === "copy-short")
+          truncateSync(copyPath, statSync(copyPath).size - 4096);
+        else {
+          using other = new Database(copyPath);
+          other.run("PRAGMA application_id=1");
+          other.run("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+        noteChanged(copyPath);
+      }
+    const files = [path, copyPath].flatMap((file) => [file, `${file}-wal`]);
+    const read = (file: string) =>
+      existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
+    const before = files.map(read);
+    let refusal: unknown;
+    try {
+      openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({
+      code: "log-invalid",
+      path: named === "copy" ? copyPath : path,
+    });
+    expect(refusal instanceof UnusableCopy).toBe(named === "copy");
+    expect(files.map(read)).toEqual(before);
+  },
+);
+
+test.each([
+  ["copy that reads well", "log"],
+  ["copy that cannot be opened", "copy"],
+])(
+  "a log with invalid entries is never called whole beside a damaged %s",
+  async (_, named) => {
+    const append = async (opId: string) => {
+      using log = openSqliteRecoveryLog(path, { copyPath });
+      const next = entry(opId, await readHead(log));
+      expect(await log.append(next)).toMatchObject({ ok: true });
+    };
+    await append("first");
+    save("copy-before", copyPath);
+    await append("second");
+    restore("copy-before", copyPath);
+    {
+      using primary = new Database(path);
+      primary.run("UPDATE anchor_head SET seq=3 WHERE p='work'");
+    }
+    noteChanged(path);
+    if (named === "copy") writeFileSync(copyPath, "damaged".repeat(1000));
+    else {
+      // A page that belongs to nothing. Only SQLite's own check meets it.
+      const bytes = readFileSync(copyPath);
+      bytes.writeUInt32BE(bytes.readUInt32BE(28) + 1, 28);
+      writeFileSync(copyPath, Buffer.concat([bytes, Buffer.alloc(4096)]));
+      using copy = new Database(copyPath, { readonly: true });
+      const found = copy.query("PRAGMA integrity_check").values()[0]?.[0];
+      expect(found).toContain("never used");
+    }
+    noteChanged(copyPath);
+    let refusal: unknown;
+    try {
+      openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({
+      code: "log-invalid",
+      path: named === "copy" ? copyPath : path,
+    });
+    expect(refusal).not.toBeInstanceOf(UnusableCopy);
+  },
+);
+
+test("a log whose evidence lost its digest is never called whole beside a damaged copy", async () => {
+  {
+    using log = openSqliteRecoveryLog(path, { copyPath });
+    const next = {
+      ...entry("first", EMPTY_RECOVERY_CHECKPOINT),
+      evidence: evidenceOf("object", new TextEncoder().encode("evidence")),
+    };
+    expect(await log.append(next)).toMatchObject({ ok: true });
+  }
+  {
+    using primary = new Database(path);
+    primary.run("UPDATE recovery_evidence SET bytes=X'00'");
+    expect(primary.query("SELECT changes()").values()).toEqual([[1]]);
+  }
+  noteChanged(path);
+  writeFileSync(copyPath, "damaged".repeat(1000));
+  noteChanged(copyPath);
+  let refusal: unknown;
+  try {
+    openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+  } catch (error) {
+    refusal = error;
+  }
+  expect(refusal).toMatchObject({ code: "log-invalid", path: copyPath });
+  expect(refusal).not.toBeInstanceOf(UnusableCopy);
+});
+
+test("a copy that was put back from an older one is refused as replaced, not as damaged", async () => {
+  const older = join(directory, "older.sqlite");
+  copyFileSync(copyPath, older);
+  {
+    using log = openSqliteRecoveryLog(path, { copyPath });
+    const next = entry("first", EMPTY_RECOVERY_CHECKPOINT);
+    expect(await log.append(next)).toMatchObject({ ok: true });
+  }
+  for (const suffix of ["-wal", "-shm"]) rmSync(copyPath + suffix);
+  copyFileSync(older, copyPath);
+  let refusal: unknown;
+  try {
+    openSqliteRecoveryLog(path, { copyPath })[Symbol.dispose]();
+  } catch (error) {
+    refusal = error;
+  }
+  expect(refusal).toMatchObject({ code: "log-replaced", path: copyPath });
+  expect(refusal).not.toBeInstanceOf(UnusableCopy);
+  expect(readFileSync(copyPath)).toEqual(readFileSync(older));
+});
 
 const readChanges = (db: Database) =>
   Number(db.query("SELECT changes FROM log_home").values()[0]?.[0]);
@@ -660,4 +840,58 @@ test("open does not mistake an in-flight mirrored write for a stale copy", async
     "concurrent copy opener",
   );
   expect(faults).toEqual([]);
+});
+
+test.each([
+  ["a new log", 0],
+  ["a copy of a used log", 1],
+])(
+  "%s stays usable when the draft name that a kill left is deleted later",
+  async (_, entries) => {
+    const append = async (file: string, count: number) => {
+      using log = openSqliteRecoveryLog(file);
+      for (let i = 0; i < count; i += 1) {
+        const next = entry(crypto.randomUUID(), await readHead(log));
+        expect(await log.append(next)).toMatchObject({ ok: true });
+      }
+    };
+    await append(path, entries);
+    const made = join(directory, "made.sqlite");
+    if (entries === 0) createSqliteRecoveryLog(made, "hub", ["work"]);
+    else createSqliteRecoveryCopy(path, made);
+    // A kill right after the file got its name: it still has the draft's too.
+    const draft = `${made}-draft-${crypto.randomUUID()}`;
+    linkSync(made, draft);
+    rmSync(`${made}-note`);
+    if (entries > 0) noteChanging(made, entries);
+    const other = `${made}-draft-other`;
+    copyFileSync(path, other);
+    await append(made, 1);
+    rmSync(draft, { force: true });
+    await append(made, 1);
+    using log = openSqliteRecoveryLog(made);
+    expect((await readHead(log)).seq).toBe(entries + 2);
+    expect(existsSync(other)).toBe(true);
+  },
+);
+
+test("a used log stays usable when its disk is full as the draft's name is taken away", async () => {
+  const append = async () => {
+    using log = openSqliteRecoveryLog(path);
+    const next = entry(crypto.randomUUID(), await readHead(log));
+    expect(await log.append(next)).toMatchObject({ ok: true });
+    return (await readHead(log)).seq;
+  };
+  expect(await append()).toBe(1);
+  // An earlier release left the draft's name and noted the file with both.
+  const draft = `${path}-draft-${crypto.randomUUID()}`;
+  linkSync(path, draft);
+  noteChanged(path);
+  // No note can be written, as on a full disk.
+  const next = `${path}-note.next`;
+  mkdirSync(next);
+  expect(() => openSqliteRecoveryLog(path)).toThrow("log-unavailable");
+  rmSync(next, { recursive: true });
+  expect(await append()).toBe(2);
+  expect(existsSync(draft)).toBe(false);
 });

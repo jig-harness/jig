@@ -2,6 +2,7 @@
  * drive-pr suite: a push refused by a mailbox `hold-push` directive waits for
  * the hold's resume and re-runs the round instead of ending the drive.
  */
+import { scratchPolicyArgv } from "./scratch-policy.ts";
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -12,7 +13,6 @@ import {
   PUSH_HOLD_TIMEOUT_EXIT,
 } from "../../../packages/harness/src/skills/drive-pr/drive.ts";
 import { appendDirective } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
-import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import {
   expectSpawnExit,
   expectSpawnExitNot,
@@ -72,7 +72,7 @@ describe("a push held by a mailbox hold-push directive", () => {
       "exit 0",
     ].join("\n");
     const proc = Bun.spawn(
-      scriptArgv(
+      scratchPolicyArgv(
         join(SCRIPTS, "drive.ts"),
         "999",
         "--no-head-sync",

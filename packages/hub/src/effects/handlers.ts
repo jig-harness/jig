@@ -13,6 +13,7 @@ import {
   isEffectStatusRequest,
 } from "@jig/protocol/contract";
 import { effectDigest } from "@jig/protocol/effect-journal";
+import { isSentTextRequest } from "@jig/protocol/sent-text";
 import { readPublicKey } from "@jig/protocol/host-proof";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
@@ -37,6 +38,7 @@ type Operation =
   | "effect.status"
   | "effect.reconcile"
   | "effect.abandon"
+  | "effect.sent-text"
   | "effect.escalate";
 
 /** The refusals that answer whether the effect may happen. */
@@ -56,7 +58,7 @@ const REFUSED = {
   "grant-stale": "grant-stale",
 } as const satisfies Partial<Record<StorageRefusal, string>>;
 
-function requestRefusal(code: StorageRefusal): RequestRefusal {
+export function requestRefusal(code: StorageRefusal): RequestRefusal {
   const known: Partial<Record<StorageRefusal, RefusalCode>> = {
     "not-found": "not-found",
     "already-consumed": "already-consumed",
@@ -90,32 +92,37 @@ function requestRefusal(code: StorageRefusal): RequestRefusal {
 const targetRepository = (target: EffectTarget): string | undefined =>
   "repo" in target ? target.repo : undefined;
 
+/** The enrolled dispatcher behind a request, as the storage knows it. */
+export function callingDispatcher(
+  { hub, now }: Pick<IdentityContext, "hub" | "now">,
+  { principal }: HubRequest,
+) {
+  if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
+  const found = hub.findCredential(principal.credentialId);
+  if (!found?.live) throw new RequestRefusal("credential-revoked");
+  const { enrollment, credential } = found;
+  if (enrollment.role !== "dispatcher")
+    throw new RequestRefusal("outside-scope");
+  return {
+    enrollment,
+    publicKey: credential.publicKey,
+    host: {
+      hostId: enrollment.hostId,
+      boot: principal.incarnation,
+      grantRevision: enrollment.grantRevision,
+      authorityGeneration: principal.authorityGeneration,
+      nowMs: now(),
+    },
+  };
+}
+
 export function effectHandlers(
   context: IdentityContext,
 ): Record<Operation, HubHandler> {
   const { hub, now, dashboardApprovalHosts } = context;
   const writes = unknownWrites(context);
 
-  /** The enrolled dispatcher behind a request, as the storage knows it. */
-  function caller({ principal }: HubRequest) {
-    if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
-    const found = hub.findCredential(principal.credentialId);
-    if (!found?.live) throw new RequestRefusal("credential-revoked");
-    const { enrollment, credential } = found;
-    if (enrollment.role !== "dispatcher")
-      throw new RequestRefusal("outside-scope");
-    return {
-      enrollment,
-      publicKey: credential.publicKey,
-      host: {
-        hostId: enrollment.hostId,
-        boot: principal.incarnation,
-        grantRevision: enrollment.grantRevision,
-        authorityGeneration: principal.authorityGeneration,
-        nowMs: now(),
-      },
-    };
-  }
+  const caller = (request: HubRequest) => callingDispatcher(context, request);
 
   function refused(
     message: { readonly id: string },
@@ -145,7 +152,7 @@ export function effectHandlers(
 
   /** An account that is out of budget can pay again later, so the host is told
    * why and when. Any other refusal is about the effect. */
-  function notReserved(
+  function notAdmitted(
     message: Parameters<typeof refused>[0],
     asked: Parameters<typeof refused>[1],
     result: SpendRefusal | { readonly code: StorageRefusal },
@@ -263,7 +270,7 @@ export function effectHandlers(
             : {}),
         },
       );
-      if (!result.ok) return notReserved(message, payload, result);
+      if (!result.ok) return notAdmitted(message, payload, result);
       const { workId, attempt, effectKind } = payload;
       return reply(context, message, "effect.reserved", {
         ...result.value,
@@ -287,7 +294,7 @@ export function effectHandlers(
         return refused(message, payload, "effect-forbidden");
       }
       const result = await hub.consumeEffect(input, dashboardApprovalHosts);
-      if (!result.ok) return refused(message, payload, result.code);
+      if (!result.ok) return notAdmitted(message, payload, result);
       // The listener signs this very receipt once, so it must stay the same object.
       return reply(context, message, "effect.admitted", result.value);
     },
@@ -394,6 +401,28 @@ export function effectHandlers(
       return reply(context, message, "effect.abandoned", {
         reservationId,
         abandonedAtMs: now(),
+      });
+    },
+
+    async "effect.sent-text"(request) {
+      const { message } = request;
+      if (!isSentTextRequest(message))
+        throw new RequestRefusal("invalid-request");
+      const { host } = caller(request);
+      const { reservationId, invocationId, sent } = message.payload;
+      const { workId, attempt } = owned(host.hostId, reservationId);
+      const result = await hub.recordSentText({
+        ...host,
+        reservationId,
+        invocationId,
+        workId,
+        attempt,
+        sent,
+      });
+      if (!result.ok) throw requestRefusal(result.code);
+      return reply(context, message, "effect.sent-text", {
+        reservationId,
+        recordedAtMs: now(),
       });
     },
 

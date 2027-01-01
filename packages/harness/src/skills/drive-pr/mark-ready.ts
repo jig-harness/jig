@@ -102,7 +102,7 @@ import {
 import {
   type MarkReady,
   markReadyDueAfterRound,
-  prPolicy,
+  driveMarkReadySetting,
 } from "../../../../../plugin/shared/drive/pr-policy.ts";
 import {
   ghCall,
@@ -405,7 +405,7 @@ async function main(
   if (a.round !== null && !a.recordOnly) {
     let markReady: MarkReady;
     try {
-      markReady = prPolicy().markReady;
+      markReady = driveMarkReadySetting();
     } catch (e) {
       fail(1, `mark-ready.ts: ${e instanceof Error ? e.message : String(e)}`);
     }

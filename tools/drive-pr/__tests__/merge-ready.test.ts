@@ -6,7 +6,6 @@
 import { describe, expect, it } from "bun:test";
 import { parseAnswer } from "../../../packages/harness/src/skills/drive-pr/lib/merge-facts.ts";
 import {
-  checkPattern,
   type MergeFacts,
   mergeCommand,
   type ReadyRules,
@@ -16,56 +15,9 @@ import {
 import { trustedAutomationOf } from "../../../packages/harness/src/shared/drive/trusted-automation.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 
-const HEAD = "a".repeat(40);
+import { facts, HEAD, RULES } from "./merge-ready-fixture.ts";
+
 const OTHER = "b".repeat(40);
-
-const RULES: ReadyRules = {
-  reviewerApp: "example-review",
-  reviewerCheck: checkPattern("^ai[ _-]?review(\\s*\\(.+\\))?$"),
-  ciHoldLabel: "ci:hold",
-};
-
-/** A converged pull request the reviewer app checked, mergeable and clean. */
-function facts(over: Partial<MergeFacts> = {}): MergeFacts {
-  return {
-    slug: "example-org/example-repo",
-    number: 12,
-    head: HEAD,
-    converged: true,
-    verifiedSha: HEAD,
-    held: false,
-    draft: false,
-    mergeable: "MERGEABLE",
-    mergeState: "CLEAN",
-    mergeQueue: false,
-    reviewDecision: null,
-    authorAssociation: "MEMBER",
-    authorRepositoryWriter: true,
-    labels: [],
-    unresolvedThreads: 0,
-    checks: [
-      {
-        name: "AI review",
-        app: "example-review",
-        required: false,
-        state: "success",
-        startedAt: "2026-11-08T10:00:00Z",
-      },
-      {
-        name: "test",
-        app: "github-actions",
-        required: true,
-        state: "success",
-        startedAt: "2026-11-08T10:00:00Z",
-      },
-    ],
-    reviews: [],
-    requested: [],
-    methods: { squash: true, merge: true, rebase: false },
-    partial: null,
-    ...over,
-  };
-}
 
 const at = (over: Partial<MergeFacts>, rules = RULES) =>
   readiness(facts(over), rules);

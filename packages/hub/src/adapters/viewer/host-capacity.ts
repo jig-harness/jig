@@ -1,6 +1,7 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
+import { createHash } from "node:crypto";
 import { measurementReader } from "./measurement-reader.ts";
-import { fleetAccess } from "../../core/viewer/access.ts";
+import { fleetAccess, holdsOn, hostAccess } from "../../core/viewer/access.ts";
 import type {
   HostCapacityEntry,
   HostCapacityRequest,
@@ -15,6 +16,8 @@ import {
   viewerCursors,
   type CursorOwner,
 } from "./cursor.ts";
+import { isUnreadableRecord } from "../../storage/past-damage.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
 import type { BoundRepository } from "./work-rows.ts";
 
 const STALE_MS = 120_000;
@@ -109,6 +112,47 @@ function runnerToolHolds(sample: Sample | undefined) {
   });
 }
 
+/** The runners whose account the Hub refused. No time ends that. */
+const payerHolds = (
+  runners: ReadonlyMap<string, { readonly standIn: boolean }>,
+) =>
+  [...runners].map(([runner, { standIn }]) => ({
+    dependency: `${standIn ? "stand-in" : "payer"}:${runner}`,
+    state: "open" as const,
+    opensUntilAtMs: null,
+  }));
+
+/** The protocol's limit for the name of a dependency. */
+const MOST_NAMED = 128;
+
+/** Name the work that a disk holds up. A long name ends with its digest. */
+function diskHold(workId: string) {
+  const name = `disk:${workId}`;
+  if (name.length <= MOST_NAMED) return name;
+  const digest = createHash("sha256").update(workId).digest("hex");
+  return `${name.slice(0, MOST_NAMED - digest.length - 1)}:${digest}`;
+}
+
+/** The attempts whose finished work a host cannot keep, because its disk
+ * refuses writes. `mayRead` leaves out the work that the viewer may not see. */
+function diskHolds(
+  sample: Sample | undefined,
+  attempts: readonly { readonly work_id: string }[],
+  mayRead: ReturnType<typeof readableWork>,
+) {
+  if (sample?.report.limitedBy !== "disk") return [];
+  const named = new Set(
+    (sample.report.unplacedWork ?? []).map(({ workId }) => workId),
+  );
+  return attempts
+    .filter((attempt) => named.has(attempt.work_id) && mayRead(attempt))
+    .map(({ work_id }) => ({
+      dependency: diskHold(work_id),
+      state: "open" as const,
+      opensUntilAtMs: null,
+    }));
+}
+
 /** How long a host's last day is kept. It moves slowly and takes a read of every
  * attempt in it, while a health summary is built for each page of a snapshot. */
 const METRICS_MS = 60_000;
@@ -167,6 +211,48 @@ function slotsOf(
   };
 }
 
+/** Whether work is in these repositories. The Hub reads the records of such work
+ * only, so damaged work is in them, and it counts like any other. */
+export function isWorkIn(
+  storage: Pick<RecoveredHubStorage, "workItem">,
+  workId: string,
+  repositoryIds: readonly WorkRepository[],
+): boolean {
+  try {
+    return storage.workItem(workId, repositoryIds) !== undefined;
+  } catch (error) {
+    if (!isUnreadableRecord(error)) throw error;
+    return true;
+  }
+}
+
+/** Which work of a machine this viewer may be told of, by its ID. The rest is
+ * neither named nor counted. */
+export function readableWork(
+  storage: Pick<RecoveredHubStorage, "workItem">,
+  repositories: readonly BoundRepository[],
+  access: Pick<ViewerAccess, "repositories">,
+) {
+  const repoIds = repositories
+    .filter(({ repoId }) => access.repositories.includes(repoId))
+    .map(({ repositoryId }) => repositoryId);
+  return ({ work_id }: { readonly work_id: string }): boolean =>
+    isWorkIn(storage, work_id, repoIds);
+}
+
+/** Whether anything may begin, as Health says it. Evidence of a launch that
+ * can't be read ends each decision to begin work, so nothing does begin. */
+export function isQuarantined(
+  storage: Pick<RecoveredHubStorage, "quarantine">,
+): boolean {
+  try {
+    return storage.quarantine().active;
+  } catch (error) {
+    if (!isUnreadableRecord(error)) throw error;
+    return true;
+  }
+}
+
 export function createHostCapacity({
   storage,
   repositories,
@@ -181,23 +267,30 @@ export function createHostCapacity({
   function hosts(viewer: ViewerAccess, after = "", limit = MAX_HOSTS) {
     const fleet = fleetAccess(viewer);
     if (!fleet) return { items: [], total: 0, rest: [] };
-    const access: ViewerAccess = fleet;
     const nowMs = now();
-    const allowed = new Set(access.visibleHostIds);
+    const allowed = new Set(fleet.visibleHostIds);
     const visible = storage
       .enrollments()
       .filter(({ hostId }) => allowed.has(hostId));
-    const quarantined = storage.quarantine().active;
-    const all = access.fleetScope === "all";
-    const repoIds = repositories
-      .filter(({ repoId }) => access.repositories.includes(repoId))
-      .map(({ repositoryId }) => repositoryId);
-    const includesWork = ({ work_id }: { work_id: string }) =>
-      all || storage.workItem(work_id, repoIds) !== undefined;
+    const quarantined = isQuarantined(storage);
 
-    function row(host: (typeof visible)[number]): HostCapacityEntry {
+    /** `access` is of the parts that show this machine, and of no other. */
+    function row(
+      host: (typeof visible)[number],
+      access: ViewerAccess,
+    ): HostCapacityEntry {
+      const all = access.fleetScope === "all";
+      const includesWork = all
+        ? () => true
+        : readableWork(storage, repositories, access);
+      // The capability that opened this page says nothing about reading work.
+      const mayRead = readableWork(storage, repositories, {
+        repositories: access.repositories.filter((repoId) =>
+          holdsOn(viewer, "work.read", repoId),
+        ),
+      });
       const { hostId, hostKind, boot } = host;
-      const { label, sample, attempts, effects, ownerLeaseRepos } =
+      const { label, sample, payerBarred, attempts, effects, ownerLeaseRepos } =
         storage.hostCapacityFacts(hostId, nowMs);
       const lastSeenAtMs = sample?.seen ?? 0;
       const report = sample?.report;
@@ -230,8 +323,15 @@ export function createHostCapacity({
         packageSetStatus: "compatible" as const,
         ...capacityReason(boot, sample),
         ...(metrics24h ? { metrics24h } : {}),
-        accountWalls: fleetSample?.report.accountWalls ?? [],
-        circuitBreakerStates: runnerToolHolds(fleetSample),
+        // A runner whose account may not pay is held: it has no limit to reset.
+        accountWalls: (fleetSample?.report.accountWalls ?? []).filter(
+          ({ provider }) => !payerBarred.has(provider),
+        ),
+        circuitBreakerStates: [
+          ...(fleetSample ? payerHolds(payerBarred) : []),
+          ...diskHolds(fleetSample, attempts, mayRead),
+          ...runnerToolHolds(fleetSample),
+        ].slice(0, 32),
         activeAttemptCount,
         unresolvedEffectCount: Math.min(
           1000,
@@ -261,7 +361,10 @@ export function createHostCapacity({
     const next = visible.filter(({ hostId }) => hostId > after);
     return {
       total: visible.length,
-      items: next.slice(0, limit).map(row),
+      items: next.slice(0, limit).flatMap((host) => {
+        const access = hostAccess(fleet, host.hostId);
+        return access ? [row(host, access)] : [];
+      }),
       rest: next.slice(limit),
     };
   }

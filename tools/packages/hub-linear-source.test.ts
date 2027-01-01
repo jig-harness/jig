@@ -27,6 +27,7 @@ import {
   readSourceSecrets,
 } from "../../packages/hub/src/program/sources-config.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   EARLY,
   LATE,
@@ -864,6 +865,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       const attempts = hostAttempts(
         {
           ...(readIssue ? { linear: { readIssue } as never } : {}),
+          ownIssues: async () => new Set(),
           config: {
             runners: [runner],
             repositories: { [REPO]: process.cwd() },
@@ -886,6 +888,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
             },
           } as never,
           slots: {} as never,
+          disk: openDisk(),
           ledger: {} as never,
           finish: async () => undefined,
           clock: {

@@ -31,6 +31,7 @@ import {
   holdFence,
   idleHolders,
   launch,
+  legacySetup,
   roots,
   run,
   sessions,
@@ -552,6 +553,18 @@ test
   expect(existsSync(dirname(first.session))).toBe(false);
   expect(git(root, "worktree", "list")).not.toContain(first.baseTree);
 });
+
+test.skipIf(process.platform === "win32").each([true, false])(
+  "setup collects an expired legacy base (owner file %s)",
+  (owned) => {
+    const root = fixture();
+    const legacy = legacySetup(root, owned);
+    expireSession(legacy);
+    setup(root, "kept.ts");
+    expect(existsSync(dirname(legacy.session))).toBe(false);
+    expect(git(root, "worktree", "list")).not.toContain(legacy.baseTree);
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "setup keeps another clone's expired session and one still being set up",

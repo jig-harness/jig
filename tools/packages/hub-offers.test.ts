@@ -90,7 +90,7 @@ test("a dispatched issue reaches its host once, also after the Hub restarts", as
   expect((await feed.poll(first.cursor)).events).toEqual([]);
   expect((await feed.poll(empty.cursor)).events).toEqual(first.events);
 
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  await hub.restart();
   expect((await feed.poll(null)).events).toEqual(first.events);
   expect((await feed.poll(first.cursor)).events).toEqual([]);
   expect(await claim(offers, first)).toMatchObject({ ok: true });
@@ -205,7 +205,7 @@ test("the feed cursor revisits offers whose reads were suspended", async () => {
   ]);
   expect((await feed.poll(passed.cursor)).events).toEqual([]);
 
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  await hub.restart();
   for (const target of targets)
     expect(await reads.refresher.refresh(target)).toMatchObject({
       kind: "refreshed",
@@ -671,6 +671,7 @@ test("a second command for the issue does not end the first one's offer", async 
     return baseAnswer();
   });
   const both = [dispatch(), dispatch()];
+  // Room to overtake; no write precedes a base read, so no slow disk takes it.
   await Bun.sleep(50);
   late.resolve();
   const [first, second] = await Promise.allSettled(both);
@@ -831,7 +832,7 @@ test("a held poll answers when an offer comes, when the Hub stops, and when the 
   expect(performance.now() - began).toBeGreaterThan(690);
 
   const stopped = await feed.hold(after);
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  await hub.restart();
   expect(await stopped.answer).toMatchObject({
     status: 200,
     payload: { events: [] },
@@ -907,7 +908,7 @@ test("a cursor is worth something only to its own host and grant", async () => {
   expect((await feed.poll(changed.cursor)).events).toHaveLength(1);
 
   // A restored Hub starts the feed again, without the offers of its backup.
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  await hub.restart(0, "restore");
   await host.status();
   expect(await feed.poll(changed.cursor)).toMatchObject({
     reset: true,

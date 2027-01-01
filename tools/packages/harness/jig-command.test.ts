@@ -2,7 +2,8 @@
 // only through the minimal launcher, whose copy the install writes under the
 // Jig home; the embedded launcher is the launcher's own import closure; a file
 // Jig did not write is never replaced; a script in the earlier launcher form
-// is rewritten to this one.
+// is rewritten to this one; the launcher reads the installation record the
+// harness writes, field for field.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -30,6 +31,17 @@ import {
   MARKER,
 } from "../../../packages/harness/src/path-command.ts";
 import {
+  parseRecord,
+  RECORD,
+  RECORD_SCHEMA,
+} from "../../../packages/harness/src/record.ts";
+import type {
+  ClosedReader,
+  ListReader,
+  Reader,
+} from "../../../packages/harness/src/shape.ts";
+import { TOOL_IDS } from "../../../packages/harness/src/tools.ts";
+import {
   compareVersions,
   TESTED_BUN,
 } from "../../../packages/harness/src/doctor-command.ts";
@@ -37,14 +49,17 @@ import {
   claudeLoaded,
   codexLoaded,
 } from "../../../packages/harness/src/doctor-tool.ts";
+import { INSTALLATION_RECORD } from "../../../plugin/runtime/standalone-harness-release.ts";
+import { type JsonSchema, matches } from "../../../plugin/shared/shapes.ts";
 import {
   installFor,
   installMachine,
   makeMachine,
   programOf,
   runAs,
+  scheduleJob,
 } from "./jig-fixture.ts";
-import { buildName } from "./release.ts";
+import { buildName, lockedTool } from "./release.ts";
 import { releaseWith, startSuite, type Suite } from "./suite.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -80,6 +95,94 @@ test("the embedded launcher files are the launcher's import closure and its star
     expect(LAUNCHER_SOURCES[name], name).toBe(
       readFileSync(join(ROOT, name), "utf8"),
     );
+});
+
+/** Each field a harness reader takes, by its path; `?` marks one that may be missing. */
+function harnessFields(reader: Reader<unknown>, at = ""): string[] {
+  const { item } = reader as Partial<ListReader<unknown>>;
+  if (item !== undefined) return harnessFields(item, `${at}[]`);
+  const { fields, optional } = reader as Partial<ClosedReader<unknown>>;
+  return Object.entries(fields ?? {}).flatMap(([name, field]) => {
+    const path = `${at}.${name}`;
+    return [
+      optional?.includes(name) ? `${path}?` : path,
+      ...harnessFields(field, path),
+    ];
+  });
+}
+
+/** The same of a launcher shape; an object that is not closed is marked, since it would take any field. */
+function launcherFields(schema: JsonSchema, at = ""): string[] {
+  if (typeof schema === "boolean") return [];
+  if (schema.items !== undefined)
+    return launcherFields(schema.items as JsonSchema, `${at}[]`);
+  if (schema.properties === undefined) return [];
+  const required = schema.required as readonly string[];
+  const fields = Object.entries(
+    schema.properties as Readonly<Record<string, JsonSchema>>,
+  ).flatMap(([name, field]) => {
+    const path = `${at}.${name}`;
+    return [
+      required.includes(name) ? path : `${path}?`,
+      ...launcherFields(field, path),
+    ];
+  });
+  return schema.additionalProperties === false
+    ? fields
+    : [`${at} is open`, ...fields];
+}
+
+describe("the installation record", () => {
+  test("has the same fields for the harness that writes it and the launcher that checks it", () => {
+    const written = harnessFields(RECORD).sort();
+    expect(written).toContain(".tools[].programDigest");
+    expect(launcherFields(INSTALLATION_RECORD.schema).sort()).toEqual(written);
+  });
+
+  const digest = `sha256:${"0".repeat(64)}`;
+  const recordWith = (clientVersion: unknown) => ({
+    schema: RECORD_SCHEMA,
+    sequence: 3,
+    harness: { path: "/j/jig", digest, version: "0.1.0" },
+    manifest: { path: "/j/manifest.json", digest },
+    trustedKey: "AAAA",
+    tools: [
+      {
+        id: "codex",
+        pluginRoot: "/p",
+        program: "/c",
+        programDigest: digest,
+        clientVersion,
+      },
+    ],
+    programs: { git: "/usr/bin/git" },
+    forges: [],
+  });
+  test.each<[unknown, boolean]>([
+    ["2.1.300", true],
+    ["0.190.0-alpha.1+build_7", true],
+    ["unmanaged-0123456789ab", true],
+    ["7", true],
+    ["a".repeat(64), true],
+    ["a".repeat(65), false],
+    ["", false],
+    [".1", false],
+    ["-1", false],
+    ["1.0 beta", false],
+    ["1.0/2", false],
+    ["1.0\n", false],
+    ["1.\u0660", false],
+    [1, false],
+    [null, false],
+    [["1.0"], false],
+  ])(
+    "with the client version %j is taken by both or by neither",
+    (version, isTaken) => {
+      const record = recordWith(version);
+      expect(parseRecord(JSON.stringify(record)).ok).toBe(isTaken);
+      expect(matches(INSTALLATION_RECORD, record)).toBe(isTaken);
+    },
+  );
 });
 
 describe("the script", () => {
@@ -209,7 +312,9 @@ describe.skipIf(
     );
     const help = await sh(m, ["--help"]);
     expectSpawnExit(help, 0, "jig --help");
-    expect(help.stdout).toContain("jig doctor [--json] [COMPONENT...]");
+    expect(help.stdout).toContain(
+      "jig doctor [--offline] [--json] [COMPONENT...]",
+    );
     const gc = await sh(m, ["gc", "--json"]);
     expectSpawnExit(gc, 0, "jig gc --json");
     expect(JSON.parse(gc.stdout)).toHaveProperty("kinds");
@@ -222,6 +327,22 @@ describe.skipIf(
     const version = await sh(m, ["version"]);
     expectSpawnExit(version, 0, "jig version");
     expect(version.stdout).toContain("jig ");
+  });
+
+  test("a release that lists every agent tool schedules collection and is upgraded through the command", async () => {
+    const m = makeMachine(suite, "every-tool");
+    const every = (sequence: number) =>
+      releaseWith(suite, `every-tool-${sequence}`, (manifest) => ({
+        ...manifest,
+        sequence,
+        tools: TOOL_IDS.map((id) => lockedTool(id, suite.pluginRoot)),
+      }));
+    await installMachine(suite, m, every(3));
+    await scheduleJob(m, m.command);
+    expect(readFileSync(m.crontab, "utf8")).toContain(programOf(m));
+    const upgraded = await sh(m, ["upgrade", "--release", every(4)]);
+    expectSpawnExit(upgraded, 0, "jig upgrade");
+    expect(m.record().sequence).toBe(4);
   });
 
   test("a foreign file at the command's path refuses the install before anything is written", async () => {

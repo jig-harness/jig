@@ -7,15 +7,9 @@
 // directory of its own, and reaches its model's hosts through the harness
 // alone. Linux with bubblewrap is the one way there is; anywhere else managed
 // work on such a tool is refused.
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readlinkSync,
-  statSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readlinkSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import type { TestPostgres } from "@jig/protocol/contract";
 import {
   describePinnedTools,
@@ -54,10 +48,17 @@ import {
   identityAt,
   namespacesHere,
   OBJECTS,
-  type Place,
+  UNRELATED,
   VERIFIED,
 } from "./isolation-check.ts";
 import { isCodexTool } from "./clients/types.ts";
+import {
+  BUBBLEWRAP,
+  bubblewrapArgs,
+  type Shown,
+  systemMounts,
+  systemTops,
+} from "./isolation-command.ts";
 import { openGoogleGateway } from "./google-account.ts";
 import { certificateIn } from "./held-hosts.ts";
 import { modelHostOf, openHeldGateway } from "./model-gateway.ts";
@@ -76,6 +77,7 @@ import {
 } from "./opencode.ts";
 import { openOpencodeGateway } from "./opencode-gateway.ts";
 import type { Prepared } from "./prepare.ts";
+import { PRIVATE_IN_HOME } from "./private-places.ts";
 import type { InstallationRecord, InstalledTool } from "./record.ts";
 import {
   errorName,
@@ -88,41 +90,6 @@ import {
 import { isolatedTool, type ToolId } from "./tools.ts";
 import type { PassedAnswer } from "./usage-meters.ts";
 
-/** Taken from the system's own directory, and only while root alone can change it. */
-const BUBBLEWRAP = "/usr/bin/bwrap";
-
-/** The system's files that programs need to start, name a user, check a certificate and tell the time. */
-const SYSTEM_FILES = [
-  "/etc/alternatives",
-  "/etc/group",
-  "/etc/ld.so.cache",
-  "/etc/localtime",
-  "/etc/nsswitch.conf",
-  "/etc/passwd",
-  "/etc/ssl/certs",
-];
-const SYSTEM_TOPS = ["/bin", "/lib", "/lib32", "/lib64", "/sbin"];
-
-const PRIVATE_IN_HOME = [
-  ".aws",
-  ".claude",
-  ".claude.json",
-  ".codex",
-  ".config/gh",
-  ".config/git",
-  ".config/opencode",
-  ".docker",
-  ".git-credentials",
-  ".gitconfig",
-  ".gnupg",
-  ".jig/dispatcher",
-  ".jig/harness/installation.json",
-  ".kube",
-  ".local/share/opencode",
-  ".netrc",
-  ".npmrc",
-  ".ssh",
-];
 const PRIVATE_ON_HOST = [
   "/run/containerd",
   "/run/dbus",
@@ -141,11 +108,6 @@ const PRIVATE_NAMED = [
   "SSH_AUTH_SOCK",
   "XDG_RUNTIME_DIR",
 ];
-
-/** What is put into the isolation: a place, and the host's path it shows when it shows one. */
-interface Shown extends Place {
-  readonly from?: string;
-}
 
 /** An isolation that is built and not yet entered. */
 export interface Isolation {
@@ -202,21 +164,6 @@ function privatePlacesOf(env: Environment): string[] {
 export const signInsOf = (tool: ToolId, env: Environment): string[] =>
   (isolatedTool(tool)?.signIn ?? []).flatMap((name) => env[name] || []);
 
-const isLink = (path: string): boolean => lstatSync(path).isSymbolicLink();
-
-/** The system's own directories at the top: as links where the host has links. */
-function systemTops(): { links: string[]; shown: Shown[] } {
-  const there = SYSTEM_TOPS.filter((path) => existsSync(path));
-  return {
-    links: there.filter(isLink),
-    shown: ["/usr", ...there.filter((path) => !isLink(path))].map((at) => ({
-      at,
-      access: "system",
-      from: at,
-    })),
-  };
-}
-
 /** The programs beside the tool's own that it cannot work without. */
 const helpersOf = ({ id, program }: InstalledTool): string[] =>
   (isolatedTool(id)?.helpers ?? []).map((name) => join(dirname(program), name));
@@ -244,12 +191,7 @@ function shownFor(
   });
   const dotGit = join(workspace, ".git");
   return [
-    ...SYSTEM_FILES.filter((path) => existsSync(path)).map((at) =>
-      readOnly(at),
-    ),
-    { at: "/proc", access: "processes" },
-    { at: "/dev", access: "devices" },
-    { at: "/tmp", access: "scratch" },
+    ...systemMounts(),
     // Antigravity's home holds its sign-in, which the harness puts there.
     tool.id === "antigravity"
       ? { at: AGENT_HOME, access: "writable", from: join(scratch, "home") }
@@ -278,33 +220,6 @@ function shownFor(
   ];
 }
 
-const depth = ({ at }: Place): number => at.split(sep).length;
-
-function mountArgs({ at, access, from }: Shown): string[] {
-  if (access === "processes") return ["--proc", at];
-  if (access === "devices") return ["--dev", at];
-  if (from === undefined) return ["--tmpfs", at];
-  return [access === "writable" ? "--bind" : "--ro-bind", from, at];
-}
-
-/** The arguments that build the isolation, up to the program to start in it. */
-const bubblewrapArgs = (
-  links: readonly string[],
-  shown: readonly Shown[],
-  cwd: string,
-): string[] => [
-  "--unshare-all",
-  "--unshare-user",
-  "--disable-userns",
-  "--die-with-parent",
-  ...["--cap-drop", "ALL"],
-  ...links.flatMap((at) => ["--symlink", readlinkSync(at), at]),
-  // A place inside another one is put there after it.
-  ...shown.toSorted((a, b) => depth(a) - depth(b)).flatMap(mountArgs),
-  ...["--remount-ro", "/"],
-  ...["--chdir", cwd],
-];
-
 /** Check the same namespace and system mounts used to start a managed agent. */
 export async function mergeIsolationProbe(
   origin: string,
@@ -319,16 +234,7 @@ export async function mergeIsolationProbe(
   const { links, shown } = systemTops();
   const mounts: Shown[] = [
     ...shown,
-    ...SYSTEM_FILES.filter(existsSync).map(
-      (at): Shown => ({
-        at,
-        from: at,
-        access: "read-only",
-      }),
-    ),
-    { at: "/proc", access: "processes" },
-    { at: "/dev", access: "devices" },
-    { at: "/tmp", access: "scratch" },
+    ...systemMounts(),
     { at: AGENT_HOME, access: "scratch" },
     { at: HARNESS, from: process.execPath, access: "read-only" },
   ];
@@ -561,10 +467,11 @@ async function wayFor(
       const refused = new Set<string>();
       let isSignedIn = false;
       const note = (target: string): void => {
-        // The check inside asks for every forge, to see it refused.
+        // The check inside asks for these, to see them refused.
         if (
           HOST_PORT.test(target) &&
           !forges.includes(target) &&
+          target !== UNRELATED &&
           refused.size < MOST_REFUSED
         )
           refused.add(target);

@@ -37,6 +37,7 @@ import {
 } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/work-id.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   DEFAULT_STATES,
   LINEAR_WRITE_KEY_A,
@@ -599,17 +600,18 @@ describe("Linear end-to-end host lifecycle", () => {
     let claimedRefused = 0;
     const rawHostCfg = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
     const probeState = mkdtempSync(join(tmpdir(), "jig-linear-probe-"));
+    const probeConfig = {
+      ...rawHostCfg,
+      state: probeState,
+      publisherFile: join(world.stateDir, "publisher.json"),
+      attempts: join(probeState, "attempts"),
+      unpublished: join(probeState, "unpublished"),
+      pauseFile: join(probeState, "paused"),
+      registries: {},
+      isPaused: () => false,
+    };
     const effects = hostEffects(
-      {
-        ...rawHostCfg,
-        state: probeState,
-        publisherFile: join(world.stateDir, "publisher.json"),
-        attempts: join(probeState, "attempts"),
-        unpublished: join(probeState, "unpublished"),
-        pauseFile: join(probeState, "paused"),
-        registries: {},
-        isPaused: () => false,
-      },
+      probeConfig,
       "a".repeat(32),
       {
         client: {} as never,
@@ -624,16 +626,10 @@ describe("Linear end-to-end host lifecycle", () => {
     const refusalHost = hostAttempts(
       {
         ...effects,
+        disk: openDisk(),
         config: {
-          ...rawHostCfg,
-          state: probeState,
+          ...probeConfig,
           repositories: { [REPO]: probeState, [OTHER_REPO]: probeState },
-          registries: {},
-          attempts: join(probeState, "attempts"),
-          unpublished: join(probeState, "unpublished"),
-          publisherFile: join(world.stateDir, "publisher.json"),
-          pauseFile: join(probeState, "paused"),
-          isPaused: () => false,
         },
         hub: {
           claim: async () => {
@@ -861,7 +857,7 @@ describe("Linear end-to-end host lifecycle", () => {
   );
 
   test("a SIGKILL at each write (claim state, claim assign, push, PR open, settle comment, settle state) executes every write once", async () => {
-    await using world = await openE2eWorld(true);
+    await using world = await openE2eWorld(true, [60_000, 110_000]);
     const issue = makeLinearIssue("lin-42", {
       identifier: "ENG-42",
       title: "Crash-safe Linear work",
@@ -874,6 +870,7 @@ describe("Linear end-to-end host lifecycle", () => {
     const killed = new Set<string>();
     let activePid: number | undefined;
     const killOnce = async (tag: string) => {
+      world.trace.note(`written: ${tag}`);
       if (killed.has(tag) || activePid === undefined) return;
       killed.add(tag);
       process.kill(activePid, "SIGKILL");
@@ -889,24 +886,23 @@ describe("Linear end-to-end host lifecycle", () => {
     const spawnAndTrack = (input: Record<string, unknown>) =>
       runChildHost(input, {
         approveIn: world.stateDir,
+        trace: world.trace,
         onSpawn: (child) => {
           activePid = child.pid;
         },
       });
 
-    const pickupInput = {
-      mode: "pickup",
+    const common = {
       configFile: world.hostConfigFile,
       hostPackage: HOST_PACKAGE,
+    };
+    const recoverInput = { ...common, mode: "recover" };
+    const pickupInput = {
+      ...common,
+      mode: "pickup",
       patchFile: world.patchFile,
       draftTitle: "Crash-safe Linear work",
       draftBody: "Body.",
-    };
-
-    const recoverInput = {
-      mode: "recover",
-      configFile: world.hostConfigFile,
-      hostPackage: HOST_PACKAGE,
     };
 
     // Kill 1: right after Linear claim state move.
@@ -955,9 +951,8 @@ describe("Linear end-to-end host lifecycle", () => {
     await world.recordMergedPr(pull.number);
     await world.offerFollowup(pull.number);
     const followupInput = {
+      ...common,
       mode: "followup",
-      configFile: world.hostConfigFile,
-      hostPackage: HOST_PACKAGE,
       followupComment: "Settled after crash.",
     };
     const f1 = await spawnAndTrack(followupInput);

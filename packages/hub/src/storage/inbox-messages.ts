@@ -164,8 +164,8 @@ export function inboxMessageOperations(
 
   return {
     /** Keep a sender's message once per key. The same key with other terms is
-     * refused, and so is a sender that posted its hourly allowance to the
-     * repository. */
+     * refused, and so are a new question and a sender that posted its hourly
+     * allowance to the repository. */
     async postInboxMessage(input: {
       readonly sender: string;
       readonly idempotencyKey: string;
@@ -203,6 +203,9 @@ export function inboxMessageOperations(
             postedAtMs = stored.occurredAtMs;
             return unchanged;
           }
+          // A question belongs to a topic, where a person can answer it.
+          if (terms.kind === "question")
+            return { ok: true, changed: false, question: true } as const;
           const nowMs = safeInteger(now(), "Hub clock");
           const binding = terms.repoId.toLowerCase();
           const recent = tx.all<{ n: bigint }>(
@@ -239,6 +242,8 @@ export function inboxMessageOperations(
       if (!decided.ok) return decided;
       if ("limited" in decided)
         return { ok: false, code: "rate-limited" } as const;
+      if ("question" in decided)
+        return { ok: false, code: "question-refused" } as const;
       if (postedAtMs === undefined)
         throw new HubStorageError("invalid-database", "Inbox message not kept");
       return {

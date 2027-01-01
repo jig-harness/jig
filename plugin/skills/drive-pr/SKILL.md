@@ -87,8 +87,9 @@ and its configuration from the working directory.
 The repository's values (reviewer, base branch, validation plan, change-area
 catalog, draft handling) are optional fields in `.config/jig.yaml`, each with
 a default: [README.md § Consumer configuration](README.md#consumer-configuration).
-"The configured …" means the value there. The scripts' runtime, timing traces
-and how a draft is driven and marked Ready are in
+In a driver pass, use the [base branch configuration](../../CONFIGURATION.md#configuration-a-drive-reads-from-the-base-branch)
+for reviewer evidence, required checks and local validation.
+The scripts' runtime, timing traces and how a draft is driven and marked Ready are in
 [references/states.md](references/states.md).
 
 ## Terminal states
@@ -259,6 +260,12 @@ For a driver pass carrying a `WORKTREE_UNCLEAN` notice, exit `3`
 interactive round a `CONVERGED` draft may still owe § 7's Ready transition. Read the report's
 advisory fields (`reflectDue`, `structuralEscalationDue`, `growthEscalationDue`, `sizeBudget`) for § 3
 ([§ 1 in full](references/round-gate.md#1-gate)).
+Read `staleHolds` too: each thread hold whose recorded round is not the current
+one — an unconfirmed hold's `-1` included — re-confirm against its reply on
+GitHub and re-record it with `drive-state.ts`'s `hold` verb (after a fresh
+ladder verdict for `accepted`) or reconcile it per § 3 before triaging, since
+`finish-round.ts`'s `claim-held --kind thread` refuses a stale thread hold only
+after the push has landed ([§ 1 in full](references/round-gate.md#1-gate)).
 
 ### 2. Enumerate — threads **and** summary-only findings
 

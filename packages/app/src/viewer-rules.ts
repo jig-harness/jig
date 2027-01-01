@@ -6,6 +6,7 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import type { KeptWork } from "./kept-work.ts";
+import type { HubPause } from "./pause-words.ts";
 import { SNAPSHOT_TIMEOUT_MS, ViewerError } from "./protocol.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
@@ -37,6 +38,8 @@ export interface LiveState {
   readonly current: boolean;
   readonly phase: Phase;
   readonly problem: string | undefined;
+  /** Set while the Hub is paused and a person has to act. */
+  readonly pause?: HubPause | undefined;
   /** Privacy-safe failure detail shown beside the status for operators. */
   readonly diagnostic: string | undefined;
   readonly now: number;
@@ -110,11 +113,12 @@ export const INBOX_PAGES_MAX = 10;
 // Health carries no rows, so a longer health snapshot is a fault in the reply.
 export const healthPages = 20;
 
-/** Host capacity carries no work rows, so a feed update leaves it usable. */
 export function workReadKind(kind: string): boolean {
   return kind === "work.list" || kind === "work.show";
 }
 
+/** Host capacity carries no work rows, so a feed update leaves it usable. The
+ * kept choice of repositories comes before the first list, which waits for it. */
 export function readable(
   kind: string,
   phase: string,
@@ -123,7 +127,8 @@ export function readable(
   return (
     phase === "live" ||
     (phase === "catching-up" &&
-      (kind === "host.capacity" || (parallelWork && workReadKind(kind))))
+      (kind === "host.capacity" ||
+        (parallelWork && (workReadKind(kind) || kind === "working-set"))))
   );
 }
 
@@ -158,7 +163,8 @@ export function endsCursor(error: unknown, fromDevice: boolean): boolean {
 export const busyText: ReadonlyMap<string, string> = new Map([
   ["hub-busy", "Jig is busy. Trying again automatically."],
   ["rate-limited", "Jig asked this page to wait. Trying again automatically."],
-  ["recovery-paused", "Jig is recovering. Trying again automatically."],
+  // Only a Hub that says so goes on by itself.
+  ["recovery-paused", "Jig is paused or recovering."],
 ]);
 
 export interface SnapshotLoad {

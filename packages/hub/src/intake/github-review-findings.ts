@@ -8,6 +8,7 @@ import type {
   ReviewFinding,
   ReviewPoint,
 } from "../core/pull-readiness.ts";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { object } from "../server/wire.ts";
 import {
   type BodyFinding,
@@ -33,6 +34,7 @@ import {
 import { parseDeclaredUnanchored } from "../../../../plugin/shared/review-summary/unanchored.ts";
 import { reviewerProfile } from "../../../../plugin/shared/reviewer-profiles.ts";
 import type { ReviewPermission } from "./github-review-permission.ts";
+import { namesSevere, saysIncomplete } from "./github-review-prose.ts";
 import {
   currentSummaries,
   isReviewer,
@@ -220,9 +222,10 @@ function inJigFormat(
   }));
   const all = [...listed, ...kept];
   const bullets = withoutThread(listed, all, anchors.posted);
-  if (parseDeclaredUnanchored(body) > bullets.length)
-    throw new Unreadable("The summary counts findings that it does not list");
+  // A finding listed twice is one finding, so it fills one place of the count.
   const fresh = new Set(bullets.map(({ fingerprint }) => fingerprint));
+  if (parseDeclaredUnanchored(body) > fresh.size)
+    throw new Unreadable("The summary counts findings that it does not list");
   const held = withoutThread(kept, all, anchors.open);
   return [
     ...bullets.map(({ path, line, fingerprint, text: written }) => {
@@ -316,6 +319,23 @@ function inCodeRabbitFormat(
   return withoutThread(found, found, open);
 }
 
+/** Whether the record or a finding line of a review holds a severe finding. That
+ * one blocks by itself, and a thread or a person's answer can clear it. */
+function reportsSevere({ body, author }: Summary, policy: MergePolicy) {
+  const login = String(author.login);
+  const formats = [...(policy.severityFormats ?? []), ...BUILTIN_FORMATS];
+  return (
+    decodeUnfencedBacklog(body).some(({ severity }) =>
+      isSevere(severity.toLowerCase()),
+    ) ||
+    parseBodyFindings(body).some(
+      ({ text: written }) =>
+        isSevere(severityIn(written, login, formats)) ||
+        isSevere(jigSeverityOf(written)),
+    )
+  );
+}
+
 /** Whether a text ends as Jig's reviewer ends it: the line that names the
  * commit it reviewed, its notes on that review, and its record as the last
  * line. A record anywhere else is a mention or an example of one. */
@@ -344,11 +364,18 @@ function inReview(
     return inCodeRabbitFormat(summary, policy, anchors);
   const { body } = summary;
   // The reviewer writes no such comment in its own words, only its record.
-  const isKnown = /<!--\s*ai-review-backlog/i.test(body)
+  const hasRecord = /<!--\s*ai-review-backlog/i.test(body);
+  const isKnown = hasRecord
     ? endsInRecord(body, policy, head)
     : parseBodyFindings(body).length > 0;
   if (!isKnown)
     throw new Unreadable("The review has a text of no known format");
+  if (
+    hasRecord &&
+    (saysIncomplete(body) ||
+      (namesSevere(body) && !reportsSevere(summary, policy)))
+  )
+    throw new Unreadable("The review's words say more than its record");
   return inJigFormat(summary, policy, anchors, head);
 }
 
@@ -499,11 +526,13 @@ async function unanswered(
   const writers = new Set<unknown>();
   for (const actor of [...inTurn.slice(start), ...inTurn.slice(0, start)])
     if ((await permission.read(actor)) !== undefined) writers.add(actor.login);
-  return held.filter(
-    (one) =>
-      !answers.some(
-        (answer) => writers.has(answer.actor.login) && answer.answers(one),
-      ),
+  return measureLoopWork(() =>
+    held.filter(
+      (one) =>
+        !answers.some(
+          (answer) => writers.has(answer.actor.login) && answer.answers(one),
+        ),
+    ),
   );
 }
 
@@ -534,9 +563,9 @@ export async function withSummaryFindings<
   const severe = severeInSummary(pull, threads, timeline, policy);
   if (!severe) return { ...readiness, reviewFindings: null };
   const held = await unanswered(severe, pull, permission);
-  return {
+  return measureLoopWork(() => ({
     ...readiness,
     reviewFindings: held.slice(0, MAX_FINDINGS).map(({ finding }) => finding),
     points: withPoints(points, held),
-  };
+  }));
 }

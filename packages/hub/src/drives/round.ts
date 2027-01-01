@@ -30,6 +30,8 @@ export interface DriveRound {
   readonly headSha: string;
   readonly baseSha: string;
   readonly baseBranch?: string;
+  /** The older base commit GitHub compared against when the conflict was read. */
+  readonly comparedBaseSha?: string;
   readonly points: readonly ReviewPoint[];
   /** With when each began: a retried commit status keeps its ID. */
   readonly checks: readonly Pick<
@@ -66,6 +68,8 @@ export interface RoundFacts {
   }[];
   /** A person asked for one round beyond the limits. */
   readonly oneMore?: boolean;
+  /** A host already checked this head and compared base and found no conflict. */
+  readonly conflictCleared?: boolean;
   /** What each earlier round was bound to, oldest first, and the failed
    * checks its agent found outside the change. */
   readonly rounds: readonly (Pick<DriveRound, "task" | "headSha" | "baseSha"> &
@@ -88,7 +92,8 @@ export type RepairReadWait = "evidence" | "checks" | "reviewer";
 export type StandingWait =
   | "base-red"
   | "unrelated-check"
-  | "comparison-refused";
+  | "comparison-refused"
+  | "conflict-gone";
 
 /** The run of a check that a pull request waits for. */
 export type StandingCheck = Pick<
@@ -167,16 +172,31 @@ function unfinished(
     : undefined;
 }
 
+/** The base commit GitHub's CONFLICTING answer compared against, if any. */
+export function conflictBase(r: PullReadinessFacts | undefined, tip: string) {
+  if (r?.mergeable === "CONFLICTING") return tip;
+  const prior = r?.mergeable === "UNKNOWN" ? r.earlierComparison : undefined;
+  return prior?.mergeable === "CONFLICTING" ? prior.baseRefOid : undefined;
+}
+
+const isMergeable = (r: PullReadinessFacts | undefined) =>
+  r?.mergeable === "MERGEABLE" ||
+  (r?.mergeable === "UNKNOWN" &&
+    r.earlierComparison?.mergeable === "MERGEABLE");
+
 /** A conflict can be repaired before checks exist. Otherwise wait for the
  * head's evidence and checks even when no review point or failure is known yet. */
 export function roundReadiness(
   readiness: PullReadinessFacts | undefined,
   isDraft: boolean,
+  conflictCleared = false,
 ) {
-  if (readiness?.policy && readiness.mergeable === "CONFLICTING")
-    return { kind: "conflict" } as const;
+  const base = conflictBase(readiness, "");
+  if (readiness?.policy && base !== undefined && !conflictCleared)
+    return { kind: "conflict" as const, comparedBaseSha: base || undefined };
   const head = readiness && headChecks(readiness);
-  if (!readiness?.points || !head || readiness.mergeable !== "MERGEABLE")
+  const mergeable = isMergeable(readiness) || (base != null && conflictCleared);
+  if (!readiness?.points || !head || !mergeable)
     return { kind: "wait", reason: "evidence" } as const;
   const reason = unfinished(
     head,
@@ -260,7 +280,7 @@ function isRedOnBase(facts: RoundFacts, check: PullCheck): boolean {
  * undefined while no read says how its checks ended. */
 export function standingChecks(
   facts: RoundFacts,
-  reason: Exclude<StandingWait, "comparison-refused">,
+  reason: Exclude<StandingWait, "comparison-refused" | "conflict-gone">,
 ): readonly StandingCheck[] | undefined {
   const head = facts.readiness && headChecks(facts.readiness);
   if (!head) return undefined;
@@ -316,7 +336,7 @@ function occupied({
 }
 
 /** A round that resolves the conflict, unless the rounds for it are used up. */
-function conflictRound(facts: RoundFacts): RoundDecision {
+function conflictRound(facts: RoundFacts, compared?: string): RoundDecision {
   const limit = limitOf(facts, "conflict.resolve");
   return limit
     ? { kind: "person", reason: limit }
@@ -325,6 +345,7 @@ function conflictRound(facts: RoundFacts): RoundDecision {
         round: {
           task: "conflict.resolve",
           ...facts.pull,
+          ...(compared ? { comparedBaseSha: compared } : {}),
           points: [],
           checks: [],
         },
@@ -388,14 +409,17 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!isOpen || held) return NONE;
   const other = occupied(facts);
   if (other) return { kind: "wait", reason: other };
-  const read = roundReadiness(readiness, facts.isDraft);
+  const read = roundReadiness(readiness, facts.isDraft, facts.conflictCleared);
   if (read.kind === "wait") return read;
-  if (read.kind === "conflict") return conflictRound(facts);
+  if (read.kind === "conflict")
+    return conflictRound(facts, read.comparedBaseSha);
   const { points, failed } = outstandingRoundWork(read, answered);
   if (!points.length && !failed.length)
     return awaitsReviewWitness(readiness, facts.isDraft)
       ? { kind: "wait", reason: "reviewer" }
-      : NONE;
+      : readiness?.mergeable === "CONFLICTING"
+        ? { kind: "wait", reason: "conflict-gone" }
+        : NONE;
   return roundWithChecks(facts, points, failed);
 }
 

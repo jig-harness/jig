@@ -1,16 +1,22 @@
 // Scope: bounded review evidence for a merged pull request. Comment bodies are
 // data for the worker. They never grant authority for a tracker write.
 import type { WorldReadReply } from "@jig/protocol/contract";
+import {
+  githubAuthorTrust,
+  THREAD_COMMENT_AUTHOR,
+  withPlainComments,
+} from "@jig/protocol/author-trust";
 import { object } from "../server/wire.ts";
 import { members, wholeList } from "./graphql.ts";
-import { instantMs, stableId, type Json } from "./values.ts";
+import { commitSha, count, instantMs, stableId, type Json } from "./values.ts";
 
 export type FollowupThreads = NonNullable<WorldReadReply["payload"]["threads"]>;
 type Thread = FollowupThreads[number];
 
 const THREAD_LIMIT = 40;
 const BODY_LIMIT = 2048;
-const COMMENT = "body author { login } createdAt updatedAt";
+const CUT = " [text clipped]";
+const COMMENT = `body ${THREAD_COMMENT_AUTHOR} createdAt updatedAt`;
 
 export const FOLLOWUP_THREADS_QUERY = `query JigFollowupThreads($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -30,6 +36,7 @@ export const FOLLOWUP_THREADS_QUERY = `query JigFollowupThreads($owner: String!,
   }
 }`;
 
+/** A comment and its revision. One without a text says nothing to a worker. */
 function commentOf(value: unknown) {
   const comment = object(value);
   const createdAtMs = instantMs(comment?.createdAt);
@@ -40,17 +47,20 @@ function commentOf(value: unknown) {
   const login = object(comment?.author)?.login;
   return {
     revision,
-    comment: {
-      author:
-        typeof login === "string" && login
-          ? login.slice(0, 128).toWellFormed()
-          : "ghost",
-      body:
-        body.length > BODY_LIMIT
-          ? `${body.slice(0, BODY_LIMIT - 16).toWellFormed()} [text clipped]`
-          : body.toWellFormed() || "(no text)",
-      createdAtMs,
-    },
+    comments: body.trim()
+      ? [
+          {
+            author:
+              typeof login === "string" && login
+                ? login.slice(0, 128).toWellFormed()
+                : "ghost",
+            body: body.slice(0, BODY_LIMIT).toWellFormed(),
+            createdAtMs,
+            authorTrust: githubAuthorTrust(comment),
+            ...(body.length > BODY_LIMIT ? { clipped: true as const } : {}),
+          },
+        ]
+      : [],
   };
 }
 
@@ -75,21 +85,44 @@ function threadOf(node: Json): Thread | undefined {
     resolved: node.isResolved,
     comments:
       first.totalCount === 1
-        ? [opening.comment]
-        : [opening.comment, answer.comment],
+        ? opening.comments
+        : [...opening.comments, ...answer.comments],
   };
 }
 
-/** A missing or over-limit list is unknown. A complete empty list is evidence. */
+/** The threads for a host of an older release, which refuses a reply with the
+ * new fields. A text that was cut says so at its end, as it did before. */
+export const threadsForOlderHost = (
+  threads: FollowupThreads,
+): FollowupThreads =>
+  threads.map(({ comments, ...thread }) => ({
+    ...thread,
+    ...withPlainComments({
+      comments: (comments ?? []).map((comment) =>
+        comment.clipped
+          ? {
+              ...comment,
+              body: `${comment.body.slice(0, BODY_LIMIT - 16).toWellFormed()}${CUT}`,
+            }
+          : comment,
+      ),
+    }),
+  }));
+
+/** The threads, or that a complete answer leaves them out: it has too many for
+ * one read, or names another merge. Undefined for an answer that does not say
+ * all of it. A complete empty list is evidence. */
 export function followupThreadsOf(
   pull: Json,
   mergeSha: string,
-): FollowupThreads | undefined {
-  if (pull.merged !== true || object(pull.mergeCommit)?.oid !== mergeSha)
-    return undefined;
+): FollowupThreads | "left-out" | undefined {
+  const oid = commitSha(object(pull.mergeCommit)?.oid);
+  if (pull.merged !== true || !oid) return undefined;
   const connection = object(pull.reviewThreads);
+  const total = count(connection?.totalCount, Number.MAX_SAFE_INTEGER);
+  if (total === undefined) return undefined;
+  if (total > THREAD_LIMIT) return "left-out";
   const threads = wholeList(members(connection, threadOf, THREAD_LIMIT));
-  return threads && threads.length === connection?.totalCount
-    ? [...threads]
-    : undefined;
+  if (!threads || threads.length !== total) return undefined;
+  return oid === mergeSha ? [...threads] : "left-out";
 }

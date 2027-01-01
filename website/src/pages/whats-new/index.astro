@@ -1,13 +1,16 @@
 ---
+import Moving from "../../components/Moving.astro";
 import Release from "../../components/Release.astro";
 import Reading from "../../layouts/Reading.astro";
 import { changelog, roadmap } from "../../lib/data/index.ts";
 import { md, mdInline } from "../../lib/markdown.ts";
-import { byMonth, earlierReleases, latestReleases, rendered } from "../../lib/releases.ts";
+import { byMonth, dateLabel, earlierReleases, latestReleases, rendered } from "../../lib/releases.ts";
 import { REPO_URL } from "../../lib/routes.ts";
-import { currentRelease } from "../../lib/site.ts";
+import { newThings } from "../../lib/data/moving.ts";
+import { installable, repoRoot } from "../../lib/site.ts";
 
-const { version } = currentRelease();
+const { version, date } = installable();
+const things = newThings(repoRoot);
 const latest = await Promise.all(latestReleases().map(rendered));
 const open = await Promise.all(changelog().releases.filter((r) => r.unreleased && r.parts.length > 0).map(rendered));
 const intro = await Promise.all(changelog().intro.map((p) => mdInline(p, "CHANGELOG.md")));
@@ -29,9 +32,10 @@ const groups = await Promise.all(
 
 <Reading
   title="What's new"
-  description="The latest releases of the jig plugin, every earlier one, and the open roadmap."
-  lead={`<p>The current release is v${version}, from ${latest[0]?.date}. Below are the latest releases and what is planned next.</p>`}
+  description="What changed in each part of Jig: the version you can install, the hub, its dashboard and the guides. Then every release and the open roadmap."
+  lead={`<p>The version you can install is <a href="#v${version}">v${version}</a>, released on ${dateLabel(date)}. Below are the recent changes in each part of Jig, then the releases and what is planned next.</p>`}
   sections={[
+    ...(things.length > 0 ? [{ label: "Recent changes", href: "#recent" }] : []),
     { label: "Latest releases", href: "#latest" },
     { label: "Roadmap", href: "#roadmap" },
     ...groups.map((g) => ({ label: `Roadmap: ${g.name}`, href: `#${g.id}` })),
@@ -39,6 +43,8 @@ const groups = await Promise.all(
     { label: "How releases work", href: "#how" },
   ]}
 >
+  {things.length > 0 && <Moving things={things} />}
+
   <section class="part" id="latest">
     <h2>Latest releases</h2>
     {latest.map((r) => <Release release={r} />)}

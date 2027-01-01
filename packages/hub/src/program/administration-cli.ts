@@ -1,16 +1,20 @@
 // Scope: the administrator's commands on the server: approve a join, look at
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
-// them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source, give one back or take
-// it again (OP-ID-11), offer an issue, take over a pull request, set the owner's priorities, and decide an
-// unsettled effect (OP-EFF-04). The running Hub makes each decision.
+// them (OP-ID-03, OP-ID-09 and OP-ID-13), say what a team is, bind a source,
+// give one back or take it again (OP-ID-11), offer an issue, take over a pull
+// request, set the owner's priorities, decide an unsettled effect
+// (OP-EFF-04), and show or remove a control request's reason text. The running
+// Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { administrationSocket } from "./administration-channel.ts";
 import { type Answer, carryOver } from "./carry-over.ts";
-import { type ProvisionConfig, readConfig } from "./config.ts";
+import { type readAdministration, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import { printable } from "./finding.ts";
 import { type GiveBack, waitingLine } from "./give-back.ts";
+import { askForToken } from "./narrow-token.ts";
 import type { CarryOver } from "./registry-moves.ts";
 import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
 
@@ -22,8 +26,10 @@ const COMMANDS = [
   "rename-host",
   "revoke",
   "viewers",
+  "exports",
   "allow",
   "token",
+  "team",
   "dispatch",
   "take-over",
   "priorities",
@@ -35,6 +41,7 @@ const COMMANDS = [
   "model-performance",
   "reviewer-health",
   "releases",
+  "reason",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -59,12 +66,16 @@ function readArguments(args: string[]) {
       "owner-eligible": { type: "boolean" },
       days: { type: "string", default: "90" },
       class: { type: "string" },
+      group: { type: "string", multiple: true },
+      machine: { type: "string", multiple: true },
       issue: { type: "string" },
       file: { type: "string" },
       weights: { type: "string" },
       remove: { type: "boolean" },
       label: { type: "string", default: "administrator" },
       hours: { type: "string", default: "24" },
+      capability: { type: "string", multiple: true },
+      repository: { type: "string", multiple: true },
       applied: { type: "string" },
       "not-applied": { type: "boolean" },
       "merge-contradiction": { type: "boolean" },
@@ -147,6 +158,7 @@ const messages: Record<
     }),
   },
   viewers: { takes: 0, message: () => ({ command: "viewers" }) },
+  exports: { takes: 0, message: () => ({ command: "exports" }) },
   allow: {
     takes: 1,
     message: (values, [viewer]) => ({
@@ -164,7 +176,28 @@ const messages: Record<
       tokenClass: values.class,
       label: values.label,
       hours: Number(values.hours),
+      capabilities: values.capability,
+      repositories: values.repository,
     }),
+  },
+  team: {
+    takes: [1, 2],
+    message({ group = [], machine = [] }, [verb = "", team]) {
+      if (
+        !["list", "set", "remove"].includes(verb) ||
+        (verb === "list") !== (team === undefined)
+      )
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "expected team <configuration> list, or set or remove with the name of a team",
+        );
+      return {
+        command: `team-${verb}`,
+        team,
+        ...(verb === "set" ? { groups: group, machines: machine } : {}),
+      };
+    },
   },
   dispatch: {
     takes: 1,
@@ -238,6 +271,13 @@ const messages: Record<
     }),
   },
   rollout: { takes: [1, 201], message: rolloutMessage },
+  reason: {
+    takes: 2,
+    message: (_values, [action, requestId]) => ({
+      command: `reason-${action}`,
+      requestId,
+    }),
+  },
 };
 
 /** The message one command line stands for. */
@@ -253,14 +293,14 @@ function commandMessage(command: Command, args: string[]) {
   };
 }
 
-async function ask(databasePath: string, message: object) {
+async function ask(databasePath: string, message: object, answerMs: number) {
   let answer: unknown;
   try {
     const response = await fetch("http://administration/", {
       unix: administrationSocket(databasePath),
       method: "POST",
       body: JSON.stringify(message),
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: AbortSignal.timeout(answerMs),
     });
     answer = await response.json();
   } catch (cause) {
@@ -271,24 +311,18 @@ async function ask(databasePath: string, message: object) {
 
 /** Ask the Hub of this configuration. Only its own operator can. */
 export const askHub = (
-  { storage }: Pick<ProvisionConfig, "storage">,
+  { storage }: ReturnType<typeof readAdministration>,
   message: object,
+  answerMs = ANSWER_MS,
 ) =>
-  ask(storage.databasePath, {
-    ...message,
-    instanceId: storage.instance.instanceId,
-    actor: userInfo().username,
-  });
-
-/** Text for a terminal. Another machine chose some of the names in it, so every
- * character that could steer or disguise what the terminal shows is escaped. */
-export const printable = (value: string) =>
-  value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
-    Array.from(
-      { length: character.length },
-      (_, index) =>
-        `\\u${character.charCodeAt(index).toString(16).padStart(4, "0")}`,
-    ).join(""),
+  ask(
+    storage.databasePath,
+    {
+      ...message,
+      instanceId: storage.instance.instanceId,
+      actor: userInfo().username,
+    },
+    answerMs,
   );
 
 /** How often a give-back that waits is asked for again. */
@@ -329,6 +363,8 @@ async function answerTo(command: Command, args: string[]): Promise<Answer> {
   const { message, tokenFile } = checked("invalid-configuration", () =>
     commandMessage(command, rest),
   );
+  if (command === "token")
+    return await askForToken((asked) => askHub({ storage }, asked), message);
   const send = () => askHub({ storage }, message);
   if (command === "give-back")
     return await untilGivenBack((watched) =>

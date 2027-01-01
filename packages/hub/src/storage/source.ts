@@ -1,5 +1,6 @@
+import { closingNeverRead } from "./closing-unread.ts";
 import { epicWorkDelivery } from "./source-epic-work.ts";
-import { addInvalidation } from "./source-fence.ts";
+import { addInvalidation, trustedDelta } from "./source-fence.ts";
 import {
   type CiObservation,
   type ForgeObservation,
@@ -332,7 +333,10 @@ function observationMatchesDelta(
   }
 }
 
-/** One claim write, and the issue's update time that Linear gave it. */
+/** One claim write, and the issue's update time that Linear gave it, or the
+ * time of its entry in Jira's history. Jira may name a later time there than
+ * the issue's `updated`. A read in between then counts as older than the write:
+ * what it shows of the write is a change, which ends the claim. */
 export interface ClaimedField {
   readonly value: string;
   readonly revision: number;
@@ -341,8 +345,25 @@ export interface ClaimedField {
 /** Claim changes an open attempt itself applied to an external tracker issue,
  * so a later poll observing those exact changes does not stale the attempt. */
 export interface ClaimedTrackerFields {
-  readonly stateMoved?: ClaimedField;
-  readonly assignedTo?: ClaimedField;
+  readonly stateMoved?: ClaimedField | undefined;
+  readonly assignedTo?: ClaimedField | undefined;
+  /** The second move, which the publication of a Jira issue makes. */
+  readonly movedAgain?: ClaimedField | undefined;
+}
+
+/** The values a read of this revision must show for the claim to stand. A read
+ * that is older than a write shows the field as it was before, and is held to
+ * that. Between two writes the Hub often has only the first. */
+export function claimShownAt(
+  claims: ClaimedTrackerFields | undefined,
+  readRevision: number,
+) {
+  const shown = (field?: ClaimedField) =>
+    field && field.revision <= readRevision ? field.value : undefined;
+  return {
+    stateMoved: shown(claims?.movedAgain) ?? shown(claims?.stateMoved),
+    assignedTo: shown(claims?.assignedTo),
+  };
 }
 
 /** The facts of the trusted, complete read committed at this watermark,
@@ -397,14 +418,7 @@ function sameAfterClaim(
   claims: ClaimedTrackerFields,
   readRevision: number,
 ): boolean {
-  // A read that is older than a write shows the field as it was before, and
-  // holds it to that. Between two writes the Hub often has only the first.
-  const shown = (field?: ClaimedField) =>
-    field && field.revision <= readRevision ? field.value : undefined;
-  const claimed = {
-    stateMoved: shown(claims.stateMoved),
-    assignedTo: shown(claims.assignedTo),
-  };
+  const claimed = claimShownAt(claims, readRevision);
   const admitted = parseStoredJson(admittedRaw) as {
     observation?: Record<string, unknown>;
   };
@@ -454,11 +468,52 @@ export function newerTrustedWatermark(tx: Queries, input: SourcePosition) {
     : undefined;
 }
 
+/**
+ * Whether the Hub read this Jira issue in another project during the read at
+ * this position, or later. The issue's ID stays when a person moves it, and its
+ * work belongs to the project. So the old project's copy no longer counts, also
+ * for an attempt whose issue was moved back since. Each copy counts its
+ * revisions by itself, so only the Hub's clock orders two. It keeps the start of
+ * a read, whose answer can be later, so the other read is held to its end.
+ * This seeks the key once per project of the site.
+ */
+function readInOtherProject(
+  tx: Queries,
+  { partition, target, watermark }: SourcePosition,
+): boolean {
+  if (!partition.startsWith(trackerPartition("jira."))) return false;
+  return !!first(
+    tx,
+    sql`WITH RECURSIVE known(target) AS (
+      SELECT min(target) FROM source_fence WHERE p=${partition}
+      UNION ALL SELECT (SELECT min(target) FROM source_fence WHERE p=${partition}
+        AND target>json_array(json_extract(known.target,'$[0]'))) FROM known
+      WHERE known.target IS NOT NULL
+    ) SELECT 1 FROM known JOIN invalidation AS other ON other.p=${partition}
+      AND other.target=json_array(
+        json_extract(known.target,'$[0]'),json_extract(${target},'$[1]'))
+    WHERE known.target IS NOT NULL AND other.target<>${target}
+      AND ${trustedDelta("other")}='trusted'
+      AND (other.applied_ms IS NULL OR other.applied_ms>=(
+        SELECT own.observed_ms FROM invalidation AS i
+        JOIN observation AS own ON own.p=i.p AND own.source='tracker'
+          AND own.event_id IN ('trusted:' || i.target,i.target)
+          AND own.revision=CAST(json_extract(i.delta,'$.sourceRevision') AS INTEGER)
+        WHERE i.p=${partition} AND i.target=${target} AND i.watermark=${watermark}
+        ORDER BY own.event_id=i.target LIMIT 1)) LIMIT 1`,
+  );
+}
+
+/** Whether this read of the item is the latest, and in the item's own project. */
+export const currentReadMatches = (tx: Queries, input: SourcePosition) =>
+  sourceEvidenceMatches(tx, input) && !readInOtherProject(tx, input);
+
 export function matchesTrackerEvidence(
   tx: Queries,
   input: SourcePosition,
   compare: (admitted: string, current: number) => boolean,
 ): boolean {
+  if (readInOtherProject(tx, input)) return false;
   if (sourceEvidenceMatches(tx, input)) return true;
   const current = newerTrustedWatermark(tx, input);
   if (current === undefined) return false;
@@ -799,6 +854,7 @@ export function sourceOperations<Result>(
           });
           for (const due of [target, ...retireJudgments(tx, partition, target)])
             addInvalidation(tx, partition, due, delta);
+          closingNeverRead(tx, { partition, target }, input.receivedAtMs);
         }
         return changed;
       });

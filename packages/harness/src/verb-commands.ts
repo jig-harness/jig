@@ -1,7 +1,7 @@
 // Scope: the command definitions of the harness's own verbs (`uninstall`,
 // `upgrade`, `doctor`, `status`, `receipts`), and the commands listed in help
 // that run their own argument reading (`install`, `verify`, `version`, `run`,
-// `stdio`, `hub`). Kept apart from the verbs' implementations, so help,
+// `stdio`, `hub`, `topic`, `decision`). Kept apart from the verbs' implementations, so help,
 // completion and refusals never load them.
 import {
   argument,
@@ -80,13 +80,16 @@ export const doctorCommand = command(
   object({
     verb: constant("doctor"),
     components,
+    offline: option("--offline", {
+      description: message`Open no connection of Jig's own, and ask Claude Code not to; whether a drive's pass reaches the network then could not be tested.`,
+    }),
     json: option("--json", {
       description: message`Print the checks as JSON.`,
     }),
   }),
   {
     brief: message`Check the installed harness, its tools and plugins, the jig command, each component and the repository's configuration.`,
-    description: message`Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.`,
+    description: message`Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; what a drive's pass can reach from here, which only warns and opens one connection to 1.1.1.1:443, sending nothing (--offline leaves it out); each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.`,
   },
 );
 
@@ -154,6 +157,14 @@ export const listedCommands = {
   hub: listed(
     "hub",
     message`Read and control managed work through the private viewer origin.`,
+  ),
+  topic: listed(
+    "topic",
+    message`Keep the topic of a session in the Hub: its brief, its history and its questions.`,
+  ),
+  decision: listed(
+    "decision",
+    message`Ask a topic's owner one to five questions.`,
   ),
 } as const;
 

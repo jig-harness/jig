@@ -2,16 +2,20 @@
 // owner runs and watches it: its unit, its log, the proposals that wait on this
 // host and the patches it kept.
 import {
-  mkdirSync,
+  appendFileSync,
   existsSync,
+  mkdirSync,
   readFileSync,
-  rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
-import { registerPackageTestUnit } from "./package-test-units.ts";
+import {
+  fixtureUnitLimits,
+  startGuardedUnit,
+} from "./package-test-unit-owner.ts";
 
 interface Proposal {
   readonly id: string;
@@ -53,6 +57,67 @@ function systemctl(...args: string[]) {
 
 /** A host tries some things again only after most of a minute. */
 const WAIT_MS = 60_000;
+/** How often to ask a dispatcher that has said nothing new. */
+const ASK_MS = 500;
+
+/** Where a host unit counts its owner's approvals, beside its programs. The
+ * preload of the dispatcher reads it, see `afterApproval`. */
+export const approvalsIn = (cwd: string) => join(cwd, "approvals");
+
+/** For a preload of the dispatcher: a `setTimeout`. A publication looks for its
+ * approval every five seconds. Here an approval ends the pause between two of
+ * those looks, so the dispatcher looks at once. Whoever waits for the approval
+ * of other work looks once more too, finds none and waits on: such a look costs
+ * nothing and counts for nothing (`steady` in the publisher's `work.ts`). The
+ * other pauses of five seconds, such as the one before it asks an unreachable
+ * Hub again, last as long as ever: only `approved` in
+ * `packages/dispatcher/src/publisher/publish.ts` waits for an approval, and
+ * under another name the walkthroughs would only be slower. */
+export const afterApproval = (cwd: string) => `((wait) => {
+  const { statSync } = require("node:fs");
+  const count = () =>
+    statSync(${JSON.stringify(approvalsIn(cwd))}, { throwIfNoEntry: false })?.size ?? 0;
+  const awaitsApproval = () =>
+    /\\bapproved\\d* \\(/.test(new Error("who waits").stack ?? "");
+  return (run, ms, ...rest) => {
+    if (ms !== 5_000 || run.name !== "done" || !awaitsApproval())
+      return wait(run, ms, ...rest);
+    const before = count();
+    const until = performance.now() + ms;
+    const approved = setInterval(() => {
+      const isApproved = count() > before;
+      if (isApproved || performance.now() > until) clearInterval(approved);
+      if (isApproved) run();
+    }, 50);
+    approved.unref();
+    return wait(run, ms);
+  };
+})(globalThis.setTimeout)`;
+
+/** For a preload of the dispatcher: a `setTimeout`. `diskWaits().until` in
+ * `packages/dispatcher/src/host/disk-waits.ts` waits 5 s, 10 s, 20 s, 30 s
+ * between tries while the disk refuses writes. Here only `until`'s own direct
+ * `pause(waitMs, signal)` runs at 1/25 (200 ms to 1.2 s), so the full-disk
+ * walkthrough still retries across multiple real full-disk pauses while fitting
+ * within its shard half. Every other wait in the dispatcher (including timers
+ * set inside `until`'s `write` callback), the Hub, and the database client
+ * keeps its real delay. Under another name the walkthrough would only be
+ * slower. */
+const DISK_RETRY_SCALE = 25;
+export const soonerDiskRetry = () => `((wait) => {
+  const delays = new Set([5_000, 10_000, 20_000, 30_000]);
+  const isDiskRetry =
+    /^Error: who waits\\n[^\\n]+\\n\\s*at (?:async )?pause\\d* \\([^\\n]*\\n\\s*at (?:async )?until\\d* \\(/;
+  return Object.assign(
+    (run, ms, ...rest) =>
+      run?.name === "done" &&
+      delays.has(ms) &&
+      isDiskRetry.test(new Error("who waits").stack ?? "")
+        ? wait(run, Math.round(ms / ${DISK_RETRY_SCALE}), ...rest)
+        : wait(run, ms, ...rest),
+    wait,
+  );
+})(globalThis.setTimeout)`;
 
 export interface HostPlace {
   /** Where the installed programs are. */
@@ -82,6 +147,10 @@ export function openHostUnit({
   const unit = `jig-first-run-${crypto.randomUUID()}.service`;
   const units = join(process.env.XDG_RUNTIME_DIR ?? "", "systemd", "user");
 
+  const unitFile = join(units, unit);
+  const dropIn = join(units, `${unit}.d`);
+  let owner: Disposable | undefined;
+
   function cli(args: string[], code = 0) {
     const ran = Bun.spawnSync(
       [process.execPath, "--no-install", "dispatcher/main.js", ...args],
@@ -100,34 +169,48 @@ export function openHostUnit({
     events,
     /** Install the unit the program prints, and start it. */
     startUnit() {
-      registerPackageTestUnit(unit);
-      mkdirSync(join(units, `${unit}.d`), { recursive: true });
-      writeFileSync(join(units, unit), cli(["unit", "--config", hostFile]));
-      const { CLAUDE_CODE_OAUTH_TOKEN: _, PATH: __, ...isolated } = env;
-      const variables = Object.entries({
-        ...isolated,
-        PATH: "/usr/bin:/bin",
-        BUN_OPTIONS: `--preload=${preload}`,
-      }).map(([name, value]) => `Environment="${name}=${value}"`);
-      writeFileSync(
-        join(units, `${unit}.d`, "test.conf"),
-        [
-          // A test may kill the dispatcher many times in a row, and the
-          // service manager removes the unit after it ends, even when it failed.
-          "[Unit]",
-          "StartLimitIntervalSec=0",
-          "CollectMode=inactive-or-failed",
-          "[Service]",
-          ...variables,
-          ...(workingDirectory ? [`WorkingDirectory=${workingDirectory}`] : []),
-          "RestartSec=100ms",
-          `StandardOutput=append:${output}`,
-          `StandardError=append:${errors}`,
-          "",
-        ].join("\n"),
+      owner = startGuardedUnit(
+        unit,
+        {
+          directory: cwd,
+          program: join(cwd, "dispatcher", "main.js"),
+          installedUnitFiles: [unitFile, dropIn],
+        },
+        (dependencies) => {
+          const content = cli(["unit", "--config", hostFile]);
+          mkdirSync(dropIn, { recursive: true });
+          const { CLAUDE_CODE_OAUTH_TOKEN: _, PATH: __, ...isolated } = env;
+          const variables = Object.entries({
+            ...isolated,
+            PATH: "/usr/bin:/bin",
+            BUN_OPTIONS: `--preload=${preload}`,
+          }).map(([name, value]) => `Environment="${name}=${value}"`);
+          writeFileSync(
+            join(dropIn, "test.conf"),
+            [
+              // Deliberate dispatcher crashes must still restart while the test runs.
+              "[Unit]",
+              ...dependencies,
+              "StartLimitIntervalSec=0",
+              "CollectMode=inactive-or-failed",
+              "[Service]",
+              ...fixtureUnitLimits,
+              ...variables,
+              ...(workingDirectory
+                ? [`WorkingDirectory=${workingDirectory}`]
+                : []),
+              "RestartSec=100ms",
+              `StandardOutput=append:${output}`,
+              `StandardError=append:${errors}`,
+              "",
+            ].join("\n"),
+          );
+          // Write the fragment only once its lifetime drop-in is in place.
+          writeFileSync(unitFile, content);
+          systemctl("daemon-reload");
+          systemctl("start", unit);
+        },
       );
-      systemctl("daemon-reload");
-      systemctl("start", unit);
     },
     restartUnit: () => systemctl("restart", unit),
     /** Stop the dispatcher in order, and start it after `action`. */
@@ -138,19 +221,34 @@ export function openHostUnit({
     },
     mainPid: () =>
       Number(systemctl("show", "--property=MainPID", "--value", unit)),
-    /** The one proposal of an issue, once it waits for `reason`. */
-    waiting: (issue: Item, reason: string) =>
-      eventually(
+    /** The one proposal of an issue, once it waits for `reason`. The
+     * dispatcher says when one begins to wait. Each question starts a program
+     * and holds up the forge that this process serves, so ask when it said
+     * something, and otherwise only now and then. */
+    waiting(issue: Item, reason: string) {
+      let said = -1;
+      let nextAsk = 0;
+      return eventually(
         `issue ${issue} waits for ${reason}`,
-        () =>
-          proposals().find(
+        () => {
+          const size = statSync(output, { throwIfNoEntry: false })?.size ?? 0;
+          if (size === said && performance.now() < nextAsk) return false;
+          said = size;
+          const found = proposals().find(
             ({ workId, waiting }) =>
               workId === workIdOf(issue) && waiting?.for === reason,
-          ),
+          );
+          nextAsk = performance.now() + ASK_MS;
+          return found;
+        },
         WAIT_MS,
-      ),
-    approve: ({ id }: Proposal, code?: number) =>
-      cli(["approve", id, "--state", state], code),
+      );
+    },
+    approve({ id }: Proposal, code?: number) {
+      const shown = cli(["approve", id, "--state", state], code);
+      appendFileSync(approvalsIn(cwd), ".");
+      return shown;
+    },
     event: (name: string, issue?: Item, count = 1) =>
       eventually(
         `event ${name} of ${issue ?? "the host"}`,
@@ -172,13 +270,11 @@ export function openHostUnit({
         readFileSync(join(state, file), "utf8"),
       ),
     [Symbol.dispose]() {
+      owner?.[Symbol.dispose]();
       Bun.spawnSync(["systemctl", "--user", "stop", unit]);
       Bun.spawnSync(["systemctl", "--user", "reset-failed", unit]);
       // With a failed test these say how far the host came.
       if (existsSync(output)) console.error(readFileSync(output, "utf8"));
-      rmSync(join(units, unit), { force: true });
-      rmSync(join(units, `${unit}.d`), { recursive: true, force: true });
-      Bun.spawnSync(["systemctl", "--user", "daemon-reload"]);
     },
   };
 }

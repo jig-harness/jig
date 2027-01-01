@@ -3,6 +3,7 @@
 // comments (with pull request link + HMAC mark), and workflow state transitions.
 import { issueSourceKind } from "@jig/protocol/source-kind";
 import { issueItemOfBranch } from "@jig/protocol/attempt-branch";
+import { jiraRefusal } from "../host/jira-claim.ts";
 import { githubApi } from "./forge.ts";
 import {
   isOpenLinearState,
@@ -194,7 +195,7 @@ function linearFollowupTracker(
   };
 }
 
-/** Whether a prepared publication's Linear route (if any) is still configured. */
+/** Whether a prepared publication's route to Linear or Jira (if any) is still configured. */
 export function linearAllowed(
   settings: PublisherSettings,
   prepared: {
@@ -206,6 +207,8 @@ export function linearAllowed(
   const id = prepared.followup?.issueWorkId ?? prepared.workId;
   const kind = issueSourceKind(id);
   if (kind === undefined || kind === "github") return true;
+  if (kind === "jira")
+    return !prepared.followup && !jiraRefusal(settings, id, prepared.repo);
   return !("refusal" in linearRoute(settings.linear, id, prepared.repo));
 }
 

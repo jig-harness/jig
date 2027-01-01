@@ -26,6 +26,7 @@ import { isPurged, purgeOf } from "./erased.ts";
 import { type MeasuredRow, measuredRow } from "./measured-row.ts";
 import {
   countedAt,
+  countedOrder,
   countedSql,
   type Evidence,
   MEASURES,
@@ -43,9 +44,12 @@ import {
   type Resolution,
 } from "./periods.ts";
 import { progressOf } from "./publish.ts";
+import type { Openings } from "./samples.ts";
 import { add, EMPTY, exact, type Stats } from "./stats.ts";
 import {
   dayTotals,
+  isAbout,
+  isPurgeMark,
   mergeTotals,
   monthTotals,
   storedTotals,
@@ -107,6 +111,8 @@ function ofDay(
   partition: string,
   startMs: number,
   kind: MeasuredKind,
+  measure?: Measure,
+  openings?: Openings,
 ): Total[] {
   const stored = storedTotals(
     tx,
@@ -116,8 +122,15 @@ function ofDay(
   if (startMs < progressOf(tx, partition).dayMs) return stored;
   const live =
     kind === "merge"
-      ? mergeTotals(tx, partition, startMs)
-      : dayTotals(tx, partition, startMs);
+      ? mergeTotals(tx, partition, startMs, openings, undefined, measure)
+      : dayTotals(
+          tx,
+          partition,
+          startMs,
+          measure === "attempt-duration-ms" ? new Set(["run"]) : undefined,
+          undefined,
+          measure,
+        );
   for (const total of stored) live.set(totalKey(total), total);
   return [...live.values()];
 }
@@ -220,13 +233,42 @@ function shownTo(
   return [{ dimensions: {}, value: WITHHELD }, ...others];
 }
 
-/** A purge counts at once, also while the rows it covers are still here. */
-function withPurges(tx: Queries, total: Total, startMs: number): Total {
-  const purge = purgeOf(tx, boundaryOf(total.boundary), startMs);
-  return purge === undefined
-    ? total
-    : { ...total, stats: EMPTY, withdrawnAtMs: purge };
+/** Why no figure of this measure is whole in a period for the reader, if so.
+ * Nothing says any more in which periods a purged repository had a part. So a
+ * purge of one that the reader sees takes them all back, and a mark on shared
+ * work withholds them. Until upkeep has made that mark, the purged total itself
+ * says it. */
+function notWhole(
+  tx: Queries,
+  sight: Sight,
+  measure: Measure,
+  totals: readonly Total[],
+  startMs: number,
+): MeasuredValue | undefined {
+  const atMs = purgeOf(tx, sight.visible.names, startMs);
+  if (atMs !== undefined) return { kind: "withdrawn", atMs };
+  return totals.some((total) => {
+    if (!isAbout(measure, total)) return false;
+    const boundary = boundaryOf(total.boundary);
+    const seen = sight.of(boundary);
+    return isPurgeMark(total)
+      ? seen === "visible" || seen === "mixed"
+      : seen === "mixed" && isPurged(tx, boundary, startMs);
+  })
+    ? WITHHELD
+    : undefined;
 }
+
+/** The groups with this in place of their figures. */
+const instead = (
+  value: MeasuredValue,
+  groups: readonly MeasuredGroup[],
+): readonly MeasuredGroup[] =>
+  groups.length > 0
+    ? groups.map((group) =>
+        group.value.kind === "withheld" ? group : { ...group, value },
+      )
+    : [{ dimensions: {}, value }];
 
 /** A stored total stays when its last fact has moved to another group. One that
  * also rests on hidden work is not called empty, as it may stand for a fact that
@@ -260,6 +302,7 @@ export function readTotals(
   reader: MeasurementReader,
   { resolution, startMs, measure }: PeriodQuery,
   nowMs: number,
+  openings?: Openings,
 ) {
   const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if ("ok" in sight) return sight;
@@ -273,34 +316,42 @@ export function readTotals(
   const keptFromMs = isDay ? dailyMs : monthlyMs;
   const kind = MEASURES[measure];
   const { ambiguous, totalSight } = totalsSightOf(tx, sight);
-  const totals = partitionsOf(tx, kind)
-    .flatMap((partition) => {
-      const hidden =
-        partition.startsWith("repo:") && !sight.seesPartition(partition);
-      if (hidden && ofRepository(partition).some((id) => ambiguous.has(id)))
-        return [];
-      const values = isDay
-        ? ofDay(tx, partition, startMs, kind)
-        : ofMonth(tx, partition, startMs, nowMs, kind);
-      // A mixed total can withhold an incomplete answer for an authorized
-      // repository. A hidden partition can never contribute a measured total.
-      return hidden
-        ? values.filter(
-            ({ boundary }) => sight.of(boundaryOf(boundary)) === "mixed",
-          )
-        : values;
-    })
-    .filter(
-      (total) => total.measure === measure && saysSomething(totalSight, total),
-    )
-    .map((total) => withPurges(tx, total, startMs));
+  const all = partitionsOf(tx, kind).flatMap((partition) => {
+    const hidden =
+      partition.startsWith("repo:") && !sight.seesPartition(partition);
+    if (hidden && ofRepository(partition).some((id) => ambiguous.has(id)))
+      return [];
+    const values = isDay
+      ? ofDay(tx, partition, startMs, kind, measure, openings)
+      : ofMonth(tx, partition, startMs, nowMs, kind);
+    // A mixed total can withhold an incomplete answer for an authorized
+    // repository, and so can a mark, which names only what a purge has left. A
+    // hidden partition can never contribute a measured total.
+    return hidden
+      ? values.filter(
+          (total) =>
+            isPurgeMark(total) ||
+            sight.of(boundaryOf(total.boundary)) === "mixed",
+        )
+      : values;
+  });
+  // A purge counts at once, also while the rows it covers are still here.
+  const totals = all.filter(
+    (total) =>
+      total.measure === measure &&
+      saysSomething(totalSight, total) &&
+      !isPurged(tx, boundaryOf(total.boundary), startMs),
+  );
+  const why = notWhole(tx, totalSight, measure, all, startMs);
   const shown = shownTo(totalSight, measure, totals);
   const nothing = nothingStored(measure, startMs >= keptFromMs);
+  const groups =
+    shown.length > 0 ? shown : [{ dimensions: {}, value: nothing }];
   const answer: PeriodAnswer = {
     ok: true,
     covers: sight.covers,
     keptFromMs,
-    groups: shown.length > 0 ? shown : [{ dimensions: {}, value: nothing }],
+    groups: why ? instead(why, shown) : groups,
   };
   return answer;
 }
@@ -330,7 +381,7 @@ export function readFirstMerge(
       tx,
       sql`SELECT min(at) AS at FROM (
         SELECT min(observed_ms) AS at FROM observation WHERE p=${partition} AND source='forge-landed'
-        UNION ALL SELECT min(counted_ms) FROM trimmed_evidence WHERE p=${partition} AND source='forge-landed')`,
+        UNION ALL SELECT min(counted_ms) FROM trimmed_evidence WHERE p=${partition} AND kind='merge')`,
     );
     return row?.at == null ? [] : [storedInteger(row.at, "first merge")];
   });
@@ -368,7 +419,7 @@ function nextEvidence(
   return readEvidence(
     tx,
     sql`o.p=${partition} AND ${countedSql}>=${fromMs} AND ${countedSql}<${toMs} AND ${newestSql} ${rest}
-      ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${PAGE}`,
+      ${countedOrder} LIMIT ${PAGE}`,
   );
 }
 

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import type {
-  BaseCheck,
-  PullCheck,
-  PullReadinessFacts,
+import {
+  type BaseCheck,
+  judgePull,
+  type PullCheck,
+  type PullReadinessFacts,
 } from "../core/pull-readiness.ts";
 import {
   nextRound,
@@ -542,4 +543,374 @@ test("a required check that never started holds a repair place only as a bounded
   expect(repairPlace(running, nextRound(running), 0, now, false)).toBe(
     "checks",
   );
+});
+
+const earlierBase = "c".repeat(40);
+const witness = {
+  mode: "sticky" as const,
+  logins: ["reviewer"],
+  requireBot: true,
+  stickyMarker: "<!-- ai-code-review -->",
+  shaMarker: "ai-reviewed-sha",
+};
+
+const olderMergeable = (
+  checks: readonly PullCheck[],
+  more: Partial<PullReadinessFacts> = {},
+): PullReadinessFacts =>
+  readiness(checks, {
+    mergeable: "UNKNOWN",
+    mergeState: "UNKNOWN",
+    earlierComparison: { mergeable: "MERGEABLE", baseRefOid: earlierBase },
+    ...more,
+  });
+
+const olderConflicting = (
+  checks: readonly PullCheck[],
+  more: Partial<PullReadinessFacts> = {},
+): PullReadinessFacts =>
+  readiness(checks, {
+    mergeable: "UNKNOWN",
+    mergeState: "UNKNOWN",
+    earlierComparison: { mergeable: "CONFLICTING", baseRefOid: earlierBase },
+    ...more,
+  });
+
+const olderReviewed = (
+  checks: readonly PullCheck[],
+  more: Partial<PullReadinessFacts> = {},
+) => {
+  const base = olderMergeable(checks, more);
+  return {
+    ...base,
+    policy: base.policy && {
+      ...base.policy,
+      reviewerApp: "reviewer",
+      reviewerPattern: "^AI review$",
+      reviewWitness: witness,
+    },
+  };
+};
+
+const olderBaseCases: [string, Partial<RoundFacts>, object][] = [
+  // MERGEABLE / older base — threads open
+  [
+    "older-base MERGEABLE with open threads (normal) starts review.respond",
+    {
+      isDraft: false,
+      readiness: olderMergeable([check("passed")], { points }),
+    },
+    { kind: "round", round: { task: "review.respond", points } },
+  ],
+  [
+    "older-base MERGEABLE with open threads (hold) starts none",
+    {
+      isDraft: false,
+      held: true,
+      readiness: olderMergeable([check("passed")], { points }),
+    },
+    { kind: "none" },
+  ],
+  [
+    "older-base MERGEABLE with open threads (draft) starts review.respond",
+    {
+      isDraft: true,
+      readiness: olderReviewed([check("passed")], {
+        points,
+        reviewedHead: false,
+      }),
+    },
+    { kind: "round", round: { task: "review.respond", points } },
+  ],
+  [
+    "older-base MERGEABLE with open threads (reviewer check missing) waits for reviewer",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("passed")], {
+        points,
+        reviewedHead: false,
+      }),
+    },
+    { kind: "wait", reason: "reviewer" },
+  ],
+  [
+    "older-base MERGEABLE with open threads (reviewer check pending) waits for reviewer",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("passed"), reviewer("pending")], {
+        points,
+        reviewedHead: false,
+      }),
+    },
+    { kind: "wait", reason: "reviewer" },
+  ],
+  [
+    "older-base MERGEABLE with open threads (witness only missing) starts review.respond",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("passed"), reviewer("passed")], {
+        points,
+        reviewedHead: false,
+      }),
+    },
+    { kind: "round", round: { task: "review.respond", points } },
+  ],
+  // MERGEABLE / older base — checks failed
+  [
+    "older-base MERGEABLE with failed checks (normal) starts ci.repair",
+    {
+      isDraft: false,
+      readiness: olderMergeable([check("failed")]),
+    },
+    { kind: "round", round: { task: "ci.repair", checks: gatesRun } },
+  ],
+  [
+    "older-base MERGEABLE with failed check red on base waits for base-red",
+    {
+      isDraft: false,
+      readiness: olderMergeable([check("failed")], {
+        baseChecks: [baseRun("failed")],
+      }),
+    },
+    { kind: "wait", reason: "base-red" },
+  ],
+  [
+    "older-base MERGEABLE with failed checks (hold) starts none",
+    {
+      isDraft: false,
+      held: true,
+      readiness: olderMergeable([check("failed")]),
+    },
+    { kind: "none" },
+  ],
+  [
+    "older-base MERGEABLE with failed checks (draft) starts ci.repair",
+    {
+      isDraft: true,
+      readiness: olderReviewed([check("failed")], { reviewedHead: false }),
+    },
+    { kind: "round", round: { task: "ci.repair", checks: gatesRun } },
+  ],
+  [
+    "older-base MERGEABLE with failed checks (reviewer check missing) waits for reviewer",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("failed")], { reviewedHead: false }),
+    },
+    { kind: "wait", reason: "reviewer" },
+  ],
+  [
+    "older-base MERGEABLE with failed checks (witness only missing) starts ci.repair",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("failed"), reviewer("passed")], {
+        reviewedHead: false,
+      }),
+    },
+    { kind: "round", round: { task: "ci.repair", checks: gatesRun } },
+  ],
+  // MERGEABLE / older base — checks still running
+  [
+    "older-base MERGEABLE with checks still running (normal) waits for checks",
+    {
+      isDraft: false,
+      readiness: olderMergeable([check("pending")], { points }),
+    },
+    { kind: "wait", reason: "checks" },
+  ],
+  [
+    "older-base MERGEABLE with checks still running (draft) waits for checks",
+    {
+      isDraft: true,
+      readiness: olderReviewed([check("pending")], {
+        points,
+        reviewedHead: false,
+      }),
+    },
+    { kind: "wait", reason: "checks" },
+  ],
+  [
+    "older-base MERGEABLE with checks still running (hold) starts none",
+    {
+      isDraft: false,
+      held: true,
+      readiness: olderMergeable([check("pending")], { points }),
+    },
+    { kind: "none" },
+  ],
+  [
+    "older-base MERGEABLE with checks still running (reviewer pending) waits for reviewer",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("pending"), reviewer("pending")], {
+        points,
+        reviewedHead: false,
+      }),
+    },
+    { kind: "wait", reason: "reviewer" },
+  ],
+  [
+    "older-base MERGEABLE with checks still running (reviewer absent) waits for checks",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("pending")], {
+        points,
+        reviewedHead: false,
+      }),
+    },
+    { kind: "wait", reason: "checks" },
+  ],
+  // MERGEABLE / older base — nothing to do
+  [
+    "older-base MERGEABLE with nothing to do (normal) returns none",
+    {
+      isDraft: false,
+      readiness: olderMergeable([check("passed")]),
+    },
+    { kind: "none" },
+  ],
+  [
+    "older-base MERGEABLE with nothing to do (hold) returns none",
+    {
+      isDraft: false,
+      held: true,
+      readiness: olderMergeable([check("passed")]),
+    },
+    { kind: "none" },
+  ],
+  [
+    "older-base MERGEABLE with nothing to do (draft) returns none",
+    {
+      isDraft: true,
+      readiness: olderReviewed([check("passed")], { reviewedHead: false }),
+    },
+    { kind: "none" },
+  ],
+  [
+    "older-base MERGEABLE with nothing to do (reviewer check missing) waits for reviewer",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("passed")], { reviewedHead: false }),
+    },
+    { kind: "wait", reason: "reviewer" },
+  ],
+  [
+    "older-base MERGEABLE with nothing to do (witness only missing) waits for reviewer",
+    {
+      isDraft: false,
+      readiness: olderReviewed([check("passed"), reviewer("passed")], {
+        reviewedHead: false,
+      }),
+    },
+    { kind: "wait", reason: "reviewer" },
+  ],
+  // CONFLICTING / older base — part 1b
+  [
+    "older-base CONFLICTING with open threads (normal) starts conflict.resolve with comparedBaseSha",
+    {
+      isDraft: false,
+      readiness: olderConflicting([check("passed")], { points }),
+    },
+    {
+      kind: "round",
+      round: { task: "conflict.resolve", comparedBaseSha: earlierBase },
+    },
+  ],
+  [
+    "older-base CONFLICTING with failed checks (draft) starts conflict.resolve with comparedBaseSha",
+    {
+      isDraft: true,
+      readiness: olderConflicting([check("failed")]),
+    },
+    {
+      kind: "round",
+      round: { task: "conflict.resolve", comparedBaseSha: earlierBase },
+    },
+  ],
+  [
+    "older-base CONFLICTING (hold) starts none",
+    {
+      isDraft: false,
+      held: true,
+      readiness: olderConflicting([check("passed")], { points }),
+    },
+    { kind: "none" },
+  ],
+  // UNKNOWN itself, missing answer, and stored reading without earlierComparison
+  [
+    "UNKNOWN without earlierComparison stays wait: evidence",
+    {
+      isDraft: false,
+      readiness: readiness([check("passed")], {
+        mergeable: "UNKNOWN",
+        mergeState: "UNKNOWN",
+        points,
+      }),
+    },
+    { kind: "wait", reason: "evidence" },
+  ],
+  [
+    "missing mergeable (null) stays wait: evidence",
+    {
+      isDraft: false,
+      readiness: readiness([check("passed")], {
+        mergeable: null,
+        mergeState: null,
+        points,
+      }),
+    },
+    { kind: "wait", reason: "evidence" },
+  ],
+];
+
+for (const [name, facts, expected] of olderBaseCases)
+  test(name, () => {
+    expect(nextRound({ ...open, ...facts })).toMatchObject(expected);
+  });
+
+test("older-base MERGEABLE never cancels a running conflict round or passes merge judgment", () => {
+  const decision = nextRound({ ...open, readiness: conflicting });
+  if (decision.kind !== "round") throw new TypeError("no round");
+  expect(
+    repairedItself(decision.round, olderMergeable([check("passed")])),
+  ).toBe(false);
+
+  const judged = judgePull(
+    {
+      sourceInstanceId: "forge",
+      repo: "sample/widgets",
+      prNumber: 7,
+      observedAtMs: 1,
+      headSha: head,
+      baseSha: other,
+      state: "open",
+      mergeableState: "unknown",
+      isDraft: false,
+      pullLabels: [],
+      unresolvedThreadCount: 0,
+      approvalEvidence: {
+        baseRef: "main",
+        coverage: "complete",
+        forgeDecision: "approved",
+        events: [
+          {
+            eventId: "e1",
+            revision: 1,
+            action: "approved",
+            reviewerId: "r1",
+            reviewerKind: "human",
+            actorId: "r1",
+            actorKind: "human",
+            reviewId: "rev1",
+            reviewedHeadSha: head,
+            occurredAtMs: 1,
+          },
+        ],
+      },
+    },
+    olderMergeable([check("passed")]),
+    true,
+  );
+  expect(judged.reasons).toEqual(["evidence"]);
+  expect(judged.unread).toEqual(["mergeability"]);
 });

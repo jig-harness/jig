@@ -10,6 +10,7 @@ import {
   fixture,
   git,
   interruptSetup,
+  legacySetup,
   setup,
   setupInRemovedCheckout,
 } from "../review/review-fixture.ts";
@@ -71,12 +72,21 @@ test.skipIf(process.platform === "win32").each([
     result: "collected",
     lock: "none",
   },
+  ...["legacy owner", "legacy session"].map((lease) => ({
+    lease,
+    holder: "none",
+    proof: "dead",
+    result: "collected",
+    lock: "none",
+  })),
 ])("gc checks the review lease and session holders (%j)", (scenario) => {
   const root = fixture();
   const state =
     scenario.lease === "removed"
       ? setupInRemovedCheckout(root)
-      : setup(root, "kept.ts");
+      : scenario.lease.startsWith("legacy")
+        ? legacySetup(root, scenario.lease === "legacy owner")
+        : setup(root, "kept.ts");
   if (scenario.lease === "interrupted") interruptSetup(state);
   else if (scenario.lease !== "current") expireSession(state);
   if (scenario.lock === "person")

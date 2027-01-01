@@ -18,7 +18,11 @@ import {
 } from "../connection.ts";
 import { directoryOperations } from "../directory.ts";
 import { decidingSession, refusal } from "./deciding-session.ts";
-import { migratePostgresHub, requirePostgresHub } from "./schema.ts";
+import {
+  lookAtSchema,
+  migratePostgresHub,
+  requirePostgresHub,
+} from "./schema.ts";
 import { type PostgresServer, serverOf } from "./server.ts";
 
 type Instance = ListenerStorageConfig["instance"];
@@ -73,8 +77,16 @@ export function requireConfig({ instance, timeoutMs }: PostgresStoreConfig) {
   safeInteger(generation, "pinned generation", 1);
 }
 
-/** Give a database without an identity this one, and refuse another's. */
+/** Give a database without an identity this one, and refuse another's. A
+ * database that already holds its identity is only read, so provisioning at the
+ * current version makes no write. */
 async function takeIdentity(tx: TransactionSQL, instance: Instance) {
+  const [existing] =
+    await tx`SELECT instance_id,generation,manifest_digest FROM instance_root WHERE singleton=1`;
+  if (existing) {
+    requireRoot(existing, instance);
+    return;
+  }
   const { instanceId, generation, manifestDigest } = instance;
   const [added] = await tx`
     INSERT INTO instance_root VALUES (1,${instanceId},${generation},${manifestDigest},0)
@@ -110,6 +122,28 @@ export async function provisionPostgres(
     requireInstance(connection.db, instance);
   } finally {
     connection.close();
+  }
+}
+
+/** Whether `provisionPostgres` would change a database that a Hub may have
+ * served from. Another instance's is refused. This only looks. */
+export async function needsPostgresUpgrade(
+  config: PostgresStoreConfig,
+): Promise<boolean> {
+  requireConfig(config);
+  const server = serverOf(config);
+  try {
+    let needs = false;
+    await lookAtSchema(server, async (tx, isCurrent) => {
+      const [root] =
+        await tx`SELECT instance_id,generation,manifest_digest FROM instance_root WHERE singleton=1`;
+      if (!root) return;
+      requireRoot(root, config.instance);
+      needs = !isCurrent;
+    });
+    return needs;
+  } finally {
+    await server.close({ timeout: 1 });
   }
 }
 

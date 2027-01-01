@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import {
   type HubStorage,
+  inventoryTarget,
   openHubStorage,
+  trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
+import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import {
   accepted,
   branch,
@@ -710,4 +713,260 @@ test("an answer older than the newest confirmation of an item is refused", () =>
     sourceUpdatedAtMs: 1_100,
   });
   expect(store.sourceItem(pull.partition, pull.target)?.state).toBe("open");
+});
+
+test("unreadIssues counts only open issue gaps per partition and namespace, and accessRestoredAtMs clears older access holds", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const second = { ...issue, target: canonicalJson(["team", "item-2"]) };
+  const inv = {
+    partition: issue.partition,
+    target: inventoryTarget({ kind: "issues", namespace: "team" }),
+  };
+  expect(
+    store.recordCoverageGap({
+      ...issue,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  expect(
+    store.recordCoverageGap({
+      ...second,
+      reason: "access-missing",
+      holdUntilAtMs: 3_601_000,
+      observedAtMs: 1_500,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  // Inventory gaps and pull gaps do not count as unread issues.
+  expect(
+    store.recordCoverageGap({
+      ...inv,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  expect(
+    store.recordCoverageGap({
+      ...pull,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  const key = canonicalJson([issue.partition, "team"]);
+  expect(store.unreadIssues().get(key)).toBe(2);
+
+  // Without accessRestoredAtMs both gaps are held; with accessRestoredAtMs after
+  // observedAtMs only the access-missing gap is due again.
+  const listed = [
+    { itemId: "item", updatedAtMs: 1_000, labels: null },
+    { itemId: "item-2", updatedAtMs: 1_000, labels: null },
+  ];
+  expect(
+    store.issuesToRead({
+      partition: issue.partition,
+      namespace: "team",
+      issues: listed,
+      complete: false,
+      since: 0,
+      nowMs: 2_000,
+    }),
+  ).toEqual([]);
+  expect(
+    store
+      .issuesToRead({
+        partition: issue.partition,
+        namespace: "team",
+        issues: listed,
+        complete: false,
+        since: 0,
+        nowMs: 2_000,
+        accessRestoredAtMs: 1_500,
+      })
+      .map(({ target }) => target),
+  ).toEqual([second.target]);
+
+  // Closing one issue gap drops the count to 1.
+  readNow(store, issue, [issueRead({ title: "Healed" })]);
+  expect(store.unreadIssues().get(key)).toBe(1);
+});
+
+test("gappedSources keeps open gaps of Jira and Linear apart on the same repository", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const linear = {
+    partition: trackerPartition("linear-org"),
+    target: '["team-1","lin-1"]',
+  };
+  const jira = {
+    partition: trackerPartition("jira.site-1"),
+    target: '["10001","20001"]',
+  };
+  for (const partition of [linear.partition, jira.partition])
+    f.db
+      .query("INSERT INTO partition_head VALUES (?, 'tracker', 0, NULL, NULL)")
+      .run(partition);
+  readNow(store, linear, [
+    issueRead(
+      { sourceInstanceId: "linear-org", namespace: "team-1", itemId: "lin-1" },
+      "repository",
+    ),
+  ]);
+  readNow(store, jira, [
+    issueRead(
+      { sourceInstanceId: "jira.site-1", namespace: "10001", itemId: "20001" },
+      "repository",
+    ),
+  ]);
+  expect(
+    store.recordCoverageGap({
+      ...linear,
+      reason: "budget-exhausted",
+      holdUntilAtMs: 2_000,
+      observedAtMs: 1_500,
+    }),
+  ).toEqual(accepted);
+  expect(store.gappedSources("github.com")).toEqual([
+    {
+      source: "tracker",
+      trackerInstanceId: "linear-org",
+      repositoryId: "repository",
+      namespace: "team-1",
+    },
+  ]);
+  expect(
+    store.recordCoverageGap({
+      ...jira,
+      reason: "budget-exhausted",
+      holdUntilAtMs: 2_000,
+      observedAtMs: 1_500,
+    }),
+  ).toEqual(accepted);
+  const both = store
+    .gappedSources("github.com")
+    .toSorted((a, b) =>
+      (a.trackerInstanceId ?? "").localeCompare(b.trackerInstanceId ?? ""),
+    );
+  expect(both).toEqual([
+    {
+      source: "tracker",
+      trackerInstanceId: "jira.site-1",
+      repositoryId: "repository",
+      namespace: "10001",
+    },
+    {
+      source: "tracker",
+      trackerInstanceId: "linear-org",
+      repositoryId: "repository",
+      namespace: "team-1",
+    },
+  ]);
+
+  // Two namespaces of the same Jira site on one repository stay distinct so
+  // removing one project cannot hide the other project gap.
+  const jiraSecond = {
+    partition: trackerPartition("jira.site-1"),
+    target: JSON.stringify(["10002", "20002"]),
+  };
+  readNow(store, jiraSecond, [
+    issueRead(
+      { sourceInstanceId: "jira.site-1", namespace: "10002", itemId: "20002" },
+      "repository",
+    ),
+  ]);
+  expect(
+    store.recordCoverageGap({
+      ...jiraSecond,
+      reason: "budget-exhausted",
+      holdUntilAtMs: 2_000,
+      observedAtMs: 1_500,
+    }),
+  ).toEqual(accepted);
+  const jiraEntries = store
+    .gappedSources("github.com")
+    .filter((entry) => entry.trackerInstanceId === "jira.site-1")
+    .map((entry) => entry.namespace)
+    .toSorted();
+  expect(jiraEntries).toEqual(["10001", "10002"]);
+});
+
+test("gappedSources skips rows whose partition is neither repo: nor tracker:<instance>", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const entity = '["team-1","item-1"]';
+  const body = JSON.stringify({
+    status: "open",
+    reason: "budget-exhausted",
+    holdUntilAtMs: 2_000,
+  });
+  for (const partition of ["other:1", "tracker:"]) {
+    f.db
+      .query("INSERT INTO partition_head VALUES (?, 'tracker', 0, NULL, NULL)")
+      .run(partition);
+    f.db
+      .query(
+        "INSERT INTO event_record VALUES (?, 'coverage-gap', ?, 1, ?, 1500, ?)",
+      )
+      .run(partition, entity, entity, body);
+  }
+  expect(store.gappedSources("github.com")).toEqual([]);
+});
+
+test("issuesToRead skips unchanged issues when labels are omitted, while still healing open gaps and truncated labels", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  readNow(store, issue, [issueRead({ issueLabels: ["bug"] }, "repository")], {
+    sourceUpdatedAtMs: 1_000,
+  });
+  const since = store.listingStart(issue.partition);
+  const ask = (
+    entry: Parameters<typeof store.issuesToRead>[0]["issues"][number],
+    extra: Partial<Parameters<typeof store.issuesToRead>[0]> = {},
+  ) =>
+    store
+      .issuesToRead({
+        partition: issue.partition,
+        namespace: "team",
+        issues: [entry],
+        complete: false,
+        since,
+        nowMs: 2_000,
+        ...extra,
+      })
+      .map(({ target }) => target);
+
+  const same = {
+    itemId: "item",
+    updatedAtMs: 1_000,
+    expectedRepositoryId: "repository",
+  };
+  // Omitted labels on an unchanged issue require zero direct reads.
+  expect(ask(same)).toEqual([]);
+  // Truncated labels (null), a newer update, or a repository remap still trigger a read.
+  expect(ask({ ...same, labels: null })).toEqual([issue.target]);
+  expect(ask({ ...same, workflowState: "done" })).toEqual([issue.target]);
+  expect(ask({ ...same, updatedAtMs: 1_100 })).toEqual([issue.target]);
+  expect(ask({ ...same, expectedRepositoryId: "other-repo" })).toEqual([
+    issue.target,
+  ]);
+
+  // An open coverage gap on an unchanged issue stays held until unheld or access recovers.
+  expect(
+    store.recordCoverageGap({
+      ...issue,
+      reason: "access-missing",
+      holdUntilAtMs: 3_601_000,
+      observedAtMs: 1_500,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  expect(ask(same)).toEqual([]);
+  expect(ask(same, { accessRestoredAtMs: 1_500 })).toEqual([issue.target]);
 });

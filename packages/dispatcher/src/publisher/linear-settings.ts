@@ -3,7 +3,12 @@
 // one configured GitHub repository or to several by label, with optional claim and settlement rules.
 import { sourceKindOf } from "@jig/protocol/source-kind";
 import { isAbsolute, resolve } from "node:path";
-import { SettingsProblem } from "./owner-files.ts";
+import { fail, record } from "./owner-files.ts";
+import {
+  exactKeys,
+  namedRepositories,
+  SETTING_NAME,
+} from "./settings-repositories.ts";
 
 const LINEAR_API = "https://api.linear.app/graphql";
 
@@ -33,27 +38,7 @@ export interface LinearOrgSettings {
 export type LinearSettings = Readonly<Record<string, LinearOrgSettings>>;
 
 const CONTRACT_ID = /^[A-Za-z0-9._-]{1,128}$/;
-const STATE_NAME = /^[^\p{Cc}]{1,64}$/u;
 const ASSIGNEE_ID = /^[^\p{Cc}]{1,128}$/u;
-
-function fail(field: string): never {
-  throw new SettingsProblem(`The publisher settings have an invalid ${field}`);
-}
-
-function record(value: unknown, field: string): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : fail(field);
-}
-
-function exactKeys(
-  obj: Record<string, unknown>,
-  allowed: readonly string[],
-  field: string,
-) {
-  const unknown = Object.keys(obj).find((key) => !allowed.includes(key));
-  if (unknown !== undefined) fail(`${field}.${unknown}`);
-}
 
 function endpointOf(value: unknown): string {
   if (value === undefined) return LINEAR_API;
@@ -75,7 +60,7 @@ function claimOf(value: unknown): LinearClaimConfig | undefined {
   const { state, assignee } = raw;
   if (
     state !== undefined &&
-    (typeof state !== "string" || !STATE_NAME.test(state.trim()))
+    (typeof state !== "string" || !SETTING_NAME.test(state.trim()))
   )
     fail("linear.claim.state");
   if (
@@ -92,29 +77,6 @@ function claimOf(value: unknown): LinearClaimConfig | undefined {
   };
 }
 
-/** One repository, or `{ default?, byLabel }` as the Hub's own mapping has it.
- * The Hub chooses by label, so a host only needs to know which ones it may. */
-function teamRepositories(
-  value: unknown,
-  configured: readonly string[],
-): readonly string[] {
-  const field = "linear.teams.repository";
-  const named = (name: unknown) =>
-    typeof name === "string" && configured.includes(name) ? name : fail(field);
-  if (typeof value === "string") return [named(value)];
-  const mapping = record(value, field);
-  exactKeys(mapping, ["default", "byLabel"], field);
-  const labels = Object.entries(record(mapping.byLabel, `${field}.byLabel`));
-  if (labels.length === 0 || labels.some(([label]) => !STATE_NAME.test(label)))
-    fail(`${field}.byLabel`);
-  return [
-    ...new Set([
-      ...(mapping.default === undefined ? [] : [named(mapping.default)]),
-      ...labels.map(([, name]) => named(name)),
-    ]),
-  ];
-}
-
 function teamOf(
   value: unknown,
   repositories: readonly string[],
@@ -122,10 +84,14 @@ function teamOf(
   const raw = record(value, "linear.teams");
   exactKeys(raw, ["repository", "claim", "settleState"], "linear.teams");
   const { repository, claim, settleState } = raw;
-  const targets = teamRepositories(repository, repositories);
+  const targets = namedRepositories(
+    repository,
+    repositories,
+    "linear.teams.repository",
+  );
   if (
     settleState !== undefined &&
-    (typeof settleState !== "string" || !STATE_NAME.test(settleState.trim()))
+    (typeof settleState !== "string" || !SETTING_NAME.test(settleState.trim()))
   )
     fail("linear.teams.settleState");
   const parsedClaim = claimOf(claim);

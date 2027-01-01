@@ -16,7 +16,9 @@ export function admitOneMoreRound(
   nowMs: number,
 ) {
   const state = roundState(tx, workId, nowMs);
-  if (state?.oneMoreRound === named)
+  // The person may have been shown the wait of a fleet that never looks first.
+  const unlooked = () => roundState(tx, workId, nowMs, { served: () => false });
+  if (state && [state, unlooked()].some((s) => s?.oneMoreRound === named))
     return { ok: true, attempt: state.newestAttempt } as const;
   const wait =
     state?.decision.kind === "wait" ? state.decision.reason : undefined;

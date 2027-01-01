@@ -4,7 +4,12 @@
 // replaced; a rerun keeps the matching ones and repairs what is missing.
 import { lstatSync, readFileSync } from "node:fs";
 import { isRecord } from "../../lib/record.ts";
-import { mustRun, type Runner, writeWhole } from "./commands.ts";
+import {
+  mustRun,
+  ownedRegularFile,
+  type Runner,
+  writeWhole,
+} from "./commands.ts";
 import {
   DASHBOARD_PORT,
   HUB_USER,
@@ -42,8 +47,8 @@ export interface UnitCommand {
   readonly paths: HubInstallPaths;
 }
 
-function execStart(
-  input: UnitCommand,
+export function execStart(
+  input: Pick<UnitCommand, "bun">,
   program: string,
   args: readonly string[],
 ): string {
@@ -128,26 +133,28 @@ export function tmpfilesEntry(layout: HubInstallLayout): string {
   return `${UNIT_MARKER}d ${unitLine(layout.runDir)} 0700 ${HUB_USER} ${HUB_USER} -\n`;
 }
 
-function writeOwnedFile(path: string, text: string, owner: number): void {
+/** Read a unit the installer can later keep or update. */
+export function readOwnedUnit(path: string, owner: number): string | undefined {
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat !== undefined) {
-    if (
-      !stat.isFile() ||
-      stat.isSymbolicLink() ||
-      stat.nlink !== 1 ||
-      stat.uid !== owner ||
-      (stat.mode & 0o777) !== 0o644
-    )
-      throw new HubInstallError(
-        `${path} is not a root-owned unit file this installer owns`,
-      );
-    const existing = readFileSync(path, "utf8");
-    if (!existing.startsWith(UNIT_MARKER))
-      throw new HubInstallError(
-        `${path} already exists and belongs to another installation`,
-      );
-    if (existing === text) return;
-  }
+  if (stat === undefined) return undefined;
+  if (!ownedRegularFile(stat, owner, 0o644))
+    throw new HubInstallError(
+      `${path} is not a root-owned unit file this installer owns`,
+    );
+  const existing = readFileSync(path, "utf8");
+  if (!existing.startsWith(UNIT_MARKER))
+    throw new HubInstallError(
+      `${path} already exists and belongs to another installation`,
+    );
+  return existing;
+}
+
+export function writeOwnedFile(
+  path: string,
+  text: string,
+  owner: number,
+): void {
+  if (readOwnedUnit(path, owner) === text) return;
   writeWhole(path, text, {
     mode: 0o644,
     uid: owner,

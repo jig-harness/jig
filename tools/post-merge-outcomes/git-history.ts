@@ -11,8 +11,20 @@ import { randomBytes } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { ExitError, USAGE_EXIT } from "../../plugin/shared/cli.ts";
 import { withoutLeakyGitEnv } from "../../plugin/shared/guarded-git-spawn.ts";
-import { parseRepairOrigin } from "../../plugin/shared/repair-origin.ts";
-import type { Change, ChangeEdit, History, MergeMapping } from "./model.ts";
+import type {
+  RepairOrigin,
+  RepairOriginResult,
+} from "../../plugin/shared/repair-origin.ts";
+import { type CommitMessage, readMessage } from "./commit-message.ts";
+import { readGitRecords } from "./git-fields.ts";
+import { repairOriginPullLink, repairRepositoryOf } from "./repair-origin.ts";
+import {
+  buildTargetResolver,
+  type Change,
+  type ChangeEdit,
+  type History,
+  isFixChange,
+} from "./model.ts";
 import {
   mergeRawAndPatch,
   parsePatch,
@@ -32,28 +44,22 @@ const COMMON_GIT_FLAGS = [
   "core.quotepath=false",
 ] as const;
 
-interface CommitMeta {
+interface CommitMeta extends CommitMessage {
   sha: string;
   parents: string[];
   atMs: number;
   author: string;
-  subject: string;
-  body: string;
 }
 
-interface PendingUnit {
-  id: string;
-  mergeCommit: string;
+interface PendingUnit extends Change {
   parentCommit: string | null;
   commits: string[];
-  mergedAt: number;
-  author: string;
-  mapping: MergeMapping;
-  subject: string;
-  commitType?: string;
-  mergeMessage?: string;
-  reverts?: string;
-  repairs?: string;
+  messages: readonly CommitMessage[];
+}
+
+interface OriginCorrection {
+  note: Change;
+  statement: RepairOriginResult;
 }
 
 export interface GitOptions {
@@ -61,6 +67,8 @@ export interface GitOptions {
   branch?: string;
   until: number;
   since?: number;
+  cohort?: ReadonlySet<string>;
+  metadataOnly?: boolean;
   repository?: string;
   deadlineMs?: number;
   signal?: AbortSignal;
@@ -110,16 +118,13 @@ function buildAbortSignal(
   return caller ? AbortSignal.any([timeout, caller]) : timeout;
 }
 
-async function runGit(
+function spawnGit(
   args: readonly string[],
   options: RunGitOptions,
-): Promise<{ status: number; stdout: string; stderr: string }> {
-  if (options.signal?.aborted)
-    throw new ExitError(USAGE_EXIT, "git command cancelled");
-  const stop = buildAbortSignal(options.deadlineMs, options.signal);
-  let child: ReturnType<typeof Bun.spawn>;
+  stop: AbortSignal,
+) {
   try {
-    child = Bun.spawn(["git", ...args], {
+    return Bun.spawn(["git", ...args], {
       cwd: options.cwd,
       env: offlineGitEnv(),
       stdin:
@@ -137,10 +142,24 @@ async function runGit(
       `failed to spawn git: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+async function collectGit<Output>(
+  args: readonly string[],
+  options: RunGitOptions,
+  readStdout: (stream: ReadableStream<Uint8Array>) => Promise<Output>,
+): Promise<{ status: number; stdout: Output }> {
+  if (options.signal?.aborted)
+    throw new ExitError(USAGE_EXIT, "git command cancelled");
+  const stop = buildAbortSignal(options.deadlineMs, options.signal);
+  const child = spawnGit(args, options, stop);
   const stdoutStream = child.stdout as ReadableStream<Uint8Array>;
   const stderrStream = child.stderr as ReadableStream<Uint8Array>;
   const [stdout, stderr, status] = await Promise.all([
-    new Response(stdoutStream).text(),
+    readStdout(stdoutStream).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    ),
     new Response(stderrStream).text(),
     child.exited,
   ]);
@@ -154,7 +173,23 @@ async function runGit(
     const message = stderr.trim() || `git exited with ${status}`;
     throw new ExitError(USAGE_EXIT, message);
   }
-  return { status, stdout, stderr };
+  if ("error" in stdout) throw stdout.error;
+  return { status, stdout: stdout.value };
+}
+
+function runGit(args: readonly string[], options: RunGitOptions) {
+  return collectGit(args, options, (stream) => new Response(stream).text());
+}
+
+function readGitMetadata<Parsed>(
+  args: readonly string[],
+  options: RunGitOptions,
+  width: number,
+  parse: (fields: readonly string[], index: number) => Parsed,
+) {
+  return collectGit(args, options, (stream) =>
+    readGitRecords(stream, width, parse),
+  );
 }
 
 async function assertGitVersion(
@@ -324,97 +359,186 @@ async function resolveBranch(
   );
 }
 
-function prNumberOf(subject: string): string | null {
-  const trailing = /\(#(\d+)\)\s*$/.exec(subject);
-  if (trailing) return trailing[1] as string;
-  const merged = /Merge pull request #(\d+)/.exec(subject);
-  if (merged) return merged[1] as string;
-  return null;
-}
-
-function commitTypeOf(subject: string): string | undefined {
-  const match = /^([A-Za-z][A-Za-z0-9-]*)(?:\([^)]*\))?!?:\s/.exec(subject);
-  return match ? (match[1] as string).toLowerCase() : undefined;
-}
-
-function unanimousCommitType(subjects: readonly string[]): string | undefined {
+function commitTypes(messages: readonly CommitMessage[]): Set<string> {
   const types = new Set<string>();
-  for (const subject of subjects) {
-    const found = commitTypeOf(subject);
-    if (found !== undefined) types.add(found);
+  for (const { commitType } of messages) {
+    if (commitType !== undefined) types.add(commitType);
   }
-  return types.size === 1 ? [...types][0] : undefined;
+  return types;
 }
 
-function revertTarget(subject: string, body: string): string | undefined {
-  const text = `${subject}\n${body}`;
-  const commit = /This reverts commit ([0-9a-fA-F]{7,64})/.exec(text);
-  if (commit) return (commit[1] as string).toLowerCase();
-  const line = /(?:^|\n)\s*Reverts?:?\s*(?:pr)?#(\d+)/i.exec(text);
-  if (line) return `pr#${line[1]}`;
+function originIssue(unit: Change, detail: string): void {
+  unit.repairOriginIssues ??= [];
+  unit.repairOriginIssues.push(detail);
+}
+
+function usableOrigin(
+  unit: Change,
+  statements: readonly RepairOriginResult[],
+  earlierOrder: (target: string) => number | undefined,
+): RepairOrigin | undefined {
+  const [statement] = statements;
+  if (!statement) return undefined;
+  if (statements.length > 1 || !statement.ok) {
+    const code = statement.ok ? "multiple" : statement.problem.code;
+    const problem =
+      statements.length > 1 || code === "multiple" ? "repeated" : code;
+    originIssue(unit, `Repair-Origin: ${problem} statement`);
+    return undefined;
+  }
+  const { origin } = statement;
+  if (origin.kind !== "change" || earlierOrder(origin.change) !== undefined)
+    return origin;
+  originIssue(
+    unit,
+    `Repair-Origin: ${origin.change} does not name an earlier landed change`,
+  );
   return undefined;
 }
 
-function repairTarget(messages: readonly string[]): string | undefined {
-  const statements = messages
-    .map(parseRepairOrigin)
-    .filter((result) => result.ok || result.problem.code !== "missing");
-  if (statements.length > 0) {
-    const statement = statements.length === 1 ? statements[0] : undefined;
-    return statement?.ok && statement.origin.kind === "change"
-      ? statement.origin.change
-      : undefined;
-  }
-  const text = messages.join("\n");
-  const line = /(?:^|\n)\s*(?:Repairs|Repair-For):\s*(.+)$/im.exec(text);
-  if (!line) return undefined;
-  const value = (line[1] as string).trim().split(/\s+/)[0] ?? "";
-  return value === "" ? undefined : value;
+function usableLegacy(
+  unit: Change,
+  legacy: CommitMessage["legacyRepairs"],
+  earlierOrder: (target: string) => number | undefined,
+): RepairOrigin | undefined {
+  const [first] = legacy;
+  if (!first) return undefined;
+  const repeated = legacy.some(
+    ({ key, value }) =>
+      key.toLowerCase() !== first.key.toLowerCase() || value !== first.value,
+  );
+  if (!repeated && earlierOrder(first.value) !== undefined)
+    return { kind: "change", change: first.value, evidence: "" };
+  originIssue(
+    unit,
+    repeated
+      ? `${first.key}: repeated historical repair statement`
+      : `${first.key}: ${first.value} does not name an earlier landed change`,
+  );
+  return undefined;
 }
 
-function parseMetadataStream(output: string): CommitMeta[] {
-  if (output === "") return [];
-  const fields = output.split("\0");
-  if (fields.pop() !== "")
-    throw new ExitError(
-      USAGE_EXIT,
-      "malformed git log metadata stream: missing NUL terminator",
-    );
-  if (fields.length % 6 !== 0)
-    throw new ExitError(
-      USAGE_EXIT,
-      "malformed git log metadata stream: unexpected field count",
-    );
-  const commits: CommitMeta[] = [];
-  for (let i = 0; i < fields.length; i += 6) {
-    const sha = (fields[i] as string).trim();
-    const parentsRaw = (fields[i + 1] as string).trim();
-    const ct = fields[i + 2] as string;
-    const author = fields[i + 3] as string;
-    const subject = fields[i + 4] as string;
-    const body = fields[i + 5] as string;
-    const seconds = Number(ct);
-    if (!FULL_OID.test(sha) || !Number.isFinite(seconds))
-      throw new ExitError(
-        USAGE_EXIT,
-        `malformed commit metadata record at index ${i / 6}`,
-      );
-    commits.push({
-      sha,
-      parents: parentsRaw === "" ? [] : parentsRaw.split(/\s+/),
-      atMs: seconds * 1000,
-      author,
-      subject,
-      body,
+export function selectRepairOrigin(
+  unit: Change & Pick<PendingUnit, "messages">,
+  corrections: readonly OriginCorrection[],
+  earlierOrder: (target: string) => number | undefined,
+): void {
+  const messages = unit.messages.filter(
+    ({ commitType, origin }) =>
+      commitType !== "chore" || origin.correctionTarget === undefined,
+  );
+  const modern = usableOrigin(
+    unit,
+    messages
+      .map(({ origin }) => origin.statement)
+      .filter(
+        (statement) => statement.ok || statement.problem.code !== "missing",
+      ),
+    earlierOrder,
+  );
+  const legacy = usableLegacy(
+    unit,
+    messages.flatMap(({ legacyRepairs }) => legacyRepairs),
+    earlierOrder,
+  );
+
+  // Named origins win. Within either tier use the fix's own evidence first,
+  // then corrections in branch order. Equivalent statements agree.
+  const statements = [
+    modern,
+    legacy,
+    ...corrections.map(({ note, statement }) =>
+      usableOrigin(note, [statement], earlierOrder),
+    ),
+  ];
+  const chosen =
+    statements.find((origin) => origin?.kind === "change") ??
+    statements.find((origin) => origin !== undefined);
+  const status =
+    chosen?.kind ?? (unit.repairOriginIssues ? "malformed" : undefined);
+  if (status) unit.repairOrigin = status;
+  if (!chosen) return;
+  if (chosen.kind === "change") {
+    if (chosen === modern || chosen === legacy) unit.repairs = chosen.change;
+    else unit.correctedRepair = chosen.change;
+  }
+  const value = (origin: RepairOrigin) =>
+    origin.kind === "change" ? origin.change : origin.kind;
+  const identity = (origin: RepairOrigin) =>
+    origin.kind === "change" ? earlierOrder(origin.change) : origin.kind;
+  const kept = identity(chosen);
+  for (const other of statements) {
+    if (!other || identity(other) === kept) continue;
+    unit.repairOriginConflicts ??= [];
+    unit.repairOriginConflicts.push({
+      kept: value(chosen),
+      passedOver: value(other),
     });
   }
-  return commits;
+}
+
+function applyOriginCorrections(
+  landed: readonly PendingUnit[],
+  repository: string | undefined,
+): void {
+  const resolveTarget = buildTargetResolver(
+    landed.map((change, order) => ({ change, order })),
+  );
+  const fixes = new Map<string, OriginCorrection[]>();
+  for (const unit of landed) {
+    unit.messages.forEach(({ commitType, origin }) => {
+      const target = origin.correctionTarget;
+      if (target === undefined) return;
+      const corrections =
+        target && commitType === "chore" ? fixes.get(target) : undefined;
+      if (corrections)
+        corrections.push({ note: unit, statement: origin.statement });
+      else
+        originIssue(
+          unit,
+          "Repair-Origin-For: expected one earlier landed fix ID on a chore commit",
+        );
+    });
+    if (isFixChange(unit)) fixes.set(unit.mergeCommit, []);
+  }
+  landed.forEach((unit, index) => {
+    selectRepairOrigin(unit, fixes.get(unit.mergeCommit) ?? [], (target) => {
+      const { order } = resolveTarget(localRepairTarget(target, repository));
+      return order !== undefined && order < index ? order : undefined;
+    });
+  });
+}
+
+function parseMetadataRecord(
+  fields: readonly string[],
+  index: number,
+): CommitMeta {
+  const [sha, parents, ct, author, subject, body] = fields as [
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  const seconds = Number(ct);
+  if (!FULL_OID.test(sha) || !Number.isFinite(seconds))
+    throw new ExitError(
+      USAGE_EXIT,
+      `malformed commit metadata record at index ${index}`,
+    );
+  return {
+    sha,
+    parents: parents === "" ? [] : parents.split(" "),
+    atMs: seconds * 1000,
+    author,
+    ...readMessage(subject, body),
+  };
 }
 
 function buildMergeUnit(first: CommitMeta): PendingUnit {
-  const n = prNumberOf(first.subject);
-  const type = commitTypeOf(first.subject);
-  const reverts = revertTarget(first.subject, first.body);
+  const { prNumber: n, commitType: type } = first;
+  const reverts = first.revertedCommit ?? first.revertedPr;
   return {
     id: n ? `pr#${n}` : `commit:${first.sha.slice(0, 12)}`,
     mergeCommit: first.sha,
@@ -425,7 +549,7 @@ function buildMergeUnit(first: CommitMeta): PendingUnit {
     mapping: "merge",
     subject: first.subject,
     ...(type ? { commitType: type } : {}),
-    mergeMessage: `${first.subject}\n\n${first.body}`,
+    messages: [first],
     ...(reverts ? { reverts } : {}),
   };
 }
@@ -436,10 +560,12 @@ function buildPrGroupUnit(
 ): PendingUnit {
   const first = group[0] as CommitMeta;
   const last = group[group.length - 1] as CommitMeta;
-  const type = unanimousCommitType(group.map((c) => c.subject));
-  const messages = [...group].reverse().map((c) => `${c.subject}\n\n${c.body}`);
-  const reverts = revertTarget("", messages.join("\n"));
-  const repairs = repairTarget(messages);
+  const types = commitTypes(group);
+  const type = types.size === 1 ? [...types][0] : undefined;
+  const reverts =
+    group.findLast(({ revertedCommit }) => revertedCommit !== undefined)
+      ?.revertedCommit ??
+    group.findLast(({ revertedPr }) => revertedPr !== undefined)?.revertedPr;
   return {
     id: `pr#${n}`,
     mergeCommit: last.sha,
@@ -451,14 +577,14 @@ function buildPrGroupUnit(
     subject: first.subject,
     ...(type ? { commitType: type } : {}),
     ...(reverts ? { reverts } : {}),
-    ...(repairs ? { repairs } : {}),
+    ...(types.has("fix") && type !== "fix" ? { hasFixCommit: true } : {}),
+    messages: group,
   };
 }
 
 function buildDirectUnit(first: CommitMeta): PendingUnit {
-  const type = commitTypeOf(first.subject);
-  const reverts = revertTarget(first.subject, first.body);
-  const repairs = repairTarget([`${first.subject}\n\n${first.body}`]);
+  const type = first.commitType;
+  const reverts = first.revertedCommit ?? first.revertedPr;
   return {
     id: `commit:${first.sha.slice(0, 12)}`,
     mergeCommit: first.sha,
@@ -470,7 +596,7 @@ function buildDirectUnit(first: CommitMeta): PendingUnit {
     subject: first.subject,
     ...(type ? { commitType: type } : {}),
     ...(reverts ? { reverts } : {}),
-    ...(repairs ? { repairs } : {}),
+    messages: [first],
   };
 }
 
@@ -484,7 +610,7 @@ function unitizeMetadata(records: readonly CommitMeta[]): PendingUnit[] {
       i++;
       continue;
     }
-    const n = prNumberOf(first.subject);
+    const n = first.prNumber;
     if (n === null) {
       units.push(buildDirectUnit(first));
       i++;
@@ -495,7 +621,7 @@ function unitizeMetadata(records: readonly CommitMeta[]): PendingUnit[] {
     while (
       j < records.length &&
       (records[j] as CommitMeta).parents.length <= 1 &&
-      prNumberOf((records[j] as CommitMeta).subject) === n
+      (records[j] as CommitMeta).prNumber === n
     ) {
       group.push(records[j] as CommitMeta);
       j++;
@@ -506,36 +632,52 @@ function unitizeMetadata(records: readonly CommitMeta[]): PendingUnit[] {
   return units;
 }
 
+async function readMergeMessages(
+  firstParent: string,
+  mergeCommit: string,
+  options: RunGitOptions,
+): Promise<CommitMessage[]> {
+  const { stdout } = await readGitMetadata(
+    [
+      ...COMMON_GIT_FLAGS,
+      "log",
+      "--reverse",
+      "--topo-order",
+      "--no-merges",
+      "--no-patch",
+      "-z",
+      "--format=%s%x00%B",
+      `${firstParent}..${mergeCommit}`,
+      "--",
+    ],
+    options,
+    2,
+    ([subject = "", message = ""]) => readMessage(subject, message),
+  );
+  return stdout;
+}
+
 async function resolveMergeMetadata(
   root: string,
   units: readonly PendingUnit[],
   deadlineMs: number,
   signal?: AbortSignal,
 ): Promise<void> {
+  const options = { cwd: root, deadlineMs, signal };
   for (const unit of units) {
-    if (unit.mergeMessage === undefined || unit.parentCommit === null) continue;
-    const res = await runGit(
-      [
-        ...COMMON_GIT_FLAGS,
-        "log",
-        "--no-merges",
-        "--no-patch",
-        "-z",
-        "--format=%B",
-        `${unit.parentCommit}..${unit.mergeCommit}`,
-        "--",
-      ],
-      { cwd: root, deadlineMs, signal },
+    if (unit.mapping !== "merge" || unit.parentCommit === null) continue;
+    const messages = await readMergeMessages(
+      unit.parentCommit,
+      unit.mergeCommit,
+      options,
     );
-    const messages = res.stdout.split("\0").filter((message) => message !== "");
-    if (unit.commitType === undefined) {
-      const inferred = unanimousCommitType(
-        messages.map((message) => message.split("\n", 1)[0] ?? ""),
-      );
+    const types = commitTypes(messages);
+    if (unit.commitType === undefined && types.size === 1) {
+      const [inferred] = types;
       if (inferred !== undefined) unit.commitType = inferred;
     }
-    const repairs = repairTarget([unit.mergeMessage, ...messages]);
-    if (repairs !== undefined) unit.repairs = repairs;
+    if (types.has("fix") && unit.commitType !== "fix") unit.hasFixCommit = true;
+    unit.messages = [...messages, ...unit.messages];
   }
 }
 
@@ -714,20 +856,34 @@ async function readSnapshotExclusions(
   return [...excluded].sort((a, b) => a.localeCompare(b));
 }
 
-function toChange(unit: PendingUnit, edits: ChangeEdit[]): Change {
-  return {
-    id: unit.id,
-    mergeCommit: unit.mergeCommit,
-    commits: unit.commits,
-    mergedAt: unit.mergedAt,
-    author: unit.author,
-    mapping: unit.mapping,
-    subject: unit.subject,
-    edits,
-    ...(unit.commitType !== undefined ? { commitType: unit.commitType } : {}),
-    ...(unit.reverts !== undefined ? { reverts: unit.reverts } : {}),
-    ...(unit.repairs !== undefined ? { repairs: unit.repairs } : {}),
-  };
+function localRepairTarget(
+  raw: string,
+  repository: string | undefined,
+): string {
+  const link = repairOriginPullLink(raw);
+  return link && link.repository === repository ? `#${link.number}` : raw;
+}
+
+function toChange(
+  unit: PendingUnit,
+  edits: ChangeEdit[] | undefined,
+  repairRepository: string | undefined,
+): Change {
+  const {
+    parentCommit: _parentCommit,
+    messages: _messages,
+    ...metadata
+  } = unit;
+  const change: Change = metadata;
+  if (change.repairs !== undefined)
+    change.repairs = localRepairTarget(change.repairs, repairRepository);
+  if (change.correctedRepair !== undefined)
+    change.correctedRepair = localRepairTarget(
+      change.correctedRepair,
+      repairRepository,
+    );
+  if (edits !== undefined) change.edits = edits;
+  return change;
 }
 
 export async function readGitHistory(options: GitOptions): Promise<History> {
@@ -746,7 +902,7 @@ export async function readGitHistory(options: GitOptions): Promise<History> {
     deadlineMs,
     options.signal,
   );
-  const metaRes = await runGit(
+  const metaRes = await readGitMetadata(
     [
       ...COMMON_GIT_FLAGS,
       "log",
@@ -754,13 +910,15 @@ export async function readGitHistory(options: GitOptions): Promise<History> {
       "--reverse",
       "--no-patch",
       "-z",
-      "--format=%H%x00%P%x00%ct%x00%an%x00%s%x00%b",
+      "--format=%H%x00%P%x00%ct%x00%an%x00%s%x00%B",
       branch.oid,
       "--",
     ],
     { cwd: root, deadlineMs, signal: options.signal },
+    6,
+    parseMetadataRecord,
   );
-  const commits = parseMetadataStream(metaRes.stdout);
+  const commits = metaRes.stdout;
   if (commits.length > 0 && (commits[0] as CommitMeta).parents.length > 0)
     throw new ExitError(
       USAGE_EXIT,
@@ -769,21 +927,33 @@ export async function readGitHistory(options: GitOptions): Promise<History> {
   const allUnits = unitizeMetadata(commits);
   const last = allUnits.findLastIndex((unit) => unit.mergedAt <= options.until);
   const replay = allUnits.slice(0, last + 1);
-  const inCohort = (unit: PendingUnit) =>
+  const inDates = (unit: PendingUnit) =>
     unit.mergedAt <= options.until &&
     (options.since === undefined || unit.mergedAt >= options.since);
-  await resolveMergeMetadata(
-    root,
-    replay.filter((unit) => unit.mergedAt <= options.until),
-    deadlineMs,
-    options.signal,
+  const cohort = options.cohort;
+  if (cohort !== undefined) {
+    const found = new Set(
+      replay.filter(inDates).map((unit) => unit.mergeCommit),
+    );
+    const missing = [...cohort].find((commit) => !found.has(commit));
+    if (missing !== undefined)
+      throw new ExitError(
+        USAGE_EXIT,
+        `cohort commit ${missing} is not a landed change within the selected dates`,
+      );
+  }
+  const remote = await runGit(
+    [...COMMON_GIT_FLAGS, "config", "--local", "--get", "remote.origin.url"],
+    { cwd: root, deadlineMs, signal: options.signal, allowFailure: true },
   );
-  const editsByUnit = await readUnitEdits(
-    root,
-    replay,
-    deadlineMs,
-    options.signal,
-  );
+  const repairRepository =
+    remote.status === 0 ? repairRepositoryOf(remote.stdout.trim()) : undefined;
+  const landed = replay.filter((unit) => unit.mergedAt <= options.until);
+  await resolveMergeMetadata(root, landed, deadlineMs, options.signal);
+  applyOriginCorrections(landed, repairRepository);
+  const editsByUnit = options.metadataOnly
+    ? []
+    : await readUnitEdits(root, replay, deadlineMs, options.signal);
   const snapshotOid = replay.at(-1)?.mergeCommit ?? branch.oid;
   const declaredLeftOutExactPaths = await readSnapshotExclusions(
     root,
@@ -793,8 +963,12 @@ export async function readGitHistory(options: GitOptions): Promise<History> {
     options.signal,
   );
   const changes = replay.map((unit, index) => {
-    const change = toChange(unit, editsByUnit[index] ?? []);
-    if (!inCohort(unit)) change.replayOnly = true;
+    const change = toChange(unit, editsByUnit[index], repairRepository);
+    if (
+      !inDates(unit) ||
+      (cohort !== undefined && !cohort.has(unit.mergeCommit))
+    )
+      change.replayOnly = true;
     return change;
   });
   return {

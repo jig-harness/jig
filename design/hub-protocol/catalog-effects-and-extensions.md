@@ -42,6 +42,12 @@ price for the model. Launches already admitted go on. A dispatcher never sends a
 `metered` launch again with fewer fields: a Hub that refuses the field cannot
 hold the account to a cap.
 
+The administrator may also name in the Hub's configuration which payers' accounts
+may run work. A launch on any other account, or one whose route names none, gets
+the same `budget-exhausted` with its reason and `meta.retryMs`. The Hub asks this
+at the reservation and again at `effect.consume`, because a restart may have
+changed the setting in between. Without the setting every account may pay.
+
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`
@@ -72,7 +78,7 @@ hold the account to a cap.
 - **Allowed effects:** Trusted host adapter executes handoff **at most once**, strictly in the **original invocation** that received the authenticated `effect.admitted` reply, only after checking header/body binding, `now < receiptExpiresAtMs`, monotonic elapsed time (rejecting observed suspend or clock jump), current prerequisites and known cancellations, and atomically appending `handoff-started` to the unified hash-chained per-host admission journal **and advancing its independent local monotonic rollback counter outside the workspace** (advancing the local journal tip `checkpointSeq` to the new `handoff-started` entry, mutually exclusive with `burned-unused`) before invoking the runtime or remote transport with retries disabled. On lost reply, host must not hand off and must run `OP-EFF-03` + `OP-EFF-04` (or `OP-EFF-09`).
 - **Transport / Route & Proof:** `POST /v1/effect/consume` on `host` · Dedicated non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`effect.admitted` or `effect.refused`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 5s deadline; **zero automatic retries**
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `owner-ineligible`, `grant-stale`, `authority-unverified`, `effect-forbidden`, `stale-revision`, `stale-generation`, `stale-recovery-epoch`, `incarnation-fenced`, `lease-lost`, `lease-expired`, `attempt-closed`, `proposal-mismatch`, `exclusivity-held`, `already-consumed`, `reservation-expired`, `work-stopped`, `quarantine-active`, `recovery-paused`, `hub-busy`, `deadline-passed`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `owner-ineligible`, `grant-stale`, `authority-unverified`, `effect-forbidden`, `stale-revision`, `stale-generation`, `stale-recovery-epoch`, `incarnation-fenced`, `lease-lost`, `lease-expired`, `attempt-closed`, `proposal-mismatch`, `exclusivity-held`, `already-consumed`, `reservation-expired`, `work-stopped`, `budget-exhausted`, `quarantine-active`, `recovery-paused`, `hub-busy`, `deadline-passed`, `internal-defect`
 
 ### `OP-EFF-03` — `effect.status` (`v: 1`)
 
@@ -193,6 +199,11 @@ hold the account to a cap.
 - **Transport / Route & Proof:** `POST /v1/effect/escalate` on `host` (allowed during `quarantine-active`) · Layer 1 `RFC 9421`; hub-signed reply (`effect.escalated`)
 - **Limits, Timeouts & Retries:** Body max 32 KiB; 5s deadline; idempotent by `(reservationId, invocationId, idempotencyKey)`
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `not-found`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Beside the frozen contract — `effect.sent-text` (`v: 1`):** `POST /v1/effect/sent-text` on `host`, Layer 1 `RFC 9421`, hub-signed reply, allowed during `quarantine-active`. The limits and failure codes above are those of `effect.escalate`; this message has its own:
+  - **What it carries:** Right before it escalates a `pr-open` or a `reply-thread`, the host may hand over `sent: { title | null, text, cut }` for its own `(reservationId, invocationId)`: at most 256 characters of the title and 2,000 of the text
+  - **What the Hub does with it:** It takes the text only while the effect is `possibly-sent` or `escalated`. A title or a text that does not match its reserved digest must be marked as cut and reach its bound. It keeps the first one as evidence revision 1 of the effect: its bytes in the independent store, its digest in the log and the database. `write.check` returns it as `text` to a page that asks with `x-jig-write-text`, or `null` when it is not known. The Hub purges it once the effect is settled
+  - **Limits, Timeouts & Retries:** Body max 16 KiB; the host waits at most 3s and does not retry; sending the same text again changes nothing
+  - **Coded failure modes:** `reconciliation-proof-invalid` (another text than the reserved or the kept one, one that was purged, or a settled effect or mismatched `invocationId`), `not-found` (an unknown reservation, one owned by another host, or a Hub without this route), `grant-stale`, and those of any signed host request. After each of them the host escalates all the same
 
 ### `OP-EFF-10` — `merge.send` (`v: 1`)
 
@@ -377,7 +388,7 @@ past cutover.
 - **Sender → Recipient / Audience:** Viewer, CLI or Enrolled Host → Hub · `feed`, `auth` or `host`
 - **Hub instance / Subject:** Context-only message addressed to an issue, pull request or attempt
 - **Permission:** Caller holds write-context permission within authorized scope (with CSRF for browser callers)
-- **Preconditions:** Bounded plain text (max 8 KiB); `idempotencyKey`; a `message` or a `question`; the due date, what an answer frees (the work that waits for it), whether a phone is enough or a computer is needed, and where the answer is given, each `null` when the sender does not state it
+- **Preconditions:** Bounded plain text (max 8 KiB); `idempotencyKey`; a `message` (a new `question` is refused, because it belongs to a topic; one with a known key gets its receipt); the due date, what an answer frees (the work that waits for it), whether a phone is enough or a computer is needed, and where the answer is given, each `null` when the sender does not state it
 - **State transition / Durable decision point:** Stores context message scoped to authorized recipients, at most 60 a sender per hour in one repository; **never** triggers retry, authorizes a write, answers a parked decision or alters eligibility (`ADR-0014` v1.3)
 - **Allowed effects:** Advisory context visible only to authorized recipients
 - **Transport / Route & Proof:** `POST /feed/inbox` (`feed`/`auth`, built outside the frozen Hub 1.0 contract) or `POST /v1/inbox` (`host`, Layer 1 `RFC 9421`, not yet built)

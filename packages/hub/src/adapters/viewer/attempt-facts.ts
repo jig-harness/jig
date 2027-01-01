@@ -5,6 +5,7 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
+import type { AwaitedResult } from "../../storage/awaited-issue.ts";
 import {
   MAX_ROUNDS,
   type RepairPlace,
@@ -12,6 +13,7 @@ import {
   type RoundDecision,
   type StandingWait,
 } from "../../drives/round.ts";
+import { standInStep } from "../../storage/launch-payer.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -51,7 +53,8 @@ const FOLLOWUPS: Record<
   working: "Its follow-up is under way.",
   unsettled:
     "Its follow-up waits until it is known how an earlier write ended.",
-  waiting: "Its follow-up waits for the tracker's request limit.",
+  waiting:
+    "Its follow-up waits: the tracker's request limit is used up, or its evidence could not be read.",
   held: "Its follow-up waits until the hold or stop is released.",
   person: "Its follow-up failed too often, so a person takes over or retries.",
   done: "Its follow-up is done.",
@@ -82,6 +85,35 @@ export function settledText({ settled, attempt }: WorkItem): string[] {
   ];
 }
 
+/** Why nobody follows up the merge of a listed author yet. */
+export const AWAITED_RESULTS: Record<AwaitedResult, string> = {
+  absent: "Jira showed no such issue.",
+  unanswered: "Jira gave no usable answer.",
+  unconfirmed: "Jira did not confirm the issue that once had this key.",
+  elsewhere: "Jira has it, but not for this repository.",
+};
+
+export function awaitedIssueText({ followupAwaits }: WorkItem): string[] {
+  if (!followupAwaits) return [];
+  const { key, unsure, result, againAtMs } = followupAwaits;
+  const last = result === undefined ? [] : [AWAITED_RESULTS[result]];
+  if (againAtMs === null)
+    return [
+      `It names ${key}, and Jig could not tell in seven days which issue that is, so a person follows up.`,
+      ...last,
+    ];
+  return [
+    unsure
+      ? `It names ${key}, which Jig has not read. If that is an issue of this repository, its follow-up waits for it.`
+      : `Its follow-up waits for ${key}, which Jig has not read as an issue of this repository.`,
+    ...last,
+    ...(againAtMs === undefined
+      ? []
+      : [`It asks again after ${time(againAtMs)}.`]),
+    "Unless Jig reads it within seven days of the merge, a person follows up.",
+  ];
+}
+
 /** Whether a pull request that ended is the newest thing that happened to this
  * work. A later attempt that ended without one says more. */
 export const isSettled = ({ settled }: WorkItem): boolean =>
@@ -100,9 +132,13 @@ export function restText(work: WorkItem): string[] {
   )
     return [];
   if (settled.granted) return ["Another attempt is available."];
+  if (settled.restWanted)
+    return [
+      "Another attempt is available.",
+      "Choose Dispatch to start it. With the pickup label it starts by itself.",
+    ];
   // A later attempt that its host gave back unspent leaves the rest open too.
-  return (isSettled(work) || (order?.remaining ?? 0) > 0) &&
-    (settled.followup === "done" || settled.followup === "person")
+  return (isSettled(work) || (order?.remaining ?? 0) > 0) && settled.restOpen
     ? ["The rest of the issue is still open."]
     : [];
 }
@@ -129,6 +165,8 @@ export const ROUND_WAITS: Record<
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
+  "conflict-gone":
+    "GitHub reports a conflict on this head and base, but Jig found none. The next repair waits until the head or base changes.",
   "base-red":
     "The failed check also fails on the base branch, so the next repair round waits until it passes there.",
   "unrelated-check":
@@ -167,14 +205,16 @@ export const ROUND_WAIT_EXPIRED: Record<RepairReadWait | StandingWait, string> =
       "The failed check is outside the pull request's change and did not run again in time",
     "comparison-refused":
       "A machine refused this head and base as moved, and neither changed in time",
+    "conflict-gone":
+      "GitHub reported a conflict on this head and base, but Jig found none, and neither changed in time",
   };
 
 /** Why a pull request gets no repair round now, although something asks for
- * one. */
-export function repairText({ repair }: WorkItem): string[] {
+ * one. `isSaid` leaves that out where another sentence says it. */
+export function repairText({ repair }: WorkItem, isSaid = false): string[] {
   const decision = repair?.decision;
   const text =
-    decision && "reason" in decision
+    !isSaid && decision && "reason" in decision
       ? decision.reason === "wait-expired"
         ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]}, so a person takes over.`
         : ROUND_WAITS[decision.reason]
@@ -191,6 +231,9 @@ export function repairText({ repair }: WorkItem): string[] {
 
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
+
+export const minute = (atMs: number) =>
+  `${time(atMs).slice(0, 16).replace("T", " ")} UTC`;
 
 type GapReason = NonNullable<WorkItem["failedRead"]>["reason"];
 const READ_FAILURES: Partial<Record<GapReason, string>> = {
@@ -398,7 +441,8 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   "released:runner-budget-exhausted": "its agent's account had no budget left",
   "released:runner-tool-unavailable": "the tool its agent needs was missing",
   "released:refused-before-launch": "its machine refused to start it",
-  "released:tracker-rate-limited": "the tracker's request limit was reached",
+  "released:tracker-rate-limited":
+    "the tracker's request limit was reached, or its evidence could not be read",
   "released:source-ineligible":
     "its machine found it held or closed at its source",
   "released:host-shutdown": "its machine shut down",
@@ -406,15 +450,27 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   "released:stopped": "it was stopped",
 };
 
+/** A sentence's words where they go on after a colon. */
+export const uncapital = (text: string) =>
+  text.charAt(0).toLowerCase() + text.slice(1);
+
 /** An attempt given back before its agent started did no work, so it is
  * told apart from one that ended. Why is a detail of its host. */
 function notStartedText(
   work: WorkItem,
   terminal: string,
   hostVisible: boolean,
-): string {
-  const why = hostVisible ? NOT_STARTED[terminal] : undefined;
-  return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
+): string[] {
+  const payerRefusal = work.attempt?.payerRefusal;
+  const why = !hostVisible
+    ? undefined
+    : payerRefusal
+      ? uncapital(payerRefusal)
+      : NOT_STARTED[terminal];
+  return [
+    `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`,
+    ...standInStep(hostVisible ? payerRefusal : undefined),
+  ];
 }
 
 /** What came of a question, once a person answered it: the receipt that Work
@@ -470,7 +526,7 @@ function endText(
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
   if (work.attempt?.releasedBeforeStart)
-    return [notStartedText(work, terminal, hostVisible)];
+    return notStartedText(work, terminal, hostVisible);
   if (hostVisible && isPublished(work)) return resultText(work);
   if (terminal === "asked" && (hostVisible || work.attempt?.answeredNext))
     return [askedText(work, hostVisible)];
@@ -532,6 +588,11 @@ export function attemptText(
   hostVisible: boolean,
 ): string[] {
   const state = attemptStateText(work, nowMs, hostVisible);
-  const choice = hostVisible && work.attempt?.runnerChoice;
-  return choice ? [...state, choice] : state;
+  if (!hostVisible) return state;
+  const { runnerChoice, standIn } = work.attempt ?? {};
+  return [
+    ...state,
+    ...(standIn ? [`${standIn}.`] : []),
+    ...(runnerChoice ? [runnerChoice] : []),
+  ];
 }

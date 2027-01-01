@@ -81,6 +81,28 @@ export interface GrantSources {
   readonly now: () => number;
 }
 
+/** Whether a person may use a topic now, in one read that answers the same for
+ * a topic that is closed to them and for one that does not exist. */
+export type PersonReachesTopic = (
+  principalId: string,
+  topicId: string,
+) => boolean | Promise<boolean>;
+
+/** A person uses the active topics that they own. Someone who has no number in
+ * any topic reaches none, and neither does one whose number cannot be read. */
+const ownTopics =
+  (
+    hub: Pick<RecoveredHubStorage, "findTopicPerson" | "personOwnsTopic">,
+  ): PersonReachesTopic =>
+  async (principalId, topicId) => {
+    const person = await hub.findTopicPerson(principalId);
+    return (
+      person.ok &&
+      person.value !== undefined &&
+      hub.personOwnsTopic(person.value, topicId)
+    );
+  };
+
 /** What a person holds now: their own terms, and through this session what the
  * running mapping gives its groups. Without a group part it is the stored
  * grant, whose end date the caller checks. */
@@ -91,9 +113,9 @@ export function grantReader(
   const partsOf = (session: StoredSession | undefined): GrantPart[] => {
     if (!groups || !session?.groups) return [];
     const { sessionHash, expiresAtMs } = session;
-    return groups.partsOf(session.groups).map((part) => ({
+    return groups.partsOf(session.groups).map(({ teamHostIds, ...part }) => ({
       ...part,
-      visibleHostIds: visibleHosts(hub, part),
+      visibleHostIds: visibleHosts(hub, part, teamHostIds),
       expiresAtMs,
       sessionHash,
     }));
@@ -166,8 +188,14 @@ function viewerChanges() {
 /** Viewer tokens as decisions of the recovered coordinator. */
 export function createRecoveredViewerDirectory(
   hub: RecoveredHubStorage,
-  sources: GrantSources,
+  sources: GrantSources & {
+    /** Left out, it is asked of the topics that the Hub stores. */
+    readonly personReachesTopic?: PersonReachesTopic | undefined;
+    /** How the permanent log names a topic in a token's row. */
+    readonly topicMark: (topicId: string, tokenId: string) => string;
+  },
 ) {
+  const { personReachesTopic = ownTopics(hub), topicMark } = sources;
   const grantNow = grantReader(hub, sources);
   const turn = inTurn();
   const changes = viewerChanges();
@@ -215,6 +243,11 @@ export function createRecoveredViewerDirectory(
         const token = hub.findToken(tokenId);
         return token?.principalId === principalId ? token : undefined;
       },
+      async markOfTopic(topicId, tokenId) {
+        return (await personReachesTopic(principalId, topicId))
+          ? topicMark(topicId, tokenId)
+          : undefined;
+      },
       activeCount: (nowMs) => hub.tokensOf(principalId, nowMs).length,
       listAfter: (after, limit) => hub.tokensAfter(principalId, after, limit),
       spent: (operation, key) =>
@@ -246,7 +279,6 @@ export function createRecoveredViewerDirectory(
       return succeed({
         token,
         grant: grant.value,
-        teamIds: [],
         visibleHostIds: visibleHosts(hub, grant.value),
       });
     },
@@ -268,23 +300,39 @@ export function createRecoveredViewerDirectory(
   });
 }
 
-/** There is no personal-host owner or team directory on this Hub. */
+type Shown = Pick<
+  ReturnType<RecoveredHubStorage["enrollments"]>[number],
+  "hostId" | "hostKind" | "scope"
+>;
+
+/** The machines that a grant, or one part of it, shows. Every view of machines
+ * gets them from here. `teamHostIds` are those of the teams that name the
+ * part's group, so nobody's own terms have any. A personal machine is in no
+ * team: this Hub does not know its owner. */
 export function visibleHosts(
   hub: Pick<RecoveredHubStorage, "enrollments">,
   {
     fleetScope,
     repositories,
   }: Pick<LiveViewerGrant, "fleetScope" | "repositories">,
+  teamHostIds: readonly string[] = [],
 ): string[] {
-  if (fleetScope === "none" || fleetScope === "team-scoped") return [];
+  if (fleetScope === "none") return [];
+  const shows = ({ hostId, hostKind, scope }: Shown): boolean => {
+    switch (fleetScope) {
+      case "all":
+        return true;
+      case "team-scoped":
+        return hostKind === "shared" && teamHostIds.includes(hostId);
+      case "owned":
+        return (
+          hostKind === "shared" &&
+          scope.repositories.some((repo) => repositories.includes(repo))
+        );
+    }
+  };
   return hub
     .enrollments()
-    .filter(
-      ({ status, hostKind, scope }) =>
-        status === "active" &&
-        (fleetScope === "all" ||
-          (hostKind === "shared" &&
-            scope.repositories.some((repo) => repositories.includes(repo)))),
-    )
+    .filter((host) => host.status === "active" && shows(host))
     .map(({ hostId }) => hostId);
 }

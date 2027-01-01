@@ -8,6 +8,8 @@
 export interface MessageBinding {
   readonly kind: string;
   readonly check: (value: unknown) => boolean;
+  /** The same rule as a JSON Schema, for a message outside the contract. */
+  readonly schema?: (() => object) | undefined;
 }
 
 /** Where a route is served: an HTTP method and path on a listener, a local channel, or an MCP tool. */

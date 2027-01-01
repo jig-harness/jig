@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 import { swallow } from "../../plugin/shared/errors.ts";
-import { writeWhole } from "./commands.ts";
+import { ownedRegularFile, writeWhole } from "./commands.ts";
 import type { Account } from "./accounts.ts";
 import type { HubInstallLayout, HubInstallPaths } from "./layout.ts";
 import { HubInstallError } from "./staging.ts";
@@ -127,13 +127,7 @@ export function secretFileProblem(
 ): string | undefined {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat === undefined) return undefined;
-  if (
-    !stat.isFile() ||
-    stat.isSymbolicLink() ||
-    stat.nlink !== 1 ||
-    stat.uid !== owner.uid ||
-    (stat.mode & 0o777) !== 0o600
-  )
+  if (!ownedRegularFile(stat, owner.uid, 0o600))
     return `${path} must be a private regular file of user ${owner.uid} (mode 0600)`;
   if (!valid(readFileSync(path, "utf8")))
     return `${path} is not a valid secret; refusing to replace it`;

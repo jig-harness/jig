@@ -127,6 +127,8 @@ export interface HubRequestDeadline {
   /** Absolute deadline in epoch milliseconds for the whole request. */
   readonly deadlineAtMs: number;
   readonly signal: AbortSignal;
+  /** Also tells what `signal` cannot yet, because the thread was held up. */
+  readonly passed: () => boolean;
 }
 
 export interface HubRateLimitRequest extends HubRequestDeadline {
@@ -232,6 +234,10 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workParentRef?: boolean;
   readonly workOutside?: boolean;
   readonly activeWork?: boolean;
+  /** Asks where the viewer may act, when that is not wherever they read. */
+  readonly operateRepositories?: boolean;
+  /** Asks which login is the viewer's at each repository owner. */
+  readonly reviewLogins?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
   readonly inboxReplaced?: boolean;
   readonly repoIcons?: boolean;
@@ -242,6 +248,12 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workRanOn?: boolean;
   readonly hubQuestions?: boolean;
   readonly tokenRenewals?: boolean;
+  /** Asks which tokens are for an agent, and what they may do with topics. */
+  readonly tokenAgent?: boolean;
+  /** The page knows the notices about questions from topics. */
+  readonly questionNotices?: boolean;
+  /** The page shows an answer that an agent reported as such. */
+  readonly reportedAnswers?: boolean;
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;
@@ -256,6 +268,8 @@ export interface HubRequest extends HubRateLimitRequest {
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */
   readonly shownOccurrence?: boolean;
+  /** Asks for the text of a write whose outcome nobody saw. */
+  readonly writeText?: boolean;
   readonly query: string;
   /** On a sign-in route only: the browser's own cookies, unchecked. */
   readonly cookies?: {
@@ -287,6 +301,9 @@ export interface HubReply {
   };
   /** Result of the pickup label step after a Linear dispatch. */
   readonly linearPickupLabel?: "confirmed" | "unconfirmed";
+  /** The pull requests that a dispatch went past without knowing whether they
+   * close the issue, in words. */
+  readonly unreadPulls?: string;
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
   /** A page or a redirect for the browser, sent as it is and in place of the
@@ -339,6 +356,8 @@ export interface HubOptions {
   /** Public scheme for the signed authority when a dedicated proxy terminates TLS. */
   readonly hostScheme?: "http" | "https";
   readonly signingKey: KeyObject;
+  /** Why the Hub decides nothing, while a failure has paused it. */
+  readonly paused?: () => PauseReport | undefined;
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
@@ -350,7 +369,7 @@ export interface HubOptions {
     | "signAdmission"
     | "signReservation"
   > &
-    Partial<Pick<RecoveredHubStorage, "isWriting">>;
+    Partial<Pick<RecoveredHubStorage, "isWriting" | "serving">>;
   readonly auth?: HubAuth;
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;
@@ -360,6 +379,17 @@ export interface HubOptions {
   readonly onWebhookRefusal?: (refusal: WebhookRefusal) => void;
   /** Receives original errors through the supervisor's private diagnostic channel. */
   readonly onDefect?: (event: HubDefect) => Awaitable<void>;
+}
+
+/** A pause of the Hub, for its operator's log and for the dashboard. */
+export interface PauseReport {
+  readonly sinceMs: number;
+  /** One closed word: what paused it, or what it meets since for `repair`. */
+  readonly cause: string;
+  /** What ends it: the Hub itself, the Hub once a disk has room again or a
+   * person has repaired a fault that lasts, or a person who looks and starts
+   * it again. */
+  readonly needs: "nothing" | "room" | "repair" | "restart";
 }
 
 export interface RunningHub {

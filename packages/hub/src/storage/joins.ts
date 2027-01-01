@@ -17,6 +17,7 @@ import {
   type JoinApproval,
   keyIsEnrolled,
   latestEvent,
+  latestEvents,
   openJoins,
   readEnrollment,
   readEnrollments,
@@ -67,6 +68,8 @@ export interface RedeemJoin {
   readonly boot: string;
   readonly credentialId: string;
   readonly credentialHash: string;
+  /** A request that waited past its deadline leaves the approval unspent. */
+  readonly isLate?: () => boolean;
 }
 
 function subset<T>(
@@ -116,6 +119,14 @@ function nextGeneration(tx: Queries, hostId: string) {
   return prior && { hostId, generation: prior.generation + 1 };
 }
 
+/** Also those that ran out: a clock that is set back would open them again. */
+const unusedApprovals = (tx: Queries, hostId: string, recoveryEpoch: number) =>
+  latestEvents<StoredJoin>(
+    tx,
+    "join",
+    sql`json_extract(body,'$.status')='approved' AND json_extract(body,'$.approval.hostId')=${hostId}`,
+  ).filter((join) => join.recoveryEpoch === recoveryEpoch);
+
 /** What an approval would give, or why it cannot be given. */
 function approvalOf(
   tx: Queries,
@@ -136,7 +147,9 @@ function approvalOf(
     : { hostId: input.newHostId, generation: 1 };
   if (!identity) return refuse("not-found");
   const { hostId, generation } = identity;
+  // Two computers for one host: who revokes the one would end the other.
   if (
+    unusedApprovals(tx, hostId, recoveryEpoch).length > 0 ||
     enrollmentConflict(
       tx,
       { hostId, generation, scope },
@@ -216,9 +229,7 @@ export function withdrawApprovals(
   recoveryEpoch: number,
   nowMs: number,
 ): boolean {
-  const approved = openJoins(tx, recoveryEpoch, nowMs).filter(
-    ({ approval }) => approval?.hostId === hostId,
-  );
+  const approved = unusedApprovals(tx, hostId, recoveryEpoch);
   for (const { joinId } of approved) {
     const stored = readJoin(tx, joinId);
     if (stored)
@@ -336,6 +347,7 @@ export function joinOperations(
       const { joinId, boot, credentialId, credentialHash } = input;
       identifier(boot);
       return mutate("directory", [], (tx) => {
+        if (input.isLate?.()) return refuse("deadline-passed");
         const nowMs = clock();
         const open = redeemable(tx, joinId, recoveryEpoch, nowMs);
         if (!open) return refuse("not-found");

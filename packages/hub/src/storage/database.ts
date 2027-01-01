@@ -12,10 +12,12 @@ import {
   verifyStored,
 } from "./connection.ts";
 import { inspectDatabase, sameDatabase } from "./origin.ts";
+import { requireRoomFor } from "./room.ts";
 import { postgresDatabase } from "./postgres/database.ts";
 import {
   isProvisioned,
   isUnused,
+  needsUpgrade,
   provision,
   startupSnapshot,
 } from "./program.ts";
@@ -29,6 +31,9 @@ export type Fill = (db: Queries, numbers: SQL) => void;
 export interface HubDatabase {
   /** Make it, finish it or upgrade it. A foreign one is refused. */
   provision(): Promise<void>;
+  /** Whether `provision` would change a database that a Hub may have served
+   * from. A foreign one is refused. This only looks. */
+  needsUpgrade(): Promise<boolean>;
   /** Whether provisioning ran to its end. */
   isProvisioned(): Promise<boolean>;
   /** Whether it says itself that only a restore may open it. */
@@ -41,6 +46,11 @@ export interface HubDatabase {
   lastFence(): Promise<number>;
   /** Whether the last run of the log wrote this very database. */
   isLastRuns(recorded: RecordedRun | undefined): Promise<boolean>;
+  /** The session of a server that holds the lock on the decisions, or `known`
+   * while that session is there. A file has none. */
+  decider(known?: string): Promise<string | undefined>;
+  /** Refuse while a transaction of another session decides. */
+  requireUndecided(): Promise<void>;
   /** Read at one moment. */
   read<Result>(read: (db: Queries) => Result): Promise<Result>;
   /** Write a whole database's rows in one transaction, all or nothing. */
@@ -48,12 +58,16 @@ export interface HubDatabase {
   rehearse(options: HubRecoveryOptions): Promise<RecoveryResult<Rehearsed>>;
   recover(options: HubRecoveryOptions): ReturnType<typeof recoverHubStorage>;
   snapshot(): Promise<ReturnType<typeof startupSnapshot>>;
+  /** Throw unless its disk takes what the first writes of a start need, while
+   * the room beside `others` stands too. This leaves nothing behind. */
+  requireRoom(others: readonly string[]): Promise<void>;
 }
 
 const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
   const { databasePath, openWaitMs } = config;
   return {
     provision: async () => provision(config),
+    needsUpgrade: async () => needsUpgrade(config),
     isProvisioned: async () => isProvisioned(databasePath, openWaitMs),
     isCopy: async () =>
       // A log that a replaced database left behind is not part of its
@@ -66,6 +80,8 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
       inspectDatabase(databasePath, openWaitMs).progress.fence,
     isLastRuns: async (recorded) =>
       sameDatabase(databasePath, recorded, openWaitMs),
+    decider: async () => undefined,
+    requireUndecided: async () => undefined,
     read: async (read) => readStored(config, read),
     fill(write) {
       const { sqlite } = connect(config);
@@ -94,6 +110,7 @@ const sqliteDatabase = (config: ListenerStorageConfig): HubDatabase => {
         sqlite.close();
       }
     },
+    requireRoom: async (others) => requireRoomFor([databasePath, ...others]),
   };
 };
 

@@ -4,6 +4,7 @@
 // repository content.
 import type { HubClock } from "../core/clock.ts";
 import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
+import { PAYER_LOG_EVENTS } from "./payer.ts";
 import { VIEWER_ROW_LOG_EVENTS } from "./viewer-row-check.ts";
 
 /** The steps a start reports, in the order the program mostly runs them. */
@@ -53,15 +54,19 @@ export const STARTUP_LOG_EVENTS = {
   },
   // What the start found once it was over.
   ...VIEWER_ROW_LOG_EVENTS,
+  ...PAYER_LOG_EVENTS,
 } as const satisfies LogEventRegistry;
 
 export interface StartupLog {
   /** Record the time a step took since it started at `startedAtMs`. */
   record(name: StartupStep, startedAtMs: number): void;
+  /** The monotonic reading when the process began this start. */
+  readonly sinceMs: number;
   /** Run one step and record its name and duration, whether it succeeds or fails. */
   step<T>(name: StartupStep, work: () => T | Promise<T>): Promise<T>;
   /** Record the whole start, from `sinceMs` to now. */
   complete(): void;
+  isComplete(): boolean;
   /** Record a synchronous block when it ends or throws. */
   span(name: StartupStep): Disposable;
 }
@@ -87,8 +92,11 @@ export function createStartupLog({
       event: "hub.start-step",
       fields: { name, milliseconds: elapsed(startedAtMs) },
     });
+  let done = false;
   return {
     record,
+    sinceMs,
+    isComplete: () => done,
     async step(name, work) {
       const startedAtMs = clock.monotonicMs();
       try {
@@ -100,6 +108,7 @@ export function createStartupLog({
       }
     },
     complete() {
+      done = true;
       log({
         level: "info",
         event: "hub.started",

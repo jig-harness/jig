@@ -9,10 +9,13 @@ import type { BoundedLogger } from "../core/logger.ts";
 import { safeIdentifier } from "../core/redact.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { Config } from "./config.ts";
-import type { CredentialChange } from "./credential-refusals.ts";
+import { type CredentialChange, JIRA_SIGN_IN } from "./credential-refusals.ts";
+import { type BreakerKeyWarning, breakerRegistry } from "./source-breakers.ts";
 import { parseTarget } from "../intake/targets.ts";
 import { commitSha, stableId } from "../intake/values.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
 import { parseStoredJson } from "../storage/records.ts";
+import { warnOfUnknownPayers } from "./payer.ts";
 
 const FAMILY: Readonly<Record<string, string>> = {
   repo: "repository",
@@ -43,11 +46,18 @@ export const SOURCE_LOG_EVENTS = {
     itemId: "identifier",
   },
   "hub.source-credential": {
-    source: { labels: ["github", "registry", "linear"] },
+    source: {
+      labels: ["github", "registry", "linear", "jira", "jira-sign-in"],
+    },
     ownerId: "identifier",
     state: { codes: ["refused", "answered"] },
-    action: { codes: ["replace-token"] },
+    action: { codes: ["replace-token", "read-sign-in-status"] },
     sinceMs: "finite",
+  },
+  "hub.source-breaker-key": {
+    declaredKey: "identifier",
+    activeKey: "identifier",
+    state: { codes: ["applied", "ignored"] },
   },
 } satisfies LogEventRegistry;
 
@@ -66,7 +76,12 @@ export function sourceCredential({
       source,
       ...(ownerId === null ? {} : { ownerId }),
       state: refused ? "refused" : "answered",
-      ...(refused ? { action: "replace-token" } : {}),
+      ...(refused
+        ? {
+            action:
+              source === JIRA_SIGN_IN ? "read-sign-in-status" : "replace-token",
+          }
+        : {}),
       sinceMs,
     },
   };
@@ -140,14 +155,41 @@ export function sourceDefect({
 }
 
 /** Say whether GitHub is asked to send the deliveries this Hub missed again. */
-export function logDeliveryRepair(
+/** An operator-configured Jira breaker key was legacy or from another site. */
+export function sourceBreakerKeyWarning({
+  key,
+  activeKey,
+  applied,
+}: BreakerKeyWarning): LogInput {
+  return {
+    level: "warn",
+    event: "hub.source-breaker-key",
+    fields: {
+      declaredKey: key,
+      activeKey,
+      state: applied ? "applied" : "ignored",
+    },
+  };
+}
+
+/** What a start has to say of the Hub's settings. */
+export function logStartSettings(
   logger: Pick<BoundedLogger, "log">,
-  { sources }: Pick<Config, "sources">,
+  { sources, storage }: Pick<Config, "sources" | "storage">,
+  authority: Pick<RecoveredHubStorage, "accountReports">,
+  nowMs: number,
 ) {
+  warnOfUnknownPayers(storage.payingAccounts, authority, nowMs, (input) =>
+    logger.log(input),
+  );
   if (sources?.github)
     logger.log({
       level: "info",
       event: "hub.delivery-repair",
       fields: { state: sources.github.app ? "on" : "off" },
     });
+  if (sources?.jira)
+    breakerRegistry(sources, (warning) =>
+      logger.log(sourceBreakerKeyWarning(warning)),
+    );
 }

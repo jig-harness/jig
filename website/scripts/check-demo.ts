@@ -2,7 +2,8 @@
  * Uses the live dashboard of the built site in Chromium (JIG_CHROMIUM or
  * Chrome on PATH) and presses its controls one by one, on the page and in both
  * frames, at a desktop's and a phone's width. It fails when
- *  - anything but a file of the built site is asked for;
+ *  - anything but a file of the built site is asked for, or the browser
+ *    reports an error, such as something the security policy blocks;
  *  - a press moves the page: its height, scroll position, headline, address
  *    or history;
  *  - an answer, a lifted hold or a merge cannot be asked for;
@@ -20,7 +21,15 @@ import { dist, launch, serve } from "./built-site.ts";
 
 const CONTROLS = "button, a[href], summary, select, input, textarea";
 /** Places that between them hold every kind of control the dashboard has. */
-const SECTIONS = ["work", "merge", "inbox", "queue", "health", "account"];
+const SECTIONS = [
+  "work",
+  "merge",
+  "inbox",
+  "inbox?tab=merges",
+  "queue",
+  "health",
+  "account",
+];
 /** Each is one visitor, who also presses all of one frame's controls. */
 const VISITS = [
   { path: "/dashboard/", width: 1440, height: 900, frames: 2, uses: 0 },
@@ -49,6 +58,9 @@ async function onlyOwnFiles(context: BrowserContext, origin: string) {
     if (own) return route.continue();
     problems.add(`asked for ${request.method()} ${url.href}`);
     return route.abort();
+  });
+  context.on("console", (message) => {
+    if (message.type() === "error") problems.add(message.text());
   });
   context.on("response", (response) => {
     if (response.status() >= 400)

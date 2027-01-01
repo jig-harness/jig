@@ -142,7 +142,7 @@ test("gates.yml wires failure capture and a lightweight selection-audit job outs
     ["gate-set", 2],
     ["drive-pr-suite", 1],
     ["procedures-suite", 1],
-    ["formal-proofs", 1],
+    ["formal-proofs", 2],
     ["packages", 2],
   ] as const) {
     const name = wf.jobs[id]?.name;

@@ -8,6 +8,7 @@ import {
   glossary,
   moduleDoc,
   modules,
+  readme,
   skills,
 } from "../lib/data/index.ts";
 import {
@@ -19,7 +20,7 @@ import {
 import { LEVEL_NAME, LEVELS } from "../lib/data/modules.ts";
 import { protocolChapters } from "../lib/protocol-source.ts";
 import type { SearchEntry } from "../lib/search.ts";
-import { headingId } from "../lib/view.ts";
+import { headingId } from "../lib/source.ts";
 
 const plain = (md: string) =>
   md
@@ -40,7 +41,7 @@ const JOB_LABEL: Record<string, string> = {
 
 const PAGES: [string, string, string][] = [
   [
-    "From issue to merge",
+    readme().opening.headline.replace(/\.$/, ""),
     "/",
     "home jig overview start issue build check repair review merge in your session with a hub steps",
   ],
@@ -105,9 +106,29 @@ const PAGES: [string, string, string][] = [
     "architecture hub server session machine worker publisher viewer administrator lease claim credentials records merge request offline outage",
   ],
   [
+    "Security: where your code goes, and what an agent can reach",
+    "/security/",
+    "security ciso data credentials tokens secrets isolation sandbox prompt injection hostile issue provider privacy retention audit log encryption backup single sign-on sbom vulnerability report supply chain",
+  ],
+  [
+    "Models and learning: which model does which work",
+    "/models-and-learning/",
+    "model choice routing level tier simple standard complex effort claude codex sonnet opus account usage limit cost price spend cap rounds compare performance learning mistake rule check reflection withdraw",
+  ],
+  [
+    "Why Jig: agents write faster than people can review",
+    "/factory/why/",
+    "why review backlog pull requests pile accountable limits not solve when to wait support contract single sign-on start small audit",
+  ],
+  [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
+  ],
+  [
+    "Safeguards: where an agent's mistake is caught",
+    "/factory/safeguards/",
+    "safeguards guardrails trust confidence mistake risk control predictable consistent refuse check review person merge limit rounds conflict unattended required tests policy practice module audit",
   ],
   [
     "With a hub: work that starts by itself",

@@ -5,6 +5,8 @@ import type { WorkIdentities } from "../core/viewer/ports.ts";
 // applied it.
 import type { ViewerCapability } from "@jig/protocol/contract";
 import type { FleetScope, TokenClass } from "../core/viewer/ports.ts";
+import { shownTerms } from "../core/viewer/tokens.ts";
+import { unnamedCapabilities } from "../core/viewer/token-rights.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { StoredViewer } from "../storage/index.ts";
 import { viewerSubject } from "../storage/viewers.ts";
@@ -44,20 +46,23 @@ export function viewerAdministration(
   }
 
   return {
+    /** Who began an export, when, with which token and of what. */
+    exports: () => hub.exports(),
     viewers: () =>
       hub.viewers().map((viewer) => ({
         ...view(viewer),
         ...(isOidcPrincipal(viewer.principalId)
           ? hub.viewerProfile(viewer.principalId)
           : {}),
-        tokens: hub
-          .tokensOf(viewer.principalId, now())
-          .map(({ tokenId, tokenClass, label, expiresAtMs }) => ({
-            tokenId,
-            tokenClass,
-            label,
-            expiresAtMs,
-          })),
+        tokens: hub.tokensOf(viewer.principalId, now()).map((token) => ({
+          tokenId: token.tokenId,
+          tokenClass: token.tokenClass,
+          label: token.label,
+          capabilities: token.capabilities,
+          repositories: token.repositories,
+          expiresAtMs: token.expiresAtMs,
+          forAgent: shownTerms(token),
+        })),
       })),
 
     /** Grant a viewer these terms and no others. For a person of the company's
@@ -88,7 +93,7 @@ export function viewerAdministration(
       // Without a repository of their own, a member of a mapped group may still
       // have devices for the repositories the group gives.
       if (viewer.signInEndsAtMs === undefined)
-        onViewerGrantNarrowed?.(named.principalId, scope.repositories);
+        await onViewerGrantNarrowed?.(named.principalId, scope.repositories);
       return view(viewer);
     },
 
@@ -111,6 +116,9 @@ export function viewerAdministration(
       readonly tokenClass: TokenClass;
       readonly label: string;
       readonly lifetimeMs: number;
+      /** Exactly these. Left out, all that may go into a token unnamed. */
+      readonly capabilities?: readonly ViewerCapability[] | undefined;
+      readonly repositories?: readonly string[] | undefined;
     }) {
       const { principalId } = known(request.viewer);
       const grant = viewerValue(directory.currentGrant(principalId));
@@ -122,17 +130,20 @@ export function viewerAdministration(
             tokenClass: request.tokenClass,
             label: request.label,
             ttlMs: request.lifetimeMs,
-            capabilities: grant.capabilities.filter(
-              (value) => value !== "work.merge",
-            ),
+            capabilities: [
+              ...(request.capabilities ?? unnamedCapabilities(grant)),
+            ],
+            ...(request.repositories
+              ? { repositories: [...request.repositories] }
+              : {}),
           },
           AbortSignal.timeout(ADMISSION_MS),
         ),
       );
     },
 
-    /** End one token, whatever the viewer's grant says now, and those it
-     * replaced. */
+    /** End one token, whatever the viewer's grant says now, those it replaced
+     * and those that a refresh made from it. */
     async revokeToken({ tokenId }: { readonly tokenId: string }) {
       const token = hub.findToken(tokenId);
       if (!token) throw new RequestRefusal("not-found");

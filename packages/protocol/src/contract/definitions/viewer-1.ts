@@ -6,7 +6,12 @@ import { capacityEntry } from "./viewer-capacity.ts";
 import { endedOn, workFilters } from "./viewer-ended.ts";
 import { viewerRowParts } from "./viewer-holds.ts";
 import { sourceReads } from "./viewer-source-reads.ts";
+import { reviewLogins } from "./viewer-review-logins.ts";
 import { webhookRefusals } from "./viewer-webhooks.ts";
+
+const repoSlugs = Type.Optional(
+  Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), { maxItems: 500 }),
+);
 
 export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
@@ -703,6 +708,7 @@ export const viewerPart1 = {
     ),
     { maxItems: 32, uniqueItems: true },
   ),
+  reviewLogins,
   viewerHelloReply: Type.Object(
     {
       kind: Type.Literal("viewer.hello"),
@@ -733,11 +739,9 @@ export const viewerPart1 = {
             Type.Ref("common.schema.json#/$defs/base64UrlToken"),
           ),
           workIdentities: Type.Optional(Type.Ref("#/$defs/workIdentities")),
-          repositories: Type.Optional(
-            Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), {
-              maxItems: 500,
-            }),
-          ),
+          reviewLogins: Type.Optional(Type.Ref("#/$defs/reviewLogins")),
+          repositories: repoSlugs,
+          operateRepositories: repoSlugs,
           githubPickupLabel: Type.Optional(
             Type.String({ minLength: 1, maxLength: 64 }),
           ),

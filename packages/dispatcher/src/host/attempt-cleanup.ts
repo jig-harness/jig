@@ -1,15 +1,16 @@
-import { lstatSync, mkdirSync, renameSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
 import { removeTree } from "./dependencies.ts";
+import { unpublishedFiles } from "./finished.ts";
 import type { Grant, ReleaseReason } from "./hub.ts";
 import { fewTimes, untilSettled } from "./lease.ts";
 import { ProgramFailed } from "./process.ts";
 import type { CleanupNote, Held, Offer, Slot } from "./slot.ts";
 import { unreported } from "./usage.ts";
-import { offeredCheckout, type Workspace } from "./workspace.ts";
+import { OUTPUT, offeredCheckout, type Workspace } from "./workspace.ts";
 import {
   type CleanupIdentity,
   cleanupIdentity,
@@ -275,7 +276,7 @@ export function attemptRelease(
   workspace: (offer: Offer, grant: Grant) => Pick<Workspace, "remove">,
   signal: AbortSignal,
 ) {
-  const { config, hub, log, ledger } = ports;
+  const { config, hub, log, ledger, disk } = ports;
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
 
   function cleanupOf(grant: Grant): CleanupIdentity | null | undefined {
@@ -327,6 +328,8 @@ export function attemptRelease(
   ): Promise<CleanupNote | undefined> {
     if (previous?.phase === "ending" && previous.cleanup) return note;
     if (!note?.identity || !note.exitObserved) return note;
+    // What the agent proposed is still in there.
+    if (disk.unmoved.delete(grant.leaseId)) return note;
     try {
       await workspace(offer, grant).remove();
       return undefined;
@@ -337,6 +340,25 @@ export function attemptRelease(
         reason: String(error),
       });
       return note;
+    }
+  }
+
+  /** Name what an agent left that no process publishes, for a person to find. */
+  function sayLeft(grant: Grant) {
+    const { workId, attempt, leaseId } = grant;
+    const files = unpublishedFiles(config, leaseId);
+    const output = join(rootOf(grant), OUTPUT);
+    try {
+      if (!isAttemptDirectory(leaseId)) return;
+      if (!hasUnsentOutput(rootOf(grant), files)) return;
+      log("files-kept", {
+        workId,
+        attempt,
+        files: existsSync(files) ? files : output,
+      });
+    } catch (error) {
+      // A disk that cannot be read keeps no lease.
+      log("files-unread", { workId, attempt, reason: String(error) });
     }
   }
 
@@ -381,16 +403,24 @@ export function attemptRelease(
       locallyEnded || sawExit(previous, grant),
     );
     const measured = unreported(previous, rootOf(grant), grant, reason);
-    slot.write({
-      phase: "ending",
-      offer,
-      grant,
-      reason,
-      retryAtMs,
-      measured,
-      cleanup: note,
+    const isSaved = await disk.until(grant, () => {
+      // A refused removal is retried before a slot write needs that space.
+      ports.discardUnfinishedAnswer?.(grant);
+      slot.write({
+        phase: "ending",
+        offer,
+        grant,
+        reason,
+        retryAtMs,
+        measured,
+        cleanup: note,
+      });
+      ports.over?.(grant);
     });
-    ports.over?.(grant);
+    // The slot stays as it is, for the next process of this host.
+    if (!isSaved) return;
+    const isLeft = !locallyEnded || disk.unmoved.has(grant.leaseId);
+    if (isLeft && reason !== "completed") sayLeft(grant);
     const cleanup = locallyEnded
       ? await removeAtRelease(previous, offer, grant, note)
       : note;
@@ -406,17 +436,19 @@ export function attemptRelease(
             code,
           }),
       );
-    if (cleanup)
-      slot.write({
-        phase: "cleanup",
-        offer,
-        grant,
-        reason,
-        retryAtMs,
-        cleanup,
-        releasedAtMs,
-      });
-    else slot.clear();
+    await disk.until(grant, () =>
+      cleanup
+        ? slot.write({
+            phase: "cleanup",
+            offer,
+            grant,
+            reason,
+            retryAtMs,
+            cleanup,
+            releasedAtMs,
+          })
+        : slot.clear(),
+    );
   }
 
   /** Let the lease of an unstarted attempt lapse. The decision is on disk when
@@ -425,6 +457,7 @@ export function attemptRelease(
   function leaveToLapse(slot: Slot, offer: Offer, grant: Grant) {
     const previous = slot.read();
     const cleanup = cleanupNote(previous, grant, true);
+    ports.discardUnfinishedAnswer?.(grant);
     if (cleanup)
       slot.write({
         phase: "cleanup",
@@ -436,7 +469,7 @@ export function attemptRelease(
       });
     else slot.clear();
     return async () => {
-      ports.over?.(grant);
+      await disk.until(grant, () => ports.over?.(grant));
       const found = cleanupOf(grant);
       const isUnchanged =
         !!cleanup?.identity &&
@@ -445,7 +478,7 @@ export function attemptRelease(
       const left = isUnchanged
         ? await removeAtRelease(previous, offer, grant, cleanup)
         : cleanup;
-      if (!left) slot.clear();
+      if (!left) await disk.until(grant, () => slot.clear());
       log("left-to-lapse", { workId: grant.workId, attempt: grant.attempt });
     };
   }

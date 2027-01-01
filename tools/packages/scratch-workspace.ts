@@ -17,6 +17,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   appendFileSync,
   writeFileSync,
@@ -105,7 +106,9 @@ function mirror(
 
 /** Borrows `lib/` and `plugin/`, copying the folders a package bundles; returns what is linked. */
 function linkShared(checkout: string, dest: string): string[] {
-  const bundled = bundledSources(dest);
+  // plugin/runtime, which is copied, imports the guard in plugin/hooks; a link
+  // there would lead out of the copy.
+  const bundled = [...bundledSources(dest), "plugin/hooks"];
   mkdirSync(join(dest, "lib"));
   mkdirSync(join(dest, "plugin"));
   return [
@@ -271,6 +274,24 @@ export function scratchWorkspace(
     branch: (name) => {
       git(ws, ["checkout", "-q", "main"]);
       git(ws, ["checkout", "-q", "-B", name]);
+    },
+  };
+}
+
+/** Copies of this checkout for one test file: `copyOf` makes one, `remove`
+ * clears them all. */
+export function checkoutCopies() {
+  const checkout = join(import.meta.dirname, "..", "..");
+  const scratches: string[] = [];
+  return {
+    copyOf(name: string): ScratchCopy {
+      const copy = scratchWorkspace(checkout, `jig-${name}-`);
+      scratches.push(copy.scratch);
+      return copy;
+    },
+    remove() {
+      for (const scratch of scratches)
+        rmSync(scratch, { recursive: true, force: true });
     },
   };
 }

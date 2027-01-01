@@ -1,7 +1,8 @@
 // Scope: filing a Linear follow-up issue and finding it again by a stable
-// merge-derived ID or its hidden mark. The issue goes in the source issue's
-// team, in triage or backlog, unassigned and with no label, and is related to
-// the source issue before the filing counts as complete.
+// merge-derived ID or its hidden mark, among those that this account created.
+// The issue goes in the source issue's team, in triage or backlog, unassigned
+// and with no label, and is related to the source issue before the filing
+// counts as complete.
 import { ProgramFailed } from "../host/process.ts";
 import {
   type LinearGraphql,
@@ -89,6 +90,7 @@ const FILED_ISSUE_FIELDS = `id
   url
   description
   updatedAt
+  creator { id }
   relations(first: 50) {
     nodes { type relatedIssue { id } }
     pageInfo { hasNextPage }
@@ -109,6 +111,7 @@ const MARK_PAGE = 10;
 
 const FILED_QUERY = `query JigHostLinearFiled($team: String!, $id: ID!, $mark: String!) {
   organization { id }
+  viewer { id }
   team(id: $team) {
     id
     byId: issues(first: 1, includeArchived: true, filter: { id: { eq: $id } }) {
@@ -185,20 +188,27 @@ export function linearFollowupOperations({
       { team: teamId, id: issueId, mark: searchMark },
       signal && { signal },
     );
-    const { team } = verifyLinearTeam(
+    const { team, viewer } = verifyLinearTeam(
       answer,
       organizationId,
       teamId,
       `issues of team ${teamId}`,
     );
+    const viewerId = linearStr(viewer.id);
+    if (!viewerId)
+      throw new Unanswered("Linear did not say whose token this host has");
+    // Anybody who has read the mark can copy it, and make an issue with the ID.
+    const isOwn = ({ creator }: LinearJson) =>
+      linearStr(linearObj(creator).id) === viewerId;
     const byId = linearNodes(team.byId).filter(
-      (node) => linearStr(node.id) === issueId,
+      (node) => linearStr(node.id) === issueId && isOwn(node),
     );
     const seen = new Set(byId.map((node) => linearStr(node.id)));
     const byMark = linearNodes(team.byMark).filter((node) => {
       const id = linearStr(node.id);
       return (
         (!id || !seen.has(id)) &&
+        isOwn(node) &&
         matchesFollowupMark(linearStr(node.description), mark)
       );
     });

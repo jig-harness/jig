@@ -12,6 +12,7 @@ import type { HostStage } from "../storage/host-stages.ts";
 import type { DeclineReason } from "../storage/offer-declines.ts";
 import { type HostLoad, recentHostFeed } from "../storage/host-load.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { PlaceNotes } from "../storage/place-waits.ts";
 import {
   grantedHosts,
   type InTurn,
@@ -39,19 +40,31 @@ export type NoHost =
   | "provider-not-allowed"
   | "test-postgres-unavailable";
 
-export const NO_ALLOWED_RUNNER =
-  "No runner allowed by dispatch.allowed_providers serves this work.";
+import { HOSTS_OUTDATED, NO_ALLOWED_RUNNER } from "../storage/held-back.ts";
+export { HOSTS_OUTDATED, NO_ALLOWED_RUNNER };
 
-/** Why pull request work waits that no connected host can take as it is. */
-export const HOSTS_OUTDATED =
-  "Every machine that serves this repository needs an update before it can take this.";
+/** What keeps the hosts from the work that could take it: each of them is
+ * paused by a person, or one has no free slot. */
+export type PlaceLack = "paused" | "waiting";
+
+/** The declines that say nothing of the work itself. */
+const PASSING: ReadonlySet<DeclineReason | undefined> = new Set([
+  undefined,
+  "no-capacity",
+  "draining",
+]);
 
 export const noTestPostgres = (major: number) =>
   `No eligible host provides PostgreSQL ${major} for this pickup.`;
 
 export type HostChoice =
   | { readonly host: StoredEnrollment }
-  | { readonly host?: undefined; readonly why: NoHost | DeclineReason };
+  | {
+      readonly host?: undefined;
+      readonly why: NoHost | DeclineReason;
+      /** Set when a host could take the work if it had room. */
+      readonly lacks?: PlaceLack;
+    };
 
 type Storage = Pick<
   RecoveredHubStorage,
@@ -61,6 +74,7 @@ type Storage = Pick<
   | "expiredOfferTurns"
   | "declinedHosts"
   | "takesOverPulls"
+  | "prechecksConflicts"
   | "carriesQuestions"
   | "hasAnswers"
 >;
@@ -77,6 +91,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
   const loadOf = (hostId: string): HostLoad =>
     loads.get(hostId) ?? {
       ready: false,
+      isPaused: false,
       held: 0,
       running: 0,
       waiting: 0,
@@ -119,9 +134,13 @@ export function hostChoice(storage: Storage, nowMs: number) {
     host: StoredEnrollment,
     takenOver: boolean,
     stage: HostStage,
+    precheck = false,
   ) =>
     loadOf(host.hostId).ready &&
-    present(host, takenOver && (stage === "repair" || stage === "review"));
+    present(
+      host,
+      precheck || (takenOver && (stage === "repair" || stage === "review")),
+    );
 
   /** Apply repository requirements before ranking the hosts with free slots. */
   function capableHosts(
@@ -165,19 +184,21 @@ export function hostChoice(storage: Storage, nowMs: number) {
     allowedProviders?: AllowedProviders | null,
     testPostgres?: TestPostgres,
     avoid?: string,
+    conflictPrecheck = false,
   ): HostChoice {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
     if (!serving.length) return { why: "outside-scope" };
     const connected = serving.filter((host) =>
-      connectedFor(host, takenOver, stage),
+      connectedFor(host, takenOver, stage, conflictPrecheck),
     );
     if (!connected.length) return { why: "grant-unavailable" };
     const answers = workId !== undefined && storage.hasAnswers(workId);
     const ready = connected.filter(
       ({ hostId, grantRevision }) =>
         (!takenOver || storage.takesOverPulls(hostId, grantRevision)) &&
-        (!answers || storage.carriesQuestions(hostId, workId)),
+        (!answers || storage.carriesQuestions(hostId, workId)) &&
+        (!conflictPrecheck || storage.prechecksConflicts(hostId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };
     const capability = capableHosts(
@@ -217,9 +238,29 @@ export function hostChoice(storage: Storage, nowMs: number) {
         loadOf(a.hostId).held - loadOf(b.hostId).held ||
         a.hostId.localeCompare(b.hostId),
     );
-    return host
-      ? { host }
-      : { why: declined?.values().next().value ?? "hosts-busy" };
+    if (host) return { host };
+    const lacks = lackOf(capability.hosts, declined);
+    return {
+      why: declined?.values().next().value ?? "hosts-busy",
+      ...(lacks ? { lacks } : {}),
+    };
+  }
+
+  /** Why none of these hosts has room. Undefined when each of them declined the
+   * work for a reason of its own. */
+  function lackOf(
+    capable: readonly StoredEnrollment[],
+    declined: ReadonlyMap<string, DeclineReason> | undefined,
+  ): PlaceLack | undefined {
+    const able = capable.filter(({ hostId }) =>
+      PASSING.has(declined?.get(hostId)),
+    );
+    if (!able.length) return undefined;
+    const arePaused = able.every(
+      ({ hostId }) =>
+        loadOf(hostId).isPaused || declined?.get(hostId) === "draining",
+    );
+    return arePaused ? "paused" : "waiting";
   }
 
   /** Leave the slot that this work could take now to it. */
@@ -228,6 +269,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     prefer,
     workId,
     takenOver,
+    conflictPrecheck,
     stage = "pickup",
     allowedProviders,
     testPostgres,
@@ -242,6 +284,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
       allowedProviders,
       testPostgres,
       avoid,
+      conflictPrecheck,
     );
     if (host)
       keptSlots.set(host.hostId, [
@@ -327,6 +370,7 @@ export function hostFor(
     needs.allowedProviders,
     needs.testPostgres,
     needs.avoid,
+    needs.conflictPrecheck,
   );
   return { ...chosen, lifetimeMs };
 }
@@ -334,7 +378,7 @@ export function hostFor(
 /** Choose a host for one offer and record the offer, in one turn, so that no
  * other offer takes the slot in between. With `retries`, those that a person
  * asked for go first. Reports why no host could take it or whether the offer
- * was recorded. */
+ * was recorded. Work that lacks only a place is named in `places`. */
 export const offerToHost = (
   {
     storage,
@@ -351,10 +395,15 @@ export const offerToHost = (
     lifetimeMs: number,
   ) => Promise<{ readonly ok: boolean }>,
   retries?: RetryTurns,
+  places?: PlaceNotes,
 ): Promise<boolean | NoHost | DeclineReason> =>
   inTurn(async () => {
-    if (retries?.defers(needs)) return "hosts-busy";
     const chosen = hostFor({ storage, clock }, needs, retries);
+    const defers = retries?.defers(needs);
+    // The place that is free is kept for a retry.
+    const lacks = chosen.host ? defers && "waiting" : chosen.lacks;
+    if (lacks) places?.[lacks].push(needs.workId);
+    if (defers) return "hosts-busy";
     const result = chosen.host
       ? (await offer(chosen.host, chosen.lifetimeMs)).ok
       : chosen.why;

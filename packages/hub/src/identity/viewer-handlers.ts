@@ -1,6 +1,14 @@
 // Scope: the operations a viewer's own session serves: hello, its tokens, and
 // the browser session itself (OP-VIEW-01, OP-ID-13 and OP-EXT-10).
-import { repositoriesWith, wholeFleetAccess } from "../core/viewer/access.ts";
+import {
+  holds,
+  operatesOn,
+  repositoriesWith,
+  wholeFleetAccess,
+} from "../core/viewer/access.ts";
+import type { ApiDescribeRequest } from "@jig/protocol/api-describe";
+import { apiDescription } from "@jig/protocol/api-description";
+import { VIEWER_HELLO_MAX_BYTES } from "@jig/protocol/bindings/browser";
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
 import {
@@ -9,6 +17,10 @@ import {
   WORK_ACCOUNTS_MAX,
   workAccountsOf,
 } from "../core/viewer/ports.ts";
+import {
+  type ReviewLogins,
+  reviewLoginsOf,
+} from "../core/viewer/review-logins.ts";
 import type { TokenActor } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type {
@@ -62,6 +74,42 @@ function workAccounts(access: ViewerAccess, requested: boolean | undefined) {
   return workIdentities.length ? { workIdentities } : {};
 }
 
+/** The person's login at each repository owner, for their own page. */
+const reviewLogins = (access: ViewerAccess, requested: boolean | undefined) =>
+  requested && access.audience === "browser" && access.principalKind === "human"
+    ? { reviewLogins: reviewLoginsOf(access) }
+    : {};
+
+function helloReply<T extends { readonly reviewLogins?: ReviewLogins }>(
+  context: IdentityContext,
+  request: ViewerHelloRequest,
+  payload: T,
+) {
+  const greeting = reply(context, request, "viewer.hello", payload);
+  // Count the envelope too, using the same JSON and UTF-8 as the HTTP reply.
+  if (
+    payload.reviewLogins === undefined ||
+    Buffer.byteLength(JSON.stringify(greeting.message), "utf8") <=
+      VIEWER_HELLO_MAX_BYTES
+  )
+    return greeting;
+  const { reviewLogins: _logins, ...withoutLogins } = payload;
+  return {
+    ...greeting,
+    message: { ...greeting.message, payload: withoutLogins },
+  };
+}
+
+/** Where the viewer may act, unless that is wherever they may read. Only the
+ * parts of an access can differ in it. */
+function operateRepositories(access: ViewerAccess) {
+  const reads = repositoriesWith(access, "work.read");
+  const acts = reads.filter((repoId) => operatesOn(access, repoId));
+  return acts.length < reads.length && holds(access, "work.operate")
+    ? { operateRepositories: acts }
+    : {};
+}
+
 export function viewerHandlers(
   context: IdentityContext,
   viewers: ViewerSessions,
@@ -73,7 +121,7 @@ export function viewerHandlers(
     const { access, csrfToken } = sessionOf(request);
     const message = request.message as ViewerHelloRequest;
     const { scopeDigest, grantRevision, grantExpiresAtMs } = access;
-    return reply(context, message, "viewer.hello", {
+    return helloReply(context, message, {
       ...viewerValue(viewerHello(message, access)),
       scopeDigest,
       grantRevision,
@@ -88,6 +136,10 @@ export function viewerHandlers(
       (access.audience === "browser" || access.audience === "cli")
         ? { repositories: repositoriesWith(access, "work.read") }
         : {}),
+      ...(request.operateRepositories && access.audience === "browser"
+        ? operateRepositories(access)
+        : {}),
+      ...reviewLogins(access, request.reviewLogins),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
       access.principalKind === "human" &&
@@ -100,6 +152,11 @@ export function viewerHandlers(
         : {}),
     });
   };
+
+  const serveDescription: HubHandler = ({ message }) =>
+    reply(context, message as ApiDescribeRequest, "api.describe", {
+      description: apiDescription,
+    });
 
   const serveToken: HubHandler = async (request) => {
     const message = request.message as TokenMessage;
@@ -152,5 +209,8 @@ export function viewerHandlers(
       TOKEN_OPERATIONS.map((operation) => [operation, serveToken]),
     ),
   };
-  return { feed, auth: { ...feed, "auth.session.manage": serveSession } };
+  return {
+    feed: { ...feed, "api.describe": serveDescription },
+    auth: { ...feed, "auth.session.manage": serveSession },
+  };
 }

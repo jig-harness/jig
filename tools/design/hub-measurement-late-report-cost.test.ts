@@ -1,6 +1,7 @@
 // Scope: what reading a commit or a pull again costs once the day its checks
 // and threads are counted on is stored. The rows read follow what the read
-// changed, and never how much else that day holds.
+// changed, and never how much else that day holds. A report that changes claims
+// of a stored day counts the claims of that day again, once and nothing else.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
@@ -8,6 +9,7 @@ import {
   enableLoopStalls,
   observeLoopPass,
 } from "../../packages/hub/src/adapters/loop-stalls.ts";
+import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import {
   decodeStats,
   EMPTY,
@@ -16,6 +18,8 @@ import {
 import { dayTotals } from "../../packages/hub/src/storage/measurement/totals.ts";
 import {
   ALPHA,
+  BETA,
+  claimOf,
   DAY,
   DAY_ONE,
   HOUR,
@@ -24,6 +28,8 @@ import {
   MONTH_ONE,
   MONTH_TWO,
   NOON,
+  runOf,
+  startedHub,
 } from "./hub-measurement-fixture.ts";
 import { accepted } from "./hub-storage-fixture.ts";
 import { pullRead, readCommit, sha } from "./hub-storage-read-fixture.ts";
@@ -67,7 +73,7 @@ async function readThreads({ hub, clock }: MeasuredHub, resolved: number) {
 }
 
 /** The rows that the Hub's own loop monitor counts for one step. */
-async function rowsOf(step: () => Promise<void>): Promise<number> {
+async function rowsOf(step: () => Promise<unknown>): Promise<number> {
   let rows = 0;
   {
     using _monitor = enableLoopStalls({
@@ -234,4 +240,99 @@ async function costAfterTrim(others: number) {
 
 test("a repeated read after a change to trimmed checks reads nothing of their day", async () => {
   expect(await costAfterTrim(60)).toBe(await costAfterTrim(10));
+});
+
+/** Report a parent whose child's charge is also claimed on two stored days,
+ * each with this many other runs that share a parent and have a charge each. */
+async function costOfParent(others: number) {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const later = DAY_ONE + 10 * DAY;
+  const days = [DAY_ONE, DAY_ONE + DAY];
+  await m.report(BETA, {
+    runEvidence: runOf("other", {
+      charges: days.map((occurredAtMs, day) =>
+        claimOf(`shared-${day}`, { occurredAtMs }),
+      ),
+    }),
+  });
+  await m.report(ALPHA, {
+    ...({ resultKind: "proposal" } as object),
+    completedAtMs: later,
+    runEvidence: runOf("child", {
+      parentRunId: "parent",
+      charges: days.map((_, day) =>
+        claimOf(`shared-${day}`, { occurredAtMs: later }),
+      ),
+    }),
+  });
+  const insert = f.db.query(`INSERT INTO observation
+    (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,work_id,attempt_no,run_id,parent_id,boundary,details)
+    VALUES ('work','["host","h"]',?,1,'b',?,?,'complete',?,1,?,'other','["owner/repository"]',?)`);
+  f.db.transaction(() => {
+    for (const at of days)
+      for (let index = 0; index < others; index++) {
+        const run = `run-${at}-${index}`;
+        const charge = claimOf(run, { occurredAtMs: at });
+        const { provider, accountId, chargeId } = charge;
+        const said = { outcome: "completed", resultKind: "terminal" };
+        for (const [event, details] of [
+          [["result", run, 1, "terminal"], said],
+          [
+            ["charge", provider, accountId, chargeId, run, 1, run],
+            { stage: "implement", charge },
+          ],
+        ])
+          insert.run(
+            JSON.stringify(event),
+            at,
+            at,
+            run,
+            run,
+            JSON.stringify({ version: 1, ...details }),
+          );
+      }
+  })();
+  m.clock.ms = DAY_ONE + 20 * DAY;
+  await m.settle();
+  const spent = () =>
+    f.db
+      .query<{ stats: string }, []>(
+        `SELECT stats FROM period_summary WHERE p='work' AND resolution='day'
+          AND measure='reported-spend' AND start_ms<${DAY_ONE + 2 * DAY}`,
+      )
+      .all()
+      .reduce((sum, { stats }) => sum + decodeStats(stats).count, 0);
+  expect(spent()).toBe(2 * others);
+  const rows = await rowsOf(() =>
+    m.report(ALPHA, {
+      completedAtMs: later,
+      runEvidence: runOf("parent", {
+        includesChildren: true,
+        charges: [claimOf("own", { occurredAtMs: later })],
+      }),
+    }),
+  );
+  // The parent has the child's charges now, so the claims of old stand again.
+  expect(spent()).toBe(2 * others + 2);
+  let statements = 0;
+  const db: Queries = drizzle(f.db);
+  const counted: Queries = {
+    all<Row>(query: Parameters<Queries["all"]>[0]) {
+      statements++;
+      return db.all<Row>(query);
+    },
+    run: db.run.bind(db),
+  };
+  dayTotals(counted, "work", DAY_ONE, new Set(["claim"]));
+  return { rows, statements };
+}
+
+test("a report that changes claims of stored days counts the claims of each day again once", async () => {
+  const [few, many] = [await costOfParent(5), await costOfParent(25)];
+  // Each claim is read as one of its day and as one of its charge.
+  expect(many.rows - few.rows).toBe(2 * 20 * 2);
+  // PostgreSQL takes its time for each statement, so a full day has no more.
+  expect(many.statements).toBe(few.statements);
 });

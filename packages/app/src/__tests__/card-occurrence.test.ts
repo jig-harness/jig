@@ -543,7 +543,7 @@ test("an earlier commit's answered request leaves no receipt on the new card", (
       first.sent[0] as (typeof first.sent)[number],
     );
     await second.press("Merge");
-    expect(second.view.root.textContent).toContain("Needs your action · 1");
+    expect(second.view.root.textContent).toContain("Pull requests · 1");
     second.set([]);
     expect(second.view.root.textContent).toContain("Recent outcomes · 0");
     second.view.dispose();
@@ -619,7 +619,7 @@ test("Merge lifts each hold by its name", async () => {
     fixture.set({
       authority: {
         ...hello,
-        capabilities: ["work.operate", "work.merge"],
+        capabilities: ["work.read", "work.operate", "work.merge"],
       } as never,
     }),
     { workId: pull.workId, repoId: pull.repoId, prNumber: 7 },
@@ -653,6 +653,115 @@ test("Merge lifts each hold by its name", async () => {
   );
   expect(labels(older.root)).toEqual([]);
   older.dispose();
+});
+
+test.each([
+  [OPERATE, [], "not-permitted", false],
+  [OPERATE, [pull.repoId], "not-permitted", true],
+  [MERGE, [], "not-permitted", false],
+  [MERGE, [], "held", true],
+] as const)(
+  "Cancel merge follows the rights for the pull's repository (%#)",
+  async (capabilities, operates, unavailable, mayCancel) => {
+    const fixture = await writesFixture();
+    const control = mergeable({
+      button: "none",
+      whenReady: "unavailable",
+      unavailable,
+      wish: {
+        requestId: "request-1",
+        askedBy: "octo",
+        endsAtMs: NOW + 60_000,
+        stage: "waiting",
+        mode: "merge",
+        headSha: "a".repeat(40),
+        askedAtMs: NOW,
+      },
+    });
+    Object.defineProperty(fixture.viewer, "merge", {
+      value: async () => ({ items: [control], truncated: false }),
+    });
+    const merge = new MergeActions(fixture.viewer);
+    try {
+      merge.update(
+        fixture.set({
+          authority: {
+            ...hello,
+            capabilities: [...capabilities],
+            repositories: [pull.repoId, "example/other"],
+            operateRepositories: [...operates, "example/other"],
+          } as never,
+        }),
+        { workId: pull.workId, repoId: pull.repoId, prNumber: 7 },
+      );
+      if (!merge.root.hidden)
+        await until(
+          () => !!merge.root.querySelector('[data-merge-status="answered"]'),
+        );
+      expect(labels(merge.root).includes("Cancel merge")).toBe(mayCancel);
+    } finally {
+      merge.dispose();
+    }
+  },
+);
+
+test("who may act and not read is offered no retry, hold, release or stop", async () => {
+  const VERBS = /^(Retry|Hold|Release|Stop|Lift|One more round)/;
+  const offered = (root: HTMLElement) =>
+    root.closest("[hidden]")
+      ? []
+      : labels(root).filter((text) => VERBS.test(text ?? ""));
+  const control = {
+    ...mergeable(),
+    button: undefined,
+    unavailable: "held",
+    releases: [{ workId: pull.workId, evidenceRevision: 1, holds: [bobs] }],
+  } as unknown as MergeControl;
+  const may = async (capabilities: readonly string[], rights = {}) => {
+    const authority = { ...hello, capabilities, ...rights } as never;
+    const card = await inbox([...capabilities], held, heldRow);
+    card.set([held], heldRow, { authority });
+    const fixture = await writesFixture();
+    const state = fixture.set({ authority });
+    const work = new HubActions(fixture.viewer);
+    work.update(state, heldRow);
+    let asks = 0;
+    Object.defineProperties(fixture.viewer, {
+      merge: {
+        value: async () => {
+          asks += 1;
+          return { items: [control], truncated: false };
+        },
+      },
+    });
+    const merge = new MergeActions(fixture.viewer);
+    merge.update(state, {
+      workId: pull.workId,
+      repoId: pull.repoId,
+      prNumber: 7,
+    });
+    await until(
+      () => asks > 0 && !!merge.root.textContent?.includes("On hold"),
+    );
+    const seen = [card.view.detail, work.root, merge.root].map(
+      (root) => offered(root).length > 0,
+    );
+    card.view.dispose();
+    merge.dispose();
+    return seen;
+  };
+  expect(await may(["work.operate", "work.merge"])).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  const all = [...OPERATE, "work.merge"];
+  expect(await may(all)).toEqual([true, true, true]);
+  // Reads this repository and acts only in another, or in this one too.
+  const elsewhere = { repositories: [pull.repoId], operateRepositories: [] };
+  expect(await may(all, elsewhere)).toEqual([false, false, false]);
+  const here = { ...elsewhere, operateRepositories: [pull.repoId] };
+  expect(await may(all, here)).toEqual([true, true, true]);
 });
 
 test("a refused publication of a pull request keeps its number and title", () => {
@@ -691,6 +800,7 @@ test.each([
     "In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Evaluate again or retry from Inbox.",
   ],
   ["Retry", spent, "budget-exhausted", "Look at it again in Work"],
+  ["Retry", spent, "hub-busy", "Press again in a moment"],
   ["Retry", spent, "stale-revision", "changed since"],
   ["Publish", publication, "work-stopped", "Release it in Work"],
 ] as const)(

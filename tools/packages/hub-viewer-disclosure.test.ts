@@ -80,6 +80,11 @@ const UNSERVED = "404 not-found";
  * it does not serve them, or has nothing of the kind to show. */
 const TOLD: Readonly<Record<string, string>> = {
   "viewer.hello 0": "200",
+  "api.describe 0": "200",
+  // This person may not export. hub-export.test.ts has who may.
+  "export.start 0": "403 outside-scope",
+  "export.start 1": "403 outside-scope",
+  "export.page 0": "403 outside-scope",
   "health.use 0": "200",
   "health.caching 0": "200",
   "health.stall 0": UNSERVED,
@@ -121,6 +126,33 @@ const TOLD: Readonly<Record<string, string>> = {
   "request.show 0": UNSERVED,
   "receipt.get 0": UNSERVED,
   "thread.get 0": UNSERVED,
+  "working-set 0": "200",
+  "working-set 1": "200 repository",
+  "teams.list 0": "200",
+  "teams.create 0": "403 outside-scope",
+  "teams.replace 0": "403 outside-scope",
+  "teams.remove 0": "403 outside-scope",
+  "teams.history 0": "403 outside-scope",
+  // This person has no topic. hub-topic-own.test.ts has who has.
+  "topic.own 0": "200",
+  "topic.list 0": "200",
+  "topic.page 0": UNSERVED,
+  "topic.question 0": UNSERVED,
+  "topic.archive 0": UNSERVED,
+  // Neither is a token for an agent. hub-topic-access.test.ts has those.
+  "topic.read 0": "403 outside-scope",
+  "topic.read 1": "403 outside-scope",
+  "topic.wait 0": "403 outside-scope",
+  "topic.write 0": "403 outside-scope",
+  "topic.write 1": "403 outside-scope",
+  "decision.ask 0": "403 outside-scope",
+  // Nobody asked them anything. hub-decision-answers.test.ts has who was asked.
+  "decision.list 0": "200",
+  "decision.list 1": UNSERVED,
+  "decision.answer 0": UNSERVED,
+  "decision.tell 0": UNSERVED,
+  "decision.tell 1": UNSERVED,
+  "decision.later 0": UNSERVED,
 };
 
 /** Where one way differs: a token starts no session and issues no token, and
@@ -130,6 +162,8 @@ const TOLD_IN_ONE_WAY: Readonly<Record<string, string>> = {
   "feed cli viewer.token.issue 0": "403 outside-scope",
   "feed cli viewer.token.refresh 0": "403 outside-scope",
   "auth browser viewer.token.issue 0": "409 key-reused",
+  "auth browser working-set 0": "200 repository",
+  "auth browser working-set 1": "409 stale-revision",
 };
 /** The listener for signing in takes no token at all. */
 const NO_TOKENS = "401 unauthorized";

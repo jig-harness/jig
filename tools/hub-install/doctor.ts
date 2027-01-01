@@ -1,8 +1,8 @@
 // Scope: `doctor` for an installed single-machine hub: the hub's own check of
 // company sign-in, run as the hub's account, and the one thing the hub cannot
 // see: whether the dashboard's host name serves only the front, on one port. A
-// browser sends the session's cookie to every port of a host name. It changes
-// nothing.
+// browser sends the session's cookie to every port of a host name. Where Jira
+// is set up, it says how that stands. It changes nothing.
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
@@ -10,9 +10,10 @@ import { isRecord } from "../../lib/record.ts";
 import {
   type Finding,
   findingLine,
-} from "../../packages/hub/src/program/doctor.ts";
+} from "../../packages/hub/src/program/finding.ts";
 import { runCommand, type Runner } from "./commands.ts";
 import { readJson } from "./config.ts";
+import { jiraFindings } from "./jira-doctor.ts";
 import { type HubInstallLayout, layoutWith, pathsOf } from "./layout.ts";
 import { serveState } from "./services.ts";
 import { HubInstallError } from "./staging.ts";
@@ -108,7 +109,8 @@ export function installedDoctor(options: DoctorOptions): {
 } {
   const { installed, runner = runCommand } = options;
   const layout = layoutWith(options.layout);
-  const { hubConfig, frontSocket } = pathsOf(layout);
+  const paths = pathsOf(layout);
+  const { hubConfig, frontSocket } = paths;
   const { uid, gid } = statSync(layout.hubHome);
   const hub = join(installed, "hub");
   const said = runner(
@@ -129,17 +131,33 @@ export function installedDoctor(options: DoctorOptions): {
     );
   const settings = readJson(hubConfig);
   const { oidc, dashboardOrigin } = isRecord(settings) ? settings : {};
-  if (oidc === undefined) return { lines, failed: said.exitCode !== 0 };
-  const served = runner(["tailscale", "serve", "status", "--json"], {
-    timeoutMs: 30_000,
-  });
-  const finding =
-    served.exitCode === 0
-      ? hostNameFinding(served.stdout, dashboardOrigin, frontSocket)
-      : hostName("fail", "Tailscale Serve's status cannot be read.");
+  const findings = [
+    ...jiraFindings(
+      {
+        installed,
+        bun: process.execPath,
+        layout,
+        paths,
+        hub: { uid, gid },
+        runner,
+      },
+      join(layout.etcDir, "jira-read.json"),
+    ),
+  ];
+  if (oidc !== undefined) {
+    const served = runner(["tailscale", "serve", "status", "--json"], {
+      timeoutMs: 30_000,
+    });
+    findings.push(
+      served.exitCode === 0
+        ? hostNameFinding(served.stdout, dashboardOrigin, frontSocket)
+        : hostName("fail", "Tailscale Serve's status cannot be read."),
+    );
+  }
   return {
-    lines: [...lines, findingLine(finding)],
-    failed: said.exitCode !== 0 || finding.level === "fail",
+    lines: [...lines, ...findings.map(findingLine)],
+    failed:
+      said.exitCode !== 0 || findings.some(({ level }) => level === "fail"),
   };
 }
 

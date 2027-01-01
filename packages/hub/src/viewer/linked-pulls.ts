@@ -5,7 +5,14 @@
 import { randomInt } from "node:crypto";
 import { type HeldAccess, holdsOn } from "../core/viewer/access.ts";
 import type { SourceRefresher } from "../intake/index.ts";
+import { sourceItemOf } from "../storage/work-id.ts";
+import {
+  CARRY_OVER_LATE,
+  carryClosedPulls,
+  type ClosedPullHub,
+} from "./closed-pulls.ts";
 import { type IssueSource, repoName } from "../program/issue-offers.ts";
+import { onlyUnread } from "../storage/linked-pulls.ts";
 import type {
   LinkedPull,
   OfferTerms,
@@ -98,14 +105,17 @@ function rotated(pulls: readonly LinkedPull[]): readonly LinkedPull[] {
  * the reader may see come first, so what is said of them does not depend on
  * the others. Each group starts at a random one, so those that cannot be read
  * do not keep the others from ever being read. All are read side by side, so
- * the refusal takes as long as one read, however many there are. */
+ * the refusal takes as long as one read, however many there are. Of those
+ * whose own list is not known whole, one read of the issue itself tells. */
 export async function pullsAfterReading(
   hub: Hub,
   { refresher, nameOf, mayRead }: RefusalReader,
   workId: string,
   signal: AbortSignal,
+  issueIsReadNext = false,
 ): Promise<PullsInTheWay> {
-  const all = hub.linkedPullsInTheWay(workId).filter(({ current }) => !current);
+  const inTheWay = hub.linkedPullsInTheWay(workId);
+  const all = inTheWay.filter((pull) => !pull.current && !onlyUnread(pull));
   const { seen = [], unseen = [] } = Object.groupBy(all, (pull) =>
     mayRead(nameOf(pull.repositoryId)) ? "seen" : "unseen",
   );
@@ -113,6 +123,17 @@ export async function pullsAfterReading(
     0,
     refresher ? MAX_READS : 0,
   );
+  // A link that a read showed is not left to the issue's next read.
+  const isAsked = ({ doubt, issueDueAtMs }: LinkedPull) =>
+    issueDueAtMs !== undefined && !(issueIsReadNext && doubt);
+  const issue = inTheWay.some(isAsked) ? sourceItemOf(workId) : undefined;
+  const issueRead =
+    issue &&
+    refresher?.refresh(
+      { partition: issue.partition, target: issue.item },
+      signal,
+      "pickup",
+    );
   const isRead = await Promise.all(
     stale.map(async ({ partition, target }) => {
       if (signal.aborted) return false;
@@ -124,10 +145,31 @@ export async function pullsAfterReading(
       return result?.kind === "refreshed";
     }),
   );
+  await issueRead;
+  if (!issueIsReadNext) await readDoubted(hub, { refresher }, workId, signal);
   return {
     pulls: hub.linkedPullsInTheWay(workId),
     unread: stale.filter((_, index) => !isRead[index]),
   };
+}
+
+/** Read once more the pull requests that only may close the issue, now that the
+ * issue's own list does not tell. A dispatch goes past those that stay unread,
+ * and is refused when one turns out to close the issue. */
+export async function readDoubted(
+  hub: Hub,
+  { refresher }: Pick<PullReader, "refresher">,
+  workId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const doubted = hub.linkedPullsInTheWay(workId).filter(onlyUnread);
+  await Promise.all(
+    rotated(doubted)
+      .slice(0, MAX_READS)
+      .map(({ partition, target }) =>
+        refresher?.refresh({ partition, target }, signal, "pickup"),
+      ),
+  );
 }
 
 /** Stands for every pull request that the reader may not see, without their
@@ -148,6 +190,7 @@ export function pullOpenReason(
     const name = repository
       ? `${repository}#${pull.number}`
       : `#${pull.number} of repository ${pull.repositoryId}`;
+    if (pull.doubt !== undefined && pull.doubt !== "named") return name;
     return pull.current
       ? `${name} is open`
       : unread.some((other) => samePull(pull, other))
@@ -156,7 +199,9 @@ export function pullOpenReason(
   });
   if (pulls.length === 0)
     return "a pull request that says it closes this issue may still land; try again";
-  const lead = "a pull request that says it closes this issue may still land: ";
+  const lead = pulls.every(({ doubt }) => doubt && doubt !== "named")
+    ? "the Hub could not read every issue that a pull request closes, and it may close this one: "
+    : "a pull request that says it closes this issue may still land: ";
   if (each.length === 0) return `${lead}${UNSEEN}`;
   const unseen = seen.length < pulls.length ? `; and ${UNSEEN}` : "";
   const fitting = (shown: number) => {
@@ -173,6 +218,19 @@ export function pullOpenReason(
 export const asSentence = (reason: string) =>
   `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`;
 
+/** What a dispatch went past: the pull requests that may close the issue and
+ * could not be read whole, as the person reads it in the answer. */
+export function passedPulls(
+  hub: Hub,
+  reader: Words,
+  workId: string,
+): string | undefined {
+  const pulls = hub.linkedPullsInTheWay(workId).filter(onlyUnread);
+  return pulls.length > 0
+    ? asSentence(pullOpenReason({ pulls, unread: [] }, reader))
+    : undefined;
+}
+
 /** The pull-open refusal as it stands now, without reading anything. */
 const pullOpenNow = (hub: Hub, reader: Words, workId: string): Obstacle => ({
   code: "pull-open",
@@ -181,6 +239,10 @@ const pullOpenNow = (hub: Hub, reader: Words, workId: string): Obstacle => ({
     reader,
   ),
 });
+
+export type OfferHub = Hub &
+  ClosedPullHub &
+  Pick<RecoveredHubStorage, "offerObstacle">;
 
 /** A storage refusal as a person reads it: `pull-open` names the pull requests
  * that the reader may see. */
@@ -192,22 +254,43 @@ export const obstacleOf = (
 ): Obstacle =>
   code === "pull-open" ? pullOpenNow(hub, reader, workId) : { code };
 
-/** What `offerObstacle` refuses, after the pull requests in the way whose
- * state may be out of date were read again. Reading a pull request does not
- * end an offer on the issue, so this may come before the issue's own read. */
+/** What `offerObstacle` refuses, after a closed pull request was carried over
+ * and those in the way whose state may be out of date were read again. Reading
+ * a pull request does not end an offer on the issue, so this may come before
+ * the issue's own read. A caller that reads the issue next anyway says so: that
+ * read then tells of the pull requests that only may close the issue, and the
+ * offer itself is refused if it does not free the issue. All that ask are
+ * people, so pull requests that only may close the issue do not refuse it. */
 export async function offerObstacleAfterReading(
-  hub: Hub & Pick<RecoveredHubStorage, "offerObstacle">,
+  hub: OfferHub,
   reader: RefusalReader,
   work: Pick<OfferTerms, "workId" | "target" | "targets">,
   signal: AbortSignal,
+  issueIsReadNext = false,
 ): Promise<Obstacle | undefined> {
-  const free = hub.offerObstacle(work);
+  let free = hub.offerObstacle(work);
   if (free.ok) return undefined;
+  if (free.code === "already-published" || free.code === "pull-open") {
+    const { workId } = work;
+    if (!(await carryClosedPulls(hub, workId, "dispatch", signal)))
+      return { code: "busy", reason: CARRY_OVER_LATE };
+    free = hub.offerObstacle(work);
+    if (free.ok) return undefined;
+  }
   if (free.code !== "pull-open") return { code: free.code };
-  const inTheWay = await pullsAfterReading(hub, reader, work.workId, signal);
-  if (inTheWay.pulls.length > 0)
+  const inTheWay = await pullsAfterReading(
+    hub,
+    reader,
+    work.workId,
+    signal,
+    issueIsReadNext,
+  );
+  const { pulls } = inTheWay;
+  const isDoubtOnly = pulls.length > 0 && pulls.every(({ doubt }) => doubt);
+  if (issueIsReadNext && isDoubtOnly) return undefined;
+  if (!pulls.every(onlyUnread))
     return { code: "pull-open", reason: pullOpenReason(inTheWay, reader) };
-  const again = hub.offerObstacle(work);
+  const again = hub.offerObstacle({ ...work, byPerson: true });
   if (again.ok) return undefined;
   return obstacleOf(again.code, hub, reader, work.workId);
 }

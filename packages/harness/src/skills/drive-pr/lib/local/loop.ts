@@ -12,6 +12,7 @@
  *
  * It imports nothing from the dispatcher, the hub or the old driver.
  */
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RoundReply } from "../round-tasks/orders.ts";
 import { runRoundTask, type RoundTaskDeps } from "../round-tasks/run.ts";
@@ -24,6 +25,7 @@ import { buildOrder } from "./frames.ts";
 import { publish } from "./publish.ts";
 import { type LedgerFacts, ledgerOf, type LocalRecords } from "./records.ts";
 import { fetchPr } from "./sync.ts";
+import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 
 /** The drive's exit vocabulary (`plugin/protocol/drive-exits.md`), for the states this loop ends in. */
@@ -350,11 +352,42 @@ async function rounds(run: Run): Promise<LoopOutcome> {
   }
 }
 
+function resolvedReplyThreads(
+  reply: Extract<RoundReply, { kind: "review.proposed" }>,
+  outputRoot: string,
+): Set<string> {
+  const ref = reply.payload.artifacts.find((a) => a.kind === "review-reply");
+  if (ref === undefined) return new Set();
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(join(outputRoot, ref.relativePath), "utf8"),
+    );
+    if (!isRecord(parsed) || !Array.isArray(parsed.replies)) return new Set();
+    return new Set(
+      parsed.replies.flatMap((r) =>
+        isRecord(r) && typeof r.threadId === "string" && r.resolve === true
+          ? [r.threadId]
+          : [],
+      ),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
 /** A review round whose outcomes leave threads to a person: the threads, or `null`. */
-function leftToPerson(reply: RoundReply): string | null {
+function leftToPerson(reply: RoundReply, outputRoot: string): string | null {
   if (reply.kind !== "review.proposed") return null;
+  const resolved = reply.payload.threadOutcomes.some(
+    (t) => t.disposition === "rejected",
+  )
+    ? resolvedReplyThreads(reply, outputRoot)
+    : undefined;
   const left = reply.payload.threadOutcomes.filter(
-    (t) => t.disposition === "deferred" || t.disposition === "needs-human",
+    (t) =>
+      t.disposition === "deferred" ||
+      t.disposition === "needs-human" ||
+      (t.disposition === "rejected" && !resolved?.has(t.threadId)),
   );
   return left.length === 0
     ? null
@@ -477,7 +510,7 @@ async function published(
   if (!out.ok) return finish(run, "INDETERMINATE", out.reason);
   run.lastRefusal = null;
   run.narrative.push(`round ${r.round} ${r.task}: ${r.reply.payload.summary}`);
-  const left = leftToPerson(r.reply);
+  const left = leftToPerson(r.reply, opts.outputRoot);
   if (left !== null)
     return finish(
       run,

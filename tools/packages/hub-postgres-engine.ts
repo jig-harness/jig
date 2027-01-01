@@ -77,11 +77,8 @@ mock.module("../../packages/hub/src/storage/recover.ts", () => ({
   openSqliteStore(config: Config) {
     const url = urls.get(config.databasePath);
     return url
-      ? openPostgresStore({
-          url,
-          instance: config.instance,
-          timeoutMs: PATIENCE_MS,
-        })
+      ? // The whole configuration, as the program hands it over.
+        openPostgresStore({ ...config, url, timeoutMs: PATIENCE_MS })
       : openSqliteStore(config);
   },
 }));
@@ -169,6 +166,13 @@ function copyInto(own: PostgresSession, databasePath: string) {
       `SELECT setval(pg_get_serial_sequence('"${name}"','rowid'),max(rowid)) FROM "${name}"`,
     );
   copy.close();
+}
+
+/** Where the store that stands in for this file is. A Hub that starts again on
+ * the file finds what it kept. */
+export function storeUrl(databasePath: string): string {
+  if (!urls.has(databasePath)) createDatabase(databasePath).close();
+  return urls.get(databasePath) ?? "no database";
 }
 
 /** The part of a SQLite connection that the storage tests use. */

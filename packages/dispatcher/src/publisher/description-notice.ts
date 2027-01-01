@@ -1,10 +1,14 @@
 // Scope: the title and the text of a pickup's draft beyond what its agent
-// wrote: the key of a Linear issue, and the line that says the issue's
+// wrote: the key of a Linear or Jira issue, and the line that says the issue's
 // description changed after the claim.
 import { attemptBranch, issueOfBranch } from "@jig/protocol/attempt-branch";
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { snapshotBody } from "../host/issue.ts";
 import { githubApi } from "./forge.ts";
+import { jiraRouteOf } from "../host/jira-claim.ts";
+import { withIssueKey } from "./linear.ts";
 import { linearPickupIssue } from "./linear-tracker.ts";
+import { jiraClient } from "./jira.ts";
 import { Unanswered } from "./problem.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
@@ -33,6 +37,31 @@ async function githubDescription(
   return typeof shown === "string" ? snapshotBody(shown) : undefined;
 }
 
+/** The same for an issue of Jira's as `linearPickupIssue` gives it. */
+async function jiraPickupIssue(
+  settings: PublisherSettings,
+  { workId, repo }: PublicationClaim,
+  title: string,
+  signal: AbortSignal,
+) {
+  const { siteId, site, projectId, itemId } = jiraRouteOf(
+    settings,
+    workId,
+    repo,
+  );
+  const client = jiraClient(site, tokenUse.ofJira(settings, siteId));
+  const { key, description } = await client.readText(
+    projectId,
+    itemId,
+    { most: 0 },
+    signal,
+  );
+  return {
+    title: withIssueKey(title, key),
+    description: snapshotBody(description),
+  };
+}
+
 /** The title and text of the draft. `description` is what the issue said at the
  * claim. A person decides what a later one means for the change, so the draft
  * says only that there is one. */
@@ -49,16 +78,15 @@ export async function pickupText(
   },
   draft: { readonly title: string; readonly body: string },
 ): Promise<{ readonly title: string; readonly body: string }> {
-  const linear = await linearPickupIssue(
-    settings,
-    claim.workId,
-    claim.repo,
-    draft.title,
-  );
-  const title = linear?.title ?? draft.title;
+  const { workId, repo } = claim;
+  const read =
+    issueSourceKind(workId) === "jira"
+      ? await jiraPickupIssue(settings, claim, draft.title, signal)
+      : await linearPickupIssue(settings, workId, repo, draft.title);
+  const title = read?.title ?? draft.title;
   if (description === undefined) return { title, body: draft.body };
-  const now = linear
-    ? linear.description
+  const now = read
+    ? read.description
     : await githubDescription(settings, claim, signal);
   return {
     title,

@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
 import { mountedRoutes } from "../../packages/hub/src/server/routes.ts";
 import type { TestHub } from "./hub-enrollment-fixture.ts";
+import { question } from "./hub-topic-requests.ts";
 import { tool } from "./hub-viewer-fixture.ts";
 import { frame } from "./hub-viewer-requests.ts";
 import { FORGE } from "./hub-work-fixture.ts";
@@ -37,9 +38,18 @@ const write = (workId: string) => ({
   expectedEvidenceRevision: 1,
 });
 
+const teamWrite = { teamId: "absent", idempotencyKey: "from-outside" };
+
 /** What each route is asked about hidden work: once or in several forms. */
+const topic = { topicId: `topic_${"0".repeat(32)}` };
+const askId = `ask_${"0".repeat(32)}`;
+const read = { askId, revision: 1, digest: DIGEST };
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
+  "api.describe": () => [{}],
+  "export.start": () => [{}, { collections: ["work"] }],
+  // The places it hands out are asked in hub-export.test.ts.
+  "export.page": ({ cursor }) => [{ cursor }],
   "health.check": () => [{}],
   "health.use": () => [{}],
   "health.caching": () => [{}],
@@ -144,6 +154,63 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "request.show": ({ requestId }) => [{ requestId }],
   "receipt.get": ({ issue: one }) => [{ workId: one, receiptId: "r1" }],
   "thread.get": ({ pull }) => [{ workId: pull, threadId: "t1" }],
+  "working-set": ({ repository }) => [
+    {},
+    { repositories: [repository], expectedRevision: 0 },
+  ],
+  "teams.list": () => [{}],
+  "teams.create": () => [
+    { ...teamWrite, teamId: "outside", groups: ["outside"], hostIds: [] },
+  ],
+  "teams.replace": () => [
+    { ...teamWrite, expectedTeamRevision: 9, groups: ["outside"], hostIds: [] },
+  ],
+  "teams.remove": () => [{ ...teamWrite, expectedTeamRevision: 9 }],
+  "teams.history": () => [{}],
+  // It takes nothing to ask with: hub-topic-own.test.ts.
+  "topic.own": () => [{}],
+  // hub-topic-page.test.ts has whoever has a part in a topic.
+  "topic.list": () => [{}],
+  "topic.page": () => [topic],
+  "topic.question": () => [{ ...topic, number: 1 }],
+  "topic.archive": () => [
+    { ...topic, archived: true, idempotencyKey: "other" },
+  ],
+  // Only a token for an agent gets further: hub-topic-access.test.ts.
+  "topic.read": () => [{ view: "find" }, { view: "brief", ...topic }],
+  "topic.wait": () => [
+    { ...topic, term: 1, leadKey: "k".repeat(43), after: 0, waitMs: 0 },
+  ],
+  "topic.write": () => [
+    { act: "create", title: "Mine", idempotencyKey: "other" },
+    { act: "lead", ...topic, revision: 1, idempotencyKey: "other" },
+  ],
+  "decision.ask": () => [
+    {
+      ...topic,
+      revision: 1,
+      term: 1,
+      leadKey: "k".repeat(43),
+      idempotencyKey: "other",
+      questions: [question("Q1")],
+    },
+  ],
+  // hub-decision-answers.test.ts has whoever was asked something.
+  "decision.list": () => [{}, { askId }],
+  "decision.answer": () => [
+    { ...read, answerSeen: 0, option: "o1", idempotencyKey: "other" },
+  ],
+  "decision.tell": () => [
+    {
+      act: "words",
+      text: "Mine",
+      ...read,
+      answerSeen: 0,
+      idempotencyKey: "other",
+    },
+    { act: "explain", ...read, answerSeen: 0, idempotencyKey: "other" },
+  ],
+  "decision.later": () => [{ askId, later: true }],
 };
 
 /** Every route a viewer reaches, on both listeners. */

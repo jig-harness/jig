@@ -157,7 +157,7 @@ test("a non-nightly step may attribute audit records only to its own job leg nam
   ).toBe(true);
   for (const producer of [
     GATE_SET_PRODUCER,
-    "formal proofs (linux)",
+    `formal proofs (linux, \${{ matrix.part }})`,
     `packages (linux, \${{ matrix.shard }})`,
   ] as const)
     expect(
@@ -172,6 +172,8 @@ test("a non-nightly step may attribute audit records only to its own job leg nam
     "gates (linux, checks)",
     "gates (linux, tests, 1)",
     "drive-pr suite (linux, 1/4)",
+    "formal proofs (linux)",
+    "formal proofs (linux, lean)",
     `drive-pr suite (linux, \${{ matrix.shard }}/3)`,
     "",
     1,
@@ -244,6 +246,42 @@ test("the gates workflow's push trigger is the contract's: main and the program 
   expect(workflowOn("gates.yml").push).toEqual(PR_TRIGGERS.push);
 });
 
+interface SiteJob {
+  if?: string;
+  needs?: string;
+  steps?: { run?: string; env?: Record<string, string> }[];
+}
+
+/** The version each step of a job that builds the site builds it for. */
+const siteBuilds = (job: SiteJob | undefined): (string | undefined)[] =>
+  (job?.steps ?? [])
+    .filter(({ run }) => /\bbun run build\b/.test(run ?? ""))
+    .map(({ env }) => env?.JIG_SITE_VERSION);
+
+// A pull request must not fail because of what stable carries.
+test("the gates build the site from the change's own documents, then for the oldest version", () => {
+  const { jobs } = load(
+    readFileSync(
+      join(import.meta.dir, "../.github/workflows/gates.yml"),
+      "utf8",
+    ),
+  ) as { jobs: Record<string, SiteJob> };
+  expect(Object.values(jobs).flatMap(siteBuilds)).toEqual([
+    undefined,
+    "oldest",
+  ]);
+  // Both run for each change of the website area, whichever of its files changed.
+  const build = expect.objectContaining({
+    if: WEBSITE_STEP,
+    "working-directory": "website",
+    run: "bun run build",
+  });
+  const steps = (jobs["gate-set"]?.steps ?? []).filter(({ run }) =>
+    /\bbun run build\b/.test(run ?? ""),
+  );
+  expect(steps).toEqual([build, build]);
+});
+
 test("release, channels and website start for main alone, and no event starts a release while they are paused", () => {
   // The release job runs for a push alone, and the workflow has no push
   // trigger: the plugin that needs the standalone harness reaches no channel.
@@ -273,6 +311,25 @@ test("release, channels and website start for main alone, and no event starts a 
     branches: ["main"],
   });
   expect(workflowOn("website.yml").push).toEqual({ branches: ["main"] });
+  // The site describes the version on stable, so a promotion deploys it.
+  expect(workflowOn("website.yml").workflow_run).toEqual({
+    workflows: ["channels"],
+    types: ["completed"],
+    branches: ["main"],
+  });
+  const website = (
+    load(
+      readFileSync(
+        join(import.meta.dir, "../.github/workflows/website.yml"),
+        "utf8",
+      ),
+    ) as { jobs: Record<string, SiteJob> }
+  ).jobs;
+  expect(website["reject-ref"]?.if).toContain(
+    "github.event.workflow_run.conclusion == 'success'",
+  );
+  expect(website.deploy?.needs).toBe("reject-ref");
+  expect(siteBuilds(website.deploy)).toEqual(["stable"]);
   expect(Object.keys(workflowOn("channels.yml")).sort()).toEqual([
     "workflow_call",
     "workflow_dispatch",

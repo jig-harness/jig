@@ -1,9 +1,11 @@
 // Scope: additive viewer routes for context messages in the Inbox
 // (`inbox.post`, OP-EXT-12, and `inbox.list`, OP-EXT-13). A signed-in person
-// or a CLI token holding `work.operate` on a repository posts a message or a
-// question there; the Inbox shows them as one ordered list. A message never
-// answers a parked decision, authorizes a write, retries work or changes what
-// is eligible: the answer to a question is given where the message says.
+// or a CLI token holding `work.operate` on a repository posts a message there,
+// and the Inbox shows them as one ordered list. A message never answers a
+// parked decision, authorizes a write, retries work or changes what is
+// eligible. A question belongs to a topic (`decision.ask`), where a person can
+// answer it, so a Hub refuses a new one here. The kind stays in the shapes for
+// the questions that an earlier Hub took, until the last of them expires.
 // Outside the frozen Hub 1.0 contract, so older clients keep working and older
 // Hubs answer 404.
 import type { RouteBinding } from "./contract/binding-runtime.ts";
@@ -11,13 +13,13 @@ import {
   bool,
   boundedString,
   closed,
+  described,
   IDENTIFIER_PATTERN,
   listOf,
   literal,
   nullable,
   oneOf,
   type ReadShape,
-  type ShapeReader,
   safeInt,
   text,
 } from "./rolling-upgrade/shape.ts";
@@ -35,6 +37,10 @@ export const MAX_INBOX_LIST = 100;
 export const INBOX_MESSAGE_LIFETIME_MS = 14 * 24 * 3_600_000;
 /** The most messages one sender posts in an hour. */
 export const MAX_INBOX_POSTS_PER_HOUR = 60;
+
+/** What the sender of a new question reads. */
+export const QUESTION_BELONGS_TO_A_TOPIC =
+  "The Inbox takes no questions this way any more, and nothing was stored. Ask it in a topic with jig decision ask, so that a person can answer it in Jig.";
 
 export const INBOX_KINDS = ["message", "question"] as const;
 export type InboxMessageKind = (typeof INBOX_KINDS)[number];
@@ -54,12 +60,20 @@ const MESSAGE_ID = /^msg_[0-9a-f]{32}$/;
 const note = boundedString(1, MAX_INBOX_NOTE);
 const epochMs = safeInt(0, MAX_EPOCH_MS);
 
-const bodyText: ShapeReader<string> = (value, at) =>
-  typeof value === "string" &&
-  value.trim().length > 0 &&
-  utf8.encode(value).length <= MAX_INBOX_TEXT_BYTES
-    ? { ok: true, value }
-    : { ok: false, at };
+const bodyText = described<string>(
+  (value, at) =>
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    utf8.encode(value).length <= MAX_INBOX_TEXT_BYTES
+      ? { ok: true, value }
+      : { ok: false, at },
+  () => ({
+    type: "string",
+    pattern: "\\S",
+    maxLength: MAX_INBOX_TEXT_BYTES,
+    description: `At most ${MAX_INBOX_TEXT_BYTES} bytes in UTF-8, so fewer characters than that when some take more than one byte`,
+  }),
+);
 
 /** What every message states. */
 const REQUIRED = {
@@ -176,10 +190,16 @@ export const INBOX_POST_ROUTE = {
   version: 1,
   idempotencyClass: "keyed-replay",
   capabilities: ["work.operate"],
-  request: { kind: "inbox.post", check: isInboxPostRequest },
-  replies: [{ kind: "inbox.post", check: isInboxPostReply }],
+  request: {
+    kind: "inbox.post",
+    check: isInboxPostRequest,
+    schema: POST_REQUEST.schema,
+  },
+  replies: [
+    { kind: "inbox.post", check: isInboxPostReply, schema: POST_REPLY.schema },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;
 
 export const INBOX_LIST_ROUTE = {
   name: "inbox.list",
@@ -188,10 +208,16 @@ export const INBOX_LIST_ROUTE = {
   version: 1,
   idempotencyClass: "read-idempotent",
   capabilities: ["work.read"],
-  request: { kind: "inbox.list", check: isInboxListRequest },
-  replies: [{ kind: "inbox.list", check: isInboxListReply }],
+  request: {
+    kind: "inbox.list",
+    check: isInboxListRequest,
+    schema: LIST_REQUEST.schema,
+  },
+  replies: [
+    { kind: "inbox.list", check: isInboxListReply, schema: LIST_REPLY.schema },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;
 
 export const INBOX_ROUTES = {
   [INBOX_POST_ROUTE.name]: INBOX_POST_ROUTE,

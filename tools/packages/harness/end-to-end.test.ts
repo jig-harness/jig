@@ -46,6 +46,7 @@ import {
   message,
   newAttempt,
   planAgent,
+  traceRefusalTime,
   waitForAttemptExit,
 } from "./session.ts";
 import {
@@ -78,7 +79,8 @@ describe.skipIf(
   let installed: Home;
 
   beforeAll(async () => {
-    suite = await startSuite({ managed: !noIsolation });
+    const managed = !noIsolation;
+    suite = await startSuite({ managed, editHarness: traceRefusalTime });
     const first = await installInto(suite, "first");
     expectSpawnExit(first.ran, 0, "jig install");
     installed = first;
@@ -238,9 +240,7 @@ describe.skipIf(
         expectSpawnExit(await jig(installed, ["verify"]), 0, "jig verify");
         const session = new Dispatcher(suite, installed, suite.checkout);
         await session.send(handshake(installed, true));
-        expect((await session.next())?.payload.code).toBe(
-          "version-incompatible",
-        );
+        expect(await session.refusal()).toBe("version-incompatible");
         expectRefused(await session.ended(), 4, "is not the one tested");
       } finally {
         rmSync(added);
@@ -608,15 +608,15 @@ describe.skipIf(
     });
 
     test(
-      "is refused when nobody confirms the evidence",
+      "waits until its deadline when nobody confirms the evidence",
       async () => {
         planAgent(suite, conflictPlan());
-        const session = await begin(newAttempt(suite, "unconfirmed"));
-        expect((await session.next())?.kind).toBe("worker.evidence.refresh");
-        expect((await session.next())?.payload.code).toBe(
-          "dependency-unavailable",
-        );
-        expectSpawnExit(await session.ended(), 1, "an unconfirmed order");
+        const attempt = newAttempt(suite, "unconfirmed");
+        const session = new Dispatcher(suite, installed, attempt.root, {
+          ...SECRETS,
+          JIG_TEST_STAMP_REFUSAL: "1",
+        });
+        await session.expectUnconfirmed(installed, attempt);
       },
       SLOW,
     );

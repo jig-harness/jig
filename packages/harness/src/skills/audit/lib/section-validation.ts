@@ -52,6 +52,7 @@ import { parsePostMerge } from "../../../shared/pickup/post-merge.ts";
 import { parseWorkTypes } from "../../../../../../plugin/shared/pickup/work-types.ts";
 import { parsePrPolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
 import { parseCodeScanningSeverities } from "../../../shared/review-threads/code-scanning-severity.ts";
+import { parseFieldExtensions } from "../../../../../../plugin/shared/change-areas/catalog.ts";
 import { parseSeverityFormats } from "../../../../../../plugin/shared/drive/severity-formats.ts";
 import { journalPath } from "../../../shared/reflection/context.ts";
 import {
@@ -337,6 +338,15 @@ export function skillValidation(
   const batchSizes = batchSizesOf(config);
   if (batchSizes !== null && sizePointsFindings(config).length === 0)
     attempt("work-batch", () => parseWorkBatchSection(config, batchSizes));
+  attempt("change-areas (fields)", () => {
+    const drive = config.drive;
+    if (
+      isRecord(drive) &&
+      drive.change_areas_fields !== undefined &&
+      drive.change_areas_fields !== null
+    )
+      parseFieldExtensions(drive.change_areas_fields);
+  });
   attempt("review (lenses)", () => {
     findings.push(...lensFindings(config, root));
   });

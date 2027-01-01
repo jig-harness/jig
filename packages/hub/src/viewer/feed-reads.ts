@@ -5,6 +5,7 @@
 import type {
   HostCapacityRequest,
   ViewerChangesRequest,
+  ViewerHealthSummary,
   ViewerRowUpdate,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
@@ -25,16 +26,15 @@ import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
-import { viewerLimiter } from "./limit.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 import type { ViewPositions } from "./view-positions.ts";
-import { withReviewRounds } from "./work-rounds.ts";
+import { withReadableRounds } from "./work-rounds.ts";
 
 export interface FeedReadOptions {
   readonly hub: RecoveredHubStorage;
   readonly viewers: Pick<
     ViewerSessions,
-    "verifyAccess" | "accessNow" | "feedKey"
+    "verifyAccess" | "accessNow" | "feedKey" | "polls"
   >;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
@@ -66,6 +66,8 @@ export interface FeedReads extends Disposable {
    * page: any other reader and the feed's end stop it, and a failure is the
    * viewer's own read's to meet. */
   readonly warmUp: () => Promise<boolean>;
+  /** Health as the viewer's page shows it. */
+  readonly healthOf: (access: ViewerAccess) => ViewerHealthSummary;
 }
 
 export function feedReads({
@@ -90,8 +92,7 @@ export function feedReads({
     ...(sourceHealth ? { sourceHealth } : {}),
     ...(repoIcons ? { repoIcons: (shown) => repoIcons.iconsFor(shown) } : {}),
   });
-  const admit = viewerLimiter(now);
-  const ended = new AbortController();
+  const { admit, ended } = viewers.polls;
   let warming: Promise<boolean> | undefined;
   const warmUp = () => {
     warming ??= warmFeed(
@@ -106,7 +107,7 @@ export function feedReads({
           return now();
         },
       },
-      ended.signal,
+      ended,
     ).then(
       () => true,
       () => false,
@@ -187,7 +188,9 @@ export function feedReads({
     reader: ViewerAccess,
     rows: readonly ViewerRowUpdate[],
   ) =>
-    workRounds ? withReviewRounds(hub, repositories, reader, rows) : [...rows];
+    workRounds
+      ? withReadableRounds(hub, repositories, reader, rows)
+      : [...rows];
 
   /** The viewer as the grant is now, once the Hub has proven that it still
    * decides. The caller reads and answers without waiting again, so nothing
@@ -210,7 +213,7 @@ export function feedReads({
   }
 
   function checkServing(): void {
-    if (ended.signal.aborted) throw new RequestRefusal("recovery-paused");
+    if (ended.aborted) throw new RequestRefusal("recovery-paused");
   }
 
   /** Wait until there is something to tell, the wait is over, or the Hub stops
@@ -225,11 +228,7 @@ export function feedReads({
     if (waitMs === 0) return;
     let woken = Promise.withResolvers<void>();
     const wake = () => woken.resolve();
-    const over = AbortSignal.any([
-      signal,
-      ended.signal,
-      AbortSignal.timeout(waitMs),
-    ]);
+    const over = AbortSignal.any([signal, ended, AbortSignal.timeout(waitMs)]);
     // Listen before the first read, so no decision falls between the two.
     const unsubscribe = hub.onDecision(wake);
     const unsubscribeHosts = hub.onRepairHostChange(wake);
@@ -396,7 +395,10 @@ export function feedReads({
       },
     },
     warmUp,
-    /** Refuse held polls so they cannot confirm rows as the Hub stops. */
-    [Symbol.dispose]: () => ended.abort(),
+    healthOf: (access) =>
+      feed.health(access, { views: ["health"], repoId: null }),
+    /** Refuse held polls so they cannot confirm rows as the Hub stops. The
+     * waits of agents end with them. */
+    [Symbol.dispose]: viewers.polls.end,
   };
 }

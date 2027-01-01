@@ -1,0 +1,321 @@
+// A waiting merge links only to an issue whose identity has been confirmed.
+import { expect, test } from "bun:test";
+import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
+import { issueTarget } from "../../packages/hub/src/intake/index.ts";
+import { FORGE, REPO_ID } from "../packages/hub-intake-fixture.ts";
+import {
+  JIRA_PARTITION,
+  OTHER_PROJECT_ID,
+  PROJECT_ID,
+} from "../packages/hub-jira-fixture.ts";
+import { linearAnswer, linearIssue } from "../packages/hub-read-fixture.ts";
+import { PULL_WORK } from "../packages/hub-takeover-fixture.ts";
+import {
+  DAY_MS,
+  HOUR_MS,
+  jiraWork,
+  linearNumbered,
+  NOW_MS,
+  openMerges,
+  PR_SELF,
+  projectRes,
+  refused,
+  shownIssue,
+} from "./hub-storage-jira-awaited-fixture.ts";
+import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
+
+const PROJECT = `/project/${PROJECT_ID}`;
+const OTHER_PROJECT = `/project/${OTHER_PROJECT_ID}`;
+const UNCONFIRMED = "Jira did not confirm the issue that once had this key.";
+const bothServe = (key: string) => ({
+  [OTHER_PROJECT_ID]: { key, repositoryId: String(REPO_ID) },
+});
+
+test("two stored issues that once had the key prove neither of them", async () => {
+  using f = recoveryFixture();
+  const keys = new Map([["25001", "OLD-42"]]);
+  using on = await openMerges(f, {
+    configuredKey: "OLD",
+    jira: (path) => {
+      const id = path.replace("/issue/", "");
+      const key = keys.get(id);
+      if (key) return shownIssue(id, key);
+      return path === PROJECT ? projectRes("NEW") : refused(404);
+    },
+  });
+  const read = async (id: string, key: string) => {
+    keys.set(id, key);
+    await on.clock.advance(60_000);
+    expect((await on.readJira(id)).kind).toBe("refreshed");
+  };
+  await read("25001", "OLD-42");
+  await read("25001", "NEW-1");
+  await read("25002", "OLD-42");
+  await read("25002", "NEW-2");
+  await on.mergePull({ title: "Fix OLD-42", headRefName: "fix/old-42" });
+  expect(on.issue()).toBeUndefined();
+  expect(on.shown().text).toContain(UNCONFIRMED);
+});
+
+test("the answer for one project links nothing while another project's stored read disagrees", async () => {
+  using f = recoveryFixture();
+  let key = "OLD-42";
+  using on = await openMerges(f, {
+    configuredKey: "NEW",
+    extraProjects: bothServe("OLD"),
+    jira: (path) => {
+      if (path === PROJECT) return projectRes("NEW");
+      if (path === OTHER_PROJECT) return projectRes("LATER", OTHER_PROJECT_ID);
+      if (path === "/issue/25001") return shownIssue("25001", key);
+      if (path === "/issue/OLD-42" || path === "/issue/39001")
+        return shownIssue("39001", "LATER-9", { projectId: OTHER_PROJECT_ID });
+      return refused(404);
+    },
+  });
+  expect((await on.readJira("25001")).kind).toBe("refreshed");
+  key = "NEW-42";
+  await on.clock.advance(60_000);
+  expect((await on.readJira("25001")).kind).toBe("refreshed");
+  await on.mergePull({ title: "Fix OLD-42", headRefName: "fix/old-42" });
+  expect(on.issue()).toBeUndefined();
+  expect(on.shown().text).toContain(UNCONFIRMED);
+});
+
+test("a stored issue whose key went to another issue links nothing", async () => {
+  using f = recoveryFixture();
+  let key = "PROJ-42";
+  using on = await openMerges(f, {
+    jira: (path) => {
+      if (path === PROJECT) return projectRes("PROJ");
+      if (path === "/issue/25001") return shownIssue("25001", key);
+      if (path === "/issue/PROJ-42" || path === "/issue/39001")
+        return shownIssue("39001", "PROJ-42");
+      return refused(404);
+    },
+  });
+  expect((await on.readJira("25001")).kind).toBe("refreshed");
+  key = "PROJ-99";
+  await on.mergePull({ title: "Fix PROJ-42", headRefName: "fix/proj-42" });
+  expect(on.issue()).toBeUndefined();
+  expect(on.shown().text).toContain(UNCONFIRMED);
+});
+
+test("the present key of a second project is learned before a merge goes on with the first one's issue", async () => {
+  using f = recoveryFixture();
+  using on = await openMerges(f, {
+    extraProjects: bothServe("CONFIGURED"),
+    jira: (path) => {
+      if (path === PROJECT) return projectRes("PROJ");
+      if (path === OTHER_PROJECT) return projectRes("NEW", OTHER_PROJECT_ID);
+      if (path === "/issue/PROJ-42" || path === "/issue/25042")
+        return shownIssue("25042", "PROJ-42");
+      if (path === "/issue/NEW-7" || path === "/issue/37007")
+        return shownIssue("37007", "NEW-7", { projectId: OTHER_PROJECT_ID });
+      return refused(404);
+    },
+  });
+  await on.mergePull({ title: "Fix PROJ-42 NEW-7", headRefName: "fix/both" });
+  expect(on.jiraRequests).toContain("/issue/NEW-7");
+  // Two issues, so nobody but a person says which one it follows up.
+  expect(on.issue()).toBeUndefined();
+});
+
+test("an issue proven for a key links no merge of another repository", async () => {
+  using f = recoveryFixture();
+  using on = await openMerges(f, {
+    extraProjects: {
+      [OTHER_PROJECT_ID]: { key: "OTHER", repositoryId: "2002" },
+    },
+    jira: (path) =>
+      path === "/issue/30001"
+        ? shownIssue("30001", "OTHER-1", { projectId: OTHER_PROJECT_ID })
+        : path === PROJECT
+          ? projectRes("PROJ")
+          : refused(404),
+  });
+  expect((await on.readJira("30001", OTHER_PROJECT_ID)).kind).toBe("refreshed");
+  await on.mergePull({ title: "Fix PROJ-42", headRefName: "fix/proj-42" });
+  const settle = (item: string) =>
+    on.hub.mergesToSettle(FORGE, String(REPO_ID), "main", {
+      prefixes: ["PROJ"],
+      saidAtMs: Infinity,
+      jiraSites: [JIRA_PARTITION],
+      aliases: { "PROJ-42": [{ partition: JIRA_PARTITION, item }] },
+    });
+  const waits = { awaiting: [{ number: 7, keys: ["PROJ-42"] }], toAdopt: [] };
+  expect(settle(issueTarget(OTHER_PROJECT_ID, "30001"))).toMatchObject(waits);
+});
+
+for (const hasStored of [false, true])
+  test(`an issue that moved between two projects of the repository is linked where it is now (${hasStored ? "read before" : "never read"})`, async () => {
+    using f = recoveryFixture();
+    let isMoved = !hasStored;
+    const moved = () =>
+      shownIssue("25042", "OTHER-9", {
+        held: true,
+        projectId: OTHER_PROJECT_ID,
+      });
+    using on = await openMerges(f, {
+      extraProjects: bothServe("OTHER"),
+      jira: (path) => {
+        if (path === PROJECT) return projectRes("PROJ");
+        if (path === OTHER_PROJECT)
+          return projectRes("OTHER", OTHER_PROJECT_ID);
+        if (path === "/issue/PROJ-42" || path === "/issue/25042")
+          return isMoved ? moved() : shownIssue("25042", "PROJ-42");
+        return refused(404);
+      },
+    });
+    if (hasStored) expect((await on.readJira("25042")).kind).toBe("refreshed");
+    isMoved = true;
+    await on.mergePull({ title: "Fix PROJ-42", headRefName: "fix/proj-42" });
+    await on.clock.advance(HOUR_MS);
+    await on.look();
+    await on.look();
+    expect(on.issue()).toBe(jiraWork("25042", OTHER_PROJECT_ID));
+    expect(on.followups()).toEqual([]); // its hold is respected
+  });
+
+for (const title of ["Fix ENG-999 and PROJ-999", "Fix PROJ-999 and ENG-999"])
+  test(`a person hears of the Jira key after seven days: ${title}`, async () => {
+    using f = recoveryFixture();
+    using on = await openMerges(f, {
+      linear: true,
+      jira: (path) => (path === PROJECT ? projectRes("PROJ") : refused(404)),
+    });
+    on.reads.answer("JigLinearIssueNumber", () => linearNumbered("ENG"));
+    const { serial } = on.hub.feedPosition(on.clock.wallMs());
+    await on.mergePull({ title, headRefName: "both" });
+    expect(on.issue()).toBeUndefined();
+    expect([
+      ...(on.hub.changedWorkSince(serial, 10)?.work.keys() ?? []),
+    ]).toContain(PULL_WORK);
+    // Linear has no result to show, so its key must not hide what Jira said.
+    expect(on.shown().text).toContain("waits for PROJ-999");
+    expect(on.shown().text).toContain("Jira showed no such issue.");
+    await on.clock.advance(7 * DAY_MS + HOUR_MS);
+    await on.look();
+    expect(on.shown().cards).toHaveLength(1);
+    expect(on.shown().cards[0]).toContain(
+      "PROJ-999 is not known (Jira showed no such issue)",
+    );
+  });
+
+const MINUTE_MS = 60_000;
+const jiraWith = (site: { shown: boolean }) => (path: string) => {
+  if (path === PROJECT) return projectRes("PROJ");
+  const id = /^\/issue\/(?:PROJ-|250)42$/.test(path) && site.shown;
+  return id ? shownIssue("25042", "PROJ-42") : refused(404);
+};
+const records = (f: ReturnType<typeof recoveryFixture>) =>
+  f.db.query("SELECT 1 FROM event_record WHERE family='awaited-issue'").all()
+    .length;
+const waiting = { title: "Fix PROJ-42", headRefName: "fix/proj-42" };
+
+for (const hasReadsAgain of [true, false])
+  test(`a merge that changed and can't be read keeps its seven days, across a restart (${hasReadsAgain ? "read again after them" : "never read again"})`, async () => {
+    using f = recoveryFixture();
+    const clock = createScriptedClock({ wallMs: NOW_MS });
+    const options = { clock, jira: jiraWith({ shown: false }) };
+    let merged: Record<string, unknown>;
+    {
+      using on = await openMerges(f, options);
+      merged = await on.mergePull(waiting);
+      await clock.advance(7 * DAY_MS - 60 * MINUTE_MS);
+      await on.look();
+      expect(on.shown().text).toContain("waits for PROJ-42");
+      await on.changePull(merged, false);
+      expect(on.shown().cards).toEqual([]);
+    }
+    using on = await openMerges(f, { ...options, isFirst: false });
+    await on.changePull(merged, false);
+    expect(on.shown().cards).toEqual([]);
+    await clock.advance(60 * MINUTE_MS);
+    for (let day = 0; day < 3; day += 1) {
+      await on.look();
+      expect(on.shown().cards).toEqual([
+        expect.stringContaining(
+          "PROJ-42 is not known (Jira showed no such issue)",
+        ),
+      ]);
+      expect(on.shown().text).toContain("could not tell in seven days");
+      if (hasReadsAgain) await on.changePull(merged, true);
+      await clock.advance(DAY_MS);
+    }
+    expect(on.issue()).toBeUndefined();
+  });
+
+for (const [then, more, waits] of [
+  ["still names the issue", {}, 1],
+  ["names an issue that Jira shows by now", {}, 0],
+  ["names no issue", { title: "Tidy", headRefName: "chore/tidy" }, 0],
+  ["went to another branch", { baseRefName: "release" }, 0],
+] as const)
+  test(`a merge that can be read again decides by that read: it ${then}`, async () => {
+    using f = recoveryFixture();
+    const site = { shown: false };
+    using on = await openMerges(f, { jira: jiraWith(site) });
+    const merged = await on.mergePull(waiting);
+    await on.clock.advance(DAY_MS);
+    await on.changePull(merged, false);
+    expect(records(f)).toBe(1);
+    site.shown = then === "names an issue that Jira shows by now";
+    await on.clock.advance(HOUR_MS);
+    await on.changePull({ ...merged, ...more }, true);
+    expect(records(f)).toBe(waits);
+    expect(on.issue()).toBe(
+      site.shown
+        ? jiraWork("25042")
+        : then === "names no issue"
+          ? PR_SELF
+          : undefined,
+    );
+    await on.clock.advance(7 * DAY_MS);
+    await on.look();
+    expect(on.shown().cards).toHaveLength(waits);
+  });
+
+test("a new wait record alone changes the row of its merge", async () => {
+  using f = recoveryFixture();
+  using on = await openMerges(f, {
+    jira: (path) => (path === PROJECT ? projectRes("PROJ") : refused(404)),
+  });
+  await on.mergePull({ title: "Fix PROJ-42", headRefName: "fix/proj-42" });
+  const { serial } = on.hub.feedPosition(on.clock.wallMs());
+  expect(on.hub.changedWorkSince(serial, 10)?.work.size).toBe(0);
+  await on.clock.advance(HOUR_MS);
+  await on.look();
+  expect([...(on.hub.changedWorkSince(serial, 10)?.work.keys() ?? [])]).toEqual(
+    [PULL_WORK],
+  );
+});
+
+test("a merge that names two keys asks Linear for the first one only, as without Jira", async () => {
+  using f = recoveryFixture();
+  using on = await openMerges(f, { linear: true });
+  const asked: unknown[] = [];
+  on.reads.answer("JigLinearIssueNumber", ({ variables }) => {
+    asked.push(variables.number);
+    return linearNumbered("ENG");
+  });
+  await on.mergePull({ title: "Fix ENG-998 and ENG-999", headRefName: "x" });
+  expect(on.issue()).toBeUndefined();
+  expect(asked).toEqual([998]);
+});
+
+test("issues of a Linear workspace that was switched off still count, as without Jira", async () => {
+  using f = recoveryFixture();
+  const clock = createScriptedClock({ wallMs: NOW_MS });
+  {
+    using before = await openMerges(f, { clock, linear: true });
+    before.reads.answer("JigLinearIssue", () => linearAnswer(linearIssue()));
+    expect((await before.readLinear()).kind).toBe("refreshed");
+    await clock.advance(60_000);
+  }
+  using on = await openMerges(f, { clock, isFirst: false });
+  await on.mergePull({ title: "Fix ENG-43", headRefName: "fix/eng-43" });
+  expect(on.issue()).toBeUndefined();
+  expect(on.shown().text).toContain("ENG-43");
+  await on.mergePull({ number: 8, title: "Tidy", headRefName: "chore/tidy" });
+  expect(on.issue(8)).toBe(PR_SELF.replace(/7$/, "8"));
+});

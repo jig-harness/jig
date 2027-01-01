@@ -1,6 +1,6 @@
 // Scope: what a later process of a host does with the kept result of a repair
 // round or a follow-up. The installed programs are killed in
-// repair-base.test.ts and after-merge.test.ts.
+// repair-base-kills*.test.ts and after-merge-kills.test.ts.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import {
@@ -31,6 +31,7 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "../../packages/protocol/src/enrollment-failure.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   BRANCH,
   Killed,
@@ -291,6 +292,43 @@ const leaseOf = ({ signal, obstacle, recheck }: PublishRequest) => ({
   proposed: () => undefined,
 });
 
+test.each(["internal-defect", "stale-recovery-epoch", "signature-expired"])(
+  "a result that the Hub answers with %s is told again",
+  async (code) => {
+    await using host = publisherScratch();
+    const { request } = followupRequest(host, { policy: protecting("") });
+    let refusals = 1;
+    const started = host.start({
+      report: async (result) => {
+        if (refusals-- > 0) throw new HubRefusal(code, "Not now");
+        host.reports.push(result);
+      },
+    });
+    expect(await started.publish(request)).toMatchObject({
+      state: "published",
+    });
+    expect(host.reports.map(({ resultKind }) => resultKind)).toEqual([
+      "proposal",
+      "terminal",
+    ]);
+  },
+);
+
+test("a result whose signature stays expired is told four times and no more", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, { policy: protecting("") });
+  let told = 0;
+  const started = host.start({
+    report: async () => {
+      told += 1;
+      if (told > 9) throw new Killed();
+      throw new HubRefusal("signature-expired", "The clock is wrong");
+    },
+  });
+  await expect(started.publish(request)).rejects.toThrow("The clock is wrong");
+  expect(told).toBe(4);
+});
+
 test("a kept result that the Hub refuses ends its lease and not its host", async () => {
   await using host = publisherScratch();
   const { request } = followupRequest(host, { policy: protecting("") });
@@ -439,7 +477,11 @@ test("a result is kept with what is known of its run before the agent's exit is 
   const { offer, grant } = heldFollowup(request);
   await expect(
     finishExecution(
-      { config, ...effects },
+      {
+        config,
+        disk: openDisk(),
+        ...effects,
+      },
       {
         offer,
         grant,

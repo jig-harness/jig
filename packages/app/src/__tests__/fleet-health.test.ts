@@ -731,7 +731,13 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
               state: "open",
               opensUntilAtMs: NOW + 5 * minute,
             },
+            {
+              dependency: "disk:issue-12",
+              state: "open",
+              opensUntilAtMs: null,
+            },
           ],
+          limitedBy: "disk",
         },
       ],
     },
@@ -739,8 +745,38 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
   try {
     await view.settled();
     expect(view.text()).toContain("tracker-a: Held. Next check in 5m");
+    expect(view.text()).toContain(
+      "The disk refuses to keep the result of issue-12: Held. The machine keeps trying",
+    );
+    expect(fact(view.fleet.root, "Limited by")).toBe("Disk refuses writes");
     expect(view.text()).not.toContain("Held for");
     expect(fact(view.fleet.root, "Median attempt")).toBe("No attempts");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a runner whose account may not pay names who ends that, and no time", async () => {
+  const holds = ["payer:beta", "stand-in:gamma"].map((dependency) => ({
+    dependency,
+    state: "open" as const,
+    opensUntilAtMs: null,
+  }));
+  const view = setup({
+    health: { hosts: [{ ...mine, circuitBreakerStates: holds }] },
+  });
+  try {
+    await view.settled();
+    const text = view.text();
+    expect(text).toContain(
+      "beta may not start work until the administrator allows its account in Jig's setting payer",
+    );
+    expect(text).toContain(
+      "gamma only stands in: it starts work when none of the payer's own accounts can",
+    );
+    expect(text).not.toMatch(
+      /payer:beta|stand-in:gamma|Next check|Limit reached/,
+    );
   } finally {
     view.fleet.dispose();
   }
@@ -940,4 +976,21 @@ test("machine cards omit the Fleet ownership badge and keep meaningful ownership
   } finally {
     view.fleet.dispose();
   }
+});
+
+test("Health says since when Jig is paused, why, and what ends it", async () => {
+  using health = setup();
+  await health.settled();
+  expect(health.text()).not.toContain("paused");
+  const pause = {
+    sinceMs: NOW,
+    cause: "stale-fence",
+    needs: "restart",
+  } as const;
+  health.change({ phase: "busy", current: false, pause });
+  expect(health.text()).toContain("Jig has been paused since");
+  expect(health.text()).toContain("(stale-fence)");
+  expect(health.text()).toContain("restart it");
+  health.change({ phase: "live", current: true, pause: undefined });
+  expect(health.text()).not.toContain("paused");
 });

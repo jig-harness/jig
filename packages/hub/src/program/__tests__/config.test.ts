@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readConfig } from "../config.ts";
+import { readAdministration, readConfig } from "../config.ts";
 
 test("start keeps the operator connection out of the configuration", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-config-"));
@@ -147,6 +153,30 @@ test("start keeps the operator connection out of the configuration", () => {
       postgres: { url },
     });
     expect(stored({ ...without, databasePath }).postgres).toBe(undefined);
+    // Another account may ask the running Hub, and may not read its secrets.
+    const asked = (fields: object) => {
+      const file = join(dir, "asked.json");
+      writeFileSync(file, JSON.stringify(fields));
+      return readAdministration(file).storage;
+    };
+    const instance = { instanceId: "hub" };
+    chmodSync(databaseUrlFile, 0);
+    expect(asked({ ...without, databaseUrlFile, statePath })).toEqual({
+      databasePath: statePath,
+      instance,
+    });
+    chmodSync(databaseUrlFile, 0o600);
+    expect(asked({ ...without, databasePath })).toEqual({
+      databasePath,
+      instance,
+    });
+    for (const fields of [
+      without,
+      { ...without, databaseUrlFile },
+      { ...without, databasePath: "relative/hub" },
+      { ...without, databasePath, instanceId: "" },
+    ])
+      expect(() => asked(fields)).toThrow();
     for (const fields of [
       without,
       { ...without, databaseUrlFile },
@@ -230,6 +260,33 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(
       readConfig(join(dir, "leads.json"), "provision").runOutLeads,
     ).toEqual({ diskMs: 24 * 3_600_000, accountMs: 2 * 3_600_000 });
+    const rate = (fields: object) => {
+      writeFileSync(
+        join(dir, "rate.json"),
+        JSON.stringify({ ...JSON.parse(text), ...fields }),
+      );
+      return readConfig(join(dir, "rate.json"), "provision")
+        .backupBytesPerSecond;
+    };
+    const mib = 1024 * 1024;
+    expect(rate({})).toBe(100 * mib);
+    expect(rate({ backupMiBPerSecond: 25 })).toBe(25 * mib);
+    for (const backupMiBPerSecond of [0, -1, 1.5, "100", null, 10_001])
+      expect(() => rate({ backupMiBPerSecond })).toThrow();
+    // Without a payer in the file the store hears of no rule at all.
+    const paying = (extra: object) => {
+      writeFileSync(
+        join(dir, "payer.json"),
+        JSON.stringify({ ...JSON.parse(text), ...extra }),
+      );
+      return readConfig(join(dir, "payer.json"), "provision").storage;
+    };
+    expect(paying({})).not.toHaveProperty("payingAccounts");
+    const payer = { name: "acme", accounts: ["Cedar"] };
+    expect(paying({ payer })).toHaveProperty("payingAccounts", {
+      own: new Set(["Cedar"]),
+      standIns: new Set(),
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

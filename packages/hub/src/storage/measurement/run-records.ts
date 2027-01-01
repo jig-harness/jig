@@ -26,6 +26,7 @@ import {
   union,
   workInputs,
 } from "./boundary.ts";
+import { isFinishedAttempt } from "./finished-attempt.ts";
 import { readCharges } from "./charge-row.ts";
 import { countingReport } from "./delivered.ts";
 import { isPurged, purgedSince } from "./erased.ts";
@@ -74,9 +75,7 @@ export type FailureClass =
   | "not-run"
   | "unclassified";
 
-const FAILURES: Readonly<Record<string, FailureClass | null>> = {
-  "released:completed": null,
-  published: null,
+const FAILURES: Readonly<Record<string, FailureClass>> = {
   "released:runner-budget-exhausted": "account",
   "released:tracker-rate-limited": "tracker-limit",
   "released:runner-tool-unavailable": "runner",
@@ -342,12 +341,16 @@ function observedOf(
   return { models, evidence };
 }
 
-function failureOf(terminal: string | null, unknown: Unknowns) {
+function failureOf(
+  terminal: string | null,
+  unknown: Unknowns,
+): FailureClass | null {
   if (terminal === null) {
     unknown.failure = "running";
     return null;
   }
-  return terminal in FAILURES ? (FAILURES[terminal] ?? null) : "unclassified";
+  if (isFinishedAttempt(terminal)) return null;
+  return FAILURES[terminal] ?? "unclassified";
 }
 
 /** A confirmed charge belongs to a run only when no other run shares its work. */
@@ -441,19 +444,23 @@ function chargesOf(
   return found;
 }
 
-/** One issue's runs for a reader whose sight the caller resolved from its
- * current grant. A run the reader cannot see whole is counted as withheld;
- * a purged one is left out, and what only it could settle reads as unknown. */
-export function readRunRecords(
+/** What one issue's runs share, read once, and each run on its own after that,
+ * so that a caller can let others work between two of them. `alone` leaves out
+ * the runs on the pull requests that the issue opened: they can be of a
+ * repository that the reader does not see. */
+export function runRecordReader(
   db: Queries,
   sight: Sight,
   issue: string,
   nowMs: number,
-): RunRecords {
+  alone = false,
+) {
   const openings = openedByWork(db, [issue]).filter(
     (pull) => pull.workId === issue,
   );
-  const pullIds = [...new Set(openings.map(({ pullId }) => pullId))];
+  const pullIds = alone
+    ? []
+    : [...new Set(openings.map(({ pullId }) => pullId))];
   const boundaries = boundaryReader(db);
   const hasPurges = purgedSince(db, 0);
   const covered = (boundary: Boundary, atMs: number) =>
@@ -468,6 +475,8 @@ export function readRunRecords(
   /** A pull request no run worked on has no offer, only its own repository. */
   const pullVisible = (pullId: string) => {
     const own = sourceItemOf(pullId)?.partition;
+    // Nothing of a hidden repository is read, so no damage there shows here.
+    if (own && sight.of([own]) !== "visible") return false;
     const offered = workInputs(db, pullId).length > 0;
     return (
       sight.of(
@@ -514,17 +523,36 @@ export function readRunRecords(
         : "visible";
     },
   };
-  const unassignedCharges = [...charges.entries()].flatMap(
+  return {
+    rows,
+    withheld,
+    charges,
+    runsOf,
+    recordOf: (row: LaunchRow) => recordOf(db, row, scope),
+  };
+}
+
+/** One issue's runs for a reader whose sight the caller resolved from its
+ * current grant. A run the reader cannot see whole is counted as withheld;
+ * a purged one is left out, and what only it could settle reads as unknown. */
+export function readRunRecords(
+  db: Queries,
+  sight: Sight,
+  issue: string,
+  nowMs: number,
+): RunRecords {
+  const read = runRecordReader(db, sight, issue, nowMs);
+  const unassignedCharges = [...read.charges.entries()].flatMap(
     ([workId, amounts]) =>
-      amounts === "withheld" || (runsOf.get(workId) ?? 0) < 2
+      amounts === "withheld" || (read.runsOf.get(workId) ?? 0) < 2
         ? []
         : sumByCurrency(amounts).map((amount) => ({ workId, ...amount })),
   );
   return {
     schema: RUN_RECORDS_SCHEMA,
     issue,
-    runs: rows.map((row) => recordOf(db, row, scope)),
-    withheld,
+    runs: read.rows.map(read.recordOf),
+    withheld: read.withheld,
     unassignedCharges,
   };
 }

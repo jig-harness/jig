@@ -17,6 +17,8 @@ import {
   type RepoHoldLabels,
   trackerPartition,
 } from "../storage/index.ts";
+import { type PlaceNotes, placeNotes } from "../storage/place-waits.ts";
+import { sourceItemOf } from "../storage/work-id.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
 import { RefusedCommand } from "./administration-input.ts";
@@ -32,12 +34,16 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
   repositorySubject,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
+  trackerSources,
   trackerSubject,
 } from "./issue-offers.ts";
 import { readProviderPolicy, sameTestPostgres } from "./provider-policy.ts";
@@ -61,10 +67,13 @@ import {
 } from "../viewer/work-dispatch.ts";
 import {
   type Obstacle,
+  type RefusalReader,
   forOperator,
   obstacleOf,
   offerObstacleAfterReading,
+  passedPulls,
   pullReaderOf,
+  readDoubted,
 } from "../viewer/linked-pulls.ts";
 
 export interface DispatchOptions {
@@ -92,6 +101,8 @@ export interface LinearKey {
 /** The command line stops waiting after 30 s. */
 export const READ_MS = 20_000;
 const REOFFER_RETRY_MS = 60_000;
+/** The rest of the held offers wait for the next look, a second later. */
+const HELD_READS = 10;
 /** A delivery can overtake the read that the offer rests on. */
 export const MAX_TRIES = 3;
 
@@ -267,8 +278,23 @@ async function resolveHoldLabels(
   return storage.repoHoldLabels(repositoryId);
 }
 
+const unknownKeyReason = (source: IssueSource | undefined) =>
+  source?.jira !== undefined
+    ? "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key"
+    : "no Linear team that maps to a repository of this Hub has an issue with this key";
+
+const severalIssuesReason = (source: IssueSource | undefined) =>
+  source?.jira !== undefined
+    ? "the Hub has read several issues with this key; dispatch one from Work"
+    : "the Hub has read several Linear issues with this key; dispatch one from Work";
+
 export function createDispatch(options: DispatchOptions) {
   const { storage, clock, random, inTurn } = options;
+  /** The pull requests that the offer went past, for the printed answer. */
+  const unreadIn = (reader: RefusalReader, workId: string) => {
+    const unreadPulls = passedPulls(storage, reader, workId);
+    return unreadPulls === undefined ? {} : { unreadPulls };
+  };
 
   async function offer({ repo, number }: IssueName) {
     const { source, repository } = await boundRepository(options.source, repo);
@@ -285,6 +311,7 @@ export function createDispatch(options: DispatchOptions) {
         reader,
         issue.work,
         signal,
+        true,
       );
       if (obstacle) throw refusedFor(obstacle);
     }
@@ -308,6 +335,7 @@ export function createDispatch(options: DispatchOptions) {
         await source.refresher.refresh({ partition, target }, signal, "pickup"),
       );
       const { title, watermark } = startable(storage, issue.source, holdLabels);
+      await readDoubted(storage, source, workId, signal);
       if (!base.ok) {
         const reason =
           base.failure.cause ??
@@ -339,8 +367,8 @@ export function createDispatch(options: DispatchOptions) {
         ),
       );
       const offerId = random(16).toString("hex");
-      const offered = await storage.offerWork(
-        pickupTerms(issue, host, {
+      const offered = await storage.offerWork({
+        ...pickupTerms(issue, host, {
           offerId,
           watermark,
           repo,
@@ -350,7 +378,8 @@ export function createDispatch(options: DispatchOptions) {
           allowedProviders,
           testPostgres,
         }),
-      );
+        byPerson: true,
+      });
       if (offered.ok)
         return {
           workId,
@@ -359,6 +388,7 @@ export function createDispatch(options: DispatchOptions) {
           title,
           baseBranch,
           baseSha,
+          ...unreadIn(reader, workId),
         };
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
         throw refusedFor(obstacleOf(offered.code, storage, reader, workId));
@@ -370,26 +400,20 @@ export function createDispatch(options: DispatchOptions) {
     const signal = AbortSignal.timeout(READ_MS);
     await checkAuthority(storage, signal);
     const source = options.source;
-    const linear = source?.linear;
-    const items = linear
-      ? storage.issuesKeyed(trackerPartition(linear.organizationId), key)
-      : [];
-    const targets = items.flatMap(({ namespace, itemId }) => {
-      const workId = `issue:${linear?.organizationId}:${namespace}:${itemId}`;
-      const target = source && dispatchTarget(workId, source, storage);
-      return target ? [target] : [];
-    });
+    const targets = trackerSources(source ?? {}).flatMap(({ organizationId }) =>
+      storage
+        .issuesKeyed(trackerPartition(organizationId), key)
+        .flatMap(({ namespace, itemId }) => {
+          const workId = `issue:${organizationId}:${namespace}:${itemId}`;
+          const target = source && dispatchTarget(workId, source, storage);
+          return target ? [target] : [];
+        }),
+    );
     const [known, other] = targets;
     if (!source || !known)
-      throw new RefusedCommand(
-        "not-found",
-        "no Linear team that maps to a repository of this Hub has an issue with this key",
-      );
+      throw new RefusedCommand("not-found", unknownKeyReason(source));
     if (other)
-      throw new RefusedCommand(
-        "several-issues",
-        "the Hub has read several Linear issues with this key; dispatch one from Work",
-      );
+      throw new RefusedCommand("several-issues", severalIssuesReason(source));
     if (storage.quarantine().active)
       throw new RequestRefusal("quarantine-active");
     const reader = forOperator(pullReaderOf(source));
@@ -465,8 +489,11 @@ export function createDispatch(options: DispatchOptions) {
         testPostgres,
       }),
       checkTrackerQueue: true as const,
+      byPerson: true as const,
       ...(label ? { addedLabel: label } : {}),
     };
+    if (!isWorkReadable(source, issue.work.workId))
+      throw mapDispatchRefusal("dependency-unavailable");
     const offered = await storage.offerWork(terms, signal);
     if (!offered.ok) {
       const { code, reason } = obstacleOf(
@@ -486,6 +513,7 @@ export function createDispatch(options: DispatchOptions) {
       baseBranch,
       baseSha,
       linearPickupLabel: await labelLinear(target, true, signal),
+      ...unreadIn(reader, issue.work.workId),
     };
   }
 
@@ -497,11 +525,63 @@ export function createDispatch(options: DispatchOptions) {
 
 export type Dispatch = ReturnType<typeof createDispatch>;
 
+/** Read the issue again where only its own newer list of closing pull requests
+ * can tell that none closes it. */
+async function readClosers(
+  { storage, clock }: DispatchOptions,
+  { refresher }: IssueSource,
+  workId: string,
+  signal: AbortSignal,
+) {
+  const issue = sourceItemOf(workId);
+  if (issue && storage.closersDue(workId, clock.wallMs()))
+    await refresher.refresh(
+      { partition: issue.partition, target: issue.item },
+      signal,
+      "pickup",
+    );
+}
+
+/** Read again each issue whose open offer waits only for that, one after the
+ * other and a few in a pass. A failed read stores nothing, so the wait after
+ * each, twice as long as the last, is kept here. */
+export function createHeldReads(
+  { storage, clock }: Pick<DispatchOptions, "storage" | "clock">,
+  { refresher }: IssueSource,
+) {
+  const tries = new Map<string, { untilMs: number; waitMs: number }>();
+  const waiting = () =>
+    storage.heldDispatches().map(({ dueAtMs, ...offer }) => {
+      const { untilMs = 0 } = tries.get(offer.offerId) ?? {};
+      return { ...offer, dueAtMs: Math.max(dueAtMs, untilMs) };
+    });
+  return async (stopping: AbortSignal): Promise<number | null> => {
+    const signal = AbortSignal.any([stopping, AbortSignal.timeout(READ_MS)]);
+    const held = waiting();
+    const open = new Set(held.map(({ offerId }) => offerId));
+    for (const id of tries.keys()) if (!open.has(id)) tries.delete(id);
+    const due = held.filter(({ dueAtMs }) => dueAtMs <= clock.wallMs());
+    for (const { offerId, workId } of due.slice(0, HELD_READS)) {
+      const issue = sourceItemOf(workId);
+      if (!issue || signal.aborted) break;
+      const waitMs = 2 * (tries.get(offerId)?.waitMs ?? REOFFER_RETRY_MS / 2);
+      tries.set(offerId, { untilMs: clock.wallMs() + waitMs, waitMs });
+      const { partition, item: target } = issue;
+      const done = await refresher.confirm?.({ partition, target }, signal);
+      if (done?.kind === "refreshed") tries.delete(offerId);
+    }
+    const next = Math.min(...waiting().map(({ dueAtMs }) => dueAtMs));
+    return Number.isFinite(next) ? next : null;
+  };
+}
+
 /** An explicit dispatch goes on waiting even without a pickup label. */
 export async function reofferDispatches(
   options: DispatchOptions,
   source: IssueSource,
   signal: AbortSignal,
+  /** Takes the work that lacks a place. */
+  places: PlaceNotes = placeNotes(),
 ): Promise<number | null> {
   const { storage, clock, random } = options;
   async function reoffer(previous: OfferedWork) {
@@ -510,18 +590,20 @@ export async function reofferDispatches(
     const repository = source.repositories.find(
       (candidate) => repoName(candidate) === repo,
     );
-    if (
-      !repository ||
-      !hostChoice(storage, clock.wallMs()).pick(
-        repo,
-        undefined,
-        workId,
-        false,
-        "pickup",
-      ).host
-    )
+    if (!repository) return;
+    const picked = hostChoice(storage, clock.wallMs()).pick(
+      repo,
+      undefined,
+      workId,
+      false,
+      "pickup",
+    );
+    if (!picked.host) {
+      if (picked.lacks) places[picked.lacks].push(workId);
       return;
+    }
     if (!(await stillBound(storage, source, repository, workId))) return;
+    await readClosers(options, source, workId, signal);
     const policy = await readProviderPolicy(source, repository, signal);
     if (policy.reason)
       return keepWorkProviderRefusal(storage, workId, policy.reason);
@@ -535,12 +617,14 @@ export async function reofferDispatches(
         workId,
         target.itemId,
         signal,
+        places,
       );
     let stale = false;
     const result = await offerToHost(
       options,
       { repo, workId, allowedProviders, testPostgres },
       async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, workId)) return { ok: false };
         const result = await storage.reofferDispatch({
           ...host,
           previous,
@@ -551,6 +635,8 @@ export async function reofferDispatches(
         stale = !result.ok && result.code === "stale-evidence";
         return result;
       },
+      undefined,
+      places,
     );
     if (result === "provider-not-allowed")
       return keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
@@ -569,6 +655,7 @@ export async function reofferDispatches(
         workId,
         target.itemId,
         signal,
+        places,
       );
   }
   let due = Infinity;
@@ -590,8 +677,7 @@ function readDispatchIssue(
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId)
     return issueWork(tracker, repository.repositoryId, number);
-  if (!tracker || !namespace || tracker !== source.linear?.organizationId)
-    return undefined;
+  if (!tracker || !namespace || !trackerOf(source, tracker)) return undefined;
   return trackerIssueWork(tracker, namespace, number, {
     sourceInstanceId: source.forgeId,
     repositoryId: repository.repositoryId,
@@ -607,6 +693,7 @@ async function renewDispatch(
   workId: string,
   number: string,
   signal: AbortSignal,
+  places: PlaceNotes,
 ) {
   const { storage, random } = options;
   const issue = readDispatchIssue(source, repository, workId, number);
@@ -635,7 +722,8 @@ async function renewDispatch(
     if (
       linear &&
       (!team ||
-        (await source.linear?.startOf?.(team, number, bounded)) !== "ready")
+        (await trackerOf(source, tracker)?.startOf?.(team, number, bounded)) !==
+          "ready")
     )
       return;
     if (!base.ok) return;
@@ -643,8 +731,9 @@ async function renewDispatch(
     const result = await offerToHost(
       options,
       { repo, workId, allowedProviders, testPostgres },
-      (host, lifetimeMs) =>
-        storage.offerWork({
+      async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, workId)) return { ok: false };
+        return await storage.offerWork({
           ...pickupTerms(issue, host, {
             offerId: random(16).toString("hex"),
             watermark,
@@ -657,7 +746,10 @@ async function renewDispatch(
           }),
           lifetimeMs,
           ...(linear ? { checkTrackerQueue: true } : {}),
-        }),
+        });
+      },
+      undefined,
+      places,
     );
     if (result === "test-postgres-unavailable" && testPostgres)
       await keepWorkProviderRefusal(
@@ -683,8 +775,8 @@ async function stillBound(
   if (repo.kind !== "served") return false;
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId) return namespace === repository.repositoryId;
-  const linear = source.linear;
-  if (!linear || tracker !== linear.organizationId || !namespace) return false;
+  const known = trackerOf(source, tracker);
+  if (!known || !namespace || !isTrackerReadable(known)) return false;
   const target = dispatchTarget(workId, source, storage);
   // The labels may name another repository since the issue was dispatched.
   if (
@@ -694,7 +786,7 @@ async function stillBound(
   )
     return false;
   const bound = await source.scope.check(
-    trackerSubject(tracker, namespace),
+    trackerSubject(known.organizationId, namespace),
     true,
   );
   return (

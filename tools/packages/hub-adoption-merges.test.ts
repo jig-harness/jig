@@ -4,11 +4,14 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import {
   createAdoptions,
   startAdoptions,
   verifiedFollowupThreads,
 } from "../../packages/hub/src/program/adoptions.ts";
+import { startFollowups } from "../../packages/hub/src/program/followups.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
 import {
   FORGE,
@@ -21,29 +24,18 @@ import {
   issueAnswer,
   list,
   person,
+  PULL,
   pullAnswer,
   success,
 } from "./hub-read-fixture.ts";
+import { ISSUE_WORK, MERGE, PULL_WORK, show } from "./hub-takeover-fixture.ts";
 import {
-  ISSUE_WORK,
-  MERGE,
-  merged,
-  PULL_WORK,
-  show,
-} from "./hub-takeover-fixture.ts";
-import { BOT, never, openAdoption } from "./hub-adoption-fixture.ts";
-
-function botMerge(mergedAt: string) {
-  return {
-    ...BOT,
-    ...merged,
-    mergedAt,
-    mergeCommit: {
-      ...merged.mergeCommit,
-      parents: list([{ oid: "d".repeat(40) }]),
-    },
-  };
-}
+  BOT,
+  botMerge,
+  listsMerge,
+  never,
+  openAdoption,
+} from "./hub-adoption-fixture.ts";
 
 test("a healthy pull request gets one follow-up when it merges", async () => {
   await using on = await openAdoption();
@@ -107,24 +99,6 @@ test("the merged listing recovers a delivery that was missed while the Hub was d
   await on.look();
   expect(on.followups()).toEqual([]);
 });
-
-/** The merged listing answers with this one merge from now on. */
-function listsMerge(
-  on: Awaited<ReturnType<typeof openAdoption>>,
-  more: Record<string, unknown>,
-) {
-  on.reads.answer("JigMergedPulls", () =>
-    success({
-      repository: {
-        databaseId: REPO_ID,
-        owner: { databaseId: OWNER_ID },
-        pullRequests: list([{ number: 7, ...more }]),
-      },
-    }),
-  );
-  on.reads.answer("JigPull", () => pullAnswer(more));
-  show(on.reads, { more });
-}
 
 test.each([
   [
@@ -440,7 +414,8 @@ test("a pull request hold label blocks offering and a new label stops its lease"
     on.store(),
     on.source.refresher,
     FORGE,
-    async () => undefined,
+    async () => ({ ok: true, value: undefined }),
+    on.scratch.clock.now,
   );
   assert(readThreads);
   await expect(
@@ -461,11 +436,12 @@ test.each([
   [
     "was put on hold",
     () => issueAnswer({ labels: list([{ name: "jig:hold" }]) }),
+    "stale-revision",
   ],
-  ["cannot be read", () => forbiddenIssue],
+  ["cannot be read", () => forbiddenIssue, "not-found"],
 ] as const)(
   "the host's read before launch refuses when the linked issue %s after the claim",
-  async (_, issue) => {
+  async (_, issue, code) => {
     await using on = await openAdoption();
     await on.look();
     const more = {
@@ -483,8 +459,9 @@ test.each([
       FORGE,
       async () => {
         threadReads += 1;
-        return undefined;
+        return { ok: true, value: undefined };
       },
+      on.scratch.clock.now,
     );
     assert(readThreads);
     await readThreads(String(REPO_ID), 7, MERGE, never);
@@ -494,13 +471,119 @@ test.each([
     on.reads.answer("JigIssue", issue);
     await expect(
       readThreads(String(REPO_ID), 7, MERGE, never),
-    ).rejects.toMatchObject({ failure: { code: "stale-revision" } });
+    ).rejects.toMatchObject({
+      failure:
+        code === "not-found" ? { code, retryMs: expect.any(Number) } : { code },
+    });
     expect(threadReads).toBe(1);
     expect(await on.reserveLaunch(lease)).toMatchObject({
       code: "stale-evidence",
     });
   },
 );
+
+test.each(["quota-wait", "server-fault", "invalid-reply"] as const)(
+  "review threads that cannot be read (%s) are taken neither for changed ones nor for none",
+  async (code) => {
+    await using on = await openAdoption();
+    const { now } = on.scratch.clock;
+    const read = verifiedFollowupThreads(
+      on.store(),
+      on.source.refresher,
+      FORGE,
+      async () => ({
+        ok: false,
+        failure: { code, holdUntilAtMs: now() + 90_000 },
+      }),
+      now,
+    );
+    assert(read);
+    const refusal = await read(String(REPO_ID), 7, MERGE, never).catch(
+      (error: unknown) => error,
+    );
+    expect(refusal).toMatchObject({
+      failure: { code: "not-found", retryMs: 90_000 },
+    });
+    expect(String(refusal)).toContain(`the review threads: ${code}`);
+  },
+);
+
+test("review threads that GitHub answered only in part are unread, and not none", async () => {
+  await using on = await openAdoption();
+  const answers = (errors: object[], more: object = {}) =>
+    on.reads.answer("JigFollowupThreads", () =>
+      success(
+        {
+          repository: {
+            databaseId: REPO_ID,
+            nameWithOwner: "Example-Owner/Sample",
+            owner: { databaseId: OWNER_ID },
+            pullRequest: {
+              number: 7,
+              merged: true,
+              mergeCommit: { oid: MERGE },
+              reviewThreads: { ...list([]), totalCount: 0 },
+              ...more,
+            },
+          },
+        },
+        errors,
+      ),
+    );
+  const read = () =>
+    on.reads.github.followupThreads(String(REPO_ID), 7, MERGE, never);
+  const verified = verifiedFollowupThreads(
+    on.store(),
+    on.source.refresher,
+    FORGE,
+    on.reads.github.followupThreads,
+    on.scratch.clock.now,
+  );
+  assert(verified);
+  const otherMerge = { mergeCommit: { oid: "f".repeat(40) } };
+  answers([]);
+  expect(await read()).toMatchObject({ ok: true, value: [] });
+  const unread = { ok: false, failure: { code: "invalid-reply" } };
+  // Partial GraphQL answers stay unread, even when naming another merge.
+  for (const more of [{}, otherMerge]) {
+    answers([{ path: ["repository", "pullRequest", "reviewThreads"] }], more);
+    expect(await read()).toMatchObject(unread);
+    await expect(
+      verified(String(REPO_ID), 7, MERGE, never),
+    ).rejects.toMatchObject({
+      failure: { code: "not-found", retryMs: expect.any(Number) },
+    });
+  }
+  // Broken or incomplete answers stay unread, even when naming another merge.
+  for (const more of [
+    { reviewThreads: { ...list([{ id: "PRRT_1" }]), totalCount: 1 } },
+    {
+      ...otherMerge,
+      reviewThreads: { ...list([{ id: "PRRT_1" }]), totalCount: 1 },
+    },
+    { reviewThreads: { ...list([]), totalCount: 1 } },
+    { mergeCommit: { oid: "not-a-sha" } },
+  ]) {
+    answers([], more);
+    expect(await read()).toMatchObject(unread);
+    await expect(
+      verified(String(REPO_ID), 7, MERGE, never),
+    ).rejects.toMatchObject({
+      failure: { code: "not-found", retryMs: expect.any(Number) },
+    });
+  }
+  // A complete answer that names another merge, or that has too many threads,
+  // leaves them out, as release 44 does. Any refusal but `not-found` before a
+  // launch would end a host of release 42 or 44.
+  const tooMany = {
+    reviewThreads: { ...list([], "more"), totalCount: 41 },
+  };
+  for (const more of [otherMerge, tooMany, { ...otherMerge, ...tooMany }]) {
+    answers([], more);
+    expect(await read()).toMatchObject({ ok: true, value: undefined });
+    expect(await verified(String(REPO_ID), 7, MERGE, never)).toBeUndefined();
+  }
+});
 
 test("the host's read before launch asks the reserved share for the merge and its linked issue", async () => {
   await using on = await openAdoption();
@@ -524,7 +607,8 @@ test("the host's read before launch asks the reserved share for the merge and it
       },
     },
     FORGE,
-    async () => undefined,
+    async () => ({ ok: true, value: undefined }),
+    on.scratch.clock.now,
   );
   assert(readThreads);
   await readThreads(String(REPO_ID), 7, MERGE, never);
@@ -598,5 +682,111 @@ test.each([
     expect(await on.offer("offerFollowup")).toMatchObject({
       code: "stale-evidence",
     });
+  },
+);
+
+/** The Hub's own loop offers what is due, from its configured source. */
+async function offersOnce(on: Awaited<ReturnType<typeof openAdoption>>) {
+  const swept = Promise.withResolvers<void>();
+  await using _offers = startFollowups({
+    storage: on.store(),
+    clock: {
+      wallMs: on.scratch.clock.now,
+      sleep: async (_ms: number, signal?: AbortSignal) => {
+        swept.resolve();
+        if (signal && !signal.aborted) await once(signal, "abort");
+        return "aborted" as const;
+      },
+    },
+    random: randomBytes,
+    source: on.source,
+    inTurn: on.inTurn,
+    onDefect: () => swept.reject(new Error("the sweep failed")),
+  });
+  await swept.promise;
+}
+
+const UNREAD = [
+  ["merge", PULL.partition, PULL.target],
+  ["issue behind the merge", `tracker:${FORGE}`, `["${REPO_ID}","12"]`],
+] as const;
+
+/** The first try of an adopted merge has failed, and the request budget was
+ * spent when the Hub last asked for this target. */
+async function failedUnread(partition: string, target: string) {
+  const on = await openAdoption();
+  await on.look();
+  const more = { ...botMerge(on.at(1)), closingIssuesReferences: closesIssue };
+  on.reads.answer("JigIssue", () => issueAnswer({ state: "CLOSED" }));
+  await on.sees({ more });
+  await on.seedIssue();
+  await offersOnce(on);
+  const first = await on.claim();
+  assert(typeof first === "object", String(first));
+  expect(first.attempt).toBe(1);
+  const { now } = on.scratch.clock;
+  const untilMs = now() + 1_800_000;
+  expect(
+    await on.store().recordCoverageGap({
+      partition,
+      target,
+      reason: "budget-exhausted",
+      holdUntilAtMs: untilMs,
+      observedAtMs: now(),
+      sent: false,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await on.end(first, "failed")).toMatchObject({ ok: true });
+  return Object.assign(on, {
+    more,
+    async budgetReturns() {
+      on.scratch.advance(untilMs - now());
+      await on.reads.refresher.refreshPending(partition, { limit: 10 });
+    },
+  });
+}
+
+test.each(UNREAD)(
+  "a first try that failed while the %s could not be read is followed by another",
+  async (_what, partition, target) => {
+    await using on = await failedUnread(partition, target);
+    const before = on.reads.requests.length;
+    on.scratch.advance(60_000);
+    await offersOnce(on);
+    expect(await on.claim()).toBe("not offered");
+    // Until the budget is back, another read would only meet the same limit.
+    expect(on.reads.requests.length).toBe(before);
+    await on.restart();
+    // The host asks the new process again before that offers it anything.
+    expect(await on.claim()).toBe("not offered");
+    await on.budgetReturns();
+    // The listing of recent merges reads the merge again, but not its issue.
+    listsMerge(on, { ...on.more, updatedAt: on.more.mergedAt });
+    await on.look();
+    await offersOnce(on);
+    expect(await on.claim()).toMatchObject({ workId: PULL_WORK, attempt: 2 });
+  },
+);
+
+test.each(UNREAD)(
+  "a hold that came while the %s could not be read still keeps the next try back",
+  async (_what, partition, target) => {
+    await using on = await failedUnread(partition, target);
+    const labels = list([{ name: "jig:hold" }]);
+    on.reads.answer("JigIssue", () => issueAnswer({ state: "CLOSED", labels }));
+    show(on.reads, {
+      more: { ...botMerge(on.at()), closingIssuesReferences: closesIssue },
+      labels: ["jig:hold"],
+    });
+    await on.budgetReturns();
+    const spent = on.reads.requests.length;
+    await offersOnce(on);
+    expect(await on.claim()).toBe("not offered");
+    const before = on.reads.requests.length;
+    expect(before).toBeGreaterThan(spent);
+    // The read said what holds it, so nothing asks again.
+    on.scratch.advance(120_000);
+    await offersOnce(on);
+    expect(on.reads.requests.length).toBe(before);
   },
 );

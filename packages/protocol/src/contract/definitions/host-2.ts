@@ -555,6 +555,21 @@ export const hostPart2 = {
           maxItems: 64,
         }),
       ),
+      reviewAnswers: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              threadId: Type.Ref("common.schema.json#/$defs/subjectId"),
+              answer: Type.Enum(
+                ["fixed", "answered", "deferred", "person", "rejected"],
+                { type: "string" },
+              ),
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 200 },
+        ),
+      ),
       ...resultDetails,
     },
     { additionalProperties: false },
@@ -570,6 +585,7 @@ export const hostPart2 = {
         type: "string",
       }),
       roundComparisonMoved: Type.Optional(Type.Literal(true)),
+      roundConflictGone: Type.Optional(Type.Literal(true)),
       evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
       patchDigest: Type.Optional(
         Type.Ref("common.schema.json#/$defs/sha256Digest"),
@@ -653,6 +669,7 @@ export const hostPart2 = {
             ),
             { minItems: 1, maxItems: 8 },
           ),
+          authorTrust: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),

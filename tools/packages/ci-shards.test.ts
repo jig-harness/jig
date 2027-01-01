@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isRecord } from "../../lib/record.ts";
 import {
   expectSpawnExit,
@@ -38,6 +38,7 @@ import {
   validatePackageHalves,
   withDiscoveredPackageTests,
 } from "./ci-shard-halves.ts";
+import { registeredCaseTitles } from "./ci-shard-case-inventory.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -198,6 +199,7 @@ test("every PostgreSQL test file under tools/packages runs in exactly one shard"
   expect(discovered.length).toBeGreaterThanOrEqual(13);
   expect(new Set(assigned).size).toBe(assigned.length);
   expect([...assigned].sort((a, b) => a.localeCompare(b))).toEqual(discovered);
+  expect(discovered).not.toContain("tools/packages/two-hosts-fixture.test.ts");
 });
 
 test("discovery catches alternate test extensions, destructuring, namespace imports, local fixtures and syntax errors, while ignoring type-only imports", () => {
@@ -630,31 +632,96 @@ const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /^a follow-up killed at every step after its agent files, comments and closes once \((?:reserve|consume)\)$/,
     '"a follow-up killed at every step after its agent files, comments and closes once (%s)"',
   ],
+  [/, with the log in PostgreSQL$/, ", with the log in $" + "{log}`"],
+  [
+    /^recover an approved attempt after SIGKILL /,
+    '"recover an approved attempt after SIGKILL %s"',
+  ],
+  [
+    /^another Hub that starts during the proof keeps the Hub: (?:database|log) in PostgreSQL$/,
+    "`$" + "{TAKEN}: %s in PostgreSQL`",
+  ],
+  [
+    /^the same with the database in PostgreSQL: /,
+    '"the same with the database in PostgreSQL: %s"',
+  ],
 ];
+
+/** A test file, with the modules beside it that hold its cases. */
+function caseSource(file: string): string {
+  const source = readFileSync(join(ROOT, file), "utf8");
+  const modules = source.matchAll(/ from "\.\/([\w-]+-cases\.ts)"/g);
+  return [
+    source,
+    ...[...modules].map(([, name]) =>
+      readFileSync(join(ROOT, dirname(file), String(name)), "utf8"),
+    ),
+  ].join("\n");
+}
 
 test("checkpoint and retry phases exist explicitly and every required case matches its own test file", () => {
   const allPhases = PACKAGE_SHARDS.flatMap((s) => s.phases);
-  const checkpoint = allPhases.filter((p) => p.kind === "checkpoint");
-  expect(checkpoint.map((p) => p.files)).toEqual([
+  const checkpoints = PACKAGE_SHARDS.flatMap(({ name, phases }) =>
+    phases
+      .filter(({ kind }) => kind === "checkpoint")
+      .map(({ files }) => [name, files]),
+  );
+  expect(checkpoints).toEqual([
+    ["hub-postgres", ["tools/packages/hub-postgres-schema.test.ts"]],
     [
-      "tools/packages/recovery-log/postgres-checkpoint.test.ts",
-      "tools/packages/recovery-log/hub-start.test.ts",
+      "hub-topics",
+      [
+        "tools/packages/hub-topic-people-evidence.test.ts",
+        "tools/packages/hub-topic-people.test.ts",
+        "tools/packages/hub-topics-schema.test.ts",
+        "tools/packages/recovery-log/multi-evidence.test.ts",
+      ],
     ],
     [
-      "tools/packages/hub-postgres-schema.test.ts",
-      "tools/packages/hub-head-changes.test.ts",
+      "hub-recovery",
+      [
+        "tools/packages/hub-head-changes.test.ts",
+        "tools/packages/recovery-log/hub-start.test.ts",
+        "tools/packages/recovery-log/postgres-checkpoint.test.ts",
+      ],
     ],
   ]);
-  for (const { file, cases } of checkpoint.flatMap(({ files, requiredCases }) =>
-    files.map((file) => ({ file, cases: requiredCases?.[file] })),
+  for (const { files, requiredCases } of allPhases.filter(
+    ({ kind }) => kind === "checkpoint",
   )) {
-    const expected = [
-      ...readFileSync(join(ROOT, file), "utf8").matchAll(
-        /^test[^"]*"([^"]+)"/gm,
-      ),
-    ].map((match) => String(match[1]));
-    expect(expected.length).toBeGreaterThan(0);
-    expect(cases).toEqual(expected);
+    for (const file of files) {
+      const expected = (requiredCases?.[file] ?? []).toSorted();
+      expect(expected.length, file).toBeGreaterThan(0);
+      expect(
+        registeredCaseTitles(ROOT, file, "with-postgres").toSorted(),
+        `${file} with a primary URL`,
+      ).toEqual(expected);
+      const withoutPostgres = [...expected];
+      if (file === "tools/packages/recovery-log/multi-evidence.test.ts") {
+        // With no database URL, Bun registers the standby case as skipped.
+        // The packages job has a primary URL and omits the standby case.
+        withoutPostgres.push(
+          "PostgreSQL 18 with a synchronous standby: the standby holds the entry and all five texts, and none stays while it is away",
+        );
+      }
+      expect(
+        registeredCaseTitles(ROOT, file).toSorted(),
+        `${file} without a primary URL`,
+      ).toEqual(withoutPostgres.toSorted());
+    }
+  }
+
+  const lock = "tools/packages/hub-start-wait-lock.test.ts";
+  const lockCases =
+    PACKAGE_SHARDS.find(({ name }) => name === "program")?.phases.find(
+      ({ kind }) => kind === "walkthrough",
+    )?.requiredCases?.[lock] ?? [];
+  expect(lockCases, lock).toHaveLength(2);
+  for (const mode of ["without-postgres", "with-postgres"] as const) {
+    expect(
+      registeredCaseTitles(ROOT, lock, mode).toSorted(),
+      `${lock} (${mode})`,
+    ).toEqual(lockCases.toSorted());
   }
 
   const retry = allPhases.filter((p) => p.kind === "retry");
@@ -664,14 +731,7 @@ test("checkpoint and retry phases exist explicitly and every required case match
 
   for (const phase of allPhases.filter((p) => p.kind === "walkthrough")) {
     for (const [file, names] of Object.entries(phase.requiredCases ?? {})) {
-      const source =
-        readFileSync(join(ROOT, file), "utf8") +
-        (file === "tools/packages/repair-base.test.ts"
-          ? readFileSync(
-              join(ROOT, "tools/packages/repair-base-cases.ts"),
-              "utf8",
-            )
-          : "");
+      const source = caseSource(file);
       for (const name of names) {
         const dynamic = DYNAMIC_CASE_PATTERNS.find(([re]) =>
           re.test(name),
@@ -882,7 +942,6 @@ test("a newly discovered PostgreSQL file runs whole in one half and omissions fa
   const halves = planPackageHalves(program.phases);
   const matches = halves.flat().filter((batch) => batch.files.includes(added));
   expect(matches).toHaveLength(1);
-  expect(matches[0]?.selection).toBeUndefined();
   expect(validatePackageHalves(program.phases, halves)).toEqual([]);
   const duplicated = halves.map((half) =>
     half.map((batch) =>
@@ -904,43 +963,37 @@ test("a newly discovered PostgreSQL file runs whole in one half and omissions fa
   ).toContain(`${added}: is in no package half`);
 });
 
-test("JUnit checks every case owned by the half and refuses a case run in the wrong half", () => {
+test("JUnit checks every case of the half's files and refuses a file of the other half", () => {
   const file = "tools/packages/first-run.test.ts";
   const name = "case (with punctuation)";
-  const report = (cases: string) =>
-    `<testsuite name="${file}" file="${file}">${cases}</testsuite>`;
-  const selected = `<testcase name="${name}" />`;
-  const other = '<testcase name="different case"><skipped /></testcase>';
+  const report = (cases: string, from = file) =>
+    `<testsuite name="${from}" file="${from}">${cases}</testsuite>`;
+  const passed = `<testcase name="${name}" />`;
   const batch = {
     kind: "walkthrough" as const,
     files: [file],
-    selection: { names: [name], include: true },
     requiredCases: { [file]: [name] },
   };
-  expect(verifyPhaseJunit(batch, report(selected + other), ROOT)).toEqual([]);
-  const qualified = `group ${name}`;
-  expect(
-    verifyPhaseJunit(
-      {
-        ...batch,
-        selection: { names: [qualified], include: true },
-        requiredCases: { [file]: [qualified] },
-      },
-      report(`<testsuite name="group" file="${file}">${selected}</testsuite>`),
-      ROOT,
-    ),
-  ).toEqual([]);
+  expect(verifyPhaseJunit(batch, report(passed), ROOT)).toEqual([]);
   expect(
     verifyPhaseJunit(
       batch,
-      report(`${selected}<testcase name="different case" />`),
+      report(`${passed}<testcase name="different case"><skipped /></testcase>`),
       ROOT,
     ),
-  ).toContain(`${file}: unselected case 'different case' passed`);
+  ).toContain(`${file}: case 'different case' skipped (expected passed)`);
+  const other = "tools/packages/first-run-waits.test.ts";
   expect(
     verifyPhaseJunit(
       batch,
-      report(`<testcase name="${name}"><skipped /></testcase>${other}`),
+      `<testsuites>${report(passed)}${report(passed, other)}</testsuites>`,
+      ROOT,
+    ),
+  ).toContain(`${other}: unexpected file in JUnit report`);
+  expect(
+    verifyPhaseJunit(
+      batch,
+      report(`<testcase name="${name}"><skipped /></testcase>`),
       ROOT,
     ),
   ).toContain(`${file}: case '${name}' skipped (expected passed)`);

@@ -8,6 +8,7 @@ import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { RowWrite, StoredCells } from "../row-changes.ts";
 import { workIdOf } from "../work-id.ts";
 import { boundaryReader } from "./boundary.ts";
+import { changeUpkeep } from "./change-upkeep.ts";
 import { countedSql, fields, newestSql, readEvidence, wrote } from "./model.ts";
 import { dayOf, horizons } from "./periods.ts";
 import {
@@ -55,6 +56,7 @@ function isCycleChanged(
     readonly measure: string;
     readonly boundary: string;
     readonly stats: Parameters<typeof encodeStats>[0];
+    readonly withdrawnAtMs: number | null;
   },
   prior:
     | {
@@ -65,6 +67,8 @@ function isCycleChanged(
   trimmed: ReadonlySet<string>,
 ): boolean {
   if (total.measure !== "cycle-time-ms") return false;
+  // A purge ended it, and nothing is stored of it.
+  if (total.withdrawnAtMs !== null) return false;
   if (trimmed.has(canonicalJson(["merge", total.boundary]))) return false;
   if (prior?.withdrawnAtMs != null) return false;
   return !prior || encodeStats(prior.stats) !== encodeStats(total.stats);
@@ -246,6 +250,16 @@ function openingProofChanged({ before, after }: RowWrite) {
   );
 }
 
+export const changedOpeningWork = (w: RowWrite): string | undefined => {
+  const row = w.after ?? w.before;
+  if (!row) return undefined;
+  const hit =
+    w.table === "effect"
+      ? openingProofChanged(w)
+      : openingLinkChanged(w.table, w.before, w.after);
+  return hit ? String(row.work_id) : undefined;
+};
+
 function forgetExpiredDays(sweep: Sweep, dailyMs: number) {
   if (sweep.retained >= dailyMs) return;
   sweep.retained = dailyMs;
@@ -288,8 +302,10 @@ export function cycleUpkeep() {
   const sweeps = new Map<string, Sweep>();
   const openingChanges = new Set<string>();
   let openings: Openings | undefined;
+  const changes = changeUpkeep((tx) => (openings ??= openingsOf(tx)));
 
   function reset() {
+    changes.reset();
     sweeps.clear();
     openingChanges.clear();
     openings = undefined;
@@ -359,6 +375,7 @@ export function cycleUpkeep() {
   }
 
   function committed(writes: readonly RowWrite[]) {
+    changes.committed(writes);
     for (const write of writes) {
       const row = write.after ?? write.before;
       if (!row) continue;
@@ -456,5 +473,5 @@ export function cycleUpkeep() {
     return true;
   }
 
-  return { advance, committed, reset };
+  return { advance, keepChanges: changes.advance, committed, reset };
 }

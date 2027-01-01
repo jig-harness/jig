@@ -1,12 +1,13 @@
 import { afterEach, describe, test } from "bun:test";
-import { cleanup, expectRulesPass, haveJava } from "./run.test-helper.ts";
+import { basename } from "node:path";
+import { cleanup, expectRuleShard, haveJava } from "./run.test-helper.ts";
 
 afterEach(cleanup);
 
 const withJava = haveJava ? describe : describe.skip;
 
-withJava("the bounded checks, run for real: rules 4 to 6", () => {
+withJava("the bounded checks, run for real: rule 4", () => {
   test("every rule gives its expected answer and the run is recorded", async () => {
-    await expectRulesPass(3, 6);
+    await expectRuleShard(basename(import.meta.filename));
   }, 180_000);
 });

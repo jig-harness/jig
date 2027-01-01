@@ -10,6 +10,7 @@ import {
   readSignatures,
 } from "../design/hub-controllers/signatures.ts";
 import { REQUEST_DIRECTIONS } from "../design/hub-controllers/codec.ts";
+import { readsQuery } from "../../packages/hub/src/server/routes.ts";
 import { companySignIn } from "./hub-program-oidc.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
 import { sendRequest, type WireRequest } from "./hub-server-wire.ts";
@@ -49,7 +50,43 @@ const BESIDE = new Map<string, string>([
   ["auth POST /auth/logout-all", "auth.session.manage"],
   // The registry gives this one to the feed listener alone.
   ["auth POST /feed/inbox", "inbox.post"],
+  // A person's page asks what it can name for an agent's token.
+  ...viewer("POST /feed/topics/own").map((at): [string, string] => [
+    at,
+    "topic.own",
+  ]),
+  // The pages of topics are a person's.
+  ...["list", "page", "question", "archive"].flatMap((name) =>
+    viewer(`POST /feed/topics/${name}`).map((at): [string, string] => [
+      at,
+      `topic.${name}`,
+    ]),
+  ),
+  // Only a token asks for these.
+  ["feed POST /feed/api", "api.describe"],
+  ["feed POST /feed/teams/list", "teams.list"],
+  ["feed POST /feed/teams/history", "teams.history"],
+  ["feed POST /feed/teams", "teams.create"],
+  ["feed PUT /feed/teams", "teams.replace"],
+  ["feed POST /feed/teams/remove", "teams.remove"],
+  ["feed POST /feed/topics/read", "topic.read"],
+  ["feed POST /feed/topics/wait", "topic.wait"],
+  ["feed POST /feed/topics/write", "topic.write"],
+  ["feed POST /feed/decisions/ask", "decision.ask"],
+  ...["list", "answer", "tell", "later"].flatMap((name) =>
+    ["feed", "auth"].map((listener): [string, string] => [
+      `${listener} POST /feed/decisions/${name}`,
+      `decision.${name}`,
+    ]),
+  ),
+  ["feed POST /feed/export/start", "export.start"],
+  ["feed POST /feed/export/page", "export.page"],
   ["host POST /v1/rollout/switch", "rollout.switch"],
+  // The front brings the browser here after a consent at Atlassian.
+  ["feed GET /sources/jira/callback", "jira.consent.callback"],
+  ["host POST /v1/effect/sent-text", "effect.sent-text"],
+  ["host POST /v1/jira-claim/facts", "jira-claim.facts"],
+  ["host POST /v1/jira-claim/stop", "jira-claim.stop"],
   ...Object.entries({
     "/feed/health/caching": "health.caching",
     "/feed/health/deliveries": "health.deliveries",
@@ -63,6 +100,7 @@ const BESIDE = new Map<string, string>([
     "/feed/rollout/status": "rollout.status",
     "/feed/work/diff": "work.diff",
     "/feed/work/rounds": "work.rounds",
+    "/feed/working-set": "working-set",
     "/feed/write/check": "write.check",
     "/feed/write/settle": "write.settle",
   }).flatMap(([path, name]) =>
@@ -258,11 +296,11 @@ test.skipIf(!postgres)(
         const served: string[] = [];
         for (const listener of Object.keys(listeners))
           for (const path of paths)
-            for (const method of ["GET", "POST"] as const) {
+            for (const method of ["GET", "POST", "PUT"] as const) {
               const { status, text } = await send(listener, {
                 method,
                 path: path.replaceAll(":", ""),
-                ...(method === "POST" ? { body: "{}" } : {}),
+                ...(method === "GET" ? {} : { body: "{}" }),
               });
               if (status === 404) expect(text).toContain('"not-found"');
               else if (status !== 405)
@@ -365,3 +403,10 @@ test.skipIf(!postgres)(
   },
   60_000,
 );
+
+test("only the browser that comes back from Atlassian brings the feed a query", () => {
+  const path = "/sources/jira/callback";
+  expect(readsQuery("feed", path)).toBe(true);
+  expect(readsQuery("feed", "/feed/snapshot")).toBe(false);
+  expect(readsQuery("webhooks", path)).toBe(false);
+});

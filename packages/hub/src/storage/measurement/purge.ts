@@ -15,15 +15,16 @@ import {
 } from "./erased.ts";
 import {
   countedAt,
+  countedOrder,
   countedSql,
   type Evidence,
   readEvidence,
   wrote,
 } from "./model.ts";
+import { recheckOldWork } from "./old-work.ts";
 import { DAY_MS, dayOf } from "./periods.ts";
-import { nextCounted, progressOf, store } from "./publish.ts";
+import { endPurged, nextCounted, progressOf } from "./publish.ts";
 import { removeCharge, removeFact } from "./retention.ts";
-import { EMPTY, encodeStats } from "./stats.ts";
 import { dayTotals } from "./totals.ts";
 
 /** How many rows one decision removes, and how many it reads to find them. */
@@ -83,9 +84,10 @@ function savePosition(
     ON CONFLICT(p,object_id) DO UPDATE SET through_ms=excluded.through_ms,position=excluded.position`);
 }
 
-/** Store the withdrawn totals of the days that are not stored yet. Without
- * them a day would look whole once the rows are gone. */
-function withdrawOpenDays(
+/** Mark the days that are not stored yet for the repositories that shared work
+ * with the purged one. Without that a day would look whole once the rows are
+ * gone. */
+function markOpenDays(
   tx: Queries,
   { partition, throughMs }: Purge,
   nowMs: number,
@@ -95,13 +97,7 @@ function withdrawOpenDays(
     const startMs = dayOf(at);
     for (const total of dayTotals(tx, partition, startMs).values())
       if (total.withdrawnAtMs !== null)
-        store(
-          tx,
-          { partition, resolution: "day", startMs },
-          total,
-          undefined,
-          nowMs,
-        );
+        endPurged(tx, { partition, resolution: "day", startMs }, total, nowMs);
     at = nextCounted(tx, partition, startMs + DAY_MS);
   }
 }
@@ -114,14 +110,6 @@ const naming = (table: string, column: string, { partition, names }: Purge) =>
 
 const batchOf = (table: string, where: SQL) =>
   sql`rowid IN (SELECT rowid FROM ${sql.raw(table)} WHERE ${where} ORDER BY rowid LIMIT ${BATCH})`;
-
-/** Withdraw every stored total that the repository had a part in. */
-function withdrawTotals(tx: Queries, purge: Purge, nowMs: number) {
-  const covered = sql`${naming("period_summary", "binding", purge)}
-    AND start_ms<=${purge.throughMs} AND withdrawn_ms IS NULL`;
-  tx.run(sql`UPDATE period_summary SET revision=revision+1,stats=${encodeStats(EMPTY)},withdrawn_ms=${nowMs}
-    WHERE ${batchOf("period_summary", covered)}`);
-}
 
 /** What is left of trimmed evidence goes too. The purge itself keeps that
  * evidence from being stored again. */
@@ -157,7 +145,7 @@ function removeCharges(tx: Queries, { partition, names, throughMs }: Purge) {
   for (const charge of covered) removeCharge(tx, charge);
 }
 
-const FIRST = [withdrawTotals, forgetTrimmed, removeCharges];
+const FIRST = [forgetTrimmed, removeCharges];
 
 const positionOf = (row: Evidence): Position => [
   countedAt(row),
@@ -177,7 +165,7 @@ function removeRows(tx: Queries, purge: Purge, from: Position) {
       AND (${countedSql},o.source,o.event_id,o.revision)>(${atMs},${source},${eventId},${revision})
       AND o.source NOT IN ('tracker','forge') AND NOT (o.source='ci' AND o.binding IN (
         SELECT '["commit","' || head_sha || '"]' FROM source_item WHERE p=${partition} AND head_sha IS NOT NULL))
-      ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${PAGE}`,
+      ${countedOrder} LIMIT ${PAGE}`,
   );
   const boundaries = boundaryReader(tx);
   const covered = page
@@ -191,21 +179,22 @@ function removeRows(tx: Queries, purge: Purge, from: Position) {
     rememberErasedTrackerEvent(tx, fact);
     removeFact(tx, fact);
   }
+  if (partition === "work" && covered.length > 0) recheckOldWork(tx);
   const last = covered.length === BATCH ? covered.at(-1) : page.at(-1);
   const isDone = covered.length < BATCH && page.length < PAGE;
   savePosition(tx, purge, isDone || !last ? null : positionOf(last));
 }
 
 /** Take the next step of a purge: first the days that are not stored yet, then
- * the totals and what else names the repository, then the evidence. */
+ * what is left of trimmed evidence and the charges, then the evidence. */
 export function erasePurged(tx: Queries, partition: string, nowMs: number) {
   const purge = pendingPurge(tx, partition);
   if (!purge) return;
   if (purge.position === undefined) {
-    withdrawOpenDays(tx, purge, nowMs);
+    markOpenDays(tx, purge, nowMs);
     savePosition(tx, purge, "totals");
   } else if (purge.position === "totals") {
-    if (!FIRST.some((step) => wrote(tx, () => step(tx, purge, nowMs))))
+    if (!FIRST.some((step) => wrote(tx, () => step(tx, purge))))
       savePosition(tx, purge, START);
   } else {
     removeRows(tx, purge, purge.position);

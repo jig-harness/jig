@@ -120,6 +120,7 @@ async function viewerDirectory(options: {
     return {
       grant,
       grantOf: () => grant,
+      markOfTopic: () => undefined,
       token: (id) => {
         const row = records.get(id);
         return row !== undefined && owns(row) ? row : undefined;
@@ -168,7 +169,7 @@ async function viewerDirectory(options: {
       );
       const grant = token && grants.get(token.principalId);
       return token && grant
-        ? succeed({ token, grant, teamIds: [], visibleHostIds: [] })
+        ? succeed({ token, grant, visibleHostIds: [] })
         : refuse("unauthorized", "Unknown viewer token.");
     },
     subscribe(id, _tokenId, callback) {

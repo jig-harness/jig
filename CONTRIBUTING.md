@@ -42,6 +42,31 @@ the repository, and a contributor can skip them.
   A file that must name the version a change ships in (a `since:`) names
   `next`, which the release replaces.
 
+### Repair origins
+
+When you merge a fix into `main`, keep its `fix:` subject and the pull request
+number, for example `fix: restore the summary (#124)`. Copy the
+[repair origin](GLOSSARY.md#repair-origin) into the final squash message. Put
+a blank line before it and use one line in one of these forms.
+
+- `Repair-Origin: #123 (reproduced on the earlier base)` when you established
+  which change introduced the defect. You can also use an unambiguous lowercase
+  hexadecimal commit ID of 7 to 40 characters.
+- `Repair-Origin: none` when no change introduced the defect.
+- `Repair-Origin: unknown` when you could not establish which change did.
+
+Fetch with `git fetch origin` and run the [landed repair report](tools/post-merge-outcomes/README.md#checking-landed-repairs)
+during the post-merge pass. It lists fixes that
+need attention and exits successfully. To supply a forgotten statement, open
+a follow-up pull request with a `chore:` title. When you choose **Squash and
+merge**, put the [two correction lines](tools/post-merge-outcomes/README.md#checking-landed-repairs)
+in the final commit message before confirming the squash. Fetch again
+with `git fetch origin` before rerunning the report.
+
+When reverting a change, state the reverted change as its repair origin, as
+the [revert instructions](plugin/skills/resolve-conflicts/references/repair-origin.md)
+describe.
+
 ## Parallel workspaces
 
 Jig is worked in many [worktrees](GLOSSARY.md) of one clone at once, each
@@ -158,8 +183,18 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    run.
 4. The pull request may merge once a round after Ready has settled: every
    reviewer has reported on the current head, no thread or summary finding is
-   left unanswered, and the required checks are green. A person merges,
-   or the dispatcher on `main`'s release admits the head under
+   left unanswered, and the required checks are green. Read
+   [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) from `main` to
+   determine who merges. It requires an independent check of the current
+   head and allows the checker to merge after repairs limited to tests or
+   wording. A change that is or may be reserved waits for the maintainer's
+   own approval at that head before an agent may merge it. A maintainer
+   merges a pull request from outside the maintainers.
+   `/jig:drive-pr`, a pickup and the other passes
+   Jig starts never merge. `jig:hold` keeps the dispatcher off a pull
+   request and does not say who may merge it; one the maintainer wants left
+   open says so in words, and no agent merges it. The dispatcher on `main`'s
+   release merges only a head admitted under
    [ADR-0030](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 5. Maintainers: after the merge, run `/jig:followup <PR>`
    ([followup](plugin/skills/followup/README.md)), or let a scheduler
@@ -472,7 +507,8 @@ what it skips and why: the Markdown gates leave vendored material (`seeds/`),
 everything, vendored material and templates included, except test `fixtures/`
 and its own pattern file.
 
-`main`'s ruleset requires a pull request with the `gates` check green and
+`main`'s ruleset requires a pull request with the `gates` check green, the AI
+review finished and
 every review thread resolved, and forbids force-pushes and deleting the
 branch. It requires nothing more: no approving review and
 no up-to-date branch, which would cost a pull, a push and a full CI run on
@@ -597,6 +633,17 @@ while the daily comparison keeps its own verdict and the step its exit
 status. A new area,
 or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
+
+On Linux, shards take files by measured time, not by count
+([`scripts/test-timings.ts`](scripts/test-timings.ts)): each full run on `main`
+whose test legs all pass blends the times it took into one map. The map lives
+in GitHub's cache, never in the repository, and a pull request's run only reads
+it. Which files a shard takes depends on the map, so the `areas` job picks it
+once for the whole run. When it finds none, every shard splits by file count;
+when it found one and a shard cannot read it, that shard fails, and only a
+re-run of all jobs picks again. The nightly run on macOS and Windows splits by
+file count. To see a split locally, set `JIG_TEST_TIMINGS` to a map and run
+`bun run test --shard=<k>/<n>`.
 
 A slow hosted runner can turn a whole test shard red. When a red `gates` run
 on `main` or a pull request ends its first attempt,
@@ -1238,7 +1285,16 @@ A release goes like this:
    `tools/plugin/channel.ts`). Each run catches up, so a version a failed run
    left behind arrives with the next one.
 6. A maintainer promotes a version to `stable` once it has proven itself on
-   `latest`, and rolls `stable` back when a promoted version turns out bad:
+   `latest`, and rolls `stable` back when a promoted version turns out bad.
+   Before a promotion, read the site's pages Security, Safeguards, and Models
+   and learning against that version, correct them, and add its tag to
+   `READ_AT` in `website/src/lib/security.ts`. That change must be on `main`
+   first: the site is built from there, and refuses to describe a version
+   nobody has read the pages against. If a corrected sentence no longer holds
+   for the version `stable` carries now, take that version's tag out of
+   `READ_AT` in the same change, and raise `OLDEST` in
+   `website/src/lib/repository.ts` if it names that version: the published
+   site then stays as it is until the promotion. Then:
 
    ```sh
    bun tools/plugin/channel.ts status          # each channel, and what latest has that stable lacks
@@ -1256,6 +1312,14 @@ A release goes like this:
    that would bring that version to `stable` runs. A rollback across a breaking release needs
    `-f across-breaking=true`, which applies to a rollback only. One `stable` request runs at a time; a second
    one made while another waits replaces it.
+
+   Either run also publishes jig-harness.dev again, whose pages about
+   installing and using Jig describe the version `stable` carries. When that
+   version is older than the site supports (`OLDEST` in
+   `website/src/lib/repository.ts`) or a check of the build fails, the website
+   run fails and the site stays as it was, also for later pushes to `main`,
+   until `stable` carries a version it can describe. To see it beforehand, run
+   `JIG_SITE_VERSION=v0.442.6 bun run build`, with its number, in `website/`.
 
 The workflows push, tag and move the channels as the `jig-release` GitHub
 App, the one actor `main`'s ruleset lets past its pull-request and check

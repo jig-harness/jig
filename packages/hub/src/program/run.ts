@@ -4,40 +4,51 @@ import { randomBytes } from "node:crypto";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
+import { reviewDigestOf } from "../identity/context.ts";
 import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
-import { databaseOf } from "../storage/database.ts";
-import { openAdministration } from "./administration-channel.ts";
-import { loadRelay, measurePackage } from "./artifacts.ts";
+import {
+  ADMINISTRATION_LOG_EVENTS,
+  logAdministration,
+  openAdministration,
+} from "./administration-channel.ts";
+import {
+  fenceChecks,
+  proveStart,
+  requirePackage,
+  requireProvisioned,
+  requireRelay,
+  serveOnceAnswered,
+} from "./installed.ts";
 import { readConfig, type Config } from "./config.ts";
+import { configFile, startupConfig } from "./config-argument.ts";
 import { connectConnectors } from "./connectors.ts";
 import {
   nativeViewerRepositories,
   viewerRepositories,
 } from "./connectors-config.ts";
+import { DEFECT_LOG_EVENTS, type DefectPhase } from "./defect-log.ts";
 import { createDispatch } from "./dispatch.ts";
-import {
-  atStep,
-  checked,
-  checkedAsync,
-  diagnostic,
-  Refusal,
-} from "./failure.ts";
+import { atStep, checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
+import { PAUSE_EVENT, reportPause, watchPause } from "./pause-watch.ts";
 import {
   githubCloseLabelsFor,
   githubParkingFor,
   type IssueSource,
   takeTurns,
 } from "./issue-offers.ts";
+import { adoptProvider } from "./adopt-provider.ts";
 import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
+import { claimRulesFor } from "./claim-rules.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
   ADOPTION_LOG_EVENTS,
+  adoptionTrackers,
   logAdoption,
   startAdoptions,
 } from "./adoptions.ts";
@@ -47,6 +58,7 @@ import { logUnknownWrites, startUnknownWrites } from "./unknown-writes.ts";
 import { unknownWrites } from "../effects/unknown-writes.ts";
 import { writeActions } from "../viewer/write-actions.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
+import { jiraConsents } from "./jira-callback.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { RUN_OUT_LOG_EVENTS, startRunOutWatch } from "./run-out-watch.ts";
 import { startPickups } from "./pickups.ts";
@@ -68,12 +80,14 @@ import {
   stopStep,
 } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
+import type { ServerWait } from "./server-wait.ts";
 import { createTakeOver } from "./take-over.ts";
+import { explainingCutOff } from "./unfinished-start.ts";
 import { connectSources } from "./sources.ts";
 import {
   familyOf,
   faultFields,
-  logDeliveryRepair,
+  logStartSettings,
   SOURCE_LOG_EVENTS,
   sourceCredential,
   sourceDefect,
@@ -96,6 +110,10 @@ import { workDiffHandler } from "../viewer/work-diff.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
+import { hubExportHandlers } from "../viewer/hub-export.ts";
+import { EXPORT_LOG_EVENTS, logLeftOut } from "./export-log.ts";
+import { UNREADABLE_WORK_EVENTS } from "./unreadable-work-log.ts";
+import { LOOP_STALL_LOG_EVENTS, loopStallLog } from "./loop-stall-log.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 import {
   type PushDeliveryHandle,
@@ -115,8 +133,8 @@ import {
 } from "../push/runtime.ts";
 import { preparePushSeed } from "../push/seed.ts";
 
-function viewerPickupLabels(source: IssueSource | undefined): string[] {
-  return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
+function viewerPickupLabels(s: IssueSource | undefined): string[] {
+  return [s?.pickupLabel, s?.linear?.pickupLabel, s?.jira?.pickupLabel].filter(
     (label) => label !== undefined,
   );
 }
@@ -126,18 +144,6 @@ function viewerPickupLabels(source: IssueSource | undefined): string[] {
  * A lock that stays ends the start at the first wait. No signal handler is
  * installed before the listeners, so a stop ends a start that waits at once. */
 const START_WAIT_MS = 10_000;
-
-// Starting never creates a database, and it never adopts one that provisioning
-// did not finish: the operator provisions again, which completes it.
-async function requireProvisioned(storage: Config["storage"]) {
-  const database = checked("storage-unavailable", () => databaseOf(storage));
-  if (await checkedAsync("storage-unavailable", database.isCopy))
-    throw Refusal.restore();
-  if (!(await checkedAsync("storage-unavailable", database.isProvisioned)))
-    throw new Refusal("unprovisioned-database");
-  // Refuse a foreign or damaged database before the anchor's fence moves.
-  await checkedAsync("storage-unavailable", database.verify);
-}
 
 // One deadline over the whole stop (listeners, storage, and logger flush),
 // cancelled once the flush completes so late socket teardown cannot trigger it.
@@ -164,6 +170,8 @@ function createShutdownDeadline(
         }
       });
     },
+    /** Whether somebody asked the Hub to stop. */
+    isArmed: () => handle !== undefined,
     step(name: string) {
       step = name;
     },
@@ -180,18 +188,19 @@ function termination(
   clock: Pick<ReturnType<typeof createSystemClock>, "monotonicMs">,
   armDeadline: (startedAtMs: number) => void,
 ) {
-  const stopped = Promise.withResolvers<void>();
+  const stopped = Promise.withResolvers<Refusal | undefined>();
   let startedAtMs: number | undefined;
-  const notify = () => {
+  const notify = (reason: Refusal | NodeJS.Signals) => {
     if (startedAtMs !== undefined) return;
     startedAtMs = clock.monotonicMs();
     armDeadline(startedAtMs);
-    stopped.resolve();
+    stopped.resolve(typeof reason === "string" ? undefined : reason);
   };
   const signals = ["SIGTERM", "SIGINT"] as const;
   for (const signal of signals) process.on(signal, notify);
   return {
     requested: stopped.promise,
+    end: notify,
     drainMs: () =>
       listenerDrainMs(shutdownMs, startedAtMs, clock.monotonicMs()),
     [Symbol.dispose]() {
@@ -227,27 +236,31 @@ async function serve(
   shutdown: Pick<ReturnType<typeof createShutdownDeadline>, "arm" | "step">,
   loopStalls: ReturnType<typeof enableLoopStalls>,
   startup: StartupLog,
+  wait: ServerWait,
 ) {
   const track = (step: string) => shutdown.step(step);
   const { server, expectedManifestDigest, expectedPackageDigest } = config;
-  const storage = { ...config.storage, openWaitMs: START_WAIT_MS };
+  const storage = {
+    ...config.storage,
+    openWaitMs: START_WAIT_MS,
+    reviewDigest: reviewDigestOf({
+      instance: config.storage.instance,
+      signingKey: config.signingKey,
+    }),
+  };
   await startup.step("startup.verify", () =>
-    observeLoopPass("startup.verify", () => requireProvisioned(storage)),
+    observeLoopPass("startup.verify", () =>
+      explainingCutOff(config, () => requireProvisioned(storage)),
+    ),
   );
   const packageDigest = await startup.step("startup.package", () =>
     observeLoopPass("startup.package", () =>
-      checked("package-incompatible", measurePackage),
+      // Refuse a wrong package before the anchor's fence moves for this start.
+      requirePackage(expectedPackageDigest),
     ),
   );
-  // Refuse a wrong package before the anchor's fence moves for this start.
-  if (packageDigest !== expectedPackageDigest)
-    throw new Refusal("package-incompatible");
   const hubDigest = `sha256:${packageDigest}`;
-  const relay = await startup.step("startup.relay", () =>
-    checked("relay-incompatible", () =>
-      loadRelay(config.relayPath, config.expectedRelayDigest),
-    ),
-  );
+  const relay = await startup.step("startup.relay", () => requireRelay(config));
   // Refuse before the anchor's fence moves, which would stop a running hub.
   const reserved = await startup.step("startup.listeners", () =>
     reserveListeners(server.listeners),
@@ -274,15 +287,21 @@ async function serve(
       };
     },
   );
+  const checks = {
+    hubDigest,
+    pushTransitionKeys: recoveryPushTransitions(pushConfig, nativeRepositories),
+  };
   const anchor = await startup.step("startup.recovery", () =>
     observeLoopPass("startup.recovery", () =>
-      connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
-        hubDigest,
-        pushTransitionKeys: recoveryPushTransitions(
-          pushConfig,
-          nativeRepositories,
-        ),
-      }),
+      connectRecovery(
+        config.recovery,
+        storage,
+        clock,
+        logger,
+        "reconcile",
+        { ...checks, ...fenceChecks(storage, wait) },
+        wait.meet,
+      ),
     ),
   );
   await using _anchor = stopStep(track, "shutdown.close-recovery", anchor);
@@ -311,10 +330,8 @@ async function serve(
     observeLoopPass("startup.admission", async () => {
       const settled = await authority.settleHubStart(hubDigest);
       if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
-      // People whom a changed group mapping narrows get a new revision before
-      // anything they asked for under the wider one is served.
       const adopted = await namingDamagedRows(authority, logger, () =>
-        authority.adoptGroupGrants(config.oidc?.groupGrants ?? [], config.oidc),
+        adoptProvider(authority, config.oidc, pushStore),
       );
       if (!adopted.ok) throw new Refusal("recovery-unavailable", adopted);
       // A stop between a revocation and its last partition left work to finish.
@@ -387,7 +404,9 @@ async function serve(
     releases,
     forge,
   } = intake ?? {};
+  const trackers = adoptionTrackers(issueSource);
   const rollout = rolloutOptions(config, hubDigest);
+  const consents = jiraConsents(server.dashboardOrigin);
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
   const provider = await startup.step("startup.sign-in", () =>
@@ -408,6 +427,9 @@ async function serve(
       generation: anchor.authorityGeneration,
     },
     signingKey: config.signingKey,
+    databasePath: storage.databasePath,
+    onDefect: (phase: DefectPhase) =>
+      logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,
     oidc: provider?.access,
@@ -424,6 +446,7 @@ async function serve(
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     providerRefusal: providerRefusalFor(issueSource),
+    claimRules: claimRulesFor(issueSource),
     merge: { repositories, ...(intake ? { looked: intake.lookAtMerge } : {}) },
     ...pushCleanupHooks(pushStore, getPushDelivery),
   };
@@ -434,12 +457,12 @@ async function serve(
       return { identity, hostOffers: hostFeed(identityOptions) };
     },
   );
-  const { inTurn, priorities, reviewerHealth, feed, viewReads } =
+  const { inTurn, priorities, reviewerHealth, feed, viewReads, exported } =
     await startup.step("startup.handlers", () => {
       const views = {
         hub: authority,
         viewers: identity.viewers,
-        repositories: nativeRepositories,
+        repositories: trackers.repositories(nativeRepositories),
         now: clock.wallMs,
         positions: viewPositions({
           hub: authority,
@@ -466,13 +489,20 @@ async function serve(
         }),
         repoIcons,
       });
+      const workViews = {
+        ...views,
+        repositories: trackers.repositories(workRepositories),
+        roundRepositories: nativeRepositories,
+        pickupLabels,
+      };
+      const deciding = {
+        ...views,
+        repositoryOf,
+        verifiedHosts: identityOptions.dashboardApprovalHosts,
+        generation: identityOptions.instance.generation,
+      };
       const viewReads = {
-        ...workReadHandlers({
-          ...views,
-          repositories: workRepositories,
-          roundRepositories: nativeRepositories,
-          pickupLabels,
-        }),
+        ...workReadHandlers(workViews),
         ...rolloutStatusHandler({ ...views, rollout }),
         ...healthTotalsHandler(views),
         ...healthStallHandler({ ...views, worst: loopStalls.worst }),
@@ -498,19 +528,9 @@ async function serve(
           getDelivery: getPushDelivery,
         }),
         ...feed.handlers,
-        ...publicationActions({
-          ...views,
-          repositoryOf,
-          verifiedHosts: identityOptions.dashboardApprovalHosts,
-          generation: identityOptions.instance.generation,
-        }),
+        ...publicationActions(deciding),
         ...writeActions({ ...views, repositoryOf, forge }),
-        ...answerActions({
-          ...views,
-          repositoryOf,
-          verifiedHosts: identityOptions.dashboardApprovalHosts,
-          generation: identityOptions.instance.generation,
-        }),
+        ...answerActions(deciding),
         ...workDispatchActions({
           hub: authority,
           viewers: identity.viewers,
@@ -520,9 +540,23 @@ async function serve(
           inTurn,
         }),
       };
-      return { inTurn, priorities, reviewerHealth, feed, viewReads };
+      const exported = hubExportHandlers(
+        { ...workViews, onLeftOut: logLeftOut(logger) },
+        feed,
+        config.settings,
+      );
+      return { inTurn, priorities, reviewerHealth, feed, viewReads, exported };
     });
   using stop = termination(config.shutdownMs, clock, shutdown.arm);
+  await using pause = watchPause({
+    clock,
+    startedAtMs: startup.sinceMs,
+    whenPaused: authority.whenPaused,
+    proveStart: () =>
+      proveStart(config, storage, clock, logger, authority.fence, checks),
+    onReport: reportPause(logger),
+    end: stop.end,
+  });
   const result = await startup.step("startup.server", () =>
     startHub({
       ...server,
@@ -539,6 +573,7 @@ async function serve(
           fields: { phase, ...(listener ? { listener } : {}) },
         }),
       authority,
+      paused: pause.report,
       auth: {
         ...identity.auth,
         ...(intake ? { webhook: intake.webhook } : {}),
@@ -550,7 +585,12 @@ async function serve(
           ...hostOffers.handlers,
           ...connectors.handlers,
         },
-        feed: { ...identity.handlers.feed, ...viewReads },
+        feed: {
+          ...identity.handlers.feed,
+          ...viewReads,
+          ...consents.handlers,
+          ...exported,
+        },
         auth: { ...identity.handlers.auth, ...viewReads },
         ...(intake ? { webhooks: intake.handlers } : {}),
       },
@@ -601,8 +641,11 @@ async function serve(
           modelPerformance: authority.modelPerformance,
           reviewerHealth: () => reviewerHealth(),
           releases,
+          jiraConsents: consents,
+          jiraStanding: intake?.jiraStanding,
           bindings: intake?.bindings,
           rollout: createRolloutCommands(authority, rollout, hubDigest),
+          hasJira: issueSource?.jira !== undefined,
           dispatch: createDispatch({
             storage: authority,
             clock,
@@ -613,12 +656,7 @@ async function serve(
           takeOver,
           priorities: priorities.command,
         },
-        () =>
-          logger.log({
-            level: "error",
-            event: "hub.defect",
-            fields: { phase: "administration" },
-          }),
+        ...logAdministration(logger),
       ),
     ),
   );
@@ -670,7 +708,7 @@ async function serve(
       startAdoptions({
         storage: authority,
         clock,
-        source: issueSource,
+        ...trackers.options,
         takeOver,
         onAnswer: logAdoption(logger),
         onDefect: () =>
@@ -779,6 +817,7 @@ async function serve(
   pushDelivery = await startup.step("startup.push", () =>
     observeLoopPass("startup.push", () =>
       startOptionalPushDelivery({
+        databasePath: storage.databasePath,
         instanceId: storage.instance.instanceId,
         dashboardOrigin: server.dashboardOrigin,
         recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -823,7 +862,7 @@ async function serve(
     "shutdown.stop-viewer-row-check",
     startViewerRowCheck(authority, logger),
   );
-  logDeliveryRepair(logger, config);
+  logStartSettings(logger, config, authority, clock.wallMs());
   console.log(
     JSON.stringify({
       listeners: hub.listeners,
@@ -831,28 +870,8 @@ async function serve(
     }),
   );
   shutdown.step("serving");
-  await stop.requested;
-}
-
-function configFile(args: string[]): string {
-  const [file] = args;
-  if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
-  return file;
-}
-
-function startupConfig(
-  args: string[],
-): { ok: true; config: Config } | { ok: false; error: unknown } {
-  try {
-    return {
-      ok: true,
-      config: checked("invalid-configuration", () =>
-        readConfig(configFile(args), "start"),
-      ),
-    };
-  } catch (error) {
-    return { ok: false, error };
-  }
+  const ended = await stop.requested;
+  if (ended) throw ended;
 }
 
 export async function run(command: "start" | "provision", args: string[]) {
@@ -890,34 +909,13 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.delivery-repair": { state: { codes: ["on", "off"] } },
         "hub.stopped": {},
         ...STARTUP_LOG_EVENTS,
-        "hub.loop-stall": {
-          name: "identifier",
-          milliseconds: "finite",
-          rows: "finite",
-          bytes: "finite",
-        },
-        "hub.storage-wait": { name: "identifier", milliseconds: "finite" },
+        ...LOOP_STALL_LOG_EVENTS,
         ...WEBHOOK_LOG_EVENTS,
         ...SIGN_IN_LOG_EVENTS,
         ...RUN_OUT_LOG_EVENTS,
-        "hub.defect": {
-          phase: {
-            codes: [
-              "request",
-              "clock",
-              "startup",
-              "administration",
-              "pickups",
-              "rounds",
-              "followups",
-              "adoptions",
-              "lapses",
-              "unknown-writes",
-              "push",
-            ],
-          },
-          listener: { labels: ["host", "webhooks", "feed", "auth"] },
-        },
+        ...EXPORT_LOG_EVENTS,
+        ...UNREADABLE_WORK_EVENTS,
+        ...DEFECT_LOG_EVENTS,
         ...ADOPTION_LOG_EVENTS,
         "hub.unknown-write-found": { reservationId: "identifier" },
         "hub.attempt-lapsed": {
@@ -947,6 +945,8 @@ export async function run(command: "start" | "provision", args: string[]) {
           state: { codes: ["same-filesystem"] },
         },
         "hub.recovery-failure": FAILURE_EVENT,
+        "hub.recovery-pause": PAUSE_EVENT,
+        ...ADMINISTRATION_LOG_EVENTS,
       },
     });
     const startup = createStartupLog({
@@ -961,30 +961,19 @@ export async function run(command: "start" | "provision", args: string[]) {
       throw loaded.error;
     }
     const { config } = loaded;
-    using shutdownDeadline = createShutdownDeadline(config.shutdownMs, clock);
+    using deadline = createShutdownDeadline(config.shutdownMs, clock);
     await using _flush = stopStep(
-      (step) => shutdownDeadline.step(step),
+      (step) => deadline.step(step),
       "shutdown.flush-logger",
       { [Symbol.asyncDispose]: () => logger.idle() },
     );
-    {
+    const isOver = () => startup.isComplete() || deadline.isArmed();
+    const wait = { config, clock, startedAtMs, logger, isOver };
+    await serveOnceAnswered(wait, async (wait) => {
       // Flush the last storage timings before reporting a clean stop.
-      using loopStalls = enableLoopStalls({
-        emit: (fields) =>
-          logger.log({
-            level: "warn",
-            event: "hub.loop-stall",
-            fields: { ...fields },
-          }),
-        emitWait: (fields) =>
-          logger.log({
-            level: "warn",
-            event: "hub.storage-wait",
-            fields: { ...fields },
-          }),
-      });
-      await serve(config, clock, logger, shutdownDeadline, loopStalls, startup);
-    }
+      using loopStalls = enableLoopStalls(loopStallLog(logger));
+      await serve(config, clock, logger, deadline, loopStalls, startup, wait);
+    });
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
     console.error(diagnostic(error));

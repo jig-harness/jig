@@ -3,9 +3,14 @@
 // go through ONE ledger with one journal, so each is made at most once whatever
 // ends this process.
 import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { diskRefusal } from "../disk-refusal.ts";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
@@ -14,16 +19,19 @@ import {
   linearRoute,
   parseLinearWorkId,
 } from "../publisher/linear.ts";
+import { issueAuthors } from "../publisher/issue-authors.ts";
+import { jiraClaimHub } from "../publisher/jira-claim-hub.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { privateFiles } from "../publisher/merge-proof.ts";
 import {
   createPublisher,
   type PublisherOptions,
 } from "../publisher/publish.ts";
-import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
+import { GitHubRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import {
   openPublications,
+  type Publication,
   publisherDirectory,
 } from "../publisher/publications.ts";
 import { keepResult } from "../publisher/recovery.ts";
@@ -38,11 +46,14 @@ import type { HostPorts } from "./attempt.ts";
 import { type Finished, moveLeftOutput, unpublishedFiles } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import {
+  type Grant,
   type HostHub,
   isDisowned,
   mayAnswerLater,
   type ReleaseReason,
 } from "./hub.ts";
+import { claimOnDisk, jiraPort, observeJiraClaim } from "./jira-port.ts";
+import { jiraRefusal } from "./jira-claim.ts";
 import { pause } from "./lease.ts";
 import { askOpsCheck } from "./ops-check.ts";
 import {
@@ -54,7 +65,13 @@ import {
   writtenClaim,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
+import {
+  GitHubLimited,
+  GitHubUnanswered,
+  trackerReadFailure,
+} from "./request-limit.ts";
 import { roundOf } from "./round.ts";
+import { openSlots, type Slots } from "./slot.ts";
 import { measuredIn } from "./usage.ts";
 
 /** How long the next process looks for the end of an agent whose result is
@@ -64,7 +81,7 @@ const EXIT_LOOK_MS = 1_000;
 
 type Recovery = Omit<
   Finished,
-  "answer" | "files" | "executionMeta" | "measured" | "description"
+  "answer" | "files" | "executionMeta" | "measured" | "description" | "proposed"
 >;
 type Held = Pick<Recovery, "offer" | "grant">;
 /** Publishes what an earlier process left, and says how the lease ends when
@@ -83,14 +100,18 @@ type Effects = Pick<
   | "ledger"
   | "finish"
   | "asked"
+  | "expects"
   | "proposed"
   | "refused"
   | "measure"
   | "refuses"
   | "conflictRefusal"
+  | "discardUnfinishedAnswer"
   | "over"
   | "outlives"
   | "linear"
+  | "jira"
+  | "ownIssues"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
@@ -147,8 +168,12 @@ export function claimOf({
   );
 }
 
-/** How an attempt ends whose answer holds no change to publish. A Linear issue
- * whose agent refused it waits for a person at the Hub. */
+/** Whether the issue is another tracker's than GitHub's. */
+const isElsewhere = (workId: string) =>
+  !["github", undefined].includes(issueSourceKind(workId));
+
+/** How an attempt ends whose answer holds no change to publish. An issue of
+ * another tracker whose agent refused it waits for a person at the Hub. */
 function endOf(
   { workId, round, followup }: PublicationClaim,
   answer: Exclude<Finished["answer"], { kind: "proposed" | "asked" }>,
@@ -158,11 +183,37 @@ function endOf(
       state: "failed",
       reason: "The harness ended without an answer",
     } as const;
-  const isLinearPickup = !round && !followup && parseLinearWorkId(workId);
+  const isPickup = !round && !followup;
   return {
-    state: isLinearPickup ? "person" : "failed",
+    state: isPickup && isElsewhere(workId) ? "person" : "failed",
     reason: `${answer.code}: ${answer.reason}`,
   } as const;
+}
+
+/** With the host lock held, reclaim space for the journal and lease recovery. */
+function discardInterruptedAnswers(
+  slots: Slots,
+  discard: (grant: Grant) => void,
+) {
+  for (const slot of [...slots.held(), ...slots.cleanup()]) {
+    const held = slot.read();
+    if (held && held.phase !== "claiming") discard(held.grant);
+  }
+}
+
+function reserveAnswerRoom(
+  publication: Publication,
+  { workId, attempt }: Pick<PublicationClaim, "workId" | "attempt">,
+  log: HostPorts["log"],
+) {
+  try {
+    publication.expect();
+  } catch (error) {
+    const code = diskRefusal(error);
+    if (code !== "ENOSPC" && code !== "EDQUOT") throw error;
+    // The attempt can still run if the disk can take its other writes.
+    log("answer-room-unavailable", { workId, attempt, code });
+  }
 }
 
 /** Throws when the publisher's settings or its token cannot be used, because
@@ -189,6 +240,18 @@ export function hostEffects(
   >();
   const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
     JSON.stringify([workId, attempt]);
+  const slots = openSlots(
+    join(state, `${instanceId}.attempts`),
+    join(state, `${instanceId}.attempt.json`),
+  );
+  const publicationOf = (
+    attempt: Pick<PublicationClaim, "workId" | "attempt">,
+  ) => openPublications(publisherDirectory(state)).of(instanceId, attempt);
+  const discardUnfinishedAnswer = (grant: Pick<Grant, "workId" | "attempt">) =>
+    publicationOf(grant).discardUnfinishedAnswer();
+
+  discardInterruptedAnswers(slots, discardUnfinishedAnswer);
+
   const ledger = effectLedger({
     journal: openEffectJournal(
       join(state, `${instanceId}.effects.sqlite`),
@@ -206,6 +269,16 @@ export function hostEffects(
       const { request } = effect;
       if (
         request.effectKind === "tracker.write" &&
+        issueSourceKind(request.workId) === "jira"
+      )
+        return await observeJiraClaim(
+          settings,
+          request,
+          claimOnDisk(slots, request.leaseId)?.record ?? {},
+          now,
+        );
+      if (
+        request.effectKind === "tracker.write" &&
         request.workId.startsWith("issue:")
       )
         return await observeLinearClaim(settings, request as ClaimRequest, now);
@@ -214,6 +287,17 @@ export function hostEffects(
         request.effectKind === "tracker.write"
         ? await publisher.observe({ request } as Published)
         : undefined;
+    },
+    sentText: ({ request }) =>
+      request.effectKind === "forge.write"
+        ? publisher.sentText({ request } as Published)
+        : undefined,
+    /** Only the code, because a message can quote the text. */
+    onTextLost({ request: { workId, attempt } }, error) {
+      const isCoded =
+        error instanceof HubRefusal || error instanceof EnrollmentFailure;
+      const reason = isCoded ? error.code : "unreadable-record";
+      log("sent-text-unknown", { workId, attempt, reason });
     },
   });
   /** An effect whose end could not be looked for is named, and the others go
@@ -302,6 +386,8 @@ export function hostEffects(
     },
     waits: ({ workId, attempt }, cause) =>
       log("waiting", { workId, attempt, ...cause }),
+    repairs: ({ workId, attempt }, reason) =>
+      log("repairing-repository-copy", { workId, attempt, reason }),
   });
 
   const linearPort: HostPorts["linear"] = settings.linear
@@ -322,14 +408,7 @@ export function hostEffects(
             });
             return read.issue;
           } catch (error) {
-            if (
-              error instanceof ProgramFailed ||
-              error instanceof LinearRateLimited
-            )
-              throw error;
-            throw new ToolFailed(
-              error instanceof Error ? error.message : String(error),
-            );
+            throw trackerReadFailure(error);
           }
         },
         async undoClaim(grant, record, ended, lease) {
@@ -382,6 +461,53 @@ export function hostEffects(
       }
     : undefined;
 
+  /** Tell the Hub that only a person can go on with this attempt's issue.
+   * `untaken` when the Hub does not take it, and `interrupted` when the signal
+   * was first, so that nobody knows whether it did. */
+  async function tellRefusal(
+    ...[held, refused, signal]: Parameters<NonNullable<HostPorts["refused"]>>
+  ): Promise<"told" | "untaken" | "interrupted"> {
+    const claim = claimOf(held);
+    if (!claim) return "untaken";
+    const { workId, attempt, leaseId } = claim;
+    const measured = measuredIn(join(config.attempts, leaseId), held.grant);
+    try {
+      const ended = await publisher.fail(
+        { claim, signal, measured },
+        endOf(claim, { kind: "refused", ...refused }),
+      );
+      if (!ended) return "interrupted";
+      log("finished", { workId, attempt, ...ended });
+      return "told";
+    } catch (error) {
+      // The earlier process told the Hub, in words of its own.
+      if (error instanceof HubRefusal && error.code === "key-reused")
+        return "told";
+      // Thrown on, it would end every process that finds the slot.
+      if (
+        !(error instanceof HubRefusal) ||
+        isDisowned(error) ||
+        mayAnswerLater(error)
+      )
+        throw error;
+      log("unpublished", { workId, attempt, reason: error.code });
+      return "untaken";
+    }
+  }
+  const jira = settings.jira
+    ? jiraPort({
+        ...{ settings, hubId: instanceId, ledger, slots, recover, now, log },
+        hub: jiraClaimHub(hub.client, hub.self),
+        async wait(ms, signal) {
+          await sleep(ms, signal);
+        },
+        async refuse(held, reason, signal) {
+          const refused = { code: "claim-not-undone", reason };
+          return (await tellRefusal(held, refused, signal)) === "told";
+        },
+      })
+    : undefined;
+
   const mergeTick = publisherMergeCycle(config, settings, hub, now, log);
   /** What no agent may be shown, not even through a tool's own directory. */
   const privatePaths = [
@@ -394,6 +520,7 @@ export function hostEffects(
         ]
       : []),
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),
+    ...Object.values(settings.jira ?? {}).map(({ tokenFile }) => tokenFile),
   ];
   const resume: ResumePublication = (held) => {
     const { grant } = held;
@@ -445,7 +572,23 @@ export function hostEffects(
   };
 
   return {
+    async ownIssues(repo, nodeIds, { signal, timeoutMs }) {
+      const token = tokenUse.for(settings, repo);
+      const ending = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+      try {
+        return await issueAuthors(settings.forge.api, token)(nodeIds, ending);
+      } catch (error) {
+        if (error instanceof SettingsProblem)
+          throw new ProgramFailed(error.message);
+        if (!(error instanceof Unanswered)) throw error;
+        const failed = new ToolFailed(error.message);
+        throw error instanceof GitHubRateLimited
+          ? new GitHubLimited(failed, error.retryAfterMs)
+          : new GitHubUnanswered(failed);
+      }
+    },
     ...(linearPort ? { linear: linearPort } : {}),
+    ...(jira ? { jira } : {}),
     ...(mergeTick ? { mergeTick } : {}),
     ...(privatePaths.length ? { mergePrivatePaths: privatePaths } : {}),
     resume,
@@ -476,6 +619,11 @@ export function hostEffects(
     refuses(offer) {
       if (!settings.repositories.includes(offer.repo))
         return "The publisher's settings do not name the repository";
+      if (
+        offer.target.targetKind === "pickup" &&
+        issueSourceKind(offer.workId) === "jira"
+      )
+        return jiraRefusal(settings, offer.workId, offer.repo);
       const linearWork =
         offer.target.targetKind === "pickup" && parseLinearWorkId(offer.workId)
           ? offer.workId
@@ -493,11 +641,15 @@ export function hostEffects(
       decisions.set(key, event);
       approvalWaiters.get(key)?.(event);
     },
-    over: ({ workId, attempt }) => {
+    discardUnfinishedAnswer,
+    over(grant) {
+      const { workId, attempt } = grant;
       const key = keyOf({ workId, attempt });
       decisions.delete(key);
       approvalWaiters.delete(key);
       publisher.over({ workId, attempt });
+      publicationOf({ workId, attempt }).forget();
+      jira?.over?.(grant);
     },
     async measure(grant, measured) {
       try {
@@ -512,44 +664,24 @@ export function hostEffects(
       const claim = claimOf(held);
       if (claim) publisher.questions.keep(claim, question);
     },
-    proposed(held, { proposal }, executionMeta) {
+    expects(held) {
+      const claim = claimOf(held);
+      if (claim) reserveAnswerRoom(publicationOf(claim), claim, log);
+    },
+    proposed(held, { proposal }, { executionMeta, description } = {}) {
       const claim = claimOf(held);
       if (!claim) return;
-      const files = unpublishedFiles(config, claim.leaseId);
-      const publications = openPublications(publisherDirectory(state));
-      keepResult(claim, publications.of(instanceId, claim), {
+      const result = {
         proposal,
-        files,
+        files: unpublishedFiles(config, claim.leaseId),
         ...(executionMeta ? { executionMeta } : {}),
-      });
+        ...(description === undefined ? {} : { description }),
+      };
+      keepResult(claim, publicationOf(claim), result, !!executionMeta);
     },
-    async refused(held, refused, signal) {
-      const claim = claimOf(held);
-      if (!claim) return false;
-      const { workId, attempt, leaseId } = claim;
-      const measured = measuredIn(join(config.attempts, leaseId), held.grant);
-      try {
-        const ended = await publisher.fail(
-          { claim, signal, measured },
-          endOf(claim, { kind: "refused", ...refused }),
-        );
-        if (ended) log("finished", { workId, attempt, ...ended });
-        return true;
-      } catch (error) {
-        // The earlier process told the Hub, in words of its own.
-        if (error instanceof HubRefusal && error.code === "key-reused")
-          return true;
-        // Thrown on, it would end every process that finds the slot.
-        if (
-          !(error instanceof HubRefusal) ||
-          isDisowned(error) ||
-          mayAnswerLater(error)
-        )
-          throw error;
-        log("unpublished", { workId, attempt, reason: error.code });
-        return false;
-      }
-    },
+    // Its caller looks itself whether the signal was first.
+    refused: async (...refusal) =>
+      (await tellRefusal(...refusal)) !== "untaken",
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
@@ -564,6 +696,8 @@ export function hostEffects(
         obstacle,
         recheck,
         leaseWake,
+        noted,
+        proposed,
       } = finished;
       const { workId, attempt } = claim;
       const told = {
@@ -571,6 +705,7 @@ export function hostEffects(
         signal,
         ...(executionMeta ? { executionMeta } : {}),
         measured,
+        noted,
       };
       if (answer.kind === "asked") {
         const ended = await publisher.questions.tell(told, answer.question);
@@ -590,7 +725,9 @@ export function hostEffects(
               obstacle,
               recheck,
               ...(leaseWake ? { leaseWake } : {}),
+              proposed,
               signal,
+              noted,
             })
           : await publisher.fail(told, endOf(claim, answer));
       if (ended?.state === "published")

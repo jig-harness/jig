@@ -88,6 +88,14 @@ const shapes = {
     "M8 21h8",
     "M12 17v4",
   ],
+  topics: [
+    "M2 6h4",
+    "M2 10h4",
+    "M2 14h4",
+    "M2 18h4",
+    "M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2",
+    "M16 2v20",
+  ],
   up: ["m5 12 7-7 7 7", "M12 19V5"],
   warning: [shield, "M12 8v4", "M12 16h.01"],
   work: [
@@ -155,6 +163,8 @@ const capitals = new Map(
     Z: "M0 0h8L0 12h8",
   }),
 );
+
+export const capital = (letter: string): string => capitals.get(letter) ?? "";
 
 /** One or two capitals in a tile, for a provider. Drawn, so that they are no
  * words of the name beside it. */

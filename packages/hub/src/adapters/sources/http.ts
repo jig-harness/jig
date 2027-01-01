@@ -212,9 +212,9 @@ function statusFailure(
 ): SendResult<never> | undefined {
   if (isSpent(response)) return quotaWait(quotaReset(response.headers, nowMs));
   if (response.status >= 500) return outage("server-fault");
-  return [401, 404].includes(response.status)
-    ? refused("access-missing")
-    : undefined;
+  if (response.status === 401)
+    return { kind: "refused", code: "access-missing", credentialRefused: true };
+  return response.status === 404 ? refused("access-missing") : undefined;
 }
 
 /** Consume a bounded prefix. Leaving the loop cancels the rest of the body. */
@@ -586,21 +586,32 @@ async function repeat(
 /** Send a read, and once more when the first met an outage. A failure that
  * remains has spent every attempt, which is what opens the circuit breaker.
  * A server fault of one query can be told apart: "split" leaves the repeat to
- * smaller queries, and "isolate" repeats without opening the breaker. */
+ * smaller queries, and "isolate" repeats without opening the breaker. With
+ * "isolate-all" no failure opens it, also when no answer came. "once" and
+ * "isolate-once" send a single attempt without repeating: "once" exhausts on
+ * any remote failure, while "isolate-once" never opens the breaker. */
 export async function sendRead(
   options: HttpOptions,
   request: HttpRequest,
-  faults: "retry" | "split" | "isolate" = "retry",
+  faults:
+    | "retry"
+    | "split"
+    | "isolate"
+    | "isolate-all"
+    | "once"
+    | "isolate-once" = "retry",
 ): Promise<SendResult<HttpAnswer>> {
   const isolated = (answer: SendResult<HttpAnswer>) =>
     faults !== "retry" &&
+    faults !== "once" &&
     answer.kind === "remote-failure" &&
-    answer.cause === "server-fault";
+    (faults === "isolate-all" ||
+      faults === "isolate-once" ||
+      answer.cause === "server-fault");
   const first = await sendOnce(options, request);
-  if (
-    first.kind !== "remote-failure" ||
-    (faults === "split" && isolated(first))
-  )
+  if (first.kind !== "remote-failure") return first;
+  if (faults === "once") return { ...first, exhausted: true };
+  if (faults === "isolate-once" || (faults === "split" && isolated(first)))
     return first;
   const last = await repeat(options, request);
   if (last === "held") return first;

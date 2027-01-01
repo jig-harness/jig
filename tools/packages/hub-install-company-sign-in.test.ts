@@ -1,7 +1,7 @@
 // Scope: the installer turning on sign-in with the company's identity
 // provider: what it writes for the hub and the front, what it keeps and what
 // it refuses.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -28,6 +28,7 @@ import {
   type HubInstallPaths,
   pathsOf,
 } from "../hub-install/layout.ts";
+import { finishInstall, type MainOptions } from "../hub-install/main.ts";
 
 const ORIGIN = "https://machine.example.ts.net:8450";
 const SECRET = "fixture-client-secret";
@@ -162,6 +163,29 @@ test("turning it on keeps what a later step added", () => {
   expect(files()).toEqual(before);
 });
 
+test("settings taken out by hand stay out, and the same file turns it on again", () => {
+  settle();
+  const before = files().map((text) => JSON.parse(text));
+  settle(signIn());
+  const on = files();
+  rmSync(paths.oidcClientSecret);
+  expect(() => readHubConfig(paths.hubConfig, "start")).toThrow();
+  const hub = JSON.parse(on[0] ?? "");
+  const front = JSON.parse(on[1] ?? "");
+  delete hub.oidc;
+  delete hub.listeners.auth;
+  delete front.hubAuthSocketPath;
+  hub.authMode = "front";
+  writeFileSync(paths.hubConfig, JSON.stringify(hub));
+  writeFileSync(paths.frontConfig, JSON.stringify(front));
+  readHubConfig(paths.hubConfig, "start");
+  expect(settle()).toBe(false);
+  expect(files().map((text) => JSON.parse(text))).toEqual(before);
+  expect(settle(signIn())).toBe(true);
+  expect(files()).toEqual(on);
+  expectTurnedOn();
+});
+
 test("a run cut short between the two files is completed by the next", () => {
   settle();
   const front = readFileSync(paths.frontConfig);
@@ -223,4 +247,60 @@ test("a client secret others can read, or a link to one, is refused", () => {
   symlinkSync(secretFile, link);
   writeOidc({ clientSecretFile: link });
   expect(signIn).toThrow("cannot be read");
+});
+
+/** What the installer prints at its end, and whether it asked for a repository. */
+async function ending(values: MainOptions) {
+  const printed: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((line: string) => {
+    printed.push(line);
+  });
+  let hasAsked = false;
+  try {
+    await finishInstall("/opt/jig/copy", values, async () => {
+      hasAsked = true;
+    });
+  } finally {
+    log.mockRestore();
+  }
+  return { hasAsked, text: printed.join("\n") };
+}
+
+test("naming only the sign-in's file ends well, and says what is left", async () => {
+  const { hasAsked, text } = await ending({ key: "k", "oidc-file": oidcFile });
+  expect(hasAsked).toBe(false);
+  expect(text).toContain("Company sign-in is on.");
+  expect(text).toContain(
+    "tools/hub-install/doctor.ts --installed /opt/jig/copy",
+  );
+  expect(text).toContain("Delete your copy of the client secret");
+  expect(text).toContain("without --oidc-file");
+  // Neither the settings nor the secret's file is told.
+  for (const told of [SECRET, secretFile, OIDC.issuer, "engineers"])
+    expect(text).not.toContain(told);
+});
+
+test("an empty name of the sign-in's file is refused before anything else", () => {
+  const installer = join(import.meta.dir, "../hub-install/main.ts");
+  const { exitCode, stdout, stderr } = Bun.spawnSync(
+    [process.execPath, installer, "--key", "/none", "--oidc-file="],
+    { env: { ...process.env, HOME: dir } },
+  );
+  expect({ exitCode, stdout: stdout.toString() }).toEqual({
+    exitCode: 2,
+    stdout: "",
+  });
+  expect(stderr.toString()).toContain("--oidc-file names no file");
+});
+
+test.each<[what: string, values: MainOptions]>([
+  ["nothing but the key", {}],
+  ["a repository", { "oidc-file": "/f", repository: "acme/app" }],
+  ["a token's file", { "oidc-file": "/f", "hub-token-file": "/t" }],
+  ["an agent", { "oidc-file": "/f", agent: "codex" }],
+])("the installer goes on to the repository with %s", async (_what, values) => {
+  expect(await ending({ key: "k", ...values })).toEqual({
+    hasAsked: true,
+    text: "",
+  });
 });

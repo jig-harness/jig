@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { capital } from "../icons.ts";
 import { repoIcon, repoName } from "../repo.ts";
 import { useDocument } from "./dom.ts";
 
@@ -9,21 +10,25 @@ const SCRIPT_SVG_URI = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="htt
 const EXTERNAL_SVG_URI = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/x.png"/></svg>', "utf8").toString("base64")}`;
 const TRUNCATED_PNG_URI = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).toString("base64")}`;
 
-test("every repository without a known icon shows one neutral mark, no colour of its own", () => {
+const letterOf = (mark: Element) =>
+  mark.querySelector("path")?.getAttribute("d");
+
+test("a repository without a known icon has the first letter of its name", () => {
   const mark = (name: string, icons?: Map<string, string>) =>
-    repoIcon(name, icons).outerHTML;
-  const names = ["example/app", "example/part-1", "other/tool"];
-  expect(new Set(names.map((name) => mark(name))).size).toBe(1);
-  expect(mark("example/app", new Map([["example/other", SVG_URI]]))).toBe(
-    mark("other/tool"),
+    repoIcon(name, icons);
+  expect(mark("example/app").outerHTML).toBe(
+    mark("Other/App", new Map([["example/other", SVG_URI]])).outerHTML,
   );
-  const shown = repoIcon("example/app");
-  expect([shown.getAttribute("width"), shown.getAttribute("height")]).toEqual([
+  expect(letterOf(mark("example/app"))).toBe(capital("A"));
+  expect(letterOf(mark("example/2-billing"))).toBe(capital("B"));
+  expect(letterOf(mark("example/123"))).toBe("");
+  const app = mark("example/app");
+  expect([app.getAttribute("width"), app.getAttribute("height")]).toEqual([
     "16",
     "16",
   ]);
-  for (const node of shown.querySelectorAll("*"))
-    expect(["none", null]).toContain(node.getAttribute("fill"));
+  expect(app.getAttribute("aria-hidden")).toBe("true");
+  expect(app.textContent).toBe("");
 });
 
 test("a list leaves the owner to a screen reader and to hovering", () => {
@@ -36,7 +41,7 @@ test("a list leaves the owner to a screen reader and to hovering", () => {
   expect(repoName("example/app").querySelector(".sr-only")).toBeNull();
 });
 
-test("a repository with a validated icon renders an image, and unsafe URIs fall back to the neutral mark", () => {
+test("a repository with a validated icon renders an image, and unsafe URIs fall back to its name mark", () => {
   const icons = new Map([
     ["example/app", SVG_URI],
     ["example/unsafe", "https://example.com/icon.svg"],
@@ -54,6 +59,7 @@ test("a repository with a validated icon renders an image, and unsafe URIs fall 
 
   const fallback = repoIcon("example/unsafe", icons);
   expect(fallback.tagName.toLowerCase()).toBe("svg");
+  expect(letterOf(fallback)).toBe(capital("U"));
   expect(repoIcon("example/other", icons).tagName.toLowerCase()).toBe("svg");
 });
 
@@ -70,12 +76,13 @@ test("app re-validates icon data URIs for scripts, external addresses, truncated
     "svg",
   );
 
-  // If a decoded <img> still fails to load in the browser, the neutral mark takes its place.
+  // If a decoded <img> fails to load in the browser, its name's mark takes its place.
   const host = document.createElement("div");
   const img = repoIcon("example/valid", icons);
   host.append(img);
   expect(host.querySelector("img.repo-icon")).not.toBeNull();
   img.dispatchEvent(new Event("error"));
   expect(host.querySelector("img.repo-icon")).toBeNull();
-  expect(host.querySelector("svg.repo-icon")).not.toBeNull();
+  const mark = host.querySelector("svg.repo-icon");
+  expect(mark && letterOf(mark)).toBe(capital("V"));
 });

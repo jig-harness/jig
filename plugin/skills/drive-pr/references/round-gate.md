@@ -334,10 +334,9 @@ such as Step 2 and merge-readiness checks): an unapproved crossing, an
 unfulfilled `narrow` directive, or a free-form `other` answer routes to
 `ROUND_READY` instead of converging; an over-budget head with missing
 opening evidence and no active human authorization (recoverable by reducing
-under the budget or parking with `drive-state park-budget`) or a readable
-policy with an invalid `pull_requests.size_budget` withholds convergence as
-`INDETERMINATE`; an unreadable base-branch policy leaves `sizeBudget`
-unmeasured without withholding convergence.
+under the budget or parking with `drive-state park-budget`), an invalid
+`pull_requests.size_budget` or a base-branch policy that cannot be read
+withholds convergence as `INDETERMINATE`.
 What each obliges is in § 3.
 
 `work.summaryHeldUndispatchedKeys` lists unaddressed summary findings whose
@@ -345,6 +344,33 @@ holds carry no `verifiedSha` push stamp (`null` when not measured or unreadable)
 The reason names these as "held but not dispatched: re-hold to dispatch".
 Verify the promised fix before re-holding, then push and finish the round so
 the answer is posted. The diagnostic does not certify that the code is fixed.
+
+`staleHolds` lists every thread hold whose recorded `round` is not the current
+round — an earlier round's hold, or an unconfirmed hold still at `-1` — as
+`{ key, kind: "thread", round, currentRound }`, or `null` when held state
+was not measured. The report uses the stored round after any counting by
+this gate. Finding holds are not listed here:
+`claim-held --kind finding` checks `verifiedSha` rather than `round`,
+`hold --kind finding` forbids `--unconfirmed`, and undispatched finding holds
+are reported in `work.summaryHeldUndispatchedKeys` above.
+`finish-round.ts`'s `claim-held --kind thread` refuses a stale thread hold
+("was held in round N, but the current round is M") only after the round's push
+has landed. Before triaging (§ 3), re-confirm each one: `drive-state.ts`'s
+`held` verb returns the stored hold record (including `outcome` and
+`commentUrl`), while the reply body itself lives on GitHub (read it from the
+thread's comments in § 2 or at `commentUrl`) and check it against the thread
+and current tree. When it still stands, record a fresh accepting decline-ladder
+verdict for this round if the outcome is `accepted` (`triage-ladder --pr <PR>
+--key <threadId>`, which `hold` requires via `assertLadderAccepted`), then
+re-run `drive-state.ts`'s `hold` verb with `--key <threadId> --kind thread
+--outcome <accepted|moot> --comment-url <commentUrl>` so it records the current
+round; re-holding builds a fresh record without `verifiedSha`, so the round's
+push (`finish-round.ts`) must stamp it before `claim-held` accepts it. When it
+no longer stands, reconcile the thread per § 3 (supersede the reply on GitHub
+and run `triage-thread`). For a thread already resolved on GitHub, follow
+§ 3's stale-hold cleanup, which requires a confirmed superseding verdict.
+A thread hold that goes stale after this gate is still refused by
+`finish-round.ts` as before.
 
 Run this command as shown even inside a pass `drive.ts` spawned — always pass
 `--bump-attempt`, never conditionally. `drive.ts` already recorded this exact

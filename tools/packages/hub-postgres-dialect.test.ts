@@ -15,7 +15,7 @@ import {
 } from "../../packages/hub/src/storage/postgres/connection.ts";
 import {
   heldValue,
-  storedRow,
+  storedAnswer,
 } from "../../packages/hub/src/storage/postgres/values.ts";
 import { postgresText } from "../../packages/hub/src/storage/postgres/dialect.ts";
 import { DIFFERENCES } from "../../packages/hub/src/storage/postgres/differences.ts";
@@ -96,8 +96,10 @@ const expressions: readonly string[] = [
   `${V} LIKE 'b%'`,
   `CAST(${V} AS TEXT)`,
   `CAST(${V} AS INTEGER)`,
+  `CAST(${V} AS REAL)`,
   "CAST(t AS INTEGER)",
   "CAST(n AS TEXT)",
+  "CAST(n AS REAL)",
   `COALESCE(${V},'')`,
   `COALESCE(${V},0)`,
   `COALESCE(${V},t,'none')`,
@@ -311,6 +313,12 @@ const rewritten: readonly (readonly [string, readonly string[], string])[] = [
     ["::varchar", "::varchar"],
     "SELECT 1 FROM t WHERE work_id <> ALL((SELECT hub_texts($1::varchar))::text[]) AND other = ANY((SELECT hub_values($2::varchar))::jsonb[])",
   ],
+  // The index on this time serves these words, and no others.
+  [
+    "SELECT 1 FROM observation AS o WHERE COALESCE(o.occurred_ms,o.observed_ms)>=$1 AND COALESCE(o.occurred_ms,o.observed_ms)<$2 ORDER BY COALESCE(o.occurred_ms,o.observed_ms),o.source,o.event_id,o.revision",
+    ["::bigint", "::bigint"],
+    "SELECT 1 FROM observation AS o WHERE COALESCE(o.occurred_ms,o.observed_ms)>=as_integer($1::bigint) AND COALESCE(o.occurred_ms,o.observed_ms)<as_integer($2::bigint) ORDER BY COALESCE(o.occurred_ms,o.observed_ms) NULLS LAST,o.source NULLS LAST,o.event_id NULLS LAST,o.revision NULLS LAST",
+  ],
   [
     "SELECT head_sha AS headSha FROM t AS i",
     [],
@@ -344,7 +352,7 @@ test("a text comes back as it was, also with the character PostgreSQL can't hold
   for (const text of texts) {
     const held = heldValue(text);
     expect(held).not.toMatch(/\0|\\u0000/);
-    expect(storedRow({ text: held })).toEqual({ text });
+    expect(storedAnswer([{ text: held }], [])).toEqual([{ text }]);
   }
   // A document still says the same as the value that is taken out of it.
   const value = "\0\\u0000\uFDD0\\ufdd0\\\uFDD0";

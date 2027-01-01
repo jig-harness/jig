@@ -2,7 +2,7 @@
 // reader may see now. A fact about two repositories is shown to a reader of
 // both. A fact whose repositories are not all known is shown to nobody.
 import { once } from "../item-facts.ts";
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import type { AccessPart } from "../../core/viewer/ports.ts";
 import {
   first,
@@ -12,6 +12,7 @@ import {
   storedInteger,
 } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
+import type { SourceItemRef } from "../source-model.ts";
 import { readViewer, sessionOpen } from "../viewers.ts";
 import { type Evidence, fields, storedBoundary } from "./model.ts";
 
@@ -82,6 +83,24 @@ function offeredInputs(tx: Queries, workId: string): WorkInput[][] {
 export const workInputs = (tx: Queries, workId: string): WorkInput[] =>
   offeredInputs(tx, workId)[0] ?? [];
 
+/** The different source items that a work order was ever offered on. Work is
+ * offered again and again, mostly on the same ones, so each is read once. */
+function everyInput(tx: Queries, workId: string): WorkInput[] {
+  const offered = tx
+    .all<{ inputs: string | null }>(
+      sql`SELECT DISTINCT json_extract(payload,'$.inputs') AS inputs FROM offer
+        WHERE p='work' AND work_id=${workId}`,
+    )
+    .flatMap(({ inputs }) =>
+      checkedInputs(inputs === null ? null : parseStoredJson(inputs)),
+    );
+  return [
+    ...new Map(
+      offered.map((input) => [itemKey(input.partition, input.target), input]),
+    ).values(),
+  ];
+}
+
 /** The repositories of everything a work order was ever offered on, as they are
  * now. An attempt does not say which offer it took, so all of them count. */
 export function workBoundary(
@@ -91,61 +110,108 @@ export function workBoundary(
 ): Boundary {
   if (workId === null) return UNKNOWN;
   return union(
-    offeredInputs(tx, workId).map((inputs) =>
-      union(
-        inputs.map(
-          ({ partition, target }) =>
-            ofItem(tx, partition, target, repository) ?? UNKNOWN,
-        ),
-      ),
+    everyInput(tx, workId).map(
+      ({ partition, target }) =>
+        ofItem(tx, partition, target, repository) ?? UNKNOWN,
     ),
   );
 }
 
-/** Forge-qualified boundaries of many work orders, in two reads. */
-export function workBoundaries(
+const INPUTS = sql`json_extract(payload,'$.inputs')`;
+/** The same, but nothing of an offer that is no JSON. */
+const VALID_INPUTS = sql`CASE WHEN json_valid(payload) THEN ${INPUTS} END`;
+
+/** The repository that each of these items has in its own row, by `itemKey`. */
+export function presentRepositories(
+  tx: Queries,
+  items: readonly SourceItemRef[],
+): ReadonlyMap<string, string | null> {
+  if (!items.length) return new Map();
+  const keys = items.map(({ partition, item }) => [partition, item]);
+  return new Map(
+    tx
+      .all<{ p: string; item: string; repo: string | null }>(
+        sql`SELECT p,item,repo FROM source_item WHERE (p,item) IN
+          (SELECT CAST(json_extract(value,'$[0]') AS TEXT),CAST(json_extract(value,'$[1]') AS TEXT)
+            FROM json_each(${JSON.stringify(keys)}))`,
+      )
+      .map(({ p, item, repo }) => [itemKey(p, item), repo]),
+  );
+}
+
+/** The forge-qualified repository of each item that these work orders were ever
+ * offered on, in two reads. */
+function offeredOn(
   tx: Queries,
   workIds: readonly string[],
-): ReadonlyMap<string, Boundary> {
+  /** The inputs of an offer as text, and how to read them. */
+  part: SQL,
+  inputsOf: (stored: unknown) => WorkInput[],
+  repository = qualifiedRepository,
+): ReadonlyMap<string, Boundary[]> {
+  if (!workIds.length) return new Map();
   const offered = tx
     .all<{ work_id: string; inputs: string | null }>(
-      sql`SELECT DISTINCT work_id,json_extract(payload,'$.inputs') AS inputs FROM offer
+      sql`SELECT DISTINCT work_id,${part} AS inputs FROM offer
         WHERE p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
     )
     .map(({ work_id: workId, inputs }) => ({
       workId,
-      inputs: checkedInputs(inputs === null ? null : parseStoredJson(inputs)),
+      inputs: inputsOf(inputs === null ? null : parseStoredJson(inputs)),
     }));
   const tracked = offered
     .flatMap(({ inputs }) => inputs)
     .filter(({ partition }) => !partition.startsWith("repo:"))
-    .map(({ partition, target }) => [partition, target]);
-  const rows = tracked.length
-    ? tx.all<{ p: string; item: string; repo: string | null }>(
-        sql`SELECT p,item,repo FROM source_item WHERE (p,item) IN
-          (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
-            FROM json_each(${JSON.stringify(tracked)}))`,
-      )
-    : [];
-  const repositories = new Map(
-    rows.map(({ p, item, repo }) => [itemKey(p, item), repo]),
-  );
+    .map(({ partition, target }) => ({ partition, item: target }));
+  const repositories = presentRepositories(tx, tracked);
   const found = new Map<string, Boundary[]>();
   for (const { workId, inputs } of offered) {
-    const boundary = union(
-      inputs.map(({ partition, target }) => {
-        if (partition.startsWith("repo:"))
-          return qualifiedRepository(partition);
-        const repo = repositories.get(itemKey(partition, target));
-        return repo ? [repo] : UNKNOWN;
-      }),
-    );
-    found.set(workId, [...(found.get(workId) ?? []), boundary]);
+    const parts = inputs.map(({ partition, target }) => {
+      if (partition.startsWith("repo:")) return repository(partition);
+      const repo = repositories.get(itemKey(partition, target));
+      return repo ? [repo] : UNKNOWN;
+    });
+    found.set(workId, [...(found.get(workId) ?? []), ...parts]);
   }
-  return new Map(
-    [...found].map(([workId, parts]) => [workId, union(parts)] as const),
-  );
+  return found;
 }
+
+/** Forge-qualified boundaries of many work orders. */
+export const workBoundaries = (
+  tx: Queries,
+  workIds: readonly string[],
+  repository = qualifiedRepository,
+): ReadonlyMap<string, Boundary> =>
+  new Map(
+    [...offeredOn(tx, workIds, INPUTS, checkedInputs, repository)].map(
+      ([workId, parts]) => [workId, union(parts)] as const,
+    ),
+  );
+
+/** The inputs that can be read of an offer. */
+const readableInputs = (inputs: unknown): WorkInput[] =>
+  Array.isArray(inputs)
+    ? inputs.filter((input): input is WorkInput => {
+        const { partition, target } = fields(input) ?? {};
+        return typeof partition === "string" && typeof target === "string";
+      })
+    : [];
+
+/** The repositories that are known of these work orders, also where others are
+ * not. An offer that cannot be read names none, and stops no purge. */
+export const knownRepositories = (
+  tx: Queries,
+  workIds: readonly string[],
+): ReadonlyMap<string, Boundary> =>
+  new Map(
+    [...offeredOn(tx, workIds, VALID_INPUTS, readableInputs)].map(
+      ([workId, parts]) =>
+        [
+          workId,
+          parts.flat().map((name) => ofRepository(name)[0] ?? name),
+        ] as const,
+    ),
+  );
 
 /** The boundary a fact was recorded with, or the one its work has now. */
 export const storedBoundaryOr = (

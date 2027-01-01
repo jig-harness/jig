@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -22,6 +23,7 @@ import { VERDICT } from "../../packages/harness/src/isolation.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openForge } from "./first-run-forge.ts";
+import { planAgent, USAGE_LINE } from "./harness/session.ts";
 import {
   FORGE_HOST,
   homeEnv,
@@ -40,10 +42,17 @@ import {
   openSources,
   pullDelivery,
   readHub,
+  SOONER_PRELOAD,
   sourcesConfig,
 } from "./hub-sources-fixture.ts";
 
-import { type Item, openHostUnit, workIdOf } from "./first-run-host.ts";
+import {
+  afterApproval,
+  type Item,
+  openHostUnit,
+  soonerDiskRetry,
+  workIdOf,
+} from "./first-run-host.ts";
 
 export const REPO = "example-owner/sample";
 const FORGE_TOKEN = "example-publisher-token";
@@ -91,16 +100,133 @@ export const cutsOf = (
     .flatMap((cut): Cut[] => [cut, { ...cut, after: true }])
     .toSpliced(0, 0, ...(admission === "reserve" ? [{ path: ANSWER }] : []));
 
+/** What the next agent leaves of an issue, at once or when it is told to. */
+export function planChange(
+  suite: Suite,
+  { forge }: Pick<FirstRun, "forge">,
+  text: string,
+  stays = false,
+  base = "main",
+) {
+  planAgent(suite, {
+    files: {
+      "a.patch": forge.patchOf(text, base),
+      "pr.json": JSON.stringify({
+        title: text.trim(),
+        body: "Why.",
+        draft: true,
+      }),
+      "jig-result.json": JSON.stringify({
+        schema: "jig-worker-result/v1",
+        summary: "Said more.",
+        artifacts: [
+          { artifactId: "patch", kind: "patch", relativePath: "a.patch" },
+          { artifactId: "pr", kind: "pr-draft", relativePath: "pr.json" },
+        ],
+        proposedBranch: "main",
+      }),
+    },
+    stdout: USAGE_LINE,
+    ...(stays ? { stays: "until signalled" } : {}),
+  });
+}
+
+/** Writes the database's two logins where the Hub reads them and provisions it. */
+export function provisionHub(
+  { config, run }: Program,
+  { writer, operator }: { writer: string; operator: string },
+  sources: object,
+) {
+  writeFileSync(config.recoveryUrlFile, writer);
+  writeFileSync(config.recoveryOperatorUrlFile, operator);
+  run("provision", { sources });
+}
+
+/** Writes below the host's state directory that the dispatcher is refused, as
+ * by a full disk. A program that it starts, such as git, is not refused. */
+export interface RefusedWrites {
+  /** What the system says of them. */
+  readonly code: "ENOSPC" | "EROFS" | "EIO";
+  /** Which files and directories, as a pattern of their path below the state
+   * directory. Without one, all, and the journal of effects too. */
+  readonly only?: string;
+}
+
+/** The part of the dispatcher's preload that refuses writes while `file` holds
+ * a `RefusedWrites`. One that lies in `<file>.armed` begins with the line in
+ * which the harness hands over the agent's result. */
+const refusingWrites = (file: string, state: string) => `
+const refusedAt = ${JSON.stringify(file)};
+const refusedBelow = ${JSON.stringify(`${state}/`)};
+const armRefusal = () => {
+  if (existsSync(refusedAt + ".armed")) renameSync(refusedAt + ".armed", refusedAt);
+};
+{
+  const fs = require("node:fs");
+  const { Database } = require("bun:sqlite");
+  const own = { appendFileSync, existsSync, readFileSync };
+  const read = JSON.parse;
+  const refuse = (what, path) => {
+    if (!own.existsSync(refusedAt) || !String(path).startsWith(refusedBelow)) return;
+    const { code, only } = read(own.readFileSync(refusedAt, "utf8"));
+    const name = String(path).slice(refusedBelow.length);
+    if (only !== undefined && !new RegExp(only).test(name)) return;
+    // A full disk still renames, and takes other bytes in a file's own blocks.
+    if ((what === "rename" || what === "overwrite") && code === "ENOSPC") return;
+    own.appendFileSync(refusedAt + ".log", what + " " + name + "\\n");
+    const said = what === "sqlite"
+      ? { ENOSPC: "SQLITE_FULL", EROFS: "SQLITE_READONLY", EIO: "SQLITE_IOERR_WRITE" }[code]
+      : code;
+    throw Object.assign(new Error(said + ": refused by the test, " + what), { code: said });
+  };
+  const { openSync, mkdirSync, renameSync: rename } = fs;
+  fs.openSync = (path, flags, ...rest) => {
+    if (/[wa+]/.test(String(flags ?? "r")))
+      refuse(flags === "r+" ? "overwrite" : "open", path);
+    return openSync(path, flags, ...rest);
+  };
+  fs.mkdirSync = (path, ...rest) => {
+    if (!own.existsSync(path)) refuse("mkdir", path);
+    return mkdirSync(path, ...rest);
+  };
+  fs.renameSync = (from, to) => {
+    refuse("rename", to);
+    return rename(from, to);
+  };
+  require("node:module").syncBuiltinESMExports();
+  const { query } = Database.prototype;
+  const guarded = new WeakSet();
+  Database.prototype.query = function (sql) {
+    const statement = query.call(this, sql);
+    if (/^\\s*(INSERT|UPDATE|DELETE)/i.test(sql) && !guarded.has(statement)) {
+      guarded.add(statement);
+      const run = statement.run;
+      const { filename } = this;
+      statement.run = (...values) => {
+        refuse("sqlite", filename);
+        return run.apply(statement, values);
+      };
+    }
+    return statement;
+  };
+}
+`;
+
 /** `publisher` is what its owner sets beside the least. */
 export async function openFirstRun(
   suite: Suite,
   program: Program,
   publisher: object = {},
   extra?: InstalledWith & { runner: Runner },
+  /** How many agents the host runs at once. */
+  slots = 1,
+  /** Shorten only `diskWaits().until` retry pauses in full-disk walks. */
+  diskRetriesSooner = false,
 ) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
   const apis = await openSources(config.instanceId);
+  apis.start.preload = SOONER_PRELOAD;
   const forgeRoot = at("forge");
   mkdirSync(forgeRoot);
   const forge = openForge(forgeRoot, REPO, FORGE_TOKEN);
@@ -139,10 +265,12 @@ export async function openFirstRun(
   // The owner's own `gh`, which the agent never sees, reads the issue.
   const gh = at("gh");
   const env = at("gh.env");
+  const slowGh = at("gh-slow");
   writeFileSync(
     gh,
     `#!/bin/sh
 /usr/bin/env >> '${env}'
+[ ! -e '${slowGh}' ] || /bin/sleep "$(/bin/cat '${slowGh}')"
 for last; do :; done
 case "$2 $last" in
   graphql*) exec /bin/cat '${cwd}/threads.json' ;;
@@ -162,7 +290,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
     model: "claude-sonnet-5-5",
     procedure: "do-item",
     minutes: 5,
-    slots: 1,
+    slots,
     ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
   }));
   if (extra) runners.splice(1, 0, extra.runner);
@@ -179,19 +307,21 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
       },
       repositories: { [REPO]: forge.clone },
       runners,
-      limit: 1,
+      limit: slots,
       git: suite.git,
       gh,
     }),
   );
 
-  // A minute between two renewals is three seconds here. No other time differs.
+  // A minute between two renewals is three seconds here, and an approval ends
+  // the pause of the publication that waits for it. No other time differs.
   const clock = at("renews-sooner.js");
   const killBeforeReport = at("kill-before-pull-report");
   const killPushAt = at("kill-push-at");
   const cutsFile = at("cuts.json");
   const restartGate = at("restart-gate");
   const exitReport = at("exit-report");
+  const refusedWrites = at("refused-writes.json");
   const heldReads = at("held-hub-reads");
   writeFileSync(
     clock,
@@ -202,9 +332,11 @@ const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
 const parse = JSON.parse;
+${refusingWrites(refusedWrites, state)}
 const cutsAt = ${JSON.stringify(cutsFile)};
 JSON.parse = (text, ...rest) => {
   const value = parse(text, ...rest);
+  if (/^[a-z]+[.][a-z.]*proposed$/.test(value?.kind)) armRefusal();
   if (/^[a-z]+[.][a-z.]*proposed$/.test(value?.kind) && existsSync(cutsAt)) {
     const [cut, ...later] = parse(readFileSync(cutsAt, "utf8"));
     if (cut?.path === ${JSON.stringify(ANSWER)})
@@ -269,10 +401,11 @@ globalThis.fetch = Object.assign((url, options) => {
   return fetch(url, options);
 }, fetch);
 const wait = globalThis.setTimeout;
+const pause = ${afterApproval(cwd)};
 globalThis.setTimeout = Object.assign(
-  (run, ms, ...rest) => wait(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
+  (run, ms, ...rest) => pause(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
   wait,
-);
+);${diskRetriesSooner ? `\nglobalThis.setTimeout = ${soonerDiskRetry()};` : ""}
 `,
   );
   const unit = openHostUnit({
@@ -429,7 +562,12 @@ globalThis.setTimeout = Object.assign(
     },
     /** Enroll the host, and give its owner a token for the controls. */
     async enroll() {
-      await programs().join();
+      await programs().join({
+        role: "dispatcher",
+        label: "runner",
+        scope: { repositories: [REPO], queues: ["default"] },
+        slots,
+      });
       writeFileSync(
         at("owner.json"),
         JSON.stringify({
@@ -504,6 +642,23 @@ globalThis.setTimeout = Object.assign(
           )
           .values(),
       ).flat(),
+    /** What the host said last of its room. */
+    limits: () => {
+      const [details] = readHub(config.databasePath, (db) =>
+        db
+          .query(
+            "SELECT details FROM observation WHERE source='host-status' ORDER BY observed_ms DESC,revision DESC LIMIT 1",
+          )
+          .values(),
+      ).flat();
+      return details === undefined
+        ? undefined
+        : (JSON.parse(String(details)).payload as {
+            readonly limitedBy?: string;
+            readonly usableSlots?: number;
+            readonly unplacedWork?: readonly object[];
+          });
+    },
     /** Every attempt of an issue, by how it ended. */
     attempts: (issue: Item) =>
       readHub(config.databasePath, (db) =>
@@ -561,6 +716,21 @@ globalThis.setTimeout = Object.assign(
     holdExitReport: () => writeFileSync(exitReport, ""),
     releaseExitReport: () => rmSync(exitReport, { force: true }),
     exitReportWaiting: () => existsSync(`${exitReport}.waiting`),
+    /** Each call of the host's gh takes `seconds` longer until released. */
+    slowGh(seconds = 0.4) {
+      writeFileSync(slowGh, String(seconds));
+      return {
+        [Symbol.dispose]: () => rmSync(slowGh, { force: true }),
+      };
+    },
+    /** Change the issue file that the host's gh reads, without telling the Hub. */
+    editIssue(issue: number, edit: object) {
+      const file = at(`issue-${issue}.json`);
+      writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...edit }),
+      );
+    },
     /** Hold world reads until their real request deadlines or until released. */
     holdHubReads() {
       writeFileSync(heldReads, "");
@@ -569,6 +739,25 @@ globalThis.setTimeout = Object.assign(
         [Symbol.dispose]: () => rmSync(heldReads, { force: true }),
       };
     },
+    /** Refuse the dispatcher's writes from now on, or from the next result that
+     * a harness hands over, until the answer is called. */
+    refuseWrites(refused: RefusedWrites, from: "now" | "answer" = "now") {
+      const armed = `${refusedWrites}.armed`;
+      writeFileSync(`${refusedWrites}.next`, JSON.stringify(refused));
+      renameSync(
+        `${refusedWrites}.next`,
+        from === "now" ? refusedWrites : armed,
+      );
+      return () => {
+        rmSync(armed, { force: true });
+        rmSync(refusedWrites, { force: true });
+      };
+    },
+    /** Every write that was refused so far. */
+    refusedWrites: () =>
+      existsSync(`${refusedWrites}.log`)
+        ? readFileSync(`${refusedWrites}.log`, "utf8").trim().split("\n")
+        : [],
     killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
       writeFileSync(killPushAt, step),
     /** Kill the dispatcher at each of these, one after the other. */

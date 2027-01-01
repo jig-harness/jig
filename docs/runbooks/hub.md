@@ -17,6 +17,7 @@ which actors can read, launch and publish.
 3. [Grant viewer access](../../packages/hub/README.md#let-a-viewer-in)
    separately. Verify repository scope and capabilities in Relay. A viewer
    who approves publishing or merges needs the capability for that action.
+   To let people sign in with Okta, follow [Connect Okta](connect-okta.md).
 
 ## Turn owner's chores on or off
 

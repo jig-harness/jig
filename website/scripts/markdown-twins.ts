@@ -589,7 +589,7 @@ export async function htmlToMarkdown(
 const DEMO = join(dist, "dashboard/demo");
 
 /** The built pages: `index.html` files, by route. */
-function pageFiles(dir: string): string[] {
+export function pageFiles(dir: string): string[] {
   if (dir === DEMO) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory()
@@ -600,8 +600,8 @@ function pageFiles(dir: string): string[] {
   );
 }
 
-const routeOf = (file: string): string =>
-  `/${relative(dist, file).split(sep).join("/")}`.replace(/index\.html$/, "");
+export const routeOf = (file: string, built = dist): string =>
+  `/${relative(built, file).split(sep).join("/")}`.replace(/index\.html$/, "");
 
 async function writeTwins(): Promise<number> {
   if (!existsSync(dist)) {

@@ -20,7 +20,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { withSource } from "../consumer.ts";
 import { branchPatternAmbiguity, tidyBranchName } from "../tracker/keys.ts";
-import { readOptionalOverlay } from "./overlay.ts";
+import {
+  driveOverlaySource,
+  driveOverlayValue,
+  readOptionalOverlay,
+} from "./overlay.ts";
 import { type BaseRule, parseConventions } from "./pr-conventions.ts";
 import {
   findPrTemplates,
@@ -258,8 +262,8 @@ function parseStacking(
   return { stacking, maxStackDepth };
 }
 
-function parseMarkReady(section: Record<string, unknown>): MarkReady {
-  const rawMarkReady = section.mark_ready ?? 1;
+function parseMarkReady(value: unknown): MarkReady {
+  const rawMarkReady = value ?? 1;
   if (
     !(
       rawMarkReady === "converged" ||
@@ -283,7 +287,7 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
   const { labelsFromIssue, reviewersFromIssue } = parseIssueMaps(section);
   const titleFormat = oneOf(section, "title_format", TITLE_FORMATS);
   const { stacking, maxStackDepth } = parseStacking(section);
-  const markReady = parseMarkReady(section);
+  const markReady = parseMarkReady(section.mark_ready);
   const instructions = parsePrInstructionsPath(section.instructions);
   if (!instructions.ok)
     throw new JigError("pr-policy-invalid", instructions.failure.reason);
@@ -316,6 +320,18 @@ export function prPolicy(): PrPolicy {
     return parsePrPolicy(overlay);
   } catch (e) {
     throw withSource(overlay, "pull_requests", e);
+  }
+}
+
+/** When the driver can summon the reviewers that only work on Ready PRs. */
+export function driveMarkReadySetting(): MarkReady {
+  try {
+    return parseMarkReady(driveOverlayValue("pull_requests", "mark_ready"));
+  } catch (error) {
+    throw new JigError(
+      "pr-policy-invalid",
+      `${error instanceof Error ? error.message : String(error)}: ${driveOverlaySource("pull_requests.mark_ready")}`,
+    );
   }
 }
 

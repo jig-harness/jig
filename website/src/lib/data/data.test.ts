@@ -18,8 +18,7 @@ import { parseProfiles } from "./profiles.ts";
 import { parseReadme } from "./readme.ts";
 import { parseSkills } from "./skills.ts";
 import { parseChangelog, parseRoadmap, roadmapAnchor } from "./whats-new.ts";
-import { sections } from "../source.ts";
-import { headingId } from "../view.ts";
+import { headingId, sections } from "../source.ts";
 import {
   MODULE_IDS,
   parseModule as auditModule,
@@ -451,6 +450,12 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(jobsByModule(f).get("M5")).toEqual(["guide", "catch", "knowledge"]);
   });
 
+  test("the plan and file stage lists epic planning as available", () => {
+    const actors = f.pipeline.find((s) => s.id === "a5")?.actors;
+    expect(actors).toContainEqual({ kind: "skill", name: "plan-epic" });
+    expect(actors?.filter((a) => a.kind === "todo")).toEqual([]);
+  });
+
   test("follow-up runners reach the site", () => {
     const actors = f.line.find((s) => s.id === "b7")?.actors ?? [];
     expect(actors.some((a) => "name" in a && a.name === "main")).toBe(false);
@@ -532,14 +537,16 @@ describe("the README", () => {
   const opening = (body: string) => `# Jig Harness\n\n${body}${runs}`;
 
   test("opens with the headline, then what Jig is", () => {
-    expect(r.opening.headline).toBe("From issue to merge.");
+    expect(r.opening.headline).toBe(
+      "Many changes at once, from issue to merge.",
+    );
     expect(r.opening.statement).toStartWith(
-      "Jig is a plugin for Claude Code and Codex",
+      "Jig is a system for running many coding agents",
     );
   });
 
   test("refuses a README that opens in another shape", () => {
-    const good = "**Head.**\n\nJig is this.";
+    const good = "**Head.**\n\nJig is this.\n\nYou can install it.";
     expect(parseReadme(opening(good)).opening.headline).toBe("Head.");
     expect(() => parseReadme(opening("Jig is this.\n\n**Head.**"))).toThrow(
       /bold headline/,

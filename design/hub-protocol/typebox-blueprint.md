@@ -443,6 +443,9 @@ export const ViewerCapability = Type.Union([
   Type.Literal("fleet.read"),
   Type.Literal("work.operate"),
   Type.Literal("fleet.admin"),
+  Type.Literal("work.merge"),
+  Type.Literal("hub.export"),
+  Type.Literal("teams.configure"),
 ]);
 
 export const ActorAttribution = Type.Object(
@@ -1175,10 +1178,31 @@ export const ViewerTokenIssueRequest = RequestEnvelope(
       repositories: Type.Optional(Type.Array(RepoSlug, { maxItems: 500 })),
       ttlMs: DurationMs,
       clientCorrelationId: Type.Optional(IdToken),
+      forAgent: Type.Optional(
+        Type.Object(
+          {
+            createTopics: Type.Boolean(),
+            topics: Type.Optional(Type.Array(SubjectId, { maxItems: 50 })),
+          },
+          { additionalProperties: false },
+        ),
+      ),
     },
     { additionalProperties: false },
   ),
 );
+
+/** Who a token is for: an agent, or `null` for a program. */
+export const AgentTermsShown = Type.Union([
+  Type.Object(
+    {
+      createTopics: Type.Boolean(),
+      namedTopics: Type.Integer({ minimum: 0, maximum: 50 }),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Null(),
+]);
 
 export const ViewerTokenIssuedReply = ReplyEnvelope(
   "viewer.token.issued",
@@ -1193,6 +1217,7 @@ export const ViewerTokenIssuedReply = ReplyEnvelope(
       clientCorrelationId: Type.Optional(IdToken),
       expiresAtMs: EpochMs,
       serverTimeMs: EpochMs,
+      forAgent: Type.Optional(AgentTermsShown),
     },
     { additionalProperties: false },
   ),
@@ -1253,6 +1278,7 @@ export const ViewerTokenListReply = ReplyEnvelope(
             createdAtMs: EpochMs,
             expiresAtMs: EpochMs,
             revokedAtMs: NullableEpochMs,
+            forAgent: Type.Optional(AgentTermsShown),
           },
           { additionalProperties: false },
         ),

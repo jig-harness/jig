@@ -22,6 +22,22 @@ when it is ready" and walk away.
 - **D26:** An installation with one host and one owner may opt in to sending
   merges with the publisher's existing GitHub identity.
 
+## Decision of 2026-12-29
+
+On the Hub, Merge is a tab of the Inbox and will be no page of its own, because a
+pull request that is ready is one more thing that waits for a person
+([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md),
+[design](topics-and-decisions.md#in-the-dashboard)). The act, its words and its
+checks stay as this page has them. The switch **Merge when ready** stands in
+Work too, where pull requests that are not ready are found: in the details of an
+open one, below Hold, Stop and Dispatch, with the words and reasons it has here.
+Work has no **Merge** button. A ready pull request has a link to the place where
+it is merged. The tab *Merges* has everything the page has, for
+[the pull requests that wait for the person](dispatch-dashboard.md#merge-on-the-hub).
+The page still stands. The menu, the notices and some links lead to it, until
+they lead to the tab, as links to an Inbox item already do
+([#5648](https://github.com/jig-harness/jig/issues/5648)).
+
 ## What the person sees
 
 The [Relay prototype](prototypes/relay-dashboard/README.md#try-a-merge) decides
@@ -76,7 +92,7 @@ At 390 px the right side is a page of its own, with the same controls:
 - **Lift hold** sends `work.release`
   ([`OP-VIEW-11`](hub-protocol/catalog-identity-and-sources.md)), for a hold or
   stop the Hub recorded. It lifts the one that the request names and leaves any
-  other in force. A request that names none lifts nothing. Any person with `work.operate` may lift it, whoever placed it. The Hub records who lifted it. A hold stays until a person
+  other in force. A request that names none lifts nothing. Any person with `work.read` and `work.operate` may lift it, whoever placed it. The Hub records who lifted it. A hold stays until a person
   lifts it. The merge wish stays ended. A hold label on GitHub is removed there.
 
 **On a phone** a person merges as on a computer: the press is a request, the

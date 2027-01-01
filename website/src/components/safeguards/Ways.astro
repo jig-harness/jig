@@ -1,0 +1,103 @@
+---
+// The same risk in the two ways to run Jig (WAYS in lib/safeguards.ts).
+import { WAYS } from "../../lib/safeguards.ts";
+---
+
+<table>
+  <thead>
+    <tr><th scope="col">What could go wrong</th><th scope="col">In your session</th><th scope="col">With a hub</th></tr>
+  </thead>
+  <tbody>
+    {
+      WAYS.map(({ risk, session, hub, link }) => (
+        <tr>
+          <th scope="row">
+            {risk}
+            {link && <a href={link.href}>{link.label}</a>}
+          </th>
+          <td data-way="In your session">{session}</td>
+          <td data-way="With a hub">{hub}</td>
+        </tr>
+      ))
+    }
+  </tbody>
+</table>
+
+<style>
+  table {
+    width: 100%;
+    margin-top: clamp(24px, 2.6vw, 36px);
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  th,
+  td {
+    padding: 16px 28px 16px 0;
+    border-top: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  thead th {
+    padding-block: 0 12px;
+    border-top: 0;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  thead th:first-child {
+    width: 27%;
+  }
+  tbody th {
+    font-weight: 670;
+    letter-spacing: -0.02em;
+  }
+  th a {
+    display: table;
+    margin-top: 2px;
+    font-size: 14px;
+    font-weight: 450;
+    letter-spacing: 0;
+  }
+  td {
+    color: var(--muted);
+  }
+  td:last-child {
+    color: var(--ink);
+  }
+  @media (width <= 760px) {
+    table,
+    tbody,
+    tr,
+    tbody th,
+    td {
+      display: block;
+    }
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    tr {
+      padding: 16px 0;
+      border-top: 1px solid var(--line);
+    }
+    tbody th,
+    td {
+      padding: 0;
+      border: 0;
+    }
+    td {
+      margin-top: 10px;
+    }
+    td::before {
+      content: attr(data-way);
+      display: block;
+      color: var(--accent);
+      font: 500 13px/1.6 var(--mono);
+    }
+  }
+</style>

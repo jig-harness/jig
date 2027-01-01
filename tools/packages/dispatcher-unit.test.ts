@@ -45,14 +45,16 @@ import {
 } from "../../packages/dispatcher/src/host/runners.ts";
 import { reportLimit } from "../../packages/dispatcher/src/host/quotas.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
-import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import {
   eventually,
   hasUserManager,
   unitProperties,
 } from "./dispatcher-host-fixture.ts";
 import { isAlive } from "./harness/session.ts";
-import { registerPackageTestUnit } from "./package-test-units.ts";
+import {
+  fixtureUnitLimits,
+  startGuardedUnit,
+} from "./package-test-unit-owner.ts";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "jig-unit-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -91,17 +93,6 @@ const run = (...command: string[]) => {
 };
 
 describe("the unit", () => {
-  test("starts exactly the command it is given", () => {
-    const unit = hostUnit(
-      ["/opt/a b/bun", 'x"y', "50%", "$HOME", "a\\b"],
-      "/home/a b/50%/agent.env",
-    );
-    expect(unit).toContain("EnvironmentFile=-/home/a b/50%%/agent.env\n");
-    expect(unit).toContain(
-      'ExecStart="/opt/a b/bun" "x\\"y" "50%%" "$$HOME" "a\\\\b"\n',
-    );
-  });
-
   // The properties are the unit's own; only the command is another.
   test.skipIf(!hasUserManager)(
     "ends what left the dispatcher's group when the dispatcher is killed, and starts it again",
@@ -114,18 +105,25 @@ describe("the unit", () => {
       );
       const properties = unitProperties();
       expect(properties).toContain("KillMode=mixed");
-      const name = `jig-unit-test-${crypto.randomUUID()}`;
-      registerPackageTestUnit(`${name}.service`);
-      const started = run(
-        "systemd-run",
-        "--user",
-        "--quiet",
-        "--collect",
-        `--unit=${name}`,
-        ...properties.flatMap((property) => ["-p", property]),
-        program,
+      const name = `jig-unit-test-${crypto.randomUUID()}.service`;
+      using _owner = startGuardedUnit(
+        name,
+        { directory: scratch, program },
+        (dependencies) => {
+          const started = run(
+            "systemd-run",
+            "--user",
+            "--quiet",
+            "--collect",
+            `--unit=${name}`,
+            ...[...properties, ...dependencies, ...fixtureUnitLimits].flatMap(
+              (property) => ["-p", property],
+            ),
+            program,
+          );
+          expectSpawnExit(started, 0, "systemd-run");
+        },
       );
-      expectSpawnExit(started, 0, "systemd-run");
       const seen = (who: string) =>
         readFileSync(pids, "utf8")
           .split("\n")
@@ -981,6 +979,13 @@ describe("a configuration", () => {
     expectSpawnExit(outside, 1, "run outside the unit");
     const refusal = "Only the unit starts the loop";
     expect(outside.stderr).toContain(refusal);
-    expect(start(`${IN_UNIT}=1`).stderr).not.toContain(refusal);
+    const inOldUnit = start(`${IN_UNIT}=1`);
+    expect(inOldUnit.stderr).not.toContain(refusal);
+    expect(inOldUnit.stdout).toContain('{"event":"unit-outdated"');
+    const [current = ""] = unitProperties();
+    expect(current).toStartWith(`Environment=${IN_UNIT}=`);
+    const inUnit = start(current.replace("Environment=", ""));
+    expect(inUnit.stderr).not.toContain(refusal);
+    expect(inUnit.stdout).not.toContain("unit-outdated");
   });
 });

@@ -33,8 +33,9 @@ into the site alone ([Which document wins](README.md#which-document-wins)).
 - **An agent.** A coding agent sent to the site. It reads the Markdown copy
   the site serves beside each page.
 - **The head of information security (CISO).** They decide what an agent may
-  reach. They ask what data leaves, who holds the credentials and what is
-  missing. Each point on a page for them states its own gap.
+  reach. They ask what data leaves and who holds the credentials. A limit they
+  have to act on, such as the operating system a part needs, stands inside the
+  sentence it limits.
 
 The Security page serves the head of information security. The other visitor
 pages serve the evaluator. Reference pages serve the adopter and the agent.
@@ -296,10 +297,11 @@ is, and "well" promises nothing a reader can check.
 
 After:
 
-> Jig is a plugin for Claude Code and Codex. With it, your coding agent can
-> take an issue to a pull request that is ready to merge.
+> Jig is a system for running many coding agents on a team's repositories.
+> They build, check and repair several changes at the same time. A person
+> answers their questions and decides when to merge.
 
-The first sentence says what kind of thing Jig is, in a word the reader
-already has. The second says what it does, with the agents' names, and ends
-where a person takes over. The README gives the term of art, a
-[harness](../GLOSSARY.md), after these.
+The first sentence says what kind of thing Jig is, in words the reader
+already has. The second says what the agents do, and the third where a person
+takes over. The README says next what a reader can install, and gives the term
+of art, a [harness](../GLOSSARY.md), after that.

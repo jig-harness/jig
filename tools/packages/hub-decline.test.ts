@@ -1,4 +1,7 @@
-import { Database } from "bun:sqlite";
+import { unreadable } from "./hub-two-hosts-fixture.ts";
+import type { IssueSource } from "../../packages/hub/src/program/issue-offers.ts";
+import { placeNotes } from "../../packages/hub/src/storage/place-waits.ts";
+import { databaseAt } from "../design/hub-storage-fixture.ts";
 import { expect, test } from "bun:test";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
@@ -186,6 +189,94 @@ test("an explicit decline hands off before expiry and only the other host can cl
   ).toMatchObject({
     host: { hostId },
   });
+});
+
+test("a declined dispatch keeps how long it waited for a free place", async () => {
+  await using offers = await openOffers();
+  const { hub, scratch, feed } = offers;
+  await offers.join();
+  const second = openHost(scratch, hub, "second");
+  await second.join({ ...request, scope: SCOPE, totalSlots: 1 });
+  const other = feedOf(second, hub, scratch);
+  await feed.poll(null);
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId, "no-capacity")).toMatchObject({
+    status: 200,
+  });
+  using db = databaseAt(hub.config.databasePath);
+  const kept = (family: string) =>
+    db
+      .query<{ entity: string; occurred_ms: number; body: string }, [string]>(
+        "SELECT entity,occurred_ms,body FROM event_record WHERE family=?",
+      )
+      .all(family)
+      .map(({ entity, occurred_ms, body }) => [
+        entity,
+        Number(occurred_ms),
+        JSON.parse(body),
+      ]);
+  const sinceMs = scratch.clock.now();
+  const reoffer = async (source: IssueSource = offers.source) => {
+    const places = placeNotes();
+    await reofferDispatches(
+      {
+        storage: hub.hub,
+        clock: { wallMs: scratch.clock.now },
+        random: randomBytes,
+        inTurn: offers.inTurn,
+      },
+      source,
+      new AbortController().signal,
+      places,
+    );
+    return places;
+  };
+  const places = await reoffer();
+  expect(places).toEqual({
+    ...placeNotes(),
+    waiting: [WORK_ID],
+  });
+  await hub.hub.keepPickups([], [], places);
+  expect(kept("place-wait")).toEqual([
+    [WORK_ID, sinceMs, { repositories: ["1001"], seenMs: sinceMs, version: 1 }],
+  ]);
+  await other.poll(null);
+  // The other host has room, but the Hub can't make the offer now.
+  for (const source of unreadable(offers.source)) {
+    await hub.hub.keepPickups([], [], await reoffer(source));
+    expect(kept("place-wait")).toHaveLength(1);
+    expect(kept("ended-wait")).toEqual([]);
+  }
+  scratch.advance(60_000);
+  // The new offer itself ends the wait.
+  expect(await reoffer()).toEqual(placeNotes());
+  expect(kept("place-wait")).toEqual([]);
+  expect(kept("ended-wait")).toEqual([
+    [WORK_ID, sinceMs + 60_000, { reason: "place", sinceMs, version: 1 }],
+  ]);
+  expect((await other.poll(null)).events).toHaveLength(1);
+});
+
+test("a declined dispatch without a pickup label waits in the running loop too", async () => {
+  await using offers = await openOffers();
+  const { hub, scratch, feed } = offers;
+  await offers.join();
+  const second = openHost(scratch, hub, "second");
+  await second.join({ ...request, scope: SCOPE, totalSlots: 1 });
+  await feed.poll(null);
+  const { offerId } = await offers.dispatch(ISSUE);
+  await decline(offers, offerId, "no-capacity");
+  await using _scheduler = schedule(offers);
+  using db = databaseAt(hub.config.databasePath);
+  expect(
+    await eventually(
+      "the wait",
+      () =>
+        db
+          .query("SELECT entity FROM event_record WHERE family='place-wait'")
+          .get() ?? undefined,
+    ),
+  ).toEqual({ entity: WORK_ID });
 });
 
 test("late declines leave expired and claimed offers alone", async () => {
@@ -393,14 +484,14 @@ test("a pickup decline is not lifted by a review or follow-up ending, even once 
       undefined,
       WORK_ID,
     );
-  expect(pick()).toEqual({ why: "no-capacity" });
+  expect(pick()).toEqual({ why: "no-capacity", lacks: "waiting" });
   for (const pullWork of pullWorks) {
     storeWork(hub, (db) =>
       db.run("UPDATE attempt SET terminal='completed' WHERE work_id=?", [
         pullWork,
       ]),
     );
-    expect(pick()).toEqual({ why: "no-capacity" });
+    expect(pick()).toEqual({ why: "no-capacity", lacks: "waiting" });
   }
   storeWork(hub, (db) =>
     db.run("UPDATE attempt SET terminal='completed' WHERE work_id=?", [
@@ -658,8 +749,25 @@ test("a declined dispatch whose issue stays open is offered again", async () => 
   await offers.join();
   const { offerId } = await offers.dispatch(ISSUE);
   expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  // It goes on by itself, so Work does not ask a person to start it.
+  const reads = createRecoveredWorkProjection({
+    storage: offers.hub.hub,
+    repositories: [{ repositoryId: String(REPO_ID), repoId: ISSUE.repo }],
+    now: offers.scratch.clock.now,
+  });
+  expect(
+    await reads["work.show"]({ workId: WORK_ID }, {
+      access: { repositories: [ISSUE.repo], visibleHostIds: [] },
+      signal: new AbortController().signal,
+    } as unknown as ViewerReadContext),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      row: { reason: expect.not.stringContaining("Choose Dispatch") },
+    },
+  });
   // The first offer was stored while its key named the source instance.
-  using db = new Database(offers.hub.config.databasePath);
+  using db = databaseAt(offers.hub.config.databasePath);
   const keys = () =>
     db
       .query(

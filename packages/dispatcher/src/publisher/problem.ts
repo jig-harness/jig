@@ -45,6 +45,19 @@ export class LinearRateLimited extends RateLimited {
   }
 }
 
+/** Jira refused a request for a spent quota, before applying it. */
+export class JiraRateLimited extends RateLimited {
+  constructor(httpStatus: 403 | 429, retryAfterMs?: number) {
+    super("Jira rate limit", retryAfterMs, httpStatus);
+  }
+}
+
+/** Whether an issue's own tracker asks to be left alone for a while. */
+export const isTrackerLimit = (
+  error: unknown,
+): error is LinearRateLimited | JiraRateLimited =>
+  error instanceof LinearRateLimited || error instanceof JiraRateLimited;
+
 /** GitHub refused a request for a rate limit, primary or secondary. A
  * GraphQL refusal comes in an answer of status 200, and names no status. */
 export class GitHubRateLimited extends RateLimited {
@@ -52,6 +65,13 @@ export class GitHubRateLimited extends RateLimited {
     super("GitHub rate limit", retryAfterMs, httpStatus);
   }
 }
+
+/** The reasons by which a stored refusal is known again as a limit's. */
+export const RATE_LIMITS: ReadonlySet<string> = new Set([
+  "Linear rate limit",
+  "GitHub rate limit",
+  "Jira rate limit",
+]);
 
 /** How long GitHub asks to wait: its `Retry-After`, or the reset of a spent
  * limit. The reset is a time on GitHub's clock, which the answer's date shows. */

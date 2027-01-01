@@ -1,12 +1,18 @@
 // Scope: what an offered issue says now, read from its forge with the host's
 // own gh. A worker sees it only through the attempt's snapshot.
+import type { AuthorTrust } from "@jig/protocol/author-trust";
 import {
   DEFAULT_HOLD_LABELS,
   matchedHoldLabel,
 } from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import { ghCall, type GhArgs } from "../gh-calls.ts";
-import { ProgramFailed, runGh, ToolFailed } from "./process.ts";
+import {
+  AnswerUnreadable,
+  ProgramFailed,
+  runGh,
+  ToolFailed,
+} from "./process.ts";
 
 /** How one issue read runs its `gh` call: plain, or with the answer's headers
  * (`--include`) for a reader of rate-limit headers. */
@@ -22,6 +28,7 @@ export type Issue = NonNullable<WorkerSnapshotFile["tracker"]>;
 
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
+const COMMENT_LIMIT = 8_192;
 const LABEL_LIMIT = 64;
 export const CUT = "\n[The rest is cut off here.]";
 
@@ -32,6 +39,27 @@ export const clip = (text: string, limit: number, mark = "") =>
 
 /** An issue's description as a worker's snapshot holds it. */
 export const snapshotBody = (text: string) => clip(text, BODY_LIMIT, CUT);
+
+/** A comment as a worker's snapshot holds it: its author's words alone, and
+ * beside them whether some are missing. One without a text is left out. */
+export function snapshotComment(
+  author: string,
+  written: string,
+  createdAtMs: number,
+  authorTrust: AuthorTrust,
+): NonNullable<Issue["comments"]> {
+  const body = written.trim();
+  if (!body) return [];
+  return [
+    {
+      author: clip(author, 128),
+      body: clip(body, COMMENT_LIMIT),
+      createdAtMs,
+      authorTrust,
+      ...(body.length > COMMENT_LIMIT ? { clipped: true as const } : {}),
+    },
+  ];
+}
 
 /** Why a GitHub pickup may not launch on the issue as GitHub shows it now. An
  * assignee is no reason: the Hub offers assigned issues too, and the host does
@@ -80,7 +108,7 @@ function parsed(printed: string): unknown {
   try {
     return JSON.parse(printed);
   } catch {
-    throw new ToolFailed("The forge's answer cannot be read");
+    throw new AnswerUnreadable("The forge's answer cannot be read");
   }
 }
 
@@ -141,7 +169,7 @@ export async function readIssue(
   );
   const shown = parsed(await reader.run(args));
   if (!isForgeIssue(shown))
-    throw new ToolFailed("The forge's answer cannot be read as an issue");
+    throw new AnswerUnreadable("The forge's answer cannot be read as an issue");
   if (shown.pull_request && !mayBePull)
     throw new ProgramFailed("The forge did not answer with an issue");
   // A forge answers for a moved issue from its new repository.

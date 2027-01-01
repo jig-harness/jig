@@ -33,6 +33,7 @@ import {
   type WorkerCancelNotice,
   type WorkerRefusedReply,
 } from "@jig/protocol/contract";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import {
   type Group,
@@ -41,6 +42,7 @@ import {
   ProgramFailed,
   StillRunning,
 } from "./process.ts";
+import { RequestLimited } from "./request-limit.ts";
 
 /** What the harness gets to end its agent after a cancel. */
 export const CLEANUP_MS = 15_000;
@@ -48,8 +50,15 @@ export const CLEANUP_MS = 15_000;
 const SIGNAL_MS = 5_000;
 const HANDSHAKE_MS = 10_000;
 const FRAME_LIMIT = 1 << 20;
+/** How much of what a harness writes to standard error is held. */
+const OUTPUT_LIMIT = 256 << 10;
+const CLOSE_MS = 1_000;
 /** The exit code of a harness that was killed, as a shell gives it. */
 const KILLED = 137;
+
+/** What a person does about a harness that is not the one this host names. */
+const UPGRADE =
+  "Install the release this host should run with `jig upgrade --release <folder>`, or with `jig install --release <folder> --trust-key <file> --git <absolute path>` and the options of the tested set if the installed one does not verify (plugin/RECORDS.md), and put its digests into the host's configuration";
 
 export interface HarnessRelease {
   readonly program: string;
@@ -104,6 +113,12 @@ export type Answer =
   | { readonly kind: "asked"; readonly question: Question }
   /** The session ended without a word. */
   | { readonly kind: "ended" };
+
+/** How soon a harness asks again for evidence whose reader named no time. */
+const ASK_AGAIN_MS = 5_000;
+const DAY_MS = 24 * 60 * 60_000;
+const askAgainMs = ({ waitMs = ASK_AGAIN_MS }: RequestLimited) =>
+  Math.min(DAY_MS, Math.max(0, Math.ceil(waitMs)));
 
 const installationToolName = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
@@ -199,6 +214,49 @@ function frameReader(output: NodeJS.ReadableStream) {
   };
 }
 
+let draining: Promise<void> | undefined;
+/** Settles when this process can write its standard error again, or when that
+ * broke: no program waits for a reader that is gone. All wait for the same. */
+function errorsDrained(): Promise<void> {
+  const settle = () => {
+    draining = undefined;
+  };
+  draining ??= once(process.stderr, "drain").then(settle, settle);
+  return draining;
+}
+
+/** Pass a program's standard error on, and keep its end. The program waits
+ * while nobody reads this process's own. */
+function outputTail(stream: NodeJS.ReadableStream) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let isCut = false;
+  stream.on("data", (chunk: Buffer) => {
+    if (!process.stderr.write(chunk)) {
+      stream.pause();
+      void errorsDrained().then(() => stream.resume());
+    }
+    chunks.push(chunk);
+    size += chunk.length;
+    while (size - (chunks[0]?.length ?? size) > OUTPUT_LIMIT) {
+      size -= chunks.shift()?.length ?? 0;
+      isCut = true;
+    }
+  });
+  const { promise: closed, resolve } = Promise.withResolvers<void>();
+  stream.on("close", () => resolve());
+  // A pipe that breaks ends the text and no attempt.
+  stream.on("error", () => resolve());
+  /** The end of it once the program is gone. A first line that may lack its
+   * start is left out, because nobody could tell a secret in it. */
+  return async () => {
+    await within(closed, CLOSE_MS);
+    const text = Buffer.concat(chunks).toString("utf8");
+    const line = text.indexOf("\n") + 1;
+    return { text: isCut ? (line ? text.slice(line) : "") : text, isCut };
+  };
+}
+
 /** `promise`, or undefined after `ms`. */
 async function within<T>(
   promise: Promise<T>,
@@ -260,11 +318,12 @@ export async function startHarness(
       ...extraEnv,
       ...signIn,
       JIG_CHECKOUT_GIT: checkoutGit,
+      JIG_REVIEW_REJECTED: "1",
       ...(apart?.group.agentPath && {
         JIG_ATTEMPT_AGENT_GROUP: apart.group.agentPath,
       }),
     },
-    stdio: ["pipe", "pipe", "inherit"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
   const { pid } = child;
   if (pid === undefined) {
@@ -272,6 +331,7 @@ export async function startHarness(
     throw new ProgramFailed(`The harness did not start: ${error.message}`);
   }
   const next = frameReader(child.stdout);
+  const output = outputTail(child.stderr);
   const { promise: exited, resolve } = Promise.withResolvers<number | null>();
   child.on("exit", (code) => resolve(code));
   // A harness that is gone says so by its exit.
@@ -310,7 +370,19 @@ export async function startHarness(
     } catch (error) {
       const said = error instanceof Error ? error.message : "unknown";
       const reason = said.slice(0, 256);
-      send("error", { code: "dependency-unavailable", reason }, asked);
+      const isStale =
+        error instanceof HubRefusal && error.code === "stale-revision";
+      send(
+        "error",
+        {
+          code: isStale ? "stale-revision" : "dependency-unavailable",
+          reason,
+          ...(error instanceof RequestLimited
+            ? { retryMs: askAgainMs(error) }
+            : {}),
+        },
+        asked,
+      );
     }
   }
 
@@ -345,7 +417,11 @@ export async function startHarness(
     }
   }
 
-  type OptionalFeature = "questions" | "followupQuestions" | "testPostgres";
+  type OptionalFeature =
+    | "questions"
+    | "followupQuestions"
+    | "testPostgres"
+    | "authorTrust";
   async function greet(
     more: { readonly managedMode: boolean } & Partial<
       Record<OptionalFeature, true>
@@ -367,22 +443,26 @@ export async function startHarness(
     /** Undefined when this process ended before it could be named. */
     name,
 
+    output,
+
     /** Why this harness may not run the host's orders, or undefined. */
     async handshake(
       workflow: Workflow,
     ): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
-      const reply = await greet();
-      if (isErrorEnvelope(reply)) {
-        const refusal = refusalOf(reply);
-        return refusal.toolUnavailable
-          ? refusal
-          : { ...refusal, reason: `${refusal.code}: ${refusal.reason}` };
-      }
       const incompatible = (reason: string) => ({
         kind: "refused" as const,
         code: "version-incompatible",
-        reason,
+        reason: `${reason}. ${UPGRADE}`,
       });
+      const reply = await greet();
+      if (isErrorEnvelope(reply)) {
+        const refusal = refusalOf(reply);
+        if (refusal.toolUnavailable) return refusal;
+        const reason = `${refusal.code}: ${refusal.reason}`;
+        return refusal.code === "version-incompatible"
+          ? { ...refusal, ...incompatible(reason) }
+          : { ...refusal, reason };
+      }
       if (!isHarnessHandshakeReply(reply))
         return incompatible("The harness did not answer the handshake");
       const { harnessDigest, supportedWorkflows, ready } = reply.payload;

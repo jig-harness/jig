@@ -79,7 +79,7 @@ type Env = Readonly<Record<string, string>>;
 /** How long an idle account goes without asking its provider. The page calls a
  * reading old after five minutes. */
 const IDLE_READ_MS = 240_000;
-const isCodexRunner = (kind: Runner["kind"]) => kind === "codex";
+export const isCodexRunner = (kind: Runner["kind"]) => kind === "codex";
 
 /** Why a runner is passed over: its account's limit, or its sign-in. */
 export interface Skip {
@@ -401,6 +401,15 @@ export function openRunners(options: RunnersOptions) {
     return found.every((cap) => cap && cap.untilMs > clock.now())
       ? found[0]?.reason
       : undefined;
+  }
+
+  /** The first of `candidates` that the Hub keeps back, and why. */
+  function keptBackOf(candidates: readonly Runner[]): string | undefined {
+    for (const { name } of candidates) {
+      const cap = caps.get(name);
+      if (cap && cap.untilMs > clock.now()) return `${name}: ${cap.reason}`;
+    }
+    return undefined;
   }
 
   function expireSkip(runner: Runner, now: number): boolean {
@@ -882,6 +891,7 @@ export function openRunners(options: RunnersOptions) {
     accountWaiting,
     spendCapped,
     spendCapOn,
+    keptBackOf,
     skippedRunners,
     needsSkipCheck: () =>
       reported.size > 0 ||
@@ -964,6 +974,7 @@ export type AttemptRunners = Pick<
   | "accountWaiting"
   | "spendCapped"
   | "spendCapOn"
+  | "keptBackOf"
   | "capacityUntil"
   | "ready"
   | "learn"

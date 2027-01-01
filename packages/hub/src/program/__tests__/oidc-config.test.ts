@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ViewerCapability } from "@jig/protocol/contract";
 import { clientSecret, readOidc } from "../oidc-config.ts";
 
 const grant = {
@@ -37,17 +38,56 @@ test("the mapping is read as it is written, in one order", () => {
   ).toMatchObject({ endpointHosts: [], groupGrants: [] });
 });
 
+test("a group may see the machines of its teams", () => {
+  const teams = {
+    ...grant,
+    capabilities: ["health.read", "work.read"],
+    fleetScope: "team-scoped",
+  };
+  expect(readOidc({ ...oidc, groupGrants: [teams] }, HUB)).toMatchObject({
+    groupGrants: [teams],
+  });
+});
+
 const mapped = (change: object) => ({
   ...oidc,
   groupGrants: [{ ...grant, ...change }],
 });
 
+test("a group can give the rights to see and to operate, and no other right", () => {
+  // Every right has to be named here, so a new one is decided on purpose.
+  const given: Record<ViewerCapability, boolean> = {
+    "work.read": true,
+    "health.read": true,
+    "fleet.read": true,
+    "work.operate": true,
+    "work.merge": false,
+    "fleet.admin": false,
+    "hub.export": false,
+    "teams.configure": false,
+  };
+  for (const [right, may] of Object.entries(given)) {
+    const read = () => readOidc(mapped({ capabilities: [right] }), HUB);
+    if (may) expect(read).not.toThrow();
+    else expect(read).toThrow(`${right} is given per person`);
+  }
+});
+
 test.each([
   ["work.merge", mapped({ capabilities: ["work.read", "work.merge"] })],
   ["fleet.admin", mapped({ capabilities: ["fleet.admin"] })],
+  ["hub.export is given per person", mapped({ capabilities: ["hub.export"] })],
+  [
+    "teams.configure is given per person",
+    mapped({ capabilities: ["teams.configure"] }),
+  ],
   ["capabilities", mapped({ capabilities: ["work.write"] })],
   ["capabilities", mapped({ capabilities: [] })],
-  ["fleetScope", mapped({ fleetScope: "team-scoped" })],
+  ["fleetScope", mapped({ fleetScope: "owned" })],
+  [
+    "team-scoped needs health.read or fleet.read",
+    mapped({ fleetScope: "team-scoped", capabilities: ["work.read"] }),
+  ],
   ["group", mapped({ group: "" })],
   ["repositories", mapped({ repositories: ["Sample/Widgets"] })],
   ["repositories", mapped({ repositories: "every" })],

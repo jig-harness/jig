@@ -434,15 +434,21 @@ describe("parseRoundInput", () => {
   });
 
   it("marks an unknown severity unmeasured rather than non-severe", () => {
-    expect(roundEvidence([], [{ path: "a.ts", severity: "unknown" }])).toEqual({
+    expect(
+      roundEvidence([], [{ path: "a.ts", severity: "unknown" }]),
+    ).toMatchObject({
       paths: ["a.ts"],
       severe: null,
     });
-    expect(roundEvidence([], [{ path: "a.ts", severity: "medium" }])).toEqual({
+    expect(
+      roundEvidence([], [{ path: "a.ts", severity: "medium" }]),
+    ).toMatchObject({
       paths: ["a.ts"],
       severe: false,
     });
-    expect(roundEvidence([], [{ path: "a.ts", severity: "high" }])).toEqual({
+    expect(
+      roundEvidence([], [{ path: "a.ts", severity: "high" }]),
+    ).toMatchObject({
       paths: ["a.ts"],
       severe: true,
     });

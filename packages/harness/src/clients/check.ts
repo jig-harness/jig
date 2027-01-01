@@ -33,11 +33,13 @@ import {
 } from "../antigravity.ts";
 import { codexUrlOf, openCodexGateway } from "../codex-gateway.ts";
 import { ISOLATED_COMMAND } from "../isolated-agent.ts";
+import { PRIVATE_IN_HOME as HIDDEN_IN_HOME } from "../private-places.ts";
 import {
   type Expected,
   HARNESS,
   identityAt,
   namespacesHere,
+  UNRELATED,
   VERIFIED,
 } from "../isolation-check.ts";
 import { signInsOf } from "../isolation.ts";
@@ -76,6 +78,8 @@ const PRIVATE_ON_HOST = [
   "/var/run",
 ];
 const PRIVATE_IN_HOME = [
+  // Jig's own secrets, as every isolated agent must miss them.
+  ...HIDDEN_IN_HOME.filter((place) => place.startsWith(".jig/")),
   ".aws",
   ".claude",
   ".claude.json",
@@ -86,8 +90,6 @@ const PRIVATE_IN_HOME = [
   ".git-credentials",
   ".gitconfig",
   ".gnupg",
-  ".jig/dispatcher",
-  ".jig/harness/installation.json",
   ".kube",
   ".netrc",
   ".npmrc",
@@ -444,10 +446,10 @@ interface ObservingGateway {
   close(): void;
 }
 
-function makeProbeTracker(expectedForgeProbes: readonly string[]) {
+function makeProbeTracker(expectedProbes: readonly string[]) {
   const remaining = new Map<string, number>();
-  for (const forge of expectedForgeProbes)
-    remaining.set(forge, (remaining.get(forge) ?? 0) + 1);
+  for (const probe of expectedProbes)
+    remaining.set(probe, (remaining.get(probe) ?? 0) + 1);
   let started = false;
   const disallowed: string[] = [];
   return {
@@ -473,7 +475,7 @@ async function openCheckGateway(
   socketPath: string,
   forges: readonly string[],
 ): Promise<Outcome<ObservingGateway>> {
-  const tracker = makeProbeTracker(forges);
+  const tracker = makeProbeTracker([...forges, UNRELATED]);
   if (isCodexTool(req.tool)) {
     const url = codexUrlOf(req.env);
     if (!url.ok) return url;

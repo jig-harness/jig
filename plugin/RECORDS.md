@@ -116,6 +116,20 @@ person, so it can be `null` and `gaps` never explains that: the round's
 comments were not all read, or the mark was already unknown and the round read
 no comment.
 
+An entry may also carry optional `grounds`, the reading for every severe
+finding (`high` or `blocker`) the round enumerated: beside its `severity`,
+`status` is `present`, `absent` or `unreadable`, and the four `grounds`
+(`where`, `what`, `when`, `soWhat`) each read the same. A text that cannot be
+read is `unreadable`, never `absent` or `present`. It is a recorded
+observation only: no outcome, ladder verdict, brake, park or exit code reads
+it, and an old record without the field still loads. The drive's keyed
+`ladderVerdicts` can carry `severity`, an automatic field reading in
+`grounds`, or the pass's aggregate judgment in `passGrounds`. For an
+absent reading with a measured ladder round, `loweredStance` records the
+counterfactual with the same policy and inputs. An entry with `observed: true`
+holds the pass's judgment of a finding the ladder did not judge; its stance is
+always `declined`, so it admits no hold.
+
 No gate, brake or re-arm reads these records, and they cost nothing else its
 place. A ledger too large for its comment first keeps the newest three entries
 and then none, before any other field is cut. `cut` names either, unless the
@@ -361,7 +375,7 @@ forget the trusted key: a person who knows what happened to it removes
 | `protocolVersion` | The version of the messages the harness and its callers exchange |
 | `harness.operations` | The [protocol operations](https://github.com/jig-harness/jig/blob/main/design/hub-protocol/catalog-host-and-worker.md) this harness offers |
 | `harness.builds` | The digest of the program for each platform (`linux-x64`: Bun's names for the operating system and the processor) |
-| `tools` | For each agent tool (`claude-code` or `codex`), the one plugin it was tested with, by version and digest, and the operations that plugin needs |
+| `tools` | For each agent tool (`claude-code`, `codex` and any other the harness starts), the one plugin it was tested with, by version and digest, and the operations that plugin needs |
 | `signature` | A signature made with Ed25519, a standard public-key signature scheme, in base64 (`value`), and the digest of the public key that checks it (`keyId`) |
 
 The signature covers the line `jig-release-manifest/v1`, a newline, and
@@ -393,13 +407,19 @@ and `.orphaned_at`, are left out.
 | --- | --- |
 | `harness`, `manifest` | The program and the manifest in use, each by absolute path and digest (the manifest's is of its exact bytes) |
 | `trustedKey` | The public key releases are checked with, the base64 of its SPKI (SubjectPublicKeyInfo) DER form. The first install sets it; a later one must be signed with the same key |
-| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path, and the digest the program had at the install. Managed work is refused once the plugin copy is not the one the manifest pins or the program's bytes changed, as they do when the tool updates itself; installing again pins the program as it is then |
+| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path, and the digest the program had at the install. Managed work is refused once the plugin copy is not the one the manifest pins or the program's bytes changed, as they do when the tool updates itself; installing again pins the program as it is then. `clientVersion` is optional: the version of a program that `jig clients update` or `rollback` put in use (`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`). An install or upgrade leaves it out again |
 | `programs` | Git and, when the install named it, GitHub's `gh`, by absolute path |
 | `forges` | Each code host the harness may read, with the address of its API: `https`, or `http` on the machine's own loopback address |
 | `dependencyDirs` | Optional. Plain directory names (`^[A-Za-z0-9._-]{1,64}$`, each once, never `.`, `..` or `.git` in any letter case) whose installed contents a prepared worktree may hold when git ignores them ([rule](https://github.com/jig-harness/jig/blob/main/packages/README.md#installed-dependencies)). Left out, no directory is accepted. Each `jig install` states it anew with `--dependencies <directory name>` |
 
 Every object in both is closed: a field this page does not name, or a value of
-another type, is refused.
+another type, is refused. The launcher knows the tools `claude-code` and
+`codex`. In both files it passes over an entry under another name, so a release
+that lists more tools still runs. The name must be lower-case letters and
+digits in words joined by single hyphens, begin with a letter and have at most
+64 characters, and the rest of the entry must have the form above; the launcher
+then uses nothing of it. When the record names tools and none the launcher
+knows, it refuses and says so.
 
 **What a reader checks.** Each of these files must be a regular file at an
 absolute path, not a symbolic link, owned by this user or the administrator
@@ -550,6 +570,7 @@ readable and keep their time-based answer binding.
 | `epic-acceptance-verdict`    | a comment on an epic, with its verdict marker on the last line | Markdown                                                                                                                                                                                                                                                                                                                                                                                                          | outside Jig: a person accepting the epic; read by `harness:shared/epic-closure.ts`                                                                                                                                                                                                                   | write-verified authors only; an invalid newer verdict blocks older verdicts                                                                                                                                                                                                                                                      |
 | `epic-sweep` | a comment presenting epic closure proposals | Markdown with a digest of the proposed rows | `harness:shared/pickup/epic-sweep-plan.ts` | an acceptance applies to the proposal with the matching digest |
 | `epic-waiver` | a comment on each epic the person accepted for closure | Markdown with a link to the reply and the marker on the last line | `harness:shared/epic-closure.ts` | write-verified authors, or the adapter's own read-back of the waiver it posted. A rejection or invalid newest verdict still blocks closure |
+| `epic-closing` | a comment of the epic sweep: on an epic it closes on its verdict, on a child it moves out, or with operator steps on the standing person-checks list | Markdown, and a marker with the confirmation link's digest, on a child or the list also the epic's key, and on a child moved under a verdict its state | `harness:shared/epic-closure.ts` | write-verified authors. It keeps a repeated closure from commenting twice and says which state of a child was confirmed; the epic's and the child's own state say whether it closed or moved |
 | `epic-acceptance-meta` | a comment on an epic paired with the last-line `epic-acceptance-verdict` marker (`<!-- jig-epic-acceptance … -->`) | record envelope, `v: 1`, epic key, `verdict`, `epicDescHash`, `baseHead`, `childWatermark`, child buckets (`completed`, `abandoned`, `open`, `personTails`, `ordinaryTails`), `statusEntries` (`plan`, `roadmap`) and `manualOps` | `harness:shared/epic-closure.ts` | write-verified unedited comments only; any tracker-owned `editedAt`, malformed envelope, verdict disagreement or unverifiable author makes the newest verdict `invalid` without falling back to older verdicts |
 | `epic-accept-claim` | a claim comment on an epic per acceptance-pass launch (`<!-- jig-epic-accept-claim … -->`) | record envelope, `v: 1`, epic key, `childWatermark`, `epicDescHash`, `host` digest, `launchId`, `leaseExpiresAt`, consumed `requestUrl` (if any, recorded before launch), `outcome` (`ended` or `died`) and `endedAt` | `harness:shared/epic-closure.ts` | write-verified authors only; of concurrent active claims for one watermark, the earliest wins; bounded crash lease expiry and exit settlement |
 | `epic-accept-request` | a comment on an epic requesting a fresh acceptance pass (`<!-- jig-epic-accept-request … -->`) | record envelope, `v: 1`, epic key, `childWatermark`, `epicDescHash` and optional `reason` | `harness:shared/epic-closure.ts` | write-verified authors only; bound to the current watermark and description hash, superseding a prior verdict until consumed by a winning claim |

@@ -5,25 +5,43 @@ import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
 import { asksHub, workOf } from "./hub-question.ts";
 import { isUnread, roundNext, roundsStopped } from "./round-card.ts";
+import { namedWork, standingWaitOf } from "./standing-wait-card.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
-type Kind =
-  | "question"
-  | "unknown-merge"
-  | "unknown-launch"
-  | "unknown-write"
-  | "publication"
-  | "changes-requested"
-  | "approval"
-  | "merge-decision"
-  | "merge-ready"
-  | "refused"
-  | "round"
-  | "followup"
-  | "followup-manual"
-  | "away"
-  | "away-write"
-  | "exhausted";
+export const KINDS = [
+  "question",
+  "unknown-merge",
+  "unknown-launch",
+  "unknown-write",
+  "publication",
+  "changes-requested",
+  "approval",
+  "merge-decision",
+  "merge-ready",
+  "review-asked",
+  "refused",
+  "hold",
+  "hold-result",
+  "round",
+  "base-red",
+  "followup",
+  "followup-manual",
+  "away",
+  "away-write",
+  "exhausted",
+] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** Begins the ID of an item that this page makes of a review asked of the
+ * person: inbox-pulls.ts. */
+export const REVIEW_ASKED = "review-asked:";
+
+/** A ready work row whose Inbox item was absent from the feed. */
+export const READY_FROM_WORK = "merge-ready-row:";
+
+/** Whether this page drew the item from the row of its pull request. */
+export const isFromRow = (inboxId: string): boolean =>
+  inboxId.startsWith(REVIEW_ASKED) || inboxId.startsWith(READY_FROM_WORK);
 
 const reviewKind = (summary: string): Kind =>
   summary.startsWith("Changes requested")
@@ -32,17 +50,32 @@ const reviewKind = (summary: string): Kind =>
       ? "approval"
       : "merge-decision";
 
-const HANDED_OFF = ["refused", "round", "away", "followup-manual"] as const;
+const HANDED_OFF = [
+  "refused",
+  "hold",
+  "round",
+  "base-red",
+  "away",
+  "followup-manual",
+  "followup",
+  "exhausted",
+] as const;
 
-function handedOffKind(inboxId: string, summary: string): Kind {
+function handedOffKind(inboxId: string, summary: string): Kind | undefined {
   const kind = HANDED_OFF.find((prefix) => inboxId.startsWith(`${prefix}:`));
   // A stop gives up an unpublished result, but settles no write.
   if (kind === "away" && summary.startsWith("Machine away with a write "))
     return "away-write";
-  return kind ?? (inboxId.startsWith("followup") ? "followup" : "exhausted");
+  if (kind === "hold" && summary.startsWith("Follow-up result held"))
+    return "hold-result";
+  return kind;
 }
 
-export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
+export function kindOf({
+  category,
+  inboxId,
+  summary,
+}: ViewerInboxItem): Kind | undefined {
   switch (category) {
     case "needs-decision":
       return "question";
@@ -52,6 +85,7 @@ export function kindOf({ category, inboxId, summary }: ViewerInboxItem): Kind {
         ? "unknown-launch"
         : "unknown-write";
     case "review-ready":
+      if (inboxId.startsWith(REVIEW_ASKED)) return "review-asked";
       return inboxId.startsWith("pull-review:")
         ? reviewKind(summary)
         : "publication";
@@ -133,15 +167,40 @@ const texts: Readonly<
     why: "Its checks and review requirements are met for this commit.",
     next: "If this commit can be merged now, a Merge button stands below. It shows the commit and asks you to confirm. Jig then asks a machine to merge it on GitHub.",
   },
+  "review-asked": {
+    label: "Review requested",
+    ask: (name) => `Review ${name}?`,
+    why: "Your review was asked for on this pull request.",
+    next: "Open it on GitHub to review it. Once GitHub no longer waits for your review, it leaves this list.",
+  },
   refused: {
     label: "Publication refused",
     ask: (name) => `Release ${name}?`,
     why: "Its machine could not publish the result and a person has to decide. Jig holds this work until then.",
     next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, Jig may offer this work to a machine again.",
   },
+  hold: {
+    label: "Follow-up on hold",
+    ask: (name) => `Release ${name}?`,
+    why: "This pull request is merged, and a person’s hold stops its follow-up from starting.",
+    next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, Jig may let a machine begin the follow-up.",
+  },
+  "hold-result": {
+    label: "Follow-up on hold",
+    ask: (name) => `Release ${name}?`,
+    why: "This pull request is merged, and a person’s hold stops its finished follow-up result from being published.",
+    next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, its machine can publish the finished follow-up result.",
+  },
   round: {
     label: "Repair handed off",
-    ask: (name) => `Take over ${name}?`,
+    ask: (name) => `Repairs stopped on ${name}`,
+  },
+  // standing-wait-card.ts names the check and the branch where it can.
+  "base-red": {
+    label: "Check red on the base branch",
+    ask: (name) => `Fix the base branch of ${name}?`,
+    why: "A check fails on the base branch too, so Jig waits for it to pass there. As far as Jig knows, nothing is wrong with the pull request itself.",
+    next: "Get the check to pass on the base branch. There is nothing to press here.",
   },
   away: {
     label: "Machine away",
@@ -152,7 +211,7 @@ const texts: Readonly<
   "away-write": {
     label: "Machine away",
     ask: (name) => `Wait for the machine that worked on ${name}?`,
-    why: "This machine opened the pull request, but Jig could not confirm whether another write of it succeeded. Its lease on the work ended over an hour ago. The pull request gets no repair until that write is settled.",
+    why: "Jig could not confirm whether a write of this machine succeeded, and its lease on the work ended over an hour ago. Until that write is settled, Jig starts nothing more for this work, and its pull request gets no repair.",
     next: "Bring the machine back. If it never returns, ask whoever runs the hub to revoke the machine and then resolve the write with resolve-effect. Stop does not settle the write.",
   },
   "followup-manual": {
@@ -208,8 +267,7 @@ function parts(summary: string) {
     ) ?? /^(.+?)(?: outcome unknown for |: )(.+)$/s.exec(summary);
   if (!read) return undefined;
   const [, lead = "", name = ""] = read;
-  const named = /^(PR #\d+|\S+) · (.+)$/s.exec(name);
-  return { lead, ref: named?.[1] ?? name, title: named?.[2] };
+  return { lead, title: undefined, ...namedWork(name) };
 }
 
 /** Why the host refused to publish, where the item says so. */
@@ -222,11 +280,14 @@ export const refusalOf = (item: ViewerInboxItem): string | undefined =>
 
 export function titleOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
+  if (kind === undefined) return item.summary;
   if (kind === "question")
     return item.decision?.framing.call.question ?? item.summary;
+  const wait = standingWaitOf(item);
+  if (wait) return wait.title;
   const read = parts(item.summary);
-  if (read && isUnread(item))
-    return `Read ${read.title ? `“${read.title}”` : read.ref} again?`;
+  if (kind === "round" && read && isUnread(item))
+    return `Jig could not read ${read.title ? `“${read.title}”` : read.ref} in full`;
   return read
     ? texts[kind].ask(read.title ? `“${read.title}”` : read.ref, read.lead)
     : item.summary;
@@ -236,16 +297,21 @@ const LABEL_MAX = 60;
 
 export function labelOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
+  if (kind === undefined) return "Decision";
   if (kind === "round" && isUnread(item)) return "Not fully read from GitHub";
+  const label = standingWaitOf(item)?.label;
+  if (label) return label;
   if (kind !== "question") return texts[kind].label;
-  const label = words(item.decision?.framing.class ?? "Decision");
+  const named = words(item.decision?.framing.class ?? "Decision");
   // An agent may name the kind of its question as it likes.
-  return label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX)}…` : label;
+  return named.length > LABEL_MAX ? `${named.slice(0, LABEL_MAX)}…` : named;
 }
 
 /** What the item is called beside its label: its question's name, or the
  * number of its work. */
 export function refOf(item: ViewerInboxItem): string | undefined {
+  const wait = standingWaitOf(item);
+  if (wait) return wait.ref;
   if (item.category !== "needs-decision") return parts(item.summary)?.ref;
   // The Hub names a question after its attempt; a person knows the issue
   // or the pull request.
@@ -256,6 +322,9 @@ export function refOf(item: ViewerInboxItem): string | undefined {
 
 export function whyOf(item: ViewerInboxItem): string | undefined {
   const kind = kindOf(item);
+  if (kind === undefined) return undefined;
+  const wait = standingWaitOf(item);
+  if (wait) return wait.why;
   if (kind === "round") return roundsStopped(item);
   return kind === "question"
     ? item.decision?.framing.call.why
@@ -264,8 +333,13 @@ export function whyOf(item: ViewerInboxItem): string | undefined {
 
 /** Plain-language next step for an item that is not a structured question. */
 export function nextOf(item: ViewerInboxItem): string {
+  if (item.inboxId.startsWith(READY_FROM_WORK))
+    return "Open it in Merges to review the exact commit and merge it.";
   const kind = kindOf(item);
-  if (kind === "question") return "Open the source to settle this one.";
+  if (kind === undefined || kind === "question")
+    return "Open the source to settle this one.";
+  const next = standingWaitOf(item)?.next;
+  if (next) return next;
   if (kind === "round") return roundNext(item);
   // Only an issue's own result opens a pull request.
   return kind === "publication" && item.workId.startsWith("pull:")

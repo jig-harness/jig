@@ -63,7 +63,14 @@ async function open(
   fixture.set({
     view: { ...seen, inbox },
     ...(capabilities && authority
-      ? { authority: { ...authority, capabilities: [...capabilities] } }
+      ? {
+          authority: {
+            ...authority,
+            capabilities: [...capabilities],
+            repositories: [REPO],
+            workIdentities: [{ source: "github.com", id: "octo" }],
+          },
+        }
       : {}),
   });
   const view = new InboxView(fixture.state, fixture.writes);
@@ -101,11 +108,11 @@ async function open(
   return { fixture, view, show, said, press, input, choose, answer };
 }
 
-test("questions, what needs an act and what became of answers stand apart", async () => {
+test("a question stands before what else waits, and what became of answers apart", async () => {
   const { view, said } = await open([
     question,
     {
-      inboxId: "stuck",
+      inboxId: "exhausted:w9:1",
       workId: "w9",
       repoId: REPO,
       category: "budget-exhausted",
@@ -115,8 +122,7 @@ test("questions, what needs an act and what became of answers stand apart", asyn
     },
   ]);
   expect(said(view.root, "h2")).toEqual([
-    "Needs your answer · 1",
-    "Needs your action · 1",
+    "Waits for you · 2",
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, ".inbox-row")).toEqual([
@@ -134,10 +140,10 @@ test("work that waits for a person without a question is named, with the way to 
   const { view, said } = await open([], [waiting]);
   // A Hub that sends no questions has not said that there are none.
   expect(said(view.root, "h2")).toEqual([
-    "Needs your answer",
+    "Waits for you",
     "Recent outcomes · 0",
   ]);
-  expect(said(view.root, "section:first-child p")).toEqual([
+  expect(said(view.root, ".inbox-tab-bar + section p")).toEqual([
     "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.",
     "“Draft the export guide” waits for a person, and Jig sends no question for it. Open it in Work",
   ]);
@@ -150,7 +156,7 @@ test("work that waits for a person without a question is named, with the way to 
     [waiting],
   );
   expect(other.root.querySelector(".inbox-unasked")).not.toBeNull();
-  expect(said(other.root, "h2")).toContain("Needs your answer");
+  expect(other.root.textContent).toContain("Not covered yet.");
   // An approval item for the same work covers its human-decision blocker.
   const { view: covered } = await open(
     [
@@ -194,9 +200,9 @@ test("a Hub that did send a question says with an empty list that none is open",
   if (!seen) throw new Error("No view");
   fixture.set({ view: { ...seen, inbox: new Map() } });
   show();
-  expect(said(view.root, "h2")[0]).toBe("Needs your answer · 0");
-  expect(said(view.root, "section:first-child p")).toEqual([
-    "No open requests in this view.",
+  expect(said(view.root, "h2")[0]).toBe("Waits for you · 0");
+  expect(said(view.root, ".inbox-tab-bar + section p")).toEqual([
+    "No decision or task is shown in this group.",
   ]);
 });
 
@@ -227,7 +233,9 @@ test("an answer in the person's own words is bound to the question and receipted
 test("the oldest question stands open where there is room, and nowhere else", async () => {
   const { view, show, said } = await open([asked("later"), question]);
   expect(view.detail.hidden).toBe(false);
-  expect(said(view.root, "[aria-current]")).toEqual(["Include the draft?"]);
+  expect(said(view.root, ".inbox-row [aria-current]")).toEqual([
+    "Include the draft?",
+  ]);
   expect(view.root.querySelector(".selected a")?.getAttribute("href")).toBe(
     relayHref("inbox", question.inboxId),
   );
@@ -273,7 +281,7 @@ test("an answer is confirmed in its own words, edited without losing it, and rec
     "Answered",
   );
   expect(said(view.root, "h2")).toEqual([
-    "Needs your answer · 1",
+    "Waits for you · 1",
     "Recent outcomes · 1",
   ]);
   view.dispose();
@@ -467,18 +475,18 @@ test("action items appear in priority order with plain-language labels and direc
     },
   ];
   const { view, show, said } = await open(items, [], undefined, MERGES);
-  // Action items come first when present, in strict priority order.
+  // In strict priority order, with pull requests in a group of their own.
   expect(said(view.root, "h2")).toEqual([
-    "Needs your action · 5",
-    "Needs your answer",
+    "Waits for you · 4",
+    "Pull requests · 1",
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, ".inbox-row .record-title")).toEqual([
     "Did the branch push for “Auth fix” arrive?",
     "Publish “Export guide”?",
-    "Take over “Fix cache”?",
-    "Merge “Add theme”?",
+    "Repairs stopped on “Fix cache”",
     "Try “Retry loop” again?",
+    "Merge “Add theme”?",
   ]);
   // Plain-language category labels (no raw enum strings).
   const firstRowText = view.root.querySelector(".inbox-row")?.textContent ?? "";
@@ -511,10 +519,7 @@ test("degraded sources are shown as partial coverage rather than zero items", as
   expect(view.root.textContent).toContain("sample/widgets");
   expect(
     [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
-  ).not.toContain("Needs your action · 0");
-  expect(
-    [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
-  ).not.toContain("Needs your answer · 0");
+  ).toContain("Waits for you");
   view.dispose();
 });
 
@@ -601,10 +606,7 @@ test("truncated Inbox warns clearly and does not display a misleading complete c
   expect(view.root.textContent).toContain("first 200");
   expect(
     [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
-  ).toContain("Needs your action");
-  expect(
-    [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
-  ).not.toContain("Needs your action · 1");
+  ).toContain("Waits for you · 1+");
   view.dispose();
 });
 
@@ -617,8 +619,8 @@ test("switching scope resets question-coverage latch so empty inbox does not cla
     view: { ...seen, inbox: new Map() },
   });
   show();
-  expect(said(view.root, "h2")[0]).toBe("Needs your answer");
-  expect(said(view.root, "section:first-child p")).toEqual([
+  expect(said(view.root, "h2")[0]).toBe("Waits for you");
+  expect(said(view.root, ".inbox-tab-bar + section p")).toEqual([
     "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.",
   ]);
   view.dispose();
@@ -669,7 +671,7 @@ test("kept unconfirmed Inbox cards show Unconfirmed stage and offer no action li
   view.dispose();
 });
 
-test("human-blocked pull review item renders plain-language kind and links to Merge", async () => {
+test("a personally requested review of a blocked pull renders its reason and links to Merge", async () => {
   const item: ViewerInboxItem = {
     inboxId: "pull-review:pull:github.com:1:8:head:changes-requested",
     workId: "pull:github.com:1:8",
@@ -678,7 +680,14 @@ test("human-blocked pull review item renders plain-language kind and links to Me
     summary: "Changes requested: PR #8 · Fix parser",
     createdAtMs: NOW - 20 * 60_000,
   };
-  const { view } = await open([item]);
+  const waiting: ViewerRowUpdate = {
+    ...pull,
+    workId: item.workId,
+    state: "blocked",
+    mergeReadiness: "blocked",
+    requestedReviewers: ["octo"],
+  };
+  const { view } = await open([item], [waiting], undefined, MERGES);
   expect(view.root.querySelector(".inbox-row")?.textContent).toContain(
     "Changes requested",
   );
@@ -798,4 +807,29 @@ test("Work links what a failed follow-up already wrote, and only web addresses",
   } finally {
     detail.dispose();
   }
+});
+
+test("a pause has one card on top of the Inbox, also without a view, until it ends", async () => {
+  const { state, writes } = await writesFixture();
+  const view = new InboxView(state, writes);
+  const cards = (next: Partial<LiveState>) => {
+    view.update({ ...state, ...next }, undefined, true);
+    return [...view.root.children].flatMap(({ className, textContent }) =>
+      className === "jig-pause" ? [textContent] : [],
+    );
+  };
+  const pause = {
+    sinceMs: NOW,
+    cause: "storage-error",
+    needs: "room",
+  } as const;
+  expect(cards({})).toEqual([]);
+  for (const seen of [state.view, undefined]) {
+    const [card, ...others] = cards({ view: seen, pause });
+    expect(others).toEqual([]);
+    expect(view.root.firstElementChild?.className).toBe("jig-pause");
+    expect(card).toContain("Jig is paused");
+    expect(card).toContain("Free space there");
+  }
+  expect(cards({})).toEqual([]);
 });

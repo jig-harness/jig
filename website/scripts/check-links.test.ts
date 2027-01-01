@@ -123,6 +123,15 @@ test("data is a URL on an object only", async () => {
   expect(page.hrefs).toEqual(["/e.svg"]);
 });
 
+test("a link preview's address and picture are links, its texts are not", async () => {
+  const meta = (name: string, value: string) =>
+    `<meta property="og:${name}" content="${value}">`;
+  const { hrefs } = await parsePage(
+    meta("title", "Jig") + meta("url", "/a/") + meta("image", "/b.jpg"),
+  );
+  expect(hrefs.sort()).toEqual(["/a/", "/b.jpg"]);
+});
+
 test("a srcset candidate is its address without the descriptor", () => {
   expect(srcsetUrls("/a.png")).toEqual(["/a.png"]);
   expect(srcsetUrls("/a.png 1x, /b.png 2x")).toEqual(["/a.png", "/b.png"]);

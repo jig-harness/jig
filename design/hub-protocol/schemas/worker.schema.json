@@ -5,12 +5,11 @@
   "$defs": {
     "snapshotDelivery": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["mode", "snapshotDigest", "evidenceRevision", "snapshotRef"],
       "properties": {
         "mode": {
-          "type": "string",
-          "enum": ["file-ref", "inline-summary"]
+          "enum": ["file-ref", "inline-summary"],
+          "type": "string"
         },
         "snapshotDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -23,11 +22,11 @@
           "minLength": 1,
           "maxLength": 256
         }
-      }
+      },
+      "additionalProperties": false
     },
     "executionSpec": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "workspaceRef",
         "outputDir",
@@ -53,17 +52,17 @@
           "maxLength": 128
         },
         "effort": {
-          "type": "string",
-          "enum": ["low", "medium", "high", "max"]
+          "enum": ["low", "medium", "high", "max"],
+          "type": "string"
         },
         "deadlineAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "artifactRef": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["artifactId", "kind", "relativePath", "digest", "sizeBytes"],
       "properties": {
         "artifactId": {
@@ -83,7 +82,8 @@
           "minimum": 0,
           "maximum": 67108864
         }
-      }
+      },
+      "additionalProperties": false
     },
     "contextMount": {
       "type": "object",
@@ -180,6 +180,10 @@
               "type": "boolean",
               "const": true
             },
+            "authorTrust": {
+              "type": "boolean",
+              "const": true
+            },
             "testPostgres": {
               "type": "boolean",
               "const": true
@@ -250,6 +254,10 @@
               "const": true
             },
             "followupQuestions": {
+              "type": "boolean",
+              "const": true
+            },
+            "authorTrust": {
               "type": "boolean",
               "const": true
             },
@@ -892,7 +900,13 @@
                     "$ref": "common.schema.json#/$defs/posSeq"
                   },
                   "disposition": {
-                    "enum": ["fixed", "replied", "deferred", "needs-human"],
+                    "enum": [
+                      "fixed",
+                      "replied",
+                      "deferred",
+                      "needs-human",
+                      "rejected"
+                    ],
                     "type": "string"
                   }
                 },
@@ -1568,6 +1582,7 @@
               "$ref": "common.schema.json#/$defs/epochMs"
             },
             "toolUnavailable": {
+              "type": "boolean",
               "const": true
             },
             "installationTool": {
@@ -1753,16 +1768,12 @@
     },
     "reviewReplyArtifactContent": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["replies"],
       "properties": {
         "replies": {
           "type": "array",
-          "minItems": 1,
-          "maxItems": 200,
           "items": {
             "type": "object",
-            "additionalProperties": false,
             "required": ["threadId", "threadRevision", "body"],
             "properties": {
               "threadId": {
@@ -1779,14 +1790,17 @@
               "resolve": {
                 "type": "boolean"
               }
-            }
-          }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 200
         }
-      }
+      },
+      "additionalProperties": false
     },
     "prDraftArtifactContent": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["title", "body", "draft"],
       "properties": {
         "title": {
@@ -1802,11 +1816,11 @@
         "draft": {
           "type": "boolean"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "followupVerdictArtifactContent": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["mergeSha", "settledArms", "summary"],
       "properties": {
         "mergeSha": {
@@ -1814,32 +1828,33 @@
         },
         "settledArms": {
           "type": "array",
-          "minItems": 1,
-          "maxItems": 16,
           "items": {
             "type": "object",
-            "additionalProperties": false,
             "required": ["armId", "status"],
             "properties": {
               "armId": {
                 "$ref": "common.schema.json#/$defs/subjectId"
               },
               "status": {
-                "type": "string",
-                "enum": ["settled", "skipped", "blocked"]
+                "enum": ["settled", "skipped", "blocked"],
+                "type": "string"
               },
               "evidenceDigest": {
                 "$ref": "common.schema.json#/$defs/sha256Digest"
               }
-            }
-          }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 16
         },
         "summary": {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
         }
-      }
+      },
+      "additionalProperties": false
     },
     "trackerUpdateArtifactContent": {
       "type": "object",
@@ -1993,7 +2008,6 @@
     },
     "workerSnapshotFile": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "snapshotId",
         "workId",
@@ -2023,7 +2037,6 @@
         },
         "pr": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "prNumber",
             "branch",
@@ -2050,8 +2063,8 @@
               "$ref": "common.schema.json#/$defs/gitSha40"
             },
             "mergeableState": {
-              "type": "string",
-              "enum": ["clean", "dirty", "blocked", "behind", "unknown"]
+              "enum": ["clean", "dirty", "blocked", "behind", "unknown"],
+              "type": "string"
             },
             "title": {
               "type": "string",
@@ -2062,11 +2075,11 @@
               "type": "string",
               "maxLength": 32768
             }
-          }
+          },
+          "additionalProperties": false
         },
         "tracker": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["sourceInstanceId", "itemId", "state", "labels"],
           "properties": {
             "sourceInstanceId": {
@@ -2092,12 +2105,12 @@
             },
             "labels": {
               "type": "array",
-              "maxItems": 64,
               "items": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 64
-              }
+              },
+              "maxItems": 64
             },
             "title": {
               "type": "string",
@@ -2110,17 +2123,15 @@
             },
             "comments": {
               "type": "array",
-              "maxItems": 50,
               "items": {
                 "$ref": "common.schema.json#/$defs/sourceComment"
-              }
+              },
+              "maxItems": 50
             },
             "links": {
               "type": "array",
-              "maxItems": 64,
               "items": {
                 "type": "object",
-                "additionalProperties": false,
                 "required": ["relation"],
                 "properties": {
                   "relation": {
@@ -2143,15 +2154,15 @@
                     "minLength": 1,
                     "maxLength": 512
                   }
-                }
-              }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 64
             },
             "attachments": {
               "type": "array",
-              "maxItems": 64,
               "items": {
                 "type": "object",
-                "additionalProperties": false,
                 "required": ["url"],
                 "properties": {
                   "title": {
@@ -2169,28 +2180,29 @@
                     "minLength": 1,
                     "maxLength": 512
                   }
-                }
-              }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 64
             }
-          }
+          },
+          "additionalProperties": false
         },
         "reviewPage": {
           "$ref": "common.schema.json#/$defs/reviewPage"
         },
         "summaryFindings": {
           "type": "array",
-          "minItems": 0,
-          "maxItems": 200,
           "items": {
             "$ref": "common.schema.json#/$defs/reviewSummaryFinding"
-          }
+          },
+          "minItems": 0,
+          "maxItems": 200
         },
         "threads": {
           "type": "array",
-          "maxItems": 200,
           "items": {
             "type": "object",
-            "additionalProperties": false,
             "required": ["threadId", "threadRevision", "resolved"],
             "properties": {
               "threadId": {
@@ -2205,25 +2217,34 @@
               "line": {
                 "$ref": "common.schema.json#/$defs/nullableLineNumber"
               },
+              "rawPath": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "isSummary": {
+                "type": "boolean",
+                "const": true
+              },
               "resolved": {
                 "type": "boolean"
               },
               "comments": {
                 "type": "array",
-                "maxItems": 50,
                 "items": {
                   "$ref": "common.schema.json#/$defs/sourceComment"
-                }
+                },
+                "maxItems": 50
               }
-            }
-          }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 200
         },
         "failedChecks": {
           "type": "array",
-          "maxItems": 64,
           "items": {
             "type": "object",
-            "additionalProperties": false,
             "required": ["provider", "runId", "runAttempt", "checkName"],
             "properties": {
               "provider": {
@@ -2244,12 +2265,13 @@
                 "type": "string",
                 "maxLength": 16384
               }
-            }
-          }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 64
         },
         "followup": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["mergeSha", "owedArms"],
           "properties": {
             "mergeSha": {
@@ -2257,17 +2279,38 @@
             },
             "owedArms": {
               "type": "array",
-              "minItems": 1,
-              "maxItems": 16,
               "items": {
                 "$ref": "common.schema.json#/$defs/subjectId"
-              }
+              },
+              "minItems": 1,
+              "maxItems": 16
+            },
+            "alreadyFiled": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["issueNumber", "title"],
+                "properties": {
+                  "issueNumber": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 99999999
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 256
+                  }
+                },
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 100
             }
-          }
+          },
+          "additionalProperties": false
         },
         "policy": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["policyDigest", "policyVersion", "mergeDelegated"],
           "properties": {
             "policyDigest": {
@@ -2279,9 +2322,11 @@
             "mergeDelegated": {
               "type": "boolean"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "mergeCheckOrder": {
       "type": "object",

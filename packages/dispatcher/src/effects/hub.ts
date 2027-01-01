@@ -20,12 +20,27 @@ import {
   isEffectReservedReply,
   isEffectStatusReply,
 } from "@jig/protocol/contract";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
+import {
+  isSentTextReply,
+  SENT_TEXT_PATH,
+  type SentTextRequest,
+} from "@jig/protocol/sent-text";
 import {
   type HostSigner,
   type HubClient,
   randomId,
 } from "@jig/protocol/hub-client";
+
+/** The hub's signed word, or no word at all. Anything else is a defect. */
+export function hubCode(error: unknown): string {
+  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
+    return error.code;
+  throw error;
+}
 
 /** Each call throws a HubRefusal for an answer the hub signed, and anything
  * else when it does not know whether the hub decided. */
@@ -48,8 +63,13 @@ export interface EffectHub {
   reconcile(
     payload: EffectReconcileRequest["payload"],
   ): Promise<EffectReconciledReply["payload"]>;
+  /** Hand over the text of a write that is about to be escalated. */
+  sentText(payload: SentTextRequest["payload"]): Promise<void>;
   escalate(payload: EffectEscalateRequest["payload"]): Promise<void>;
 }
+
+/** A person can do without the text, so the escalation does not wait long. */
+const SENT_TEXT_MS = 3_000;
 
 /** `signer` is asked for each request, because a rotation replaces the key. */
 export function hubEffects(
@@ -89,8 +109,39 @@ export function hubEffects(
     async abandon(payload, signal) {
       await ask("abandon", payload, isEffectAbandonReply, signal);
     },
+    async sentText(payload) {
+      const message = { kind: "effect.sent-text", v: 1, id: randomId() };
+      await client.signed(
+        SENT_TEXT_PATH,
+        Object.assign(message, { payload }),
+        signer(),
+        isSentTextReply,
+        { deadlineMs: SENT_TEXT_MS },
+      );
+    },
     async escalate(payload) {
       await ask("escalate", payload, isEffectEscalateReply);
     },
   };
 }
+
+export const refusedWith = (error: unknown, code: string) =>
+  error instanceof HubRefusal && error.code === code;
+
+/** The hub says it also when it stored what was asked and only its answer came
+ * too late. */
+export const LATE = "deadline-passed";
+
+/** Refusals and lost answers that say nothing of the effect. */
+export const PASSING = new Set([
+  "hub-unreachable",
+  "unverified-reply",
+  "hub-busy",
+  "rate-limited",
+  "recovery-paused",
+  "quarantine-active",
+  LATE,
+  "withdrawn-before-handoff",
+  "never-reserved",
+  "stale-revision",
+]);

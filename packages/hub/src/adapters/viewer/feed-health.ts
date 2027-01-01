@@ -12,7 +12,11 @@ import {
 } from "../../storage/index.ts";
 import { accountHealth } from "./account-budgets.ts";
 import type { FeedQuery as Query } from "./feed-read-slices.ts";
-import type { createHostCapacity } from "./host-capacity.ts";
+import {
+  type createHostCapacity,
+  isQuarantined,
+  isWorkIn,
+} from "./host-capacity.ts";
 import { withInboxTruncation } from "./inbox-items.ts";
 import type { BoundRepository, workRows } from "./work-rows.ts";
 
@@ -68,6 +72,12 @@ export interface HealthSources {
     | ((repositoryIds: readonly string[]) => Partial<ViewerHealthSummary>)
     | undefined;
 }
+
+/** At most 64, as the contract says. */
+const degradedIn = (
+  { degradedSources }: ViewerHealthSummary,
+  source: Partial<ViewerHealthSummary> | undefined,
+) => [...degradedSources, ...(source?.degradedSources ?? [])].slice(0, 64);
 
 /** Health as one viewer may know it. */
 export function healthReader({
@@ -125,7 +135,7 @@ export function healthReader({
       return {
         ...summary,
         degradedSources: withInboxTruncation(
-          source?.degradedSources ?? [],
+          degradedIn(summary, source),
           truncated,
         ),
       };
@@ -141,14 +151,14 @@ export function healthReader({
       ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
       ...(source ?? {}),
       degradedSources: withInboxTruncation(
-        source?.degradedSources ?? summary.degradedSources,
+        degradedIn(summary, source),
         truncated,
       ),
-      quarantineActive: storage.quarantine().active,
+      quarantineActive: isQuarantined(storage),
       ...fleet.summary(access),
       escalatedEffects: storage
         .escalatedWork()
-        .filter((workId) => storage.workItem(workId, scope(access))).length,
+        .filter((workId) => isWorkIn(storage, workId, scope(access))).length,
     };
   };
 }

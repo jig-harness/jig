@@ -4,16 +4,34 @@ import {
   FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
   PULL_STANDING_HEADER,
+  TOKEN_AGENT_HEADER,
   VIEWER_ICONS_ACCEPT,
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
-import type { BrowserCalls } from "@jig/protocol/bindings/browser";
+import {
+  type BrowserCalls,
+  VIEWER_HELLO_MAX_BYTES,
+} from "@jig/protocol/bindings/browser";
 import {
   type AudienceBinding,
   createClient,
   type Wire,
 } from "@jig/protocol/binding-runtime";
+import {
+  type AnswerReceipt,
+  DECISION_ROUTES,
+  type DecisionAnswer,
+  type DecisionCall,
+  type DecisionLater,
+  type DecisionList,
+  type DecisionListed,
+  type DecisionTell,
+  type LaterReceipt,
+  MAX_DECISION_LIST_BYTES,
+  REPORTED_ANSWERS_HEADER,
+  type TellReceipt,
+} from "@jig/protocol/decision-calls";
 import {
   HEALTH_DELIVERIES_ROUTE,
   type HealthDeliveriesReply,
@@ -66,6 +84,7 @@ import {
 } from "@jig/protocol/work-rounds";
 import {
   WRITE_ROUTES,
+  WRITE_TEXT_HEADER,
   type WriteCheckReply,
   type WriteCheckRequest,
   type WriteSettleReply,
@@ -77,7 +96,27 @@ import {
   type RolloutStatusRequest,
 } from "@jig/protocol/rolling-upgrade-viewer";
 import {
+  MAX_OWN_TOPICS_BYTES,
+  type OwnTopicsReply,
+  type OwnTopicsRequest,
+  TOPIC_OWN_ROUTE,
+} from "@jig/protocol/topic-own";
+import {
+  MAX_TOPIC_PAGE_BYTES,
+  type TopicArchive,
+  type TopicArchived,
+  type TopicList,
+  TOPIC_PAGE_ROUTES,
+  type TopicPageAsked,
+  type TopicPageCall,
+  type TopicPaged,
+  type TopicQuestionAsked,
+  type TopicQuestionRecord,
+  type TopicsListed,
+} from "@jig/protocol/topic-page";
+import {
   PUSH_ROUTES,
+  QUESTION_NOTICES_HEADER,
   type PushConfigReply,
   type PushConfigRequest,
   type PushSubscribeReply,
@@ -85,9 +124,35 @@ import {
   type PushUnsubscribeReply,
   type PushUnsubscribeRequest,
 } from "@jig/protocol/web-push";
+import {
+  MAX_WORKING_SET_BYTES,
+  WORKING_SET_ROUTE,
+  type WorkingSetReply,
+  type WorkingSetRequest,
+} from "@jig/protocol/working-set";
+
+/** One call of a page about topics or their questions. */
+type PageCall<N extends DecisionCall | TopicPageCall, Asked, Told> = {
+  request: { kind: N; v: 1; id: string; payload: Asked };
+  reply:
+    | { kind: N; v: 1; id: string; replyTo: string; payload: Told }
+    | ErrorEnvelope;
+};
 
 /** What the dashboard asks: the contract's browser calls, rollout, totals, and Web Push. */
 export type ViewerCalls = BrowserCalls & {
+  "decision.list": PageCall<"decision.list", DecisionList, DecisionListed>;
+  "decision.answer": PageCall<"decision.answer", DecisionAnswer, AnswerReceipt>;
+  "decision.tell": PageCall<"decision.tell", DecisionTell, TellReceipt>;
+  "decision.later": PageCall<"decision.later", DecisionLater, LaterReceipt>;
+  "topic.list": PageCall<"topic.list", TopicList, TopicsListed>;
+  "topic.page": PageCall<"topic.page", TopicPageAsked, TopicPaged>;
+  "topic.question": PageCall<
+    "topic.question",
+    TopicQuestionAsked,
+    TopicQuestionRecord
+  >;
+  "topic.archive": PageCall<"topic.archive", TopicArchive, TopicArchived>;
   "rollout.status": {
     request: RolloutStatusRequest;
     reply: RolloutStatusReply | ErrorEnvelope;
@@ -120,6 +185,10 @@ export type ViewerCalls = BrowserCalls & {
     request: InboxListRequest;
     reply: InboxListReply | ErrorEnvelope;
   };
+  "topic.own": {
+    request: OwnTopicsRequest;
+    reply: OwnTopicsReply | ErrorEnvelope;
+  };
   "work.diff": {
     request: WorkDiffRequest;
     reply: WorkDiffReply | ErrorEnvelope;
@@ -148,6 +217,10 @@ export type ViewerCalls = BrowserCalls & {
     request: PushUnsubscribeRequest;
     reply: PushUnsubscribeReply | ErrorEnvelope;
   };
+  "working-set": {
+    request: WorkingSetRequest;
+    reply: WorkingSetReply | ErrorEnvelope;
+  };
 };
 
 export type ViewerDataRoute =
@@ -170,6 +243,7 @@ export type ViewerSessionRoute =
   | `health.${"totals" | "deliveries" | "stall" | "use" | "caching"}`
   | "work.diff"
   | "work.rounds"
+  | "topic.own"
   | "viewer.token.list"
   | "push.config"
   | Mutation;
@@ -178,6 +252,7 @@ export type ViewerAnswer<N extends ViewerSessionRoute> = Exclude<
   { kind: "error" }
 >["payload"];
 
+import { type HubPause, pauseOf } from "./pause-words.ts";
 import { readPosition, type ReadPosition } from "./view-position.ts";
 
 type Route =
@@ -202,12 +277,16 @@ type Route =
   | "work.rounds"
   | "priorities.status"
   | "inbox.list"
+  | "topic.own"
   | "viewer.token.list"
   | "push.config"
   | Mutation;
 
-/** Calls that change Hub state, which carry the session's synchronizer token. */
+/** Calls that carry the session's synchronizer token: each that changes Hub
+ * state, and every one about a topic or an agent's question. */
 export type Mutation =
+  | DecisionCall
+  | TopicPageCall
   | "work.dispatch"
   | "merge.wish"
   | "merge.withdraw"
@@ -222,7 +301,8 @@ export type Mutation =
   | "viewer.token.issue"
   | "viewer.token.revoke"
   | "push.subscribe"
-  | "push.unsubscribe";
+  | "push.unsubscribe"
+  | "working-set";
 
 type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 
@@ -231,6 +311,7 @@ type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 export const SIGNED_READS: ReadonlySet<string> = new Set([
   "health.stall",
   "inbox.list",
+  "topic.own",
 ]);
 
 /** The time a snapshot page has before its read is aborted. */
@@ -240,7 +321,7 @@ const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
-  "viewer.hello": [5_000, 128 * 1024],
+  "viewer.hello": [5_000, VIEWER_HELLO_MAX_BYTES],
   "viewer.snapshot": [SNAPSHOT_TIMEOUT_MS, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
@@ -251,8 +332,16 @@ const limits: Record<
   "work.publication.show": [2_000, 1_048_576],
   "work.publication.decide": [5_000, 16_384],
   "work.answer": [5_000, 16_384],
+  "decision.list": [5_000, MAX_DECISION_LIST_BYTES],
+  "decision.answer": [5_000, 16_384],
+  "decision.tell": [5_000, 16_384],
+  "decision.later": [5_000, 16_384],
+  "topic.list": [5_000, MAX_TOPIC_PAGE_BYTES],
+  "topic.page": [5_000, MAX_TOPIC_PAGE_BYTES],
+  "topic.question": [5_000, MAX_TOPIC_PAGE_BYTES],
+  "topic.archive": [5_000, 16_384],
   // The Hub asks GitHub before it answers either of these.
-  "write.check": [15_000, 16_384],
+  "write.check": [15_000, 32_768],
   "write.settle": [15_000, 16_384],
   "work.dispatch": [10_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
@@ -269,6 +358,7 @@ const limits: Record<
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
   "inbox.list": [5_000, MAX_INBOX_LIST_BYTES],
+  "topic.own": [5_000, MAX_OWN_TOPICS_BYTES],
   "viewer.token.list": [2_000, 1_048_576],
   "viewer.token.issue": [2_000, 65_536],
   "viewer.token.revoke": [2_000, 16_384],
@@ -279,23 +369,28 @@ const limits: Record<
   "push.config": [5_000, 16_384],
   "push.subscribe": [5_000, 16_384],
   "push.unsubscribe": [5_000, 16_384],
+  "working-set": [5_000, MAX_WORKING_SET_BYTES],
 };
 
 export class ViewerError extends Error {
   readonly code: string;
   readonly traceId: string | undefined;
   readonly retryMs: number | undefined;
+  /** What the Hub says of its pause. */
+  readonly pause: HubPause | undefined;
 
   constructor(
     code: string,
     traceId?: string,
     retryMs?: number,
     cause?: unknown,
+    pause?: HubPause,
   ) {
     super(code, { cause });
     this.code = code;
     this.traceId = traceId;
     this.retryMs = retryMs;
+    this.pause = pause;
   }
 }
 
@@ -400,6 +495,8 @@ function refusalOf(answer: ErrorEnvelope, unauthorized: boolean): ViewerError {
       : payload.code,
     meta?.traceId ?? payload.traceId,
     payload.retryMs ?? meta?.retryMs ?? undefined,
+    undefined,
+    pauseOf(payload),
   );
 }
 
@@ -442,11 +539,21 @@ function withExtensions({
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
       [INBOX_LIST_ROUTE.name]: extend(INBOX_LIST_ROUTE),
+      [TOPIC_OWN_ROUTE.name]: extend(TOPIC_OWN_ROUTE),
+      "decision.list": extend(DECISION_ROUTES["decision.list"]),
+      "decision.answer": extend(DECISION_ROUTES["decision.answer"]),
+      "decision.tell": extend(DECISION_ROUTES["decision.tell"]),
+      "decision.later": extend(DECISION_ROUTES["decision.later"]),
+      "topic.list": extend(TOPIC_PAGE_ROUTES["topic.list"]),
+      "topic.page": extend(TOPIC_PAGE_ROUTES["topic.page"]),
+      "topic.question": extend(TOPIC_PAGE_ROUTES["topic.question"]),
+      "topic.archive": extend(TOPIC_PAGE_ROUTES["topic.archive"]),
       "write.check": extend(WRITE_ROUTES["write.check"]),
       "write.settle": extend(WRITE_ROUTES["write.settle"]),
       "push.config": extend(PUSH_ROUTES["push.config"]),
       "push.subscribe": extend(PUSH_ROUTES["push.subscribe"]),
       "push.unsubscribe": extend(PUSH_ROUTES["push.unsubscribe"]),
+      "working-set": extend(WORKING_SET_ROUTE),
     },
   };
 }
@@ -508,9 +615,14 @@ export class ViewerProtocol {
   }
 
   #requestProfile(kind: Route): Record<string, string> {
-    return kind === "viewer.hello" ||
-      (this.#activeWork &&
-        (kind === "viewer.snapshot" || kind === "viewer.changes"))
+    if (kind === "viewer.hello")
+      return {
+        [ACTIVE_WORK_HEADER]: "1",
+        "x-jig-operate-repositories": "1",
+        "x-jig-review-logins": "1",
+      };
+    return this.#activeWork &&
+      (kind === "viewer.snapshot" || kind === "viewer.changes")
       ? { [ACTIVE_WORK_HEADER]: "1" }
       : {};
   }
@@ -569,6 +681,8 @@ export class ViewerProtocol {
       "x-jig-account-window-duration": "1",
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
+      [TOKEN_AGENT_HEADER]: "1",
+      [QUESTION_NOTICES_HEADER]: "1",
       "x-jig-webhook-refusals": "1",
       "x-jig-reviewer-health": "1",
       "x-jig-source-reads": "1",
@@ -592,6 +706,8 @@ export class ViewerProtocol {
       [CYCLE_MEDIAN_HEADER]: "1",
       [OPEN_COMMENTS_HEADER]: "1",
       "x-jig-partial-machine-metrics": "1",
+      [WRITE_TEXT_HEADER]: "1",
+      [REPORTED_ANSWERS_HEADER]: "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

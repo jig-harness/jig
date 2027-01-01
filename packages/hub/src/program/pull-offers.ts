@@ -5,6 +5,7 @@ import type { HubClock } from "../core/clock.ts";
 import type { GithubRepository } from "../intake/index.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import { type PlaceNotes, placeNotes } from "../storage/place-waits.ts";
 import type { PullOfferTerms } from "../storage/pull-offer.ts";
 import {
   hostChoice,
@@ -53,6 +54,7 @@ interface PullWork {
   readonly pass: "rounds" | "followups";
   due: RecoveredHubStorage["roundsToOffer"];
   stage: (workId: string) => HostStage;
+  conflictPrecheck?: (workId: string) => boolean;
   /** Reads the work again before an offer that a host has room for. False
    * makes no offer. */
   reread?: (workId: string, signal: AbortSignal) => Promise<boolean>;
@@ -61,11 +63,12 @@ interface PullWork {
 
 async function offerPull(
   options: PullOfferOptions,
-  { stage, reread, offer }: PullWork,
+  { stage, conflictPrecheck, reread, offer }: PullWork,
   { repo, repositoryId }: { repo: string; repositoryId: string },
   workId: string,
   allowedProviders: AllowedProviders | null | undefined,
   signal: AbortSignal,
+  places: PlaceNotes,
 ) {
   const { storage, random, retries } = options;
   const needs = {
@@ -74,6 +77,7 @@ async function offerPull(
     allowedProviders,
     ...hostPreference(storage, workId),
     takenOver: storage.isTakenOver(workId),
+    ...(conflictPrecheck?.(workId) ? { conflictPrecheck: true } : {}),
     stage: stage(workId),
   };
   const toHost = () =>
@@ -91,6 +95,7 @@ async function offerPull(
           ...(allowedProviders ? { allowedProviders } : {}),
         }),
       retries,
+      places,
     );
   /** The read comes before the turn, which other offers wait for. A retry that
    * no host can take is noted without a read, so it keeps its place. */
@@ -158,6 +163,7 @@ async function offerPullWork(
     GithubRepository,
     Awaited<ReturnType<typeof servedPolicy>>
   >();
+  const places = placeNotes();
   for (const { repository, workId } of dueWork(options, source, pull)) {
     if (!policies.has(repository)) {
       policies.set(repository, await servedPolicy(source, repository, signal));
@@ -178,10 +184,12 @@ async function offerPullWork(
         workId,
         policy.providers,
         signal,
+        places,
       );
     // A retry whose read was cut off still waits, so the pass is not over.
     if (signal.aborted) return;
   }
+  await storage.keepPlaceWaits(pull.pass, places);
   if (pull.pass === "followups") await retries?.passed("followups");
 }
 

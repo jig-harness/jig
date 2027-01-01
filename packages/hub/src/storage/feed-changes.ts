@@ -7,6 +7,8 @@ import { sql } from "drizzle-orm/sql";
 import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { REPO_PROVIDER_POLICY } from "./repo-provider-policy.ts";
 import { REPAIR_PLACE_WAIT } from "./round-waits.ts";
+import { AWAITED_ISSUE } from "./awaited-issue.ts";
+import { ROUND_HELD_BACK } from "./held-back.ts";
 import { STANDING_WAIT } from "./standing-waits.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import { first, type Queries } from "./connection.ts";
@@ -74,6 +76,8 @@ const orderFacts = (eligibility: unknown) => {
     String(eligibility ?? "null"),
   ) as PickupRecord | null;
   return JSON.stringify([
+    // Work says of an issue without a record that only a person starts it.
+    !value || Object.keys(value).length === 0,
     value?.waitingStage,
     value?.pickupPosition,
     value?.baseRefusal,
@@ -110,7 +114,9 @@ const ROW_EVENTS: ReadonlySet<string> = new Set([
   "pull-settlement",
   "mergeability-attempt",
   REPAIR_PLACE_WAIT,
+  ROUND_HELD_BACK,
   STANDING_WAIT,
+  AWAITED_ISSUE,
 ]);
 
 /** Whether each group of facts is confirmed, without the read that did it. */

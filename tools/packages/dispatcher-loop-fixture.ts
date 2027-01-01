@@ -6,6 +6,7 @@ import type {
   HostConfig,
   Runner,
 } from "../../packages/dispatcher/src/host/config.ts";
+import { diskWaits } from "../../packages/dispatcher/src/host/disk-waits.ts";
 import type { LoopPorts } from "../../packages/dispatcher/src/host/loop.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 
@@ -13,6 +14,14 @@ export type StatusPayload = Parameters<LoopPorts["hub"]["status"]>[0];
 export type FeedEvents = Awaited<
   ReturnType<LoopPorts["hub"]["feed"]>
 >["events"];
+
+/** A disk that takes every write, for what a loop's part is given of it. */
+export const openDisk = () =>
+  diskWaits(
+    () => undefined,
+    () => undefined,
+    new AbortController().signal,
+  );
 
 /** `body` runs for a reading of the limits, and not when the host greets. */
 export function writeLimitsHarness(
@@ -74,6 +83,7 @@ export function makeLoopHarness(
       join(config.state, `${config.instance}.slots`),
       join(config.state, `${config.instance}.slot.json`),
     ),
+    ownIssues: async () => new Set(),
     finish: async () => undefined,
     takeOver: async () => undefined,
     hub: {

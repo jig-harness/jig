@@ -68,8 +68,8 @@ export function rolloutRows(databasePath: string) {
 
 type Offers = Awaited<ReturnType<typeof openOffers>>;
 
-function openMember(
-  { hub, scratch }: Offers,
+export function openMember(
+  { hub, scratch }: Pick<Offers, "hub" | "scratch">,
   host: ReturnType<typeof openHost>,
 ) {
   const feed = feedOf(host, hub, scratch);
@@ -233,9 +233,7 @@ export async function openRollout({
       whileStopped?: () => void;
     } = {},
   ) {
-    // The hosts know its address.
-    const port = Number(new URL(hub.pin.hubUrl).port);
-    await hub.restart(port, reason, () => {
+    await hub.restart(0, reason, () => {
       Object.assign(running, { hubDigest: packages.hub, cleanStop });
       whileStopped?.();
     });

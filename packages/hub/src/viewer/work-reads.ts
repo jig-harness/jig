@@ -1,5 +1,6 @@
 // Scope: the Work reads on the `feed` and `auth` listeners (OP-VIEW-04 and
-// OP-VIEW-05), for whoever the listener has already verified.
+// OP-VIEW-05), for whoever the listener has already verified. Beside them goes
+// the choice of repositories that a page narrows them by.
 import type {
   ViewerRowUpdate,
   WorkListRequest,
@@ -16,7 +17,8 @@ import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 import type { ViewPositions } from "./view-positions.ts";
-import { withReviewRounds } from "./work-rounds.ts";
+import { withReadableRounds, withReviewRounds } from "./work-rounds.ts";
+import { workingSetHandlers } from "./working-set.ts";
 
 export interface WorkReadOptions {
   readonly hub: RecoveredHubStorage;
@@ -39,7 +41,7 @@ export function workReadHandlers({
   positions,
   pickupLabels = [],
   roundRepositories = repositories,
-}: WorkReadOptions): Readonly<Record<Route, HubHandler>> {
+}: WorkReadOptions): Readonly<Record<Route | "working-set", HubHandler>> {
   const projection = createRecoveredWorkProjection({
     storage: hub,
     repositories,
@@ -106,6 +108,7 @@ export function workReadHandlers({
       : [...rows];
 
   return {
+    ...workingSetHandlers({ hub, viewers, repositories, now }),
     async "work.list"(request) {
       const { access } = sessionOf(request);
       const message = request.message as WorkListRequest;
@@ -130,7 +133,9 @@ export function workReadHandlers({
           refuse("hub-busy", "The work changed while the Hub read it."),
         );
       const page = viewerValue(read.page);
-      const items = rounds(request, access, page.items);
+      const items = request.workRounds
+        ? withReadableRounds(hub, roundRepositories, access, page.items)
+        : [...page.items];
       return answer(
         "work.list",
         message,

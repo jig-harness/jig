@@ -145,29 +145,60 @@ export async function fillLog(
   length: number,
 ): Promise<{ seq: number; digest: string; opId: string }> {
   await owner
-    .unsafe(
-      "ALTER TABLE public.recovery_entry SET UNLOGGED; ALTER TABLE public.recovery_payload SET UNLOGGED",
-    )
+    .unsafe(`
+      ALTER TABLE public.recovery_entry SET UNLOGGED;
+      ALTER TABLE public.recovery_payload SET UNLOGGED;
+      ALTER TABLE public.recovery_entry DROP CONSTRAINT recovery_entry_instance_id_payload_digest_fkey;
+      ALTER TABLE public.recovery_entry DROP CONSTRAINT recovery_entry_instance_id_p_op_id_key;
+      ALTER TABLE public.recovery_entry DROP CONSTRAINT recovery_entry_pkey;
+      ALTER TABLE public.recovery_payload DROP CONSTRAINT recovery_payload_pkey;
+    `)
     .simple();
   await owner
     .unsafe(`DO $$
     DECLARE
+      inst text := '${instanceId}';
+      prefix text := '21:jig-recovery-entry-v1' || octet_length('${instanceId}') || ':${instanceId}4:work1:1';
       previous text := '${digestBytes(new Uint8Array())}';
-      body bytea; body_digest text; transition text; made text;
+      si text; sp text; op_id text; body bytea; body_digest text; transition text; made text;
     BEGIN
       FOR i IN 1..${length} LOOP
-        body := decode(repeat(md5(i::text), 75), 'hex');
+        si := i::text;
+        sp := (i - 1)::text;
+        op_id := 'op-' || si;
+        body := decode(repeat(md5(si), 75), 'hex');
         body_digest := 'sha256:' || encode(sha256(body), 'hex');
-        transition := '{"kind":"sqlite-redo-v1","opId":"op-' || (i - 1) || '","serial":' || i || '}';
-        SELECT 'sha256:' || encode(sha256(convert_to(string_agg(octet_length(field) || ':' || field, '' ORDER BY n), 'UTF8')), 'hex') INTO made
-        FROM unnest(ARRAY['jig-recovery-entry-v1', '${instanceId}', 'work', '1', i::text, (i - 1)::text, previous, '1', 'op-' || i, 'n', body_digest, transition])
-          WITH ORDINALITY AS fields(field, n);
-        INSERT INTO public.recovery_payload VALUES ('${instanceId}', body_digest, body);
-        INSERT INTO public.recovery_entry VALUES ('${instanceId}', 'work', i, 1, i - 1, previous, made, 1, 'op-' || i, NULL, body_digest, transition);
+        transition := '{"kind":"sqlite-redo-v1","opId":"op-' || sp || '","serial":' || si || '}';
+        made := 'sha256:' || encode(sha256(convert_to(
+          prefix
+          || octet_length(si) || ':' || si
+          || octet_length(sp) || ':' || sp
+          || octet_length(previous) || ':' || previous
+          || '1:1'
+          || octet_length(op_id) || ':' || op_id
+          || '1:n'
+          || octet_length(body_digest) || ':' || body_digest
+          || octet_length(transition) || ':' || transition,
+          'UTF8'
+        )), 'hex');
+        INSERT INTO public.recovery_payload VALUES (inst, body_digest, body);
+        INSERT INTO public.recovery_entry VALUES (inst, 'work', i, 1, i - 1, previous, made, 1, op_id, NULL, body_digest, transition);
         previous := made;
       END LOOP;
       UPDATE public.anchor_head SET seq = ${length}, digest = previous WHERE p = 'work';
     END $$`)
+    .simple();
+  await owner
+    .unsafe(`
+      SET maintenance_work_mem = '256MB';
+      ALTER TABLE public.recovery_payload ADD PRIMARY KEY (instance_id, digest);
+      ALTER TABLE public.recovery_entry ADD PRIMARY KEY (instance_id, p, seq);
+      ALTER TABLE public.recovery_entry ADD UNIQUE (instance_id, p, op_id);
+      ALTER TABLE public.recovery_entry ADD FOREIGN KEY (instance_id, payload_digest) REFERENCES public.recovery_payload;
+      ANALYZE public.recovery_payload;
+      ANALYZE public.recovery_entry;
+      RESET maintenance_work_mem;
+    `)
     .simple();
   const [head] = await owner<{ digest: string }[]>`
     SELECT digest FROM public.anchor_head WHERE p = 'work'`;

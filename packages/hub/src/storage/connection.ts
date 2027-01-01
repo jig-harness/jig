@@ -2,14 +2,29 @@ import { Database, SQLiteError } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
+import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import { openAlone } from "./alone.ts";
+import type { CopyPace } from "./copy.ts";
+import { rewriteFlushed, walPath } from "./disk-flush.ts";
+import type { PayingAccounts } from "./launch-payer.ts";
 import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
+import { endStatements } from "./statements.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
+
+/** What stands for a review thread, for its pull request, or for the version that
+ * a comment was written on, in the rows that the Hub keeps: the same for the same
+ * one of a repository's partition, and made by a key that no row holds. */
+export type ReviewDigest = (
+  kind: "thread" | "version" | "pull",
+  partition: string,
+  value: string,
+) => string;
 
 export interface ListenerStorageConfig {
   /** The SQLite file, or without one the path that the Hub's own files beside
@@ -19,6 +34,8 @@ export interface ListenerStorageConfig {
   /** How long opening the SQLite file waits for another program's lock, or as
    * long as every later statement. */
   readonly openWaitMs?: number;
+  /** Set for a backup: how fast it and its rehearsal may write their copies. */
+  readonly copyPace?: CopyPace;
   readonly instance: {
     readonly instanceId: string;
     readonly generation: number;
@@ -27,6 +44,9 @@ export interface ListenerStorageConfig {
   /** The IDs of the repositories and teams that a named registry binds. What
    * the store holds of them decides nothing. */
   readonly registrySources?: readonly string[];
+  /** The IDs of the configured Jira projects. A report about any other is
+   * refused. */
+  readonly jiraProjects?: readonly string[];
   /** The labels that make the Hub offer an issue. Taking one off withdraws the
    * start. */
   readonly pickupLabels?: readonly string[];
@@ -38,6 +58,10 @@ export interface ListenerStorageConfig {
   readonly sourceInstanceClaimKeys?: boolean;
   /** The spend caps of metered accounts, by the account's public name. */
   readonly spendCaps?: SpendCaps;
+  /** Without it the Hub keeps nothing of review comments and their answers. */
+  readonly reviewDigest?: ReviewDigest;
+  /** The accounts that may pay for a launch. Without it, every one. */
+  readonly payingAccounts?: PayingAccounts;
 }
 
 /** How long a statement waits for another program's lock. */
@@ -148,6 +172,13 @@ export class ForeignInstance extends HubStorageError {
   }
 }
 
+/** SQLite found pages or an index that do not fit the rest of the file. */
+export class DamagedDatabase extends HubStorageError {
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super("invalid-database", message, options);
+  }
+}
+
 export type Decision =
   | { readonly ok: true; readonly changed: boolean }
   | { readonly ok: false; readonly code: Exclude<StorageRefusal, "busy"> }
@@ -178,6 +209,38 @@ export function refuse<Code extends Exclude<StorageRefusal, "busy">>(
   code: Code,
 ) {
   return { ok: false, code } as const;
+}
+
+/** Decide with a write that the decision can do without. When that write fails,
+ * nothing of the decision stands, and it is made again with the next way that a
+ * caller names, or with none. So it costs no statement where nothing fails. */
+export async function withDispensable<Outcome>(
+  decide: (
+    dispensable: <T>(...ways: readonly (() => T)[]) => T | undefined,
+  ) => Promise<Outcome>,
+): Promise<Outcome> {
+  /** How many of the ways have failed. */
+  let failed = 0;
+  const once = () =>
+    decide((...ways) => {
+      const way = ways[failed];
+      if (!way) return undefined;
+      try {
+        return way();
+      } catch (error) {
+        failed += 1;
+        throw error;
+      }
+    });
+  for (;;) {
+    const before = failed;
+    try {
+      return await once();
+    } catch (error) {
+      if (failed === before) throw error;
+      dropped(error, "the decision is made again without this write");
+    }
+  }
 }
 
 export function first<T>(db: Queries, query: SQL): T | undefined {
@@ -354,10 +417,10 @@ function verifyDatabase(
     );
 }
 
-function unwrapSqlite(error: unknown): SQLiteError | undefined {
+function unwrapSqlite(error: unknown): Error | undefined {
   let current: unknown = error;
   for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
-    if (current instanceof SQLiteError) return current;
+    if (sqliteResult(current) !== undefined) return current;
     current = current.cause;
   }
   return undefined;
@@ -376,18 +439,27 @@ function nativeDriverError(error: unknown): unknown {
   return unwrapSqlite(error) ?? drizzleCause(error) ?? error;
 }
 
+/** SQLite's result code. A copy in steps goes through `node:sqlite`, whose
+ * errors are not those of `bun:sqlite`. */
+export function sqliteResult(native: unknown): number | undefined {
+  if (native instanceof SQLiteError) return native.errno;
+  return native instanceof Error &&
+    "errcode" in native &&
+    typeof native.errcode === "number"
+    ? native.errcode
+    : undefined;
+}
+
 /** The failure when SQLite says that the file itself is damaged. */
 function damage(native: unknown): HubStorageError | undefined {
-  if (!(native instanceof SQLiteError)) return undefined;
-  const primary = native.errno & 0xff;
+  const primary = (sqliteResult(native) ?? 0) & 0xff;
   // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
-  return primary === 11 || primary === 26
-    ? new HubStorageError(
-        "invalid-database",
-        native.message || "Hub SQLite database is corrupt",
-        { cause: native },
-      )
-    : undefined;
+  if (!(native instanceof Error) || (primary !== 11 && primary !== 26))
+    return undefined;
+  return new DamagedDatabase(
+    native.message || "Hub SQLite database is corrupt",
+    { cause: native },
+  );
 }
 
 export function storageFailure(error: unknown): HubStorageError {
@@ -500,6 +572,51 @@ export function readStored<T>(
   }
 }
 
+/** Make every commit in the write-ahead log durable. Call this first on a
+ * connection that can fold the log into the main file, which closing it does
+ * too. An earlier process may have ended after a flush that failed: what it
+ * wrote last can be read and is on no disk, and a power cut during the fold
+ * would leave the main file with pages that nothing completes. A flush that
+ * fails later, in another program, is reported to this connection as well: it
+ * has the log open by then, and SQLite flushes the log before each fold.
+ * When this throws, `writer` is closed. */
+export function settleLog(
+  writer: Database,
+  databasePath: string,
+  waitMs = LOCK_WAIT_MS,
+) {
+  // The last connection to close folds the log if it can write. This one
+  // cannot, and it closes last, so a disk that still refuses changes nothing.
+  using keeper = new Database(databasePath, { readonly: true });
+  try {
+    keeper.run(`PRAGMA busy_timeout=${waitMs}`);
+    using look = keeper.prepare("SELECT 1 FROM main.sqlite_schema");
+    look.get();
+    writer.run(`PRAGMA busy_timeout=${waitMs}`);
+    // No other program writes to the log meanwhile.
+    writer.run("BEGIN IMMEDIATE");
+    rewriteLog(walPath(databasePath));
+    writer.run("ROLLBACK");
+  } catch (error) {
+    writer.close();
+    throw error;
+  }
+}
+
+function rewriteLog(log: string) {
+  if (!statSync(log, { throwIfNoEntry: false })?.size) return;
+  try {
+    rewriteFlushed(log);
+    syncDirectory(log);
+  } catch (cause) {
+    throw new HubStorageError(
+      "storage-error",
+      "The disk did not take the database's write-ahead log",
+      { cause },
+    );
+  }
+}
+
 export function connect(config: ListenerStorageConfig) {
   const { databasePath, instance, openWaitMs = LOCK_WAIT_MS } = config;
   identifier(instance.instanceId);
@@ -516,9 +633,13 @@ export function connect(config: ListenerStorageConfig) {
   } catch (error) {
     throw databaseFailure(error);
   }
+  endStatements(sqlite);
   try {
+    settleLog(sqlite, path, openWaitMs);
+    // Overwrite what is deleted: a purged row would otherwise stay readable in
+    // the file, and in every backup of it, until its place is used again.
     sqlite.exec(
-      `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL`,
+      `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON`,
     );
     sqlite
       .transaction(() => {
@@ -536,7 +657,8 @@ export function connect(config: ListenerStorageConfig) {
       );
     if (
       sqlite.query("PRAGMA foreign_keys").values()[0]?.[0] !== 1n ||
-      sqlite.query("PRAGMA main.synchronous").values()[0]?.[0] !== 2n
+      sqlite.query("PRAGMA main.synchronous").values()[0]?.[0] !== 2n ||
+      sqlite.query("PRAGMA main.secure_delete").values()[0]?.[0] !== 1n
     )
       throw new HubStorageError(
         "invalid-database",
@@ -605,15 +727,18 @@ export type Mutate<Result = Decision> = (
 
 export function contention(error: unknown): Decision | undefined {
   const native = nativeDriverError(error);
-  if (!(native instanceof SQLiteError)) return undefined;
-  const primary = native.errno & 0xff;
+  const sqliteErrno = sqliteResult(native);
+  if (sqliteErrno === undefined) return undefined;
+  const primary = sqliteErrno & 0xff;
   // SQLite puts the primary result in the low byte of an extended result.
   if (primary !== 5 && primary !== 6) return undefined;
   const refusal: Decision = {
     ok: false,
     code: "busy",
-    sqliteErrno: native.errno,
-    ...(native.code === undefined ? {} : { sqliteCode: native.code }),
+    sqliteErrno,
+    ...(native instanceof SQLiteError && native.code !== undefined
+      ? { sqliteCode: native.code }
+      : {}),
   };
   // Keep the native failure (message, stack and outer query) reachable for
   // diagnostics without changing the refusal's serialized shape.

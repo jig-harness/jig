@@ -4,7 +4,12 @@
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
-import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
+import {
+  LAPSE_GRACE_MS,
+  RESULT_AWAY_MS,
+  resultAwayDeadlinesAfter,
+  resultsOwedByHosts,
+} from "../../packages/hub/src/storage/lapse.ts";
 import { retryPublicationObstacle } from "../../packages/hub/src/storage/retry.ts";
 import { assignment, branch } from "./hub-storage-fixture.ts";
 import {
@@ -102,10 +107,8 @@ test("an attempt whose host went away is ended once, after the grace", async () 
   });
 });
 
-test("an attempt that proposed waits for its own host however long", async () => {
-  using f = recoveryFixture();
-  const { at, hub: opening } = opened(f);
-  using hub = await opening;
+/** Claim the work and hand in its result. */
+async function propose(hub: RecoveredHubStorage) {
   const claim = await offerToRunner(hub, runner);
   expect(await hub.claimWork(claim)).toMatchObject({ ok: true });
   expect(
@@ -127,6 +130,13 @@ test("an attempt that proposed waits for its own host however long", async () =>
       },
     }),
   ).toMatchObject({ ok: true });
+}
+
+test("an attempt that proposed waits for its own host however long", async () => {
+  using f = recoveryFixture();
+  const { at, hub: opening } = opened(f);
+  using hub = await opening;
+  await propose(hub);
   at(LEASE_END + 10 * LAPSE_GRACE_MS);
   expect(await hub.lapseAttempts()).toMatchObject({ ok: true, value: [] });
   expect(state(f)).toMatchObject({ terminals: [null], targets: [2] });
@@ -148,6 +158,44 @@ test("an attempt that proposed waits for its own host however long", async () =>
     remaining: [0],
     targets: [0],
   });
+});
+
+test("a stopped attempt is waited for while a write of it is under way", async () => {
+  using f = recoveryFixture();
+  const { at, hub: opening } = opened(f);
+  using hub = await opening;
+  await propose(hub);
+  f.db.run(
+    `INSERT INTO effect VALUES ('work','write','work-order',1,'${"4".repeat(32)}',
+      'forge.write','{}','digest',1,'possibly-sent','{}',1)`,
+  );
+  f.db.run(
+    `INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
+      VALUES ('work','stop','work-order','stop','owner',1,'{}')`,
+  );
+  at(LEASE_END + LAPSE_GRACE_MS);
+  expect(await hub.lapseAttempts()).toMatchObject({
+    value: [{ workId: "work-order", targetsFreed: false }],
+  });
+  expect(state(f).terminals).toEqual(["released:stopped"]);
+  const awayAt = LEASE_END + RESULT_AWAY_MS;
+  const db = drizzle({ client: f.db });
+  const owed = () =>
+    db.all<{ work_id: string }>(resultsOwedByHosts).map((row) => row.work_id);
+  const deadlines = () =>
+    db
+      .all<{ at: number | bigint }>(resultAwayDeadlinesAfter(awayAt - 1))
+      .map((row) => Number(row.at));
+  expect(owed()).toEqual(["work-order"]);
+  expect(deadlines()).toEqual([awayAt]);
+  expect(hub.dashboardDeadline(awayAt - 1)).toBe(awayAt);
+  expect(hub.inboxCandidateWorkIds(["1001"], awayAt)).toEqual([]);
+
+  f.db.run(
+    "UPDATE effect SET status='confirmed-applied' WHERE reservation='write'",
+  );
+  expect(owed()).toEqual([]);
+  expect(deadlines()).toEqual([]);
 });
 
 test("a work's try is given back after its first lapse only", async () => {

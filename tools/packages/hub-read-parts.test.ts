@@ -3,12 +3,17 @@
 import { describe, expect, test } from "bun:test";
 import {
   createHarness,
+  probeOk,
+  probeRequest,
   TRACKER,
   uniqueRequestId,
 } from "../../packages/hub/src/core/__tests__/harness.ts";
 import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import { startDeadline } from "../../packages/hub/src/core/clock.ts";
-import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
+import {
+  governedCall,
+  runProbe,
+} from "../../packages/hub/src/core/governed-call.ts";
 import { createGithubReader } from "../../packages/hub/src/intake/index.ts";
 import { FORGE, HEAD } from "./hub-intake-fixture.ts";
 import {
@@ -16,6 +21,7 @@ import {
   forbidden,
   list,
   openReads,
+  outage,
   PULL,
   pullAnswer,
   pullData,
@@ -196,6 +202,13 @@ function forge({ pages = 5, checkPages = 1, pageMs = 4_000 } = {}) {
     resolved,
     reader,
     clock: harness.clock,
+    /** Wait out the hold an outage left, and let the recovery check pass. */
+    async recover() {
+      await harness.clock.advance(80_000);
+      expect(
+        (await runProbe(harness, probeRequest({ send: probeOk }))).ok,
+      ).toBe(true);
+    },
     /** Read the pull once, and say how it ended. */
     async read() {
       const before = asked.length;
@@ -246,12 +259,22 @@ describe("a pull too large for one read is read in parts", () => {
     ]);
   });
 
-  test("after a page that the source refused for now", async () => {
+  // An outage holds the source until its recovery check passes.
+  test.each([
+    ["refused for now", refused("quota-wait"), "quota-wait"],
+    ["could not be reached", outage, "unreachable"],
+    [
+      "failed on its side",
+      { ...outage, cause: "server-fault" },
+      "server-fault",
+    ],
+  ] as const)("after a page that the source %s", async (_, failing, end) => {
     const on = forge({ pageMs: 3_000 });
     expect((await on.read()).end).toBe("deadline-passed");
-    on.state.failing = refused("quota-wait");
-    expect((await on.read()).end).toBe("quota-wait");
+    on.state.failing = failing;
+    expect((await on.read()).end).toBe(end);
     on.state.failing = undefined;
+    if (failing.kind === "remote-failure") await on.recover();
     const last = await on.read();
     expect(last).toMatchObject({ end: "found", open: 5 * PER_PAGE });
     expect(last.asked).toHaveLength(3);

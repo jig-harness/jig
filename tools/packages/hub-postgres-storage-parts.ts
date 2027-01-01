@@ -13,67 +13,70 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  DEFAULT_SECONDS,
+  dealt,
+  defaultPartMultiplier,
+  discoverPartFiles,
+  estimatedPartWallSeconds,
+  formatUnmeasuredNotice,
+  hasMeasuredSeconds,
+  PART_FILE_RE,
+  SECONDS,
+  secondsOf,
+  SLOW_RUNNER_FACTOR,
+  SLOW_RUNNER_TARGET_SECONDS,
+  storagePartEstimatedSeconds,
+  storagePartFiles,
+  storageParts,
+  TOGETHER,
+  validateStorageParts,
+} from "./hub-postgres-storage-plan.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
+
+export {
+  DEFAULT_SECONDS,
+  dealt,
+  discoverPartFiles,
+  estimatedPartWallSeconds,
+  formatUnmeasuredNotice,
+  hasMeasuredSeconds,
+  PART_FILE_RE,
+  SECONDS,
+  secondsOf,
+  SLOW_RUNNER_FACTOR,
+  SLOW_RUNNER_TARGET_SECONDS,
+  storagePartEstimatedSeconds,
+  storagePartFiles,
+  storageParts,
+  TOGETHER,
+  validateStorageParts,
+};
 
 export const isSkipped = !process.env.JIG_HUB_POSTGRES_TEST_URL;
 const root = join(import.meta.dir, "../..");
-const filesOf = (pattern: string) =>
-  [...new Bun.Glob(pattern).scanSync(root)].sort((a, b) => (a < b ? -1 : 1));
-const partFiles = filesOf("tools/packages/hub-postgres-storage-[0-9].test.ts");
 
-/** The hosted runner has four cores, and two halves of a shard at once. */
-const TOGETHER = 3;
 /** All of them end before the test's own limit, which would leave them behind. */
 export const LIMIT_MS = 180_000;
 const CHILDREN_MS = LIMIT_MS - 20_000;
 /** What to show of a file that the deadline ended: its last tests. */
 const LAST_LINES = 20;
 
-/** The seconds of the slowest ones with two others beside them, measured on
- * 2026-12-25. A file that is not here takes less than ten. */
-const SECONDS: Readonly<Record<string, number>> = {
-  "measurement-charges": 60,
-  "measurement-retention": 46,
-  "measurement-scope": 39,
-  "spend-cap": 35,
-  "approval-reads": 35,
-  "measurement-lineage": 32,
-  outbound: 27,
-  clock: 26,
-  result: 22,
-  admission: 21,
-  "standing-waits": 20,
-  "effect-outcomes": 19,
-  inventory: 17,
-  quarantine: 16,
-  recovery: 14,
-  "asked-retries": 12,
-  adapter: 12,
-  "source-reads": 11,
-  "run-out": 11,
-  "owner-duty": 10,
-};
-const secondsOf = (file: string) =>
-  SECONDS[basename(file, ".test.ts").replace("hub-storage-", "")] ?? 6;
+/** Warn in the part report when a file exceeds both this multiple of its
+ * expected seconds and this floor, so stale table entries show up early
+ * without turning a run red. */
+const SLOW_MULTIPLE = 3;
+const SLOW_FLOOR_SECONDS = 30;
 
-/** Deals the files into parts of about the same length: the slowest one first,
- * and each to the part that has the least so far. */
-export function dealt(files: readonly string[], count: number): string[][] {
-  const parts = Array.from({ length: count }, (): string[] => []);
-  const seconds = parts.map(() => 0);
-  for (const file of files.toSorted((a, b) => secondsOf(b) - secondsOf(a))) {
-    const least = seconds.indexOf(Math.min(...seconds));
-    parts[least]?.push(file);
-    seconds[least] = (seconds[least] ?? 0) + secondsOf(file);
-  }
-  return parts;
-}
-
-export const storageParts: readonly (readonly string[])[] = dealt(
-  filesOf("tools/design/hub-storage*.test.ts"),
-  partFiles.length,
-);
+/** Storage test files that intentionally skip every case on PostgreSQL because
+ * they inspect SQLite query plans (`EXPLAIN QUERY PLAN`). Every other storage
+ * file must run at least one passing case on PostgreSQL. */
+export const SQLITE_ONLY_STORAGE_FILES: ReadonlySet<string> = new Set([
+  "tools/design/hub-storage-consume-reads.test.ts",
+  "tools/design/hub-storage-report-trim-reads.test.ts",
+]);
 
 interface FileRun {
   readonly file: string;
@@ -101,12 +104,157 @@ function startFile(file: string, deadline: AbortSignal, log: number) {
   }
 }
 
+interface Summary {
+  /** Non-zero pass, skip and fail counts from Bun's closing block. */
+  readonly tests: string;
+  /** Why a zero-exit run still failed, or empty when Bun reported a clean run. */
+  readonly problem: string;
+}
+
+/** Reads the `<count> <label>` block directly above Bun's `Ran` line at `end`.
+ * Records the first repeated label so malformed closing blocks fail closed. */
+function closingCounts(
+  lines: readonly string[],
+  end: number,
+): {
+  readonly counts: Map<string, number>;
+  readonly duplicate: string | undefined;
+} {
+  const counts = new Map<string, number>();
+  let duplicate: string | undefined;
+  for (let i = end - 1; i >= 0; i--) {
+    const line = /^\s*(\d+) (\S.*?)\s*$/.exec(lines[i] ?? "");
+    if (!line) break;
+    const label = line[2];
+    if (!label) continue;
+    if (counts.has(label)) {
+      duplicate ??= label;
+      continue;
+    }
+    counts.set(label, Number(line[1]));
+  }
+  return { counts, duplicate };
+}
+
+/** Formats non-zero pass, skip and fail counts from Bun's closing block. */
+function formatCounts(counts: ReadonlyMap<string, number>): string {
+  return (["pass", "skip", "fail"] as const)
+    .map((label) => [counts.get(label) ?? 0, label] as const)
+    .filter(([count]) => count > 0)
+    .map(([count, label]) => `${count} ${label}`)
+    .join(", ");
+}
+
+/** Bun test-outcome labels that add up to `Ran N tests across 1 file.`. */
+const OUTCOME_LABELS = ["pass", "skip", "todo", "fail"] as const;
+const KNOWN_SUMMARY_LABELS = new Set<string>([
+  ...OUTCOME_LABELS,
+  "expect() calls",
+  "expect() call",
+  "error",
+  "errors",
+]);
+
+function unexpectedSummaryLabel(
+  counts: ReadonlyMap<string, number>,
+): string | undefined {
+  for (const label of counts.keys()) {
+    if (!KNOWN_SUMMARY_LABELS.has(label)) return label;
+  }
+  return undefined;
+}
+
+function outcomeIntegrityProblem(
+  file: string,
+  said: string,
+  ran: number,
+  counts: ReadonlyMap<string, number>,
+): string {
+  const count = (label: string) => counts.get(label) ?? 0;
+  if (count("fail") > 0 || count("error") + count("errors") > 0)
+    return `${file} reported failures despite exiting 0\n${said}`;
+  const unexpected = unexpectedSummaryLabel(counts);
+  if (unexpected)
+    return `${file} reported unexpected closing summary count "${unexpected}"\n${said}`;
+  const accounted = OUTCOME_LABELS.reduce(
+    (sum, label) => sum + count(label),
+    0,
+  );
+  if (accounted !== ran)
+    return `${file} closing summary counts (${accounted}) did not match Ran ${ran}\n${said}`;
+  return "";
+}
+
+/** Why a zero-exit run with a closing summary still failed, or empty if clean. */
+function summaryProblem(
+  file: string,
+  said: string,
+  ran: number,
+  counts: ReadonlyMap<string, number>,
+  duplicate: string | undefined,
+  allowAllSkipped: boolean,
+): string {
+  if (duplicate)
+    return `${file} reported duplicate closing summary count "${duplicate}"\n${said}`;
+  if (!counts.has("pass") || !counts.has("fail"))
+    return `${file} did not say how many tests it ran\n${said}`;
+  const integrity = outcomeIntegrityProblem(file, said, ran, counts);
+  if (integrity) return integrity;
+  const passed = counts.get("pass") ?? 0;
+  const skipped = counts.get("skip") ?? 0;
+  if (ran === 0 || passed + skipped === 0)
+    return `${file} ran no tests\n${said}`;
+  if (passed === 0 && !allowAllSkipped)
+    return `${file} skipped every test\n${said}`;
+  return "";
+}
+
+/** Reads Bun's closing summary from a file's output, scanning backward for the
+ * final `Ran` line so trailing output from a leftover descendant does not hide
+ * it. A file that exits zero without counts, disagrees with `Ran`, runs no
+ * tests, skips every test without an explicit SQLite-only exemption, or reports
+ * failures fails. */
+export function summaryOf(
+  file: string,
+  said: string,
+  options?: { readonly allowAllSkipped?: boolean },
+): Summary {
+  const lines = stripVTControlCharacters(said).trimEnd().split(/\r?\n/);
+  let end = lines.length - 1;
+  let ran: RegExpExecArray | null = null;
+  while (end >= 0) {
+    ran = /^Ran (\d+) tests? across 1 file\./.exec(lines[end] ?? "");
+    if (ran) break;
+    end--;
+  }
+  if (!ran)
+    return {
+      tests: "",
+      problem: `${file} did not say how many tests it ran\n${said}`,
+    };
+  const { counts, duplicate } = closingCounts(lines, end);
+  const allowAllSkipped =
+    options?.allowAllSkipped ?? SQLITE_ONLY_STORAGE_FILES.has(file);
+  return {
+    tests: formatCounts(counts),
+    problem: summaryProblem(
+      file,
+      said,
+      Number(ran[1]),
+      counts,
+      duplicate,
+      allowAllSkipped,
+    ),
+  };
+}
+
 /** Never throws: a file that cannot be started or read has failed, and the
  * files beside it run on and are waited for. */
 async function runFile(
   file: string,
   deadline: AbortSignal,
   output: string,
+  allowAllSkipped: boolean,
 ): Promise<FileRun> {
   const start = performance.now();
   let tests = "";
@@ -124,13 +272,12 @@ async function runFile(
     const child = startFile(file, deadline, log);
     const exitCode = await child.exited;
     const said = readFileSync(output, "utf8");
-    tests = [...said.matchAll(/^ *([1-9]\d* (?:pass|skip|fail))$/gm)]
-      .map(([, count]) => count)
-      .join(", ");
+    const summary = summaryOf(file, said, { allowAllSkipped });
+    tests = summary.tests;
     if (deadline.aborted && child.signalCode === "SIGKILL")
       return ended("still running", said);
     expectSpawnExit({ exitCode, stdout: said, stderr: "" }, 0, file);
-    return ended("passed");
+    return summary.problem ? ended("failed", summary.problem) : ended("passed");
   } catch (error) {
     return ended("failed", String(error));
   }
@@ -145,6 +292,55 @@ function timesOf(runs: readonly FileRun[]): string {
       return `${seconds.toFixed(1).padStart(6)} s  ${file} (${notes.join(", ")})`;
     })
     .join("\n");
+}
+
+/** One-line part total comparing expected (with any part multiplier) to real
+ * seconds so a shifted shard layout or stale multiplier stands out. */
+export function timingSummary(
+  runs: readonly Pick<FileRun, "file" | "seconds">[],
+  wallSeconds: number,
+  options?: {
+    readonly expected?: (file: string) => number;
+    readonly part?: number;
+    readonly multiplier?: number;
+  },
+): string {
+  const expected = options?.expected ?? secondsOf;
+  const part = options?.part;
+  const factor =
+    options?.multiplier ??
+    (part === undefined ? 1 : defaultPartMultiplier(part));
+  const raw = runs.reduce((sum, { file }) => sum + expected(file), 0);
+  const weighted = raw * factor;
+  const real = runs.reduce((sum, { seconds }) => sum + seconds, 0);
+  const label = part === undefined ? "Total" : `Part ${part}`;
+  const expectedNote =
+    factor === 1
+      ? `${weighted.toFixed(1)} s`
+      : `${weighted.toFixed(1)} s (${raw.toFixed(1)} s x ${factor})`;
+  const ratioNote = raw > 0 ? `${(real / raw).toFixed(2)}x; ` : "";
+  return `${label}: expected ${expectedNote}, real ${real.toFixed(1)} s (${ratioNote}wall ${wallSeconds.toFixed(1)} s)`;
+}
+
+/** Warning lines for files that took far longer than `expected` predicts.
+ * Exceeding both `SLOW_MULTIPLE` times the entry and `floor` seconds surfaces
+ * a stale `SECONDS` entry before it hits the part deadline, without failing the
+ * run. */
+export function slowWarnings(
+  runs: readonly Pick<FileRun, "file" | "seconds">[],
+  expected: (file: string) => number = secondsOf,
+  floor = SLOW_FLOOR_SECONDS,
+): string[] {
+  return runs
+    .toSorted((a, b) => b.seconds - a.seconds)
+    .flatMap(({ file, seconds }) => {
+      const entry = expected(file);
+      return seconds > entry * SLOW_MULTIPLE && seconds > floor
+        ? [
+            `warning: ${file} took ${seconds.toFixed(1)} s (expected ${entry} s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
+          ]
+        : [];
+    });
 }
 
 /** What went wrong, or nothing. A file that the deadline ended says nothing
@@ -182,8 +378,24 @@ export async function runFiles(
   files: readonly string[],
   deadline: AbortSignal,
   together = TOGETHER,
-): Promise<{ times: string; problems: string }> {
+  options?: {
+    readonly expected?: (file: string) => number;
+    readonly floor?: number;
+    readonly part?: number;
+    readonly multiplier?: number;
+    readonly allowAllSkipped?: (file: string) => boolean;
+  },
+): Promise<{
+  times: string;
+  summary: string;
+  warnings: readonly string[];
+  problems: string;
+}> {
   const outputs = mkdtempSync(join(tmpdir(), "jig-storage-part-"));
+  const start = performance.now();
+  const allowAllSkipped =
+    options?.allowAllSkipped ??
+    ((file: string) => SQLITE_ONLY_STORAGE_FILES.has(file));
   try {
     const runs: FileRun[] = [];
     const waiting = files.entries();
@@ -193,11 +405,22 @@ export async function runFiles(
           runs.push(
             deadline.aborted
               ? { file, end: "not started", seconds: 0, tests: "", why: "" }
-              : await runFile(file, deadline, join(outputs, `${index}.log`)),
+              : await runFile(
+                  file,
+                  deadline,
+                  join(outputs, `${index}.log`),
+                  allowAllSkipped(file),
+                ),
           );
       }),
     );
-    return { times: timesOf(runs), problems: problemsOf(runs) };
+    const wallSeconds = (performance.now() - start) / 1000;
+    return {
+      times: timesOf(runs),
+      summary: timingSummary(runs, wallSeconds, options),
+      warnings: slowWarnings(runs, options?.expected, options?.floor),
+      problems: problemsOf(runs),
+    };
   } finally {
     rmSync(outputs, { recursive: true, force: true });
   }
@@ -205,17 +428,23 @@ export async function runFiles(
 
 /** Runs the part of one test file, which the file's own path names. */
 export async function runPart(testFile: string): Promise<void> {
-  const part = partFiles.findIndex(
+  const part = storagePartFiles.findIndex(
     (file) => basename(file) === basename(testFile),
   );
   const files = storageParts[part] ?? [];
   expect(files).not.toBeEmpty();
-  const { times, problems } = await runFiles(
+  const { times, summary, warnings, problems } = await runFiles(
     files,
     AbortSignal.timeout(CHILDREN_MS),
+    TOGETHER,
+    { part: part + 1 },
   );
   console.log(
-    `Storage tests on PostgreSQL, part ${part + 1}, ${CHILDREN_MS / 1000} s at most:\n${times}`,
+    `Storage tests on PostgreSQL, part ${part + 1}, ${CHILDREN_MS / 1000} s at most:\n${times}\n${summary}`,
   );
+  for (const warning of warnings) {
+    console.warn(warning);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning::${warning}`);
+  }
   if (problems) throw new HubFixtureError(problems);
 }

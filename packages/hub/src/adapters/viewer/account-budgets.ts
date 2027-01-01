@@ -10,6 +10,7 @@ import type {
   ViewerHealthSummary,
 } from "@jig/protocol/contract";
 import { grantedHosts } from "../../program/issue-offers.ts";
+import { isUnreadableRecord } from "../../storage/past-damage.ts";
 import type { BoundRepository } from "./work-rows.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
 
@@ -149,6 +150,25 @@ function blockedAccounts(
   }
 }
 
+/** Stands among the degraded sources while a damaged record keeps the Hub from
+ * telling whether work of these repositories waits for an account. No count is
+ * told then, because it could be too low. */
+const UNREADABLE_WORK = "work:unreadable-record";
+
+/** The work, if it is in these repositories. Only such work can be damaged. */
+function readWork(
+  storage: Storage,
+  workId: string,
+  repositoryIds: readonly string[],
+) {
+  try {
+    return storage.workItem(workId, repositoryIds);
+  } catch (error) {
+    if (!isUnreadableRecord(error)) throw error;
+    return UNREADABLE_WORK;
+  }
+}
+
 function workWait(
   workId: string,
   context: {
@@ -172,7 +192,8 @@ function workWait(
     unoffered,
     nowMs,
   } = context;
-  const work = storage.workItem(workId, repositoryIds);
+  const work = readWork(storage, workId, repositoryIds);
+  if (work === UNREADABLE_WORK) return work;
   if (!work?.open || work.controls.length || work.attempt?.terminal === null)
     return undefined;
   const offers = storage.pendingOfferHosts(workId, nowMs);
@@ -246,6 +267,7 @@ function visibleWait(
   for (const workId of new Set([...waits.keys(), ...unoffered])) {
     const found = workWait(workId, context);
     if (!found) continue;
+    if (found === UNREADABLE_WORK) return found;
     earliest = Math.min(earliest ?? found.until, found.until);
     items += 1;
     if (found.repo) waitingRepos.add(found.repo);
@@ -274,7 +296,7 @@ export function accountHealth(
 ): Pick<
   ViewerHealthSummary,
   "accounts" | "capacityWaitUntilMs" | "capacityWait"
-> {
+> & { readonly degradedSources?: string[] } {
   const reports = storage.accountReports(nowMs);
   // A narrower scope may show a shared host, never whose accounts it uses.
   const fleet = showHealth ? wholeFleetAccess(access) : undefined;
@@ -289,7 +311,8 @@ export function accountHealth(
     ...(fleet
       ? { accounts: budgets(reports, fleet.visibleHostIds, nowMs) }
       : {}),
-    ...(wait
+    ...(wait === UNREADABLE_WORK ? { degradedSources: [UNREADABLE_WORK] } : {}),
+    ...(wait && wait !== UNREADABLE_WORK
       ? { capacityWaitUntilMs: wait.untilMs, capacityWait: wait.wait }
       : {}),
   };

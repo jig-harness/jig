@@ -1,5 +1,8 @@
 // Scope: Web Push receipt and retry persistence across Hub shutdown.
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   DeliveryAbandoned,
   gatedStores,
@@ -16,6 +19,7 @@ import {
   pushOf,
 } from "./hub-web-push-fixture.ts";
 import { openWork } from "./hub-work-fixture.ts";
+import { disposableDatabase } from "./postgres-test-database.ts";
 
 test.each([201, 500])(
   "settles push service status %i during shutdown before reopening the store",
@@ -83,6 +87,7 @@ async function subscribeAlice(
   hub: Awaited<ReturnType<typeof openWork>>,
   device: ReturnType<typeof makeDevice>,
   eventKinds: readonly string[],
+  endpoint = "https://fcm.googleapis.com/alice/restart",
 ) {
   const alice = await browser(hub, asAlice);
   return ask(
@@ -91,11 +96,154 @@ async function subscribeAlice(
     "/feed/push/subscribe",
     alice,
     frame("push.subscribe", {
-      endpoint: "https://fcm.googleapis.com/alice/restart",
+      endpoint,
       keys: device.keys,
       eventKinds,
     }),
   );
+}
+
+const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
+
+for (const [title, restart, usePostgres] of [
+  [
+    "one 500 and a hung push check still let notices through once with the Hub still running (SQLite)",
+    false,
+    false,
+  ],
+  [
+    "one 500 and a hung push check still let notices through once across a restart (SQLite)",
+    true,
+    false,
+  ],
+  [
+    "one 500 and a hung push check still let notices through once with the Hub still running (PostgreSQL)",
+    false,
+    true,
+  ],
+  [
+    "one 500 and a hung push check still let notices through once across a restart (PostgreSQL)",
+    true,
+    true,
+  ],
+] as const) {
+  const address = usePostgres ? postgres : undefined;
+  if (usePostgres && !address) continue;
+  test(title, async () => {
+    using scratch = enrollmentScratch();
+    await using db = address
+      ? await disposableDatabase(address, "storage", [], "C")
+      : undefined;
+    const device = makeDevice();
+    const host = "push.example.test";
+    const key = join(scratch.directory, "push.key");
+    const cert = join(scratch.directory, "push.crt");
+    const certificate = Bun.spawnSync(
+      [
+        "openssl",
+        "req",
+        "-x509",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        `/CN=${host}`,
+        "-addext",
+        `subjectAltName=DNS:${host}`,
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(certificate, 0, "generate push service certificate");
+    const ca = readFileSync(cert);
+    const posts: string[] = [];
+    const delivered: string[] = [];
+    const firstCheck = Promise.withResolvers<void>();
+    const releaseCheck = Promise.withResolvers<void>();
+    let checks = 0;
+    using service = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { key: readFileSync(key), cert: ca },
+      async fetch(request) {
+        if (request.method === "HEAD") {
+          checks += 1;
+          if (checks === 1) {
+            firstCheck.resolve();
+            await releaseCheck.promise;
+          }
+          return new Response(null, { status: 200 });
+        }
+        if (request.method !== "POST")
+          return new Response(null, { status: 405 });
+        const tag = decryptPush(
+          Buffer.from(await request.arrayBuffer()),
+          device,
+        ).tag;
+        posts.push(tag);
+        if (posts.length === 1) return new Response(null, { status: 500 });
+        delivered.push(tag);
+        return new Response(null, { status: 201 });
+      },
+    });
+    await using hub = await openWork(scratch, {
+      ...(db ? { postgres: { url: db.url.href } } : {}),
+      push: {
+        vapid: makeVapid(scratch.directory),
+        lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+        allowUnsafeLocalForTest: true,
+        tlsCaForTest: ca,
+        coalesceMs: 60_000,
+      },
+    });
+    await pushOf(hub).flush();
+    const subscribed = await subscribeAlice(
+      hub,
+      device,
+      ["pr-ready"],
+      `https://${host}:${service.port}/alice`,
+    );
+    expect(subscribed.status).toBe(200);
+    scratch.advance(1_000);
+    await keepReadyPull(hub, scratch.clock.now(), { prNumber: 27 });
+    await pushOf(hub).flush();
+    expect(posts).toHaveLength(1);
+    expect(delivered).toEqual([]);
+
+    scratch.advance(61_000);
+    const flushed = pushOf(hub).flush();
+    try {
+      await Promise.race([firstCheck.promise, flushed]);
+      expect(checks).toBe(1);
+      // Keep the HEAD unanswered until the Hub reaches the lease limit.
+      const restarted = restart ? hub.restart() : undefined;
+      scratch.advance(15_000);
+      await Promise.all([flushed, restarted]);
+      expect(posts).toHaveLength(1);
+    } finally {
+      releaseCheck.resolve();
+    }
+
+    scratch.advance(61_000);
+    await keepReadyPull(hub, scratch.clock.now(), { prNumber: 28 });
+    await pushOf(hub).flush();
+    scratch.advance(61_000);
+    await pushOf(hub).flush();
+    expect(delivered).toHaveLength(1);
+    expect(checks).toBe(restart ? 1 : 2);
+    scratch.advance(61_000);
+    await pushOf(hub).flush();
+    expect(posts).toHaveLength(2);
+    expect(delivered).toEqual(posts.slice(1));
+    expect(new Set(posts).size).toBe(2);
+  });
 }
 
 test("a late 410 for a renewed subscription keeps the renewed version", async () => {
@@ -406,6 +554,8 @@ test("seed work queued behind the writer does nothing once it is cancelled", asy
   }, stopping.signal);
   const cleared = hub.hub.clearPushSeedBoundary(stopping.signal);
   // The second capture has passed its fence check and waits for the writer.
+  // On a slow disk it may still be at the check; it still gets its turn only
+  // after `release`, so it meets the cancellation there all the same.
   await hub.hub.ready();
   await Bun.sleep(20);
   stopping.abort();

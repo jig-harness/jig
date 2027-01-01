@@ -1,5 +1,6 @@
 // Scope: taking over listed authors' pull requests when they need repair or
 // when a merge needs follow-up. Storage decides from the governed source read.
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { BoundedLogger } from "../core/logger.ts";
@@ -8,15 +9,19 @@ import type {
   GithubRepository,
   SourceRefresher,
 } from "../intake/index.ts";
+import type { FollowupThreads } from "../intake/github-followup-threads.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import { ENDS_PASS } from "../intake/issue-listing.ts";
+import type { RefreshResult } from "../intake/refresh.ts";
+import type { TrackerKeys } from "../storage/awaited-issue.ts";
 import { MERGE_LOOKBACK_MS } from "../storage/merge-author-policy.ts";
 import { pullItem } from "../storage/source-facts.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import { repoPartition } from "../storage/records.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { RefusedCommand } from "./administration-input.ts";
+import { createAwaitedIssues, trackerKeysFor } from "./awaited-issues.ts";
 import { type IssueSource, repoName } from "./issue-offers.ts";
 import type { TakeOver, TakeOverRequest } from "./take-over.ts";
 
@@ -55,32 +60,74 @@ export const byListedAuthor =
     );
   };
 
-/** The host requests merge threads before launch. Recheck a newly adopted
- * merge and its linked issue then, in case the Hub missed a hold label or
- * follow-up marker. */
+const MAX_WAIT_MS = 24 * 60 * 60_000;
+const UNKNOWN_WAIT_MS = 30_000;
+
+/** The refusal of evidence that could not be read, which says nothing of whether
+ * it changed. It names the cause, and always how long to wait. A new host waits
+ * by the time; hosts up to release 44 look only at `not-found` so they stay up
+ * (any other refusal before a launch ends their process and the agents beside
+ * it). For an unread taken-over merge, the coverage gap still keeps the Hub
+ * from admitting the launch. */
+const unreadEvidence = (
+  what: string,
+  cause: string,
+  holdUntilAtMs: number | null,
+  nowMs: number,
+) =>
+  new RequestRefusal(
+    "not-found",
+    holdUntilAtMs === null
+      ? UNKNOWN_WAIT_MS
+      : Math.min(MAX_WAIT_MS, Math.max(0, Math.ceil(holdUntilAtMs - nowMs))),
+    undefined,
+    `The Hub could not read ${what}: ${cause}`,
+  );
+
+export type FollowupThreadsRead = (
+  ...asked: Parameters<GithubReader["followupThreads"]>
+) => Promise<FollowupThreads | undefined>;
+
+/** The host requests merge threads before launch, and again before it takes a
+ * finished result. Recheck a newly adopted merge and its linked issue then, in
+ * case the Hub missed a hold label or follow-up marker. Evidence that changed
+ * is a `stale-revision`; evidence that could not be read is not. */
 export function verifiedFollowupThreads(
   storage: Pick<RecoveredHubStorage, "adoptedFollowupSource">,
   refresher: Pick<SourceRefresher, "refresh">,
   forgeId: string,
   read: GithubReader["followupThreads"] | undefined,
-): GithubReader["followupThreads"] | undefined {
+  nowMs: () => number,
+): FollowupThreadsRead | undefined {
   if (!read) return undefined;
   return async (repositoryId, number, mergeSha, signal) => {
     const source = () =>
       storage.adoptedFollowupSource(forgeId, repositoryId, number, mergeSha);
     const adopted = source();
     if (adopted) {
-      const read = await readAdoptedMerge(
+      const result = await readAdoptedMerge(
         { forgeId, refresher },
         repositoryId,
         number,
         adopted,
         signal,
       );
-      if (!read || source()?.blocked !== false)
+      if (result.kind === "unread" || result.kind === "refused")
+        throw unreadEvidence(
+          "the merge and its issue",
+          result.kind === "unread" ? result.reason : result.code,
+          result.kind === "unread" ? result.holdUntilAtMs : null,
+          nowMs(),
+        );
+      if (result.kind === "absent" || source()?.blocked !== false)
         throw new RequestRefusal("stale-revision");
     }
-    return read(repositoryId, number, mergeSha, signal);
+    const threads = await read(repositoryId, number, mergeSha, signal);
+    if (!threads.ok) {
+      const { code, holdUntilAtMs } = threads.failure;
+      throw unreadEvidence("the review threads", code, holdUntilAtMs, nowMs());
+    }
+    return threads.value;
   };
 }
 
@@ -94,16 +141,15 @@ async function readAdoptedMerge(
   number: number,
   { partition, target, issue }: SourceTarget & { readonly issue: string },
   signal: AbortSignal | undefined,
-): Promise<boolean> {
-  const { kind } = await from.refresher.refresh(
+): Promise<RefreshResult> {
+  const merge = await from.refresher.refresh(
     { partition, target },
     signal,
     "pickup",
   );
-  return (
-    kind === "refreshed" &&
-    (await readLinkedIssue(from, repositoryId, number, issue, signal, "pickup"))
-  );
+  return merge.kind === "refreshed"
+    ? await readLinkedIssue(from, repositoryId, number, issue, signal, "pickup")
+    : merge;
 }
 
 /** Whether the follow-up of a merge may be offered as far as a new read goes.
@@ -125,13 +171,14 @@ export function freshMergeForOffer(
     if (readAtMs.has(workId)) return false;
     readAtMs.set(workId, nowMs);
     const [, , repositoryId = "", number] = workId.split(":");
-    return readAdoptedMerge(
+    const { kind } = await readAdoptedMerge(
       source,
       repositoryId,
       Number(number),
       adopted,
       signal,
     );
+    return kind === "refreshed";
   };
 }
 
@@ -160,16 +207,34 @@ async function readLinkedIssue(
   issue: string,
   signal: AbortSignal | undefined,
   priority?: "pickup",
-) {
-  if (issue === `issue:${forgeId}:${repositoryId}:${number}`) return true;
+): Promise<RefreshResult> {
+  if (issue === `issue:${forgeId}:${repositoryId}:${number}`)
+    return { kind: "refreshed" };
   const linked = sourceItemOf(issue);
-  if (!linked) return false;
-  const result = await refresher.refresh(
+  if (!linked) return { kind: "absent" };
+  return await refresher.refresh(
     { partition: linked.partition, target: linked.item },
     signal,
     priority,
   );
-  return result.kind === "refreshed";
+}
+
+/** Work reads the same repository-specific key knowledge that adoption uses. */
+export function adoptionTrackers(source: IssueSource | undefined) {
+  const teamKeys = new Map<string, TrackerKeys>();
+  return {
+    options: { source, teamKeys },
+    repositories: (native: readonly BoundRepository[]): BoundRepository[] =>
+      native.map((repository) =>
+        repository.trackerWork
+          ? {
+              ...repository,
+              trackerKeys: () =>
+                trackerKeysFor(source, repository.repositoryId, teamKeys),
+            }
+          : repository,
+      ),
+  };
 }
 
 export interface AdoptionOptions {
@@ -183,13 +248,17 @@ export interface AdoptionOptions {
     | "quarantine"
     | "configureMergeAuthors"
     | "mergeAuthors"
-    | "mergedPullsToAdopt"
+    | "mergesToSettle"
+    | "issueKeysRead"
+    | "syncAwaitedIssues"
     | "adoptMergedPull"
     | "listedMergeNeedsRead"
   >;
   readonly clock: Pick<HubClock, "wallMs" | "sleep">;
   readonly source: IssueSource | undefined;
   readonly takeOver: TakeOver;
+  /** The latest prefixes reported by each team, also read by the Work view. */
+  readonly teamKeys?: Map<string, TrackerKeys>;
   /** What became of a pull request. A refusal is told when its reason changes,
    * and one because the repair places are full names the pull requests that
    * hold them. */
@@ -252,9 +321,16 @@ export function createAdoptions({
   source,
   takeOver,
   onAnswer,
+  teamKeys = new Map(),
 }: Omit<AdoptionOptions, "onDefect">) {
   const refusals = new Map<string, { code: string; againAtMs: number }>();
   const scans = new Map<string, { cursor: string | null; dueAtMs: number }>();
+  const awaited = createAwaitedIssues(
+    storage,
+    clock.wallMs,
+    onAnswer,
+    teamKeys,
+  );
   let configured = false;
 
   async function configure() {
@@ -277,12 +353,13 @@ export function createAdoptions({
   }
 
   async function readListedMerges(
-    { forgeId, refresher }: IssueSource,
+    source: IssueSource,
     repositoryId: string,
     pulls: readonly { readonly number: number; readonly updatedAtMs: number }[],
     baseBranch: string,
     signal: AbortSignal,
   ): Promise<number | null | undefined> {
+    const { forgeId, refresher } = source;
     const partition = repoPartition(forgeId, repositoryId);
     for (const { number, updatedAtMs } of pulls) {
       if (signal.aborted) return null;
@@ -293,6 +370,7 @@ export function createAdoptions({
           number,
           updatedAtMs,
           baseBranch,
+          awaited.trackerKeys(source, repositoryId),
         )
       )
         continue;
@@ -372,17 +450,31 @@ export function createAdoptions({
     const baseBranch = await managedBase(source, repository, signal);
     if (baseBranch === undefined) return;
     await discoverMerges(source, repository, baseBranch, enabled, signal);
-    const candidates = storage.mergedPullsToAdopt(
-      forgeId,
+    const { toAdopt } = await awaited.settle(
+      source,
       repositoryId,
-      baseBranch,
+      () =>
+        storage.mergesToSettle(
+          forgeId,
+          repositoryId,
+          baseBranch,
+          awaited.trackerKeys(source, repositoryId),
+        ),
+      signal,
     );
-    if (!candidates.length || signal.aborted) return;
+    if (!toAdopt.length || signal.aborted) return;
+    const trackerKeys = awaited.trackerKeys(source, repositoryId);
     const repo = repoName(repository);
-    for (const { number, issue } of candidates) {
+    for (const { number, issue } of toAdopt) {
       if (signal.aborted) return;
-      if (!(await readLinkedIssue(source, repositoryId, number, issue, signal)))
-        continue;
+      const linked = await readLinkedIssue(
+        source,
+        repositoryId,
+        number,
+        issue,
+        signal,
+      );
+      if (linked.kind !== "refreshed") continue;
       const result = await storage.adoptMergedPull({
         forgeId,
         repositoryId,
@@ -390,6 +482,7 @@ export function createAdoptions({
         number,
         baseBranch,
         checkedIssue: issue,
+        trackerKeys,
       });
       if (result.ok && result.changed)
         onAnswer(`pull:${forgeId}:${repositoryId}:${number}`);

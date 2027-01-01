@@ -4,7 +4,7 @@ import { once } from "../item-facts.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
-import type { Boundary } from "./boundary.ts";
+import { type Boundary, ofRepository } from "./boundary.ts";
 import { digestOf } from "./model.ts";
 
 interface EventIdentity {
@@ -52,18 +52,43 @@ export function purgeNames(objectId: string): readonly string[] {
     : [];
 }
 
-/** The purges known now, read once for many facts. */
-export function purgeReader(tx: Queries) {
-  const purges = once(tx, ["measurement-purges"], () =>
+const PURGED_PULL = "measurement-pull:";
+
+/** The marker of one pull request, by its work ID. The release before this one
+ * reads no such marker, and leaves the rows for the next start. */
+export const purgedPullObject = (pullId: string) => `${PURGED_PULL}${pullId}`;
+
+/** The purges of single pull requests. They end what the Hub keeps of runs,
+ * claims, waits and answers, and no evidence and no total. */
+export const pullPurges = (tx: Queries) =>
+  once(tx, ["pull-purges"], () =>
     tx
       .all<{ object_id: string; through_rev: bigint }>(
-        sql`SELECT object_id,through_rev FROM applied_purge WHERE ${MEASUREMENT_PURGE}`,
+        sql`SELECT object_id,through_rev FROM applied_purge
+          WHERE substr(object_id,1,${PURGED_PULL.length})=${PURGED_PULL} ORDER BY object_id`,
+      )
+      .map(({ object_id, through_rev }) => ({
+        pullId: object_id.slice(PURGED_PULL.length),
+        throughMs: Number(through_rev),
+      })),
+  );
+
+/** The purges known now, by the names they cover, read once for many facts. */
+export const measurementPurges = (tx: Queries) =>
+  once(tx, ["measurement-purges"], () =>
+    tx
+      .all<{ object_id: string; through_rev: bigint }>(
+        sql`SELECT object_id,through_rev FROM applied_purge
+          WHERE ${MEASUREMENT_PURGE} ORDER BY object_id`,
       )
       .map(({ object_id, through_rev }) => ({
         names: purgeNames(object_id),
         throughMs: Number(through_rev),
       })),
   );
+
+export function purgeReader(tx: Queries) {
+  const purges = measurementPurges(tx);
   /** The purge that covers a fact, or the start of a period, at this time: the
    * last time whose measurements it ended. Undefined when none does. */
   return (boundary: Boundary, atMs: number): number | undefined => {
@@ -82,6 +107,22 @@ export const purgeOf = (tx: Queries, boundary: Boundary, atMs: number) =>
 
 export const isPurged = (tx: Queries, boundary: Boundary, atMs: number) =>
   purgeOf(tx, boundary, atMs) !== undefined;
+
+/** The other repositories of a boundary, when a purge ended what it had then. */
+export function namesLeft(
+  tx: Queries,
+  boundary: Boundary,
+  atMs: number,
+): Boundary {
+  const gone = new Set(
+    measurementPurges(tx)
+      .filter(({ throughMs }) => atMs <= throughMs)
+      .flatMap(({ names }) => names),
+  );
+  return boundary.filter(
+    (name) => ![name, ...ofRepository(name)].some((one) => gone.has(one)),
+  );
+}
 
 /** Selects the purges of measurements among the rows of `applied_purge`. */
 export const MEASUREMENT_PURGE = sql`substr(object_id,1,${PURGED_OBJECT.length})=${PURGED_OBJECT}`;

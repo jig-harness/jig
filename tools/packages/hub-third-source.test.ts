@@ -22,6 +22,7 @@ import {
   mayWrite,
 } from "../../packages/hub/src/storage/followup.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { stubRunners } from "./hub-linear-e2e-harness.ts";
 import {
@@ -37,6 +38,7 @@ const SITE = "fake.site-1";
 const PROJECT = "10000";
 const ISSUE = "10042";
 const FAKE_WORK = `issue:${SITE}:${PROJECT}:${ISSUE}`;
+const JIRA_WORK = "issue:jira.11111111-2222-3333-4444-555555555555:10001:20001";
 const FAKE = trackerIssueWork(SITE, PROJECT, ISSUE, {
   sourceInstanceId: FORGE,
   repositoryId: String(REPO_ID),
@@ -154,6 +156,7 @@ test("an offer stored under the earlier key claims the key that names its source
   ).toEqual([[JSON.stringify([FORGE, String(REPO_ID), "12"])]]);
 });
 
+const NO_FAKE = "Unsupported source: this host has no tracker of kind fake";
 const runner: Runner = {
   name: "claude",
   kind: "claude",
@@ -168,6 +171,25 @@ test.each([
     "pickup",
     FAKE_WORK,
     { targetKind: "pickup", itemId: ISSUE, baseSha: "a".repeat(40) },
+    NO_FAKE,
+  ],
+  [
+    "pickup",
+    JIRA_WORK,
+    { targetKind: "pickup", itemId: "20001", baseSha: "a".repeat(40) },
+    "This host has no settings for this issue's tracker",
+  ],
+  [
+    "followup.execute",
+    "pull:github.com:1001:8",
+    {
+      targetKind: "followup",
+      prNumber: 8,
+      mergeSha: "a".repeat(40),
+      owedArms: ["tracker"],
+      issueWorkId: JIRA_WORK,
+    },
+    "This host cannot settle a Jira issue after its merge",
   ],
   [
     "followup.execute",
@@ -179,10 +201,11 @@ test.each([
       owedArms: ["tracker"],
       issueWorkId: FAKE_WORK,
     },
+    NO_FAKE,
   ],
 ])(
-  "the dispatcher refuses a %s of an unsupported source before it claims",
-  async (actionKind, workId, target) => {
+  "the dispatcher refuses a %s that it cannot do for the source before it claims",
+  async (actionKind, workId, target, reason) => {
     let claimed = 0;
     let linearCalls = 0;
     const events: { event: string; details?: object }[] = [];
@@ -198,6 +221,7 @@ test.each([
     const attempts = hostAttempts(
       {
         linear: linear as never,
+        ownIssues: async () => new Set(),
         config: {
           runners: [runner],
           repositories: { [REPO]: process.cwd() },
@@ -220,6 +244,7 @@ test.each([
           },
         } as never,
         slots: {} as never,
+        disk: openDisk(),
         ledger: {} as never,
         finish: async () => undefined,
         clock: {
@@ -255,7 +280,7 @@ test.each([
       event: "not-claimed",
       details: {
         workId,
-        reason: "Unsupported source: this host has no tracker of kind fake",
+        reason,
       },
     });
   },

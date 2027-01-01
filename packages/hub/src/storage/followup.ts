@@ -1,4 +1,8 @@
-import { issueSourceKind, sourceKindOf } from "@jig/protocol/source-kind";
+import {
+  issueSourceKind,
+  JIRA_PUBLICATION,
+  sourceKindOf,
+} from "@jig/protocol/source-kind";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 // Scope: the one follow-up that a merge of a pull request of this Hub is owed:
 // whether it is due, whether an offered or a running one still stands, and what
@@ -16,7 +20,8 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
-import { holdsWork } from "./lapse.ts";
+import { holdsWork, LAPSED } from "./lapse.ts";
+import { pastDamage, tried } from "./past-damage.ts";
 import {
   madeEffect,
   managedPulls,
@@ -36,7 +41,7 @@ import {
   takeoverOf,
 } from "./pull-takeover.ts";
 import { ASKED } from "./question-record.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import { canonicalJson, offerPayloadOf, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
   type RepoHoldLabels,
@@ -46,13 +51,14 @@ import {
 import { completeMergeRead } from "./merge-evidence.ts";
 import { hasRetrySlot } from "./retry-slot.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import { readUpToDate } from "./source-reads.ts";
+import { failedReadOf, readUpToDate } from "./source-reads.ts";
 import { eventBody } from "./source-events.ts";
 import { readsClosed } from "./source-facts.ts";
 import { observationEntity } from "./source.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import type { WorkRepository } from "./work-repositories.ts";
+import { RELEASED_BEFORE_START, UNFUNDED } from "./unstarted.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -62,8 +68,12 @@ const FOLLOWUP_TRIES = 3;
 const THROTTLED = "released:tracker-rate-limited";
 /** How a follow-up ends when the host's pre-launch read found the issue held. */
 const INELIGIBLE = "released:source-ineligible";
-/** And when the agent's account had no budget left before the launch. */
-const UNFUNDED = "released:runner-budget-exhausted";
+/** How a follow-up ends whose host's process stopped under it. */
+const INTERRUPTED = "released:host-shutdown";
+/** How many ends in a row that never started an agent, and cost no try, before a
+ * person looks. Each limit they waited for ended by itself, and the next one
+ * came. */
+const MAX_FREE_ENDS = 12;
 /** How many such refusals in a row reach a person while the Hub's own reads show
  * neither a hold nor a close. */
 const MAX_SOURCE_REFUSALS = 3;
@@ -193,7 +203,8 @@ function attemptsOn(tx: Queries, workId: string) {
   }>(
     sql`SELECT a.terminal,a.granted_ms,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
       EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched,
+        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch')
+        AND NOT ${RELEASED_BEFORE_START} AS launched,
       EXISTS (SELECT 1 FROM event_record AS v WHERE v.p='work' AND v.family=${FOLLOWUP_WAIT}
         AND v.entity=a.work_id AND v.revision=a.attempt_no) AS waited
       FROM attempt AS a
@@ -207,20 +218,35 @@ function attemptsOn(tx: Queries, workId: string) {
     : ends.some(({ terminal }) => terminal === "completed")
       ? ("done" as const)
       : undefined;
-  const worked = ends.filter(
-    ({ terminal, launched, waited }) =>
-      waited !== 1n &&
-      terminal !== THROTTLED &&
-      !(launched !== 1n && (terminal === INELIGIBLE || terminal === UNFUNDED)),
+  const isFree = ({ terminal, launched, waited }: (typeof ends)[number]) =>
+    launched !== 1n &&
+    (waited === 1n ||
+      [THROTTLED, INELIGIBLE, UNFUNDED].includes(terminal ?? ""));
+  const worked = ends.filter((end) => !isFree(end));
+  // Something outside cut these off: their host stopped, or their evidence
+  // could not be read at the end. One costs no try, two in a row cost one, so
+  // the last try is offered once more and never without end.
+  const isCutOff = ({ terminal, launched }: (typeof ends)[number]) =>
+    terminal === INTERRUPTED ||
+    terminal === LAPSED ||
+    (launched === 1n && terminal === THROTTLED);
+  const tries = worked.filter((end, at) => {
+    const before = worked[at - 1];
+    return (
+      end.terminal !== ASKED &&
+      !(isCutOff(end) && !(before && isCutOff(before)))
+    );
+  }).length;
+  const unstarted = ends.slice(
+    ends.findLastIndex(({ launched }) => launched === 1n) + 1,
   );
-  const tries = worked.filter(({ terminal }) => terminal !== ASKED).length;
-  const refusedAtMs = ends
-    .slice(ends.findLastIndex(({ launched }) => launched === 1n) + 1)
+  const refusedAtMs = unstarted
     .filter(({ terminal }) => terminal === INELIGIBLE)
     .at(-MAX_SOURCE_REFUSALS)?.granted_ms;
   return {
     prior,
     tries,
+    freeEnds: unstarted.filter(isFree).length,
     asked: worked.at(-1)?.terminal === ASKED,
     /** When the first of the latest refusals at the source was tried, once
      * there are enough of them. */
@@ -363,6 +389,27 @@ const adoptedIssueUnread = (
   issue !== workId.replace(/^pull:/, "issue:") &&
   !linkedIssueReadable(tx, sourceItemOf(issue));
 
+/** Whether a failed read holds the follow-up of an adopted merge, and its wait
+ * is over. The regular reads pass over a merged pull request and a closed issue whose
+ * last read failed, so the offer has to. */
+export function failedReadDue(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): boolean {
+  const ref = sourceItemOf(workId);
+  const takeover = ref && takeoverOf(tx, ref);
+  if (takeover?.actor !== CONFIGURED_MERGE_ACTOR) return false;
+  const failed = [ref, sourceItemOf(takeover.issue)].flatMap((item) => {
+    const { failedRead } = item ? failedReadOf(tx, item) : {};
+    return failedRead ? [failedRead] : [];
+  });
+  return (
+    failed.length > 0 &&
+    failed.every(({ holdUntilAtMs }) => (holdUntilAtMs ?? 0) <= nowMs)
+  );
+}
+
 /** A hold or recent refusal of the issue also keeps the follow-up waiting. */
 function followupHeld(
   tx: Queries,
@@ -416,15 +463,16 @@ export function followupRuns(
   );
 }
 
-/** Whether the Hub hands the follow-up to a person: after enough tries, or
- * after enough refusals that its own reads do not explain. */
+/** Whether the Hub hands the follow-up to a person: after enough tries, after
+ * too many ends in a row that started nothing, or after enough refusals that its own reads do not explain. */
 function followupHandover(
   tx: Queries,
   workId: string,
   followup: Followup,
-  { tries, asked, refusedSinceMs }: ReturnType<typeof attemptsOn>,
+  { tries, freeEnds, asked, refusedSinceMs }: ReturnType<typeof attemptsOn>,
 ): Extract<FollowupState, { kind: "person" }> | undefined {
-  const isSpent = tries >= FOLLOWUP_TRIES && !asked;
+  const isSpent =
+    (tries >= FOLLOWUP_TRIES && !asked) || freeEnds >= MAX_FREE_ENDS;
   if (!isSpent && refusedSinceMs === undefined) return undefined;
   if (hasRetrySlot(tx, workId)) return undefined;
   if (isSpent) return { kind: "person" };
@@ -488,7 +536,7 @@ interface MergeProof extends SourceItemRef {
  * for each of these. Nearly every pull request of a hub's history is one, so
  * the statement that finds the managed pulls leaves them out. One that no
  * proven opening effect leads to, such as one that was handed over, stays in. */
-const followedUp = sql`(typeof(i.number)='text'
+const followedUp = (isPast: boolean) => sql`(typeof(i.number)='text'
   AND json_extract(i.settlement,'$.version')=1
   AND EXISTS (SELECT 1 FROM effect AS e CROSS JOIN attempt AS a
       ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
@@ -499,7 +547,8 @@ const followedUp = sql`(typeof(i.number)='text'
       CROSS JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
       CROSS JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
     WHERE a.p='work' AND a.work_id=i.work_id
-      AND a.terminal='completed' AND json_extract(o.payload,'$.followup') IS NOT NULL))`;
+      AND a.terminal='completed'
+      AND json_extract(${isPast ? offerPayloadOf(sql`i.work_id`, true) : sql`o.payload`},'$.followup') IS NOT NULL))`;
 
 /** The managed pulls of every listed repository in one statement, without those
  * whose follow-up is over. Finding the openings reads every effect, so it is
@@ -522,11 +571,12 @@ export function managedProofs(
         ? sql`p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))`
         : sql`repo IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
   const scopes = sql`SELECT * FROM (${repoScopes}) WHERE ${scopeFilter}`;
+  const isPast = pastDamage(tx) !== undefined;
   return tx.all<MergeProof>(sql`
     WITH scopes AS MATERIALIZED (${scopes}),
     managed AS MATERIALIZED (
       SELECT p,forge,repo,number,MAX(opener) AS opener FROM (
-        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`)})
+        SELECT p,forge,repo,number,effect AS opener FROM (${openingsIn(sql`SELECT * FROM scopes`, isPast)})
         UNION ALL
         SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT),NULL
           FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}
@@ -547,7 +597,7 @@ export function managedProofs(
       EXISTS (SELECT 1 FROM attempt a WHERE a.p='work' AND a.work_id=i.work_id) AS attempted
     FROM found AS i
     WHERE CASE WHEN json_extract(i.settlement,'$.outcome')='merged'
-      THEN NOT ${followedUp} ELSE i.source_state IS NOT 'closed' END
+      THEN NOT ${followedUp(isPast)} ELSE i.source_state IS NOT 'closed' END
     ORDER BY i.p,i.forge,i.repo,i.number
   `);
 }
@@ -565,7 +615,12 @@ export function managedPullRoster(
   for (const proof of managedProofs(tx, repositoryIds)) {
     const id = workIdOf(proof);
     if (!id) continue;
-    const state = rosterFollowup(tx, id, proof, nowMs);
+    // One whose records are damaged isn't known to be done.
+    const state = tried(
+      tx,
+      () => rosterFollowup(tx, id, proof, nowMs),
+      () => undefined,
+    );
     if (state !== "done") {
       members.push(id);
       needsFreshSource ||= proof.attempted !== 0n && state !== undefined;
@@ -645,8 +700,68 @@ export function appliedFollowupWrite(
 
 type TrackerTarget = Extract<EffectTarget, { sourceInstanceId: string }>;
 
-function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
-  if (issueSourceKind(workId) !== "linear") return false;
+/** Whether this attempt opened its pull request, as its proof or its owner says. */
+const openedPull = (tx: Queries, workId: string, attempt: number): boolean =>
+  !!first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND effect_kind='forge.write' AND json_extract(target_body,'$.action')='pr-open'
+      AND ${madeEffect} LIMIT 1`,
+  );
+
+/** What a pickup may write on its own Jira issue. An attempt makes a write of
+ * one name once, and a Jira one moves the status and comments twice. So the
+ * claim uses `assign`, `state-transition` and `comment`, and the publication,
+ * after the pull request was opened, the names of `JIRA_PUBLICATION`. */
+function withinJiraPickup(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  target: TrackerTarget,
+): boolean {
+  const [, site, project, item, ...rest] = workId.split(":");
+  if (
+    !project ||
+    !item ||
+    rest.length ||
+    target.sourceInstanceId !== site ||
+    target.itemId !== item
+  )
+    return false;
+  switch (target.action) {
+    case "assign":
+      return !!target.assignee?.trim() && !openedPull(tx, workId, attempt);
+    case "state-transition":
+      return (
+        !!target.targetState.trim() &&
+        !target.removeLabels?.length &&
+        !openedPull(tx, workId, attempt)
+      );
+    case "comment":
+      return !openedPull(tx, workId, attempt);
+    case JIRA_PUBLICATION.status:
+      return (
+        !!target.targetState.trim() &&
+        !target.removeLabels.length &&
+        openedPull(tx, workId, attempt)
+      );
+    case JIRA_PUBLICATION.link:
+      return openedPull(tx, workId, attempt);
+    case "label-set":
+    case "create-followup":
+      return false;
+  }
+}
+
+function withinPickupClaim(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  target: TrackerTarget,
+): boolean {
+  const kind = issueSourceKind(workId);
+  if (kind === "jira") return withinJiraPickup(tx, workId, attempt, target);
+  if (kind !== "linear") return false;
   const [, sourceInstanceId, , itemId] = workId.split(":");
   if (target.sourceInstanceId !== sourceInstanceId || target.itemId !== itemId)
     return false;
@@ -719,7 +834,8 @@ const WRITABLE: ReadonlySet<string> = new Set(["github", "linear"]);
 /** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
  * the tracker only what is listed here, on the issue whose change was merged.
  * A pickup attempt for an external tracker (such as Linear) may also perform
- * an idempotent claim write (state move or assignee) on its own issue. */
+ * an idempotent claim write (state move or assignee) on its own issue, and one
+ * for Jira what `withinJiraPickup` lists. */
 export function withinFollowup(
   tx: Queries,
   workId: string,
@@ -731,7 +847,7 @@ export function withinFollowup(
   if ("workflow" in target)
     return (target.workflow === "followup.execute") === !!followup;
   if (!("sourceInstanceId" in target)) return !followup;
-  if (!followup) return withinPickupClaim(workId, target);
+  if (!followup) return withinPickupClaim(tx, workId, attempt, target);
   return mayWrite(issueTargetOf(followup), target, authorized);
 }
 

@@ -1,3 +1,5 @@
+import { REPORTED_ANSWERS_HEADER } from "@jig/protocol/decision-calls";
+import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
 import {
   countLoopRead,
   measureLoopWork,
@@ -12,6 +14,7 @@ import {
   PAUSED_LANE_HEADER,
   VIEWER_ICONS_ACCEPT,
   PULL_STANDING_HEADER,
+  TOKEN_AGENT_HEADER,
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
@@ -20,6 +23,7 @@ import {
   OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
 } from "@jig/protocol/work-rounds";
+import { QUESTION_NOTICES_HEADER } from "@jig/protocol/web-push";
 import type { IncomingMessage } from "node:http";
 import {
   type AuthContext,
@@ -57,6 +61,7 @@ import {
   withoutShownOccurrence,
   withoutHubQuestions,
   attemptDeclineFields,
+  withoutTokenAgent,
   withoutTokenRenewals,
   withoutWebhookRefusals,
   withoutReviewerHealth,
@@ -71,6 +76,7 @@ import {
   isSignInRoute,
   type ListenerRoute,
   parseToolCall,
+  readsQuery,
   routesAt,
   selectRoute,
 } from "./routes.ts";
@@ -109,7 +115,6 @@ export interface DispatchContext
   readonly lanes: ReturnType<typeof createLanes>;
   readonly challengeQuota: ReturnType<typeof createChallengeQuota>;
   readonly serviceWorker: boolean;
-  readonly accepting: () => boolean;
 }
 
 async function authenticate(
@@ -389,6 +394,9 @@ async function dispatchMessage(
     request.message,
   );
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
+  correlation.once =
+    route.audience !== "native" &&
+    route.contract.idempotencyClass === "at-most-once-no-retry";
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
   return measureLoopWork(() => {
@@ -414,7 +422,10 @@ async function dispatchMessage(
       withQuestions,
       request.attemptDecline,
     );
-    const reply = withHealthOptIns(request, withDeclines);
+    const withHealth = withHealthOptIns(request, withDeclines);
+    const reply = request.tokenAgent
+      ? withHealth
+      : withoutTokenAgent(withHealth);
     checkReply(reply, route, correlation.replyTo);
     return tool
       ? {
@@ -452,9 +463,9 @@ function routeRequest(
   const { method, path, query } = target;
   const candidates = routesAt(listener, path, method);
   const challenge = listener === "host" && isChallengeRoute(path);
-  const readsQuery =
-    (listener === "host" && !challenge) || isSignInRoute(listener, path);
-  if (query && (!readsQuery || query === "?")) {
+  const takesQuery =
+    (listener === "host" && !challenge) || readsQuery(listener, path);
+  if (query && (!takesQuery || query === "?")) {
     throw new RequestRefusal("invalid-request");
   }
   const proof = readProof(listener, challenge, headers);
@@ -526,11 +537,16 @@ async function authenticateRequest(
     workParentRef: headers.get(WORK_PARENT_REF_HEADER) === "1",
     workOutside: headers.get("x-jig-work-outside") === "1",
     activeWork: headers.get(ACTIVE_WORK_HEADER) === "1",
+    operateRepositories: headers.get("x-jig-operate-repositories") === "1",
+    reviewLogins: headers.get("x-jig-review-logins") === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
+    tokenAgent: headers.get(TOKEN_AGENT_HEADER) === "1",
+    questionNotices: headers.get(QUESTION_NOTICES_HEADER) === "1",
+    reportedAnswers: headers.get(REPORTED_ANSWERS_HEADER) === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
     reviewerHealth: headers.get("x-jig-reviewer-health") === "1",
@@ -545,6 +561,7 @@ async function authenticateRequest(
     ),
     mergeFindings: headers.get("x-jig-merge-blockers") === "2",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
+    writeText: headers.get(WRITE_TEXT_HEADER) === "1",
     ...deliveryHint(listener, headers, target.path),
     ...(isSignInRoute(listener, target.path)
       ? { cookies: signInCookies(headers) }

@@ -26,6 +26,7 @@ import {
 import { followupState } from "../../packages/hub/src/storage/followup.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import { WORK_LEASE_MS } from "../../packages/hub/src/storage/lease.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -35,8 +36,10 @@ import { openPullWorld, ROUND } from "./hub-hold-rounds-fixture.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
 import { merged, openTakeover, PULL_WORK } from "./hub-takeover-fixture.ts";
+import { storeWork } from "./hub-work-fixture.ts";
 
 const MINUTE = 60_000;
+const UNFUNDED = "runner-budget-exhausted";
 
 async function mergedPull(behind: { issue?: string } = {}) {
   const on = await openTakeover();
@@ -114,6 +117,26 @@ test("a follow-up that its agent's account had no budget for costs no try", asyn
   }
 }, 60_000);
 
+test("a follow-up whose launch was reserved and then refused costs no try, and twelve in a row reach a person", async () => {
+  await using on = await mergedPull();
+  for (let ends = 0; ends < 12; ends += 1) {
+    expect(on.followups()).toEqual([PULL_WORK]);
+    const lease = await on.claimed();
+    // The host gives up the reservation that the Hub refused to hand over.
+    storeWork(on.hub, (db) =>
+      db.run(
+        `INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
+          VALUES ('work',?,?,?,'launch','{"workflow":"followup.execute"}','digest',1,'abandoned','{}')`,
+        [lease.leaseId, lease.workId, lease.attempt],
+      ),
+    );
+    expect(
+      await on.release(lease, undefined, lease.leaseId, UNFUNDED),
+    ).toMatchObject({ ok: true });
+  }
+  expect(on.state()).toEqual({ kind: "person" });
+}, 60_000);
+
 test("a wait that reaches the Hub after the lease lapsed still holds every host back", async () => {
   await using on = await mergedPull();
   for (let ends = 0; ends < 4; ends += 1) {
@@ -166,6 +189,43 @@ test("a wait that is named for an attempt that ended otherwise gives back no try
     await on.release(lease, on.now() + 9 * MINUTE, `again-${ends}`);
   }
   expect(on.state()).toEqual({ kind: "person" });
+}, 60_000);
+
+const CUT = "host-shutdown";
+const REFUSED = "refused-before-launch";
+
+test.each([
+  ["is cut off on its last try", [REFUSED, REFUSED, CUT, CUT]],
+  ["is cut off on every try", [CUT, CUT, CUT, CUT]],
+  ["is cut off on every other try", [CUT, REFUSED, CUT, REFUSED, CUT, REFUSED]],
+  ["finds no budget twelve times in a row", Array<string>(12).fill(UNFUNDED)],
+])(
+  "a follow-up that %s reaches a person after its last end, and not before",
+  async (_, reasons) => {
+    await using on = await mergedPull();
+    for (const reason of reasons) {
+      expect(on.followups()).toEqual([PULL_WORK]);
+      const lease = await on.claimed();
+      expect(
+        await on.release(lease, undefined, lease.leaseId, reason),
+      ).toMatchObject({ ok: true });
+    }
+    expect(on.state()).toEqual({ kind: "person" });
+    await on.hub.restart();
+    expect(on.followups()).toEqual([]);
+  },
+  60_000,
+);
+
+test("a follow-up whose lease lapses on the last try gets it once more", async () => {
+  await using on = await mergedPull();
+  for (const _ of [1, 2]) await on.end(await on.claimed(), REFUSED);
+  for (const next of [{ kind: "due" }, { kind: "person" }]) {
+    await on.claimed();
+    on.scratch.advance(2 * WORK_LEASE_MS + MINUTE);
+    await on.store().lapseAttempts();
+    expect(on.state()).toMatchObject(next);
+  }
 }, 60_000);
 
 /** What GitHub says of its limits when it refuses, five minutes ahead of this
@@ -304,7 +364,10 @@ test("a host that dies while it gives the follow-up back names the same time aft
     const releasing = (answer: () => Promise<number>) =>
       attemptRelease(
         {
-          config: { attempts: join(dir, "attempts") },
+          config: {
+            attempts: join(dir, "attempts"),
+            unpublished: join(dir, "unpublished"),
+          },
           log: () => undefined,
           hub: {
             release: (_grant: Grant, reason: string, retryAtMs?: number) => {
@@ -312,6 +375,7 @@ test("a host that dies while it gives the follow-up back names the same time aft
               return answer();
             },
           },
+          disk: openDisk(),
         } as unknown as HostPorts,
         () => ({ remove: async () => undefined }),
         new AbortController().signal,

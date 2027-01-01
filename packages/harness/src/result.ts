@@ -65,7 +65,13 @@ const RESULT = closed(
       closed({
         threadId: subject,
         threadRevision: whole(1),
-        disposition: oneOf(["fixed", "replied", "deferred", "needs-human"]),
+        disposition: oneOf([
+          "fixed",
+          "replied",
+          "deferred",
+          "needs-human",
+          "rejected",
+        ]),
       }),
       0,
       200,

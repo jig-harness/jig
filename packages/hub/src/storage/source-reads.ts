@@ -24,10 +24,18 @@ import {
   unchanged,
 } from "./connection.ts";
 import { observePlaceAfterRead } from "./drive-rounds.ts";
+import {
+  closedByDelta,
+  closingKnown,
+  closingUnread,
+  cutLists,
+  keepClosingRead,
+} from "./closing-unread.ts";
+import type { RepairServing } from "./host-load.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
-import { foldReviewRead } from "./measurement/review.ts";
+import { foldReviewRead, type ReviewConfig } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
 import {
   appendEvent,
@@ -72,6 +80,7 @@ import {
   observationEntity,
   type RecordedObservation,
   newerTrustedWatermark,
+  currentReadMatches,
   sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
@@ -372,6 +381,8 @@ function commitRead(
   input: TrustedReadCommit,
   entities: ReadonlySet<string>,
   now: (() => number) | undefined,
+  config: ReviewConfig,
+  served: RepairServing | undefined,
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
@@ -419,10 +430,12 @@ function commitRead(
     links,
   );
   keepEpicWork(tx, input);
-  recordPullReadiness(tx, input, now);
-  foldReviewRead(tx, input);
+  const waits = recordPullReadiness(tx, input, now);
+  foldReviewRead(tx, input, config);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
+  const nowMs = now?.() ?? observedAtMs;
+  keepClosingRead(tx, input, nowMs);
   const { issueTypeUnread, issueType = issueTypeUnread && "" } = input;
   const confirmed = canonicalJson({
     ...JSON.parse(delta),
@@ -430,14 +443,10 @@ function commitRead(
     // The type is no part of the observation, so an offer compares it here.
     // An empty name is a type the read could not see.
     ...(issueType === undefined ? {} : { issueType }),
+    ...closedByDelta(input, observedAtMs),
   });
   addInvalidation(tx, partition, target, confirmed);
-  if (input.pullReadiness && coverage === "complete")
-    observePlaceAfterRead(
-      tx,
-      { partition, item: target },
-      now?.() ?? observedAtMs,
-    );
+  observePlaceAfterRead(tx, { partition, item: target }, nowMs, waits, served);
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
@@ -514,11 +523,10 @@ export const offerEvidenceMatches = (
 ) =>
   (feedOffer
     ? startedEvidenceMatches(tx, input, { addedLabel })
-    : sourceEvidenceMatches(tx, input)) && !latestGap(tx, input)?.open;
+    : currentReadMatches(tx, input)) && !latestGap(tx, input)?.open;
 
 /** Whether something was heard of this item that is still to be read, so that
- * nobody knows yet what changed. Not once a read of it failed: when the next
- * one comes is then open. */
+ * nobody knows yet what changed. Not once a read of it failed: when the next one comes is then open. */
 export function readPending(db: Queries, item: SourceTarget): boolean {
   const watermark = latestWatermark(db, item);
   if (!watermark || sourceEvidenceMatches(db, { ...item, watermark }))
@@ -633,6 +641,7 @@ export function settleAbsence(
   verifiedAtMs: number,
 ) {
   closeGap(tx, { partition, target }, verifiedAtMs);
+  closingKnown(tx, { partition, target });
   completeDeliveryRefresh(
     tx,
     {
@@ -709,6 +718,9 @@ export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
+  config: ReviewConfig = {},
+  /** Which hosts are there, so a read keeps the reason that Work shows. */
+  served?: RepairServing,
 ) {
   const firstPages = new Map<string, RefreshPage>();
   return {
@@ -754,7 +766,7 @@ export function sourceReadOperations<Result>(
             overtakenEpicWork(tx, read)
           )
             return refuse("stale-evidence");
-          commitRead(tx, read, entities, now);
+          commitRead(tx, read, entities, now, config, served);
           return changed;
         },
       );
@@ -777,12 +789,12 @@ export function sourceReadOperations<Result>(
     },
 
     /** Targets whose newest change no trusted read has confirmed, and pull
-     * requests not known to be closed whose last read failed though nothing
-     * changed. Those nobody tried since their newest change come first, oldest
-     * untried change first; the rest follow by their last attempt. A target is
-     * left out while the hold of its last attempt lasts, so that it never
-     * takes the place of one that can be read. `offset` selects a later page
-     * of the same order. */
+     * requests not known to be closed whose last read failed, or did not show
+     * every issue they close, though nothing changed. Those nobody tried since
+     * their newest change come first, oldest untried change first; the rest
+     * follow by their last attempt. A target is left out while the hold of its
+     * last attempt lasts, so that it never takes the place of one that can be
+     * read. `offset` selects a later page of the same order. */
     pendingSourceRefreshes(
       partition: string,
       limit: number,
@@ -793,9 +805,8 @@ export function sourceReadOperations<Result>(
       const size = pageLimit(limit);
       const now = safeInteger(nowMs, "nowMs");
       const from = safeInteger(offset, "page offset");
-      // The cross join keeps SQLite on one fence per target, instead of every
-      // invalidation the partition ever wrote. The entity range
-      // holds every pull request, of which only the newest gap is read whole.
+      // The cross join keeps SQLite on one fence per target, not every
+      // invalidation; the entity range reads only each pull's newest gap.
       return readQuery(() => {
         // Every change to these rows also advances this partition's durable
         // head. Holds can end independently as wall time advances.
@@ -837,7 +848,8 @@ export function sourceReadOperations<Result>(
                   LEFT JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE json_extract(e.body,'$.status')='open'
                   AND COALESCE(i.source_state,'open')='open'
-                  AND e.entity NOT IN (SELECT target FROM stale)),
+                  AND e.entity NOT IN (SELECT target FROM stale)
+                UNION ALL ${cutLists(p, openGap("e"))}),
               timed AS (
                 SELECT target,gap,attempted_ms,seen,
                   COALESCE(json_extract(gap,'$.holdUntilAtMs'),0) AS hold_until
@@ -877,8 +889,7 @@ export function sourceReadOperations<Result>(
       });
     },
 
-    /** Record that a target, or the scan of a whole scope, could not be read.
-     * No fact changes. */
+    /** Record that a target, or the scan of a whole scope, could not be read. No fact changes. */
     recordCoverageGap(input: CoverageGapWrite): Result {
       const target = checkedTarget(input);
       const { reason, holdUntilAtMs } = input;
@@ -916,6 +927,7 @@ export function sourceReadOperations<Result>(
           });
         if (repeated) return recorded ? changed : unchanged;
         withholdPullReadiness(tx, target);
+        closingUnread(tx, target, observedAtMs);
         appendGap(
           tx,
           target,
@@ -927,8 +939,7 @@ export function sourceReadOperations<Result>(
     },
 
     /** Record one full readiness read of a pull that did not confirm it,
-     * without writing a coverage gap: a background budget refusal holds no
-     * pending refresh. */
+     * without writing a coverage gap: a background budget refusal holds no pending refresh. */
     recordReadinessAttempt(
       input: CapturedTarget & {
         readonly atMs: number;

@@ -155,11 +155,13 @@ criteria:
     level: standard
     requires: mechanical
     statement: >-
-      No secret-bearing reviewer workflow checks out and runs untrusted fork
-      code, and a lint enforces it.
+      A lint flags a workflow on `pull_request_target`, `issue_comment` or
+      `workflow_run` that pairs an untrusted ref or repository with a run
+      step or local action anywhere in the file. Pull refs and the triggering
+      run's head count as untrusted. Base-only checkouts pass.
     observe:
-      - "a pull_request_target safety lint runs in CI over the workflows"
-      - "no workflow trips it (fork code is treated as data under privileged triggers)"
+      - "a safety lint runs in CI over the workflows for pull_request_target, issue_comment and workflow_run and no workflow trips it on its supported checkout-and-execution patterns (base-only checkouts pass)"
+      - "privileged jobs keep untrusted head and fork code as data across checkout, shell fetches and third-party actions (including paths outside the lint's static patterns)"
 
   - id: human-ready-and-merge-enforced
     level: strict
@@ -242,6 +244,7 @@ criteria:
       self-test that runs in CI, so a broken review gate fails loudly.
     observe:
       - "each gate has a paired self-test exercising a known pass and a known fail"
+      - "the PR-target lint's self-test covers each privileged trigger with an untrusted head refused and with the base only accepted"
       - "CI runs the self-tests"
     probe:
       mechanical:
@@ -291,3 +294,24 @@ criteria:
           - "ci/pipeline*.yml"
           - "ci/pipeline*.yaml"
           - ".onedev-buildspec.yml"
+
+  # Scores the practice, whoever or whatever triages. Jig's round record, keyed
+  # ladder and loop-economy report are one implementation, never a requirement.
+  - id: blocking-finding-grounds
+    level: standard
+    requires: convention
+    statement: >-
+      A review finding is treated as blocking only when it shows its four
+      finding grounds: where (a concrete location), what (the code or text
+      quoted), when (the input, state or sequence that triggers it) and so
+      what (the consequence a user or operator would see). A finding that
+      cannot say what breaks and how is a question, a design or
+      maintainability concern is advisory unless it is a one-way door, and a
+      finding whose text cannot be read keeps the severity it claims.
+    observe:
+      - "the lifecycle doc or review policy states the four grounds (where, what, when, so what) for a blocking finding, in these or equivalent words, whether a person or a tool reviews"
+      - "it says that a finding which cannot say what breaks and how is a question, and that a design or maintainability concern is advisory unless it is a one-way door (a published interface, a stored format, a migration)"
+      - "it says that a finding whose text is missing, truncated or unreadable keeps the severity it claims until someone reads it"
+      - "the written rule meets this criterion; mechanical needs a check that runs on every change and fails when a readable finding is treated as blocking without its grounds, while a finding whose text is missing, truncated or unreadable stays blocking until someone reads it and never fails that check, and a report or record that only observes is advisory"
+      - "optional evidence, only where the repository runs the plugin's /jig:drive-pr: its round records, keyed ladder verdicts and loop-economy report hold grounds readings; a repository with another review process is never scored down for lacking them"
+    since: next

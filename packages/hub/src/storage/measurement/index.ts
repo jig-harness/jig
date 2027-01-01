@@ -1,12 +1,15 @@
 // Scope: the measurement operations of a recovered Hub: recording what was
 // measured, keeping its totals, and reading both under a current grant.
 import { sql } from "drizzle-orm/sql";
+import { sweepPlaceWaits } from "../place-waits.ts";
 import { approvalReceiptUpkeep } from "../approval-receipt.ts";
 import {
   changed,
   type Decision,
   first,
+  HubStorageError,
   identifier,
+  type ListenerStorageConfig,
   type Queries,
   readQuery,
   refuse,
@@ -17,7 +20,8 @@ import {
 } from "../connection.ts";
 import { runOutOperations } from "../run-out.ts";
 import type { RecoveryMutation, RecoveryPurge } from "../recovered.ts";
-import { repoPartition } from "../records.ts";
+import { canonicalJson, repoPartition } from "../records.ts";
+import { workIdOf } from "../work-id.ts";
 import { completeWorkRead } from "../work-read-rows.ts";
 import type { BoundRepository, MeasurementReader } from "./boundary.ts";
 import {
@@ -27,7 +31,7 @@ import {
   foldCharge,
 } from "./charges.ts";
 import { readDeliveredUsage } from "./delivered.ts";
-import { purgeObject } from "./erased.ts";
+import { purgedPullObject, purgeObject } from "./erased.ts";
 import {
   type EndedOutcome,
   readEndedWork,
@@ -38,6 +42,10 @@ import { type CycleQuery, readCycleTimes } from "./cycle-times.ts";
 import { cycleUpkeep } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { horizons } from "./periods.ts";
+import { forgetOldKept } from "./kept-age.ts";
+import { forgetKept } from "./kept-purge.ts";
+import { forgetUnnamedPackages } from "./kept-packages.ts";
+import { forgetPurgedTotals } from "./purged-totals.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
 import { erasePurged } from "./purge.ts";
 import {
@@ -48,6 +56,7 @@ import {
   readTotals,
 } from "./reads.ts";
 import { readWorkRounds } from "./rounds.ts";
+import { recordStoredRuns } from "./run-record.ts";
 import { readRowRounds, rowRoundsVisibility } from "./row-rounds.ts";
 import { expireTotals, trimEvidence } from "./retention.ts";
 import {
@@ -56,6 +65,14 @@ import {
   type ReviewPage,
   type ReviewResponse,
 } from "./review.ts";
+
+type KeptConfig = Pick<ListenerStorageConfig, "reviewDigest">;
+
+interface PurgedPull {
+  readonly sourceInstanceId: string;
+  readonly repositoryId: string;
+  readonly prNumber: number;
+}
 
 /** The attempt a host speaks for, if it held that attempt's lease. */
 function heldAttempt(
@@ -129,27 +146,42 @@ function upkeep(
   purge: RecoveryPurge,
   clock: () => number,
   cycles: ReturnType<typeof cycleUpkeep>,
+  { reviewDigest }: KeptConfig,
 ) {
   const compactApprovals = approvalReceiptUpkeep();
+  const endKept = forgetKept(reviewDigest);
   const steps = [
+    // First, so that nothing which cannot be read keeps what a purge ended. One
+    // decision does the first of these that has work, and an idle pass asks once.
+    (tx: Queries, partition: string, nowMs: number) =>
+      endKept(tx, partition, nowMs) ||
+      forgetOldKept(tx, partition, nowMs) ||
+      forgetPurgedTotals(tx, partition, nowMs),
     publishNextDay,
     publishNextMonth,
     erasePurged,
+    // Before the reports that no row holds are trimmed.
+    recordStoredRuns,
     chargeUpkeep(),
+    // Before the evidence of a merge is trimmed.
+    cycles.keepChanges,
     withdrawUnlinked,
     trimEvidence,
     (tx: Queries, partition: string, nowMs: number) =>
       compactApprovals(tx, partition, horizons(nowMs).evidenceMs),
     expireTotals,
     cycles.advance,
+    sweepPlaceWaits,
   ] as const;
   return {
-    /** The partitions that hold measurements. */
+    /** The partitions that hold measurements, and last the directory, which
+     * holds what the claims of the others name. */
     measuredPartitions: (): string[] =>
       readQuery(() =>
         read
           .all<{ p: string }>(
-            sql`SELECT p FROM partition_head WHERE kind IN ('work','repo','tracker') ORDER BY p`,
+            sql`SELECT p FROM partition_head WHERE kind IN ('directory','work','repo','tracker')
+              ORDER BY kind='directory',p`,
           )
           .map(({ p }) => storedIdentifier(p)),
       ),
@@ -159,7 +191,9 @@ function upkeep(
     maintainMeasurements: (partition: string) =>
       mutate(partition, [], (tx) => {
         const nowMs = clock();
-        for (const step of steps) {
+        for (const step of partition === "directory"
+          ? [forgetUnnamedPackages]
+          : steps) {
           let more = false;
           if (
             wrote(tx, () => {
@@ -187,6 +221,29 @@ function upkeep(
             repoId.toLowerCase(),
           ]),
           throughRevision,
+        },
+        () => undefined,
+      );
+    },
+
+    /** End what the Hub keeps of the runs, claims, waits and answers of one pull
+     * request, up to now. The totals name no pull request and stay, and so does
+     * the evidence below them, for its 28 days. */
+    async purgePullMeasurements({
+      sourceInstanceId,
+      repositoryId,
+      prNumber,
+    }: PurgedPull): Promise<Decision> {
+      const pullId = workIdOf({
+        partition: repoPartition(sourceInstanceId, repositoryId),
+        item: canonicalJson(["pull", safeInteger(prNumber, "pull request", 1)]),
+      });
+      if (!pullId)
+        throw new HubStorageError("invalid-input", "no such pull request");
+      return purge(
+        {
+          objectId: purgedPullObject(pullId),
+          throughRevision: Math.max(1, clock()),
         },
         () => undefined,
       );
@@ -229,16 +286,19 @@ function reading(read: Queries, clock: () => number) {
 }
 
 export function measurementOperations(
-  mutate: RecoveryMutation,
+  {
+    mutate,
+    purge,
+  }: { readonly mutate: RecoveryMutation; readonly purge: RecoveryPurge },
   read: Queries,
-  purge: RecoveryPurge,
   now: () => number,
+  config: KeptConfig = {},
   cycles = cycleUpkeep(),
 ) {
   const clock = () => safeInteger(now(), "Hub clock");
   return Object.assign(
     recording(mutate, clock),
-    upkeep(mutate, read, purge, clock, cycles),
+    upkeep(mutate, read, purge, clock, cycles, config),
     Object.assign(reading(read, clock), runOutOperations(mutate, read, clock)),
   );
 }

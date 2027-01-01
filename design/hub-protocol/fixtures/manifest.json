@@ -73,6 +73,12 @@
       "description": "Scoped human CLI viewer token issuance request"
     },
     {
+      "path": "accepted/viewer-token-issue-agent.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenIssueRequest",
+      "expect": "accept",
+      "description": "Token for an agent that the person talks to, with the right to create topics and one named topic"
+    },
+    {
       "path": "accepted/tracker-observed-assignee-omitted.json",
       "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
       "expect": "accept",
@@ -107,6 +113,16 @@
       "schemaRef": "identity.schema.json#/$defs/healthCheckReply",
       "expect": "accept",
       "description": "Scoped hub read probe and hold requiring operator action"
+    },
+    {
+      "path": "rejected/worker-snapshot-unknown-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "reject",
+      "description": "A snapshot names no level of trust but the four",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/threads/0/comments/0/authorTrust"
     },
     {
       "path": "rejected/health-private-lease.json",
@@ -1100,6 +1116,12 @@
       "schemaRef": "identity.schema.json#/$defs/viewerTokenListReply",
       "expect": "accept",
       "description": "viewer.token.list paged reply returning token metadata without raw secrets"
+    },
+    {
+      "path": "accepted/viewer-token-list-reply-agent.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenListReply",
+      "expect": "accept",
+      "description": "viewer.token.list reply to a client that asked who each token is for: one for an agent, one for a program"
     },
     {
       "path": "accepted/effect-reserve-pr-ready.json",
@@ -2221,6 +2243,24 @@
       "description": "A dispatcher asks whether the harness lets the agent of a follow-up ask a person"
     },
     {
+      "path": "accepted/harness-handshake-author-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
+      "expect": "accept",
+      "description": "A dispatcher asks whether the harness takes a snapshot that says how far each author is trusted"
+    },
+    {
+      "path": "accepted/world-read-author-trust.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadRequest",
+      "expect": "accept",
+      "description": "A host asks for the threads of a merge with the level of trust of each author"
+    },
+    {
+      "path": "accepted/worker-snapshot-author-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "accept",
+      "description": "A snapshot with levels of trust, a summary, a path of another form and what an earlier follow-up filed"
+    },
+    {
       "path": "accepted/host-feed-followup-questions.json",
       "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
       "expect": "accept",
@@ -2257,6 +2297,64 @@
         "additionalProperties"
       ],
       "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/host-feed-conflict-precheck.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "accept",
+      "description": "A feed request says that the host checks conflicts before launch"
+    },
+    {
+      "path": "rejected/host-feed-conflict-precheck-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "reject",
+      "description": "Rejects conflictPrecheck set to false on a feed request",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/conflictPrecheck"
+    },
+    {
+      "path": "accepted/work-result-conflict-gone.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A terminal failed work result reports roundConflictGone"
+    },
+    {
+      "path": "rejected/work-result-conflict-gone-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects roundConflictGone set to false on a work result",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/roundConflictGone"
+    },
+    {
+      "path": "accepted/work-result-review-answers.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A review-round proposal work result reports reviewAnswers without comment text or author login"
+    },
+    {
+      "path": "rejected/work-result-review-answers-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects extra text fields inside reviewAnswers on a work result",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/reviewAnswers/0"
+    },
+    {
+      "path": "rejected/viewer-token-issue-agent-unknown-term.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenIssueRequest",
+      "expect": "reject",
+      "description": "Rejects a term of an agent token that the contract does not define",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/forAgent"
     }
   ]
 }

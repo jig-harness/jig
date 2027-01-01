@@ -335,6 +335,15 @@ describe("where an issue stands", () => {
     });
   });
 
+  test("a label counts in any case, on the issue or on a parent", () => {
+    const labels = ["Certificate"];
+    const certificate = inObjective("individual:owner:certificate");
+    expect(place(facts("KEY-1", [], { labels }))).toEqual(certificate);
+    expect(
+      place({ ...facts("KEY-1"), above: [{ key: "KEY-2", labels }] }),
+    ).toEqual(certificate);
+  });
+
   test("an epic counts only in the repositories that its objective names", () => {
     const everywhere = priorityRecords(
       setting(),

@@ -75,6 +75,8 @@ export interface StandInLinearIssue {
   inverseRelations: StandInLinearRelation[];
   /** Changes of the state and assignee, oldest first. */
   history?: StandInHistoryEntry[];
+  /** The account that filed it, where it isn't the host's own. */
+  creatorId?: string;
 }
 
 /** One change of an issue's state or assignee, and who made it. */
@@ -762,6 +764,7 @@ export function startStandInLinearServer(
       url: issue.url,
       description: issue.description,
       updatedAt: issue.updatedAt,
+      creator: { id: issue.creatorId ?? org.viewer.id },
       relations: {
         nodes: issue.relations.map((r) => ({
           type: r.type,
@@ -796,6 +799,7 @@ export function startStandInLinearServer(
     return Response.json({
       data: {
         organization: { id: org.orgId },
+        viewer: { id: org.viewer.id },
         team: {
           id: teamId,
           byId: { nodes: idMatches.map(toFiledNode) },

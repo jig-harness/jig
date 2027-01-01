@@ -20,6 +20,7 @@ import { mergeMountExposes } from "../../packages/harness/src/merge-isolation-in
 import { orderPrompt } from "../../packages/harness/src/prompt.ts";
 import type { Order } from "../../packages/harness/src/protocol.ts";
 import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   LINEAR_WRITE_KEY_A,
   makeLinearIssue,
@@ -141,6 +142,7 @@ describe("Linear production hostAttempts integration", () => {
     const attempts = hostAttempts(
       {
         ...effects,
+        disk: openDisk(),
         config,
         hub,
         slots: openSlots(
@@ -403,6 +405,7 @@ describe("Linear production hostAttempts integration", () => {
     const acts: [Partial<StandInLinearIssue>, string][] = [
       [{ assignee: person }, "assigned to someone else"],
       [{ labels: ["ready-for-hub", "jig:hold"] }, "has the label jig:hold"],
+      [{ labels: ["ready-for-hub", "Jig:Hold"] }, "has the label Jig:Hold"],
       [
         { state: review as StandInLinearIssue["state"] },
         "already in In Review",
@@ -505,6 +508,7 @@ describe("Linear production hostAttempts integration", () => {
       const attempts = hostAttempts(
         {
           ...effects,
+          disk: openDisk(),
           linear: {
             ...linear,
             claim(next, grant, signal) {

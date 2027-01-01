@@ -20,17 +20,21 @@ moves.
 
 ### The message: the delivery line
 
-A coding agent takes an issue to a pull request that is ready to merge, or
-stops with a question. A person decides what to build, answers the question
-and merges. The site says so in these words, and the home page opens on
-them:
+Many changes go from issue to merge at the same time. A coding agent takes
+each one to a pull request that is ready to merge, or stops with a question. A
+person decides what to build, answers the question and merges. The home page
+opens on these words, and says beside them what a reader can install:
 
-> **From issue to merge.**
+> **Many changes at once, from issue to merge.**
 >
-> Jig is a plugin for Claude Code and Codex. With it, your coding agent can
-> take an issue to a pull request that is ready to merge. It brings your
-> team's rules, tests and review to every change. The agent fixes what fails,
-> or stops and asks you a question. You decide when to merge.
+> Jig is a system for running many coding agents on a team's repositories.
+> They build, check and repair several changes at the same time. A person
+> answers their questions and decides when to merge.
+>
+> You can install the part for your own session, a plugin for Claude Code and
+> Codex. The server that hands work to many machines has no public release.
+
+A page calls Jig a plugin only where it speaks of the part a reader installs.
 
 A team runs Jig in one of these ways, and the site keeps the order
 ([ADR-0016, v1.17](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
@@ -49,7 +53,8 @@ carries the hub's status:
 > The hub runs Jig's own development and has no public release. The version
 > you can install, v0.442.6, runs Jig in your session.
 
-The build reads the version in that sentence from the repository; nobody
+The published build reads the version in that sentence from the `stable` channel
+([one source, in two versions](#one-source-the-repositorys-documents)); nobody
 types it into a page. The status stands once on a page, in ordinary text.
 Another section that shows something of the hub says in its own words that
 the installable version does not have it. What is not built stays marked as
@@ -69,6 +74,9 @@ These rules bind every page:
   on GitHub as the example: its many comments explain little to a newcomer.
 - The dashboard's sample data is labelled as sample data wherever it stands.
 - A section says what it has to say without the one before it.
+- No page lists what Jig lacks or says how a statement was checked, such as a
+  test that does not exist. Those notes go to the maintainer. A limit the
+  reader has to act on stands inside the sentence it limits.
 - [The voice](../docs/VOICE.md) binds headings, captions and labels too.
 
 ### The site map
@@ -76,18 +84,12 @@ These rules bind every page:
 | Menu | Pages | Reader and question |
 |------|-------|---------------------|
 | **Home** `/` (the logo) | The steps from issue to merge, how a team runs it, the dashboard, the audit | Evaluator: what is Jig, and who merges? |
-| **How it works** `/factory/` | Overview, The line, With a hub, Architecture `/factory/architecture/` | Evaluator: what runs where, and who decides? |
+| **How it works** `/factory/` | Overview, Why Jig `/factory/why/`, The line, Safeguards `/factory/safeguards/`, With a hub, Architecture `/factory/architecture/` | Evaluator: what problem is this, what catches an agent's mistake, what runs where, and who decides? |
 | **Dashboard** `/dashboard/` | The dashboard itself, running on sample data | Evaluator: what will I see and do? |
+| **Security** `/security/` | One page | Head of information security (CISO): what can an agent reach, what does installing the plugin do on a developer's machine, and who may do what? |
+| **Models** `/models-and-learning/` | One page, titled Models and learning | Evaluator: which model does which work, what does it cost, and how do Jig's rules change? |
 | **Adopt** `/adopt/` | Getting started, the guides, the plugin, configuration, extending, mechanisms | Adopter: how do I start? |
 | **Docs** `/docs/` | Index of all reference pages, modules, skills, principles, glossary, the Protocol, what's new, statistics | Adopter, agent: where is the exact rule? |
-
-These pages follow later, and join the menu when they are live:
-
-| Page | Reader and question |
-|------|---------------------|
-| **Models and learning** `/models-and-learning/` | Evaluator: how is a model chosen, and how does Jig improve? |
-| **Security** `/security/` | Head of information security (CISO): what can an agent reach, and what is missing? |
-| **Why Jig**, under How it works | Evaluator: why this, and not something else? |
 
 - **Published together.** The pages of the first table go live in one
   release, so no visitor meets a page in the old look beside one in the new.
@@ -119,8 +121,10 @@ has these sections, in this order, and fits in about four screens at 1440 by
    a change from one to the next. Where it stops, the station is lit and the
    sentence under the scene says what happens there and who does it. The
    sentences are in `website/src/lib/steps.ts` and state
-   [FACTORY.md](../FACTORY.md)'s facts. On a phone the scene and its sentence
-   fit on one screen.
+   [FACTORY.md](../FACTORY.md)'s facts. On a phone the sentence stands over
+   the scene and both fit on one screen. The scene follows the buttons there,
+   so the first screen of 390 by 844 pixels shows the stations from Issue to
+   Merge; the line about the license comes after it.
 2. **How a team runs it.** In your session and with a hub, each with a small
    figure, its text from the README and the hub's status.
 3. **The dashboard.** A desktop and a phone picture in frames, and a link to
@@ -175,7 +179,7 @@ release whose standalone dispatcher did the same.
 | With a hub | Dispatcher pickup, re-arm after a usage limit or answered question, re-drive of a stale pull request, and repository follow-up | The timer-driven [dispatcher](../plugin/README.md#the-dispatcher) belongs to `v0.442.5`. For hosted pickup and pull-request work, see the [Hub operator guide](../packages/hub/README.md). The [`followup`](../plugin/skills/followup/README.md) skill still ships. |
 | With a hub | Accounts and caps, guarded recovery proposals, notifications, dispatch labels, serialized areas, outcome log | The standalone implementation shipped in `v0.442.5`. For the hosted controls, see [runner limits and host setup](../packages/hub/README.md#run-work-on-a-host). |
 | With a hub | Mechanically held pass boundaries and each need settled at its source | Planned: item 50 (pass trust boundary mechanisms shipped; accepted risks in [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)) |
-| With a hub | One place to watch and steer the line | Relay serves Work, Merge, Inbox, Queue and Health on the Hub. Item 42 tracks the remaining work. |
+| With a hub | One place to watch and steer the line | Relay serves Work, Merge, Inbox, Topics, Queue and Health on the Hub. Item 42 tracks the remaining work. |
 | With a hub | Hub across machines and dispatchers | Designed in [control-plane.md](control-plane.md) and [hosted-hub.md](hosted-hub.md) (retired plan item 49). |
 | With a hub | Delegated merge | Opt-in [policy](../plugin/CONFIGURATION.md#delegated-merge) available. Enabling it on Jig is separate work under item 9 |
 | With a hub | Plain-process sessions, independent of a workspace runtime | Shipped in the standalone dispatcher of `v0.442.5` ([dispatched-sessions.md](dispatched-sessions.md)); on `main` the host dispatcher runs isolated harness attempts directly |
@@ -250,6 +254,43 @@ nothing the site states is typed twice. Those documents are therefore the
 site's copy, and are written for its readers rather than for Jig's
 maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions-mandatory)).
 
+The published site reads the files in two versions, chosen in one place
+(`website/src/lib/repository.ts`):
+
+- `plugin/`, `modules/` and `profiles/`, which people install or adopt by
+  version, come from the tag that `stable` carries, since the README's install
+  commands follow that channel. Their pages name the version and link to its
+  release notes.
+- Every other file comes from the commit being built: it describes Jig's
+  development, the hub or the site. The agent prompt on `/adopt/` is one of
+  these, because it runs before anything is installed.
+- A link from one version into the other whose document or heading is not in
+  the version the site shows opens on GitHub instead, in the version it was
+  written against. A skill that only `main` has also opens there.
+- `scripts/check-version.ts` fails the build when a page for users asks for the
+  standalone harness and the installable version does not have it, and when
+  nobody has read Security, Safeguards, and Models and learning against that
+  version (`READ_AT` in `security.ts`).
+
+`JIG_SITE_VERSION` says which version a build describes:
+
+| Value | The three folders come from | Used by |
+|-------|-----------------------------|---------|
+| unset | the commit being built | the gates of every pull request that reaches the site, and `bun run dev` |
+| `oldest` | the oldest version the site supports, `OLDEST` in `repository.ts` | the gates of every pull request that reaches the site |
+| `stable` | the version `stable` carries | the deployment |
+| `v0.442.6` | that tag | a person, to see the site as it will be after a promotion |
+
+So no pull request fails because of what `stable` carries, and a broken link or
+heading in a plugin document shows in the pull request that writes it. A build
+refuses a version older than `OLDEST`. When `stable` carries one, or a check of
+the build fails, nothing deploys and the published site stays as it is.
+
+A parser reads both `main` and the installable version, so a pull request that
+changes a document's shape keeps the parser able to read the released one.
+Raise `OLDEST` when that is no longer worth it and `stable` carries a later
+version.
+
 - **Parsers** in `website/src/lib/data/` read each kind of document into the
   parts its page lays out: a module README into its problem, invariant,
   three levels, adoption steps, status and mechanics sections; the criteria
@@ -265,9 +306,9 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
   build. The parsers are pure functions over text, and
   `data.test.ts` runs them against the real files, so a document whose
   structure a page relies on cannot change shape unnoticed.
-- **Rendering**: whole documents go through Astro's content collection
-  (`src/content.config.ts`); fragments (an invariant, a table cell) through
-  `src/lib/markdown.ts`, with the same plugins:
+- **Rendering**: Astro's content collection (`src/content.config.ts`) lists the
+  skills and agents that have a page; documents and fragments (an invariant, a
+  table cell) are rendered by `src/lib/markdown.ts`, with these plugins:
   - `remark-repo-links.ts` resolves every link from the document's own
     path (`routes.ts`): a file the site has a page for links to that page, a
     glossary link to the term its text names (as a term whose definition
@@ -276,7 +317,8 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
     gives it. A link whose text is a bare file name reads as the page's name.
   - `rehype-blocks.ts` gives code blocks a language label and a Copy button,
     and makes tables scroll on a narrow screen.
-- **Build**: `bun run build` builds the site and runs `scripts/check-links.ts`, which
+- **Build**: `bun run build` builds the site, checks its scripts against the
+  [security policy](#hosting-and-access) and runs `scripts/check-links.ts`, which
   reads each page's links and ids with an HTML parser, resolves every link
   against its page, and fails on any site link to a missing page or anchor,
   and on a built file that sets its own base URL, whose links it does not
@@ -289,18 +331,19 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | `/` | README.md, FACTORY.md | [the home page](#the-home-page): the scene that explains the steps, a figure for each way to run Jig, the dashboard's pictures and the audit command |
 | `/dashboard/` | `packages/app`, the [hub operator guide](../packages/hub/README.md) | [the dashboard, running on sample data](#the-dashboard-page) on a desktop and a phone; what a person with a grant can do, and the hub's status |
 | `/docs/` | the route and document indexes | the front of the documentation: the audit command, rows to every guide and reference page, every module and skill by name, and the copies made for agents |
-| `/models-and-learning/` (later) | to be named by the page's pull request | how a model is chosen and how Jig improves, each point with its gap |
-| `/security/` (later) | to be named by the page's pull request | what an agent can reach and what is missing, each point with its gap |
 | `/features/` | FEATURES.md, the plugin README's skill tables, ROADMAP.md, FACTORY.md | reference under Docs: what a team gets, a section per feature with its problem, its prose, the skills that run it, the modules that state the practice, its stations and what is on the roadmap |
 | `/modules/` | modules/README.md, profiles.yaml | every module at three levels, in id order, with a profile switch, scaffolding jobs and the skills that run each |
 | `/modules/<Mn>/` | the module README, its criteria YAML, its mappings.md | the rule, what each level asks with the criteria the audit checks, how to adopt it, the mechanics, a link to its mappings, and at the top the commands, scaffolding job, target per profile and adoption order |
 | `/modules/<Mn>/mappings/` | mappings.md | the whole file, for links that name it |
 | `/factory/` | FACTORY.md | the overview, many changes: several on their lanes at once with what every mark on a lane means, the stages that decide what to build, what all agents share, and a missed mistake that becomes a check. Its former anchors forward (`website/src/lib/factory-anchors.ts`) |
+| `/factory/why/` | FACTORY.md, GOVERNANCE.md, ROADMAP.md item 63, the audit skill, adoption/brownfield.md | an essay: why changes by agents pile up at the review, what people stay accountable for, what Jig does not solve, when to wait and where to start. Its one figure compares two roads to a person with 1, 4 or 8 agents at work; its numbers are assumptions (`website/src/lib/why.ts`), and the page says that nothing was measured |
 | `/factory/line/` | FACTORY.md | the line, its stations: a map with the repair loop and what the hub can start, a panel per station (what arrives, what it hands on, who acts), and what must hold before a person merges; `/factory/execution/`, its address before, forwards to it |
+| `/factory/safeguards/` | plugin/skills/drive-pr/README.md and the scripts beside it, packages/hub/README.md, the audit criteria | what an agent's mistake meets on its way to the main branch: a figure whose rows are mistakes, with the program, agent or person that catches each; what to leave to which of them; the same risks with a hub; and every practice module by what it protects, with one thing it asks. `website/src/lib/safeguards.ts` holds the words and the source of each statement. What an agent can reach is the Security page's subject |
 | `/factory/unattended/` | FACTORY.md, packages/hub/README.md | who starts the work: a hub, two machines and three issues in steps (a question waits, a machine disappears, another takes over), and one issue whose situation the reader sets to see what the hub does with it |
 | `/factory/architecture/` | docs/architecture/hub.md, the hub's tests | what runs where: the parts of a session and of a hub with what each may do, what one issue leaves behind, why a new commit needs a new review, and what happens when a part is out of reach |
+| `/models-and-learning/` | plugin/CONFIGURATION.md § routing, packages/hub/README.md, the review-reflections skill, M8 | which model does which work: an issue whose kind, size and risk the reader sets, with the level Jig's default rules give it (`model-choice.test.ts` compares them with do-item's own); two accounts of a machine in steps, one of them at its limit; the report that compares models in its empty form; and how a mistake becomes a rule that can be taken back. `website/src/lib/models.ts` names the source of each statement and `models.test.ts` fails when one is gone |
 | `/docs/how-it-works/` | FACTORY.md | the document in full, with an anchor per heading. `/factory/design/`, `/factory/scaffolding/` and `/factory/learning-loop/` forward to its sections |
-| `/docs/evidence/` | website/src/lib/architecture.ts | the tests, proofs and documents that hold what the architecture page says; `architecture.test.ts` fails when one is gone |
+| `/docs/evidence/` | website/src/lib/architecture.ts, website/src/lib/safeguards.ts, website/src/lib/security.ts | the tests, proofs, documents and code that hold what the architecture, safeguards and security pages say; `architecture.test.ts` fails when one is gone |
 | `/adopt/` | plugin/README.md for the commands and the agent prompt | the visitor's page: the install commands per agent tool, what happens during an audit as a station map, the parts of its report drawn with sample data, and what to do next in an existing repository or a new project |
 | `/adopt/existing/`, `/adopt/greenfield/` | adoption/*.md, profiles | the guides with a profile choice: the chosen profile's level for every module in adoption order, and a hand-over link that opens on that profile (`?profile=`) |
 | `/adopt/plugin/`, `/adopt/configuration/`, `/adopt/extending/`, `/adopt/mechanisms/` | plugin/README.md, CONFIGURATION.md, EXTENDING.md, MECHANISMS.md | each document whole, with its sections beside it |
@@ -308,7 +351,7 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 | `/protocol/`, `/protocol/<chapter>/` | the Jig Protocol's index and generated chapter Markdown in `plugin/protocol/`; existing chapter filename stems are the agreed slugs | reference under Docs: the index links to each chapter; each chapter has a status badge, prose and tables with a link target per value. Data is published at `/protocol/<chapter>/v<version>/data.json`, and schemas at `/protocol/<chapter>/v<version>/schemas/<filename>.json`, for the current version only (an earlier version is withdrawn), as the Protocol maintainer reference's rendering overview defines |
 | `/principles/`, `/principles/<n>/` | principles/ | the index shows each principle's statement and the first paragraph of its why, with a link to where it is visible on the site; each principle's page has its statement, why and consequences; principle 4 draws the ladder |
 | `/glossary/` | GLOSSARY.md | every term in its group, an anchor per term, a find filter |
-| `/whats-new/`, `/whats-new/earlier/` | CHANGELOG.md, ROADMAP.md | the latest releases, then the open roadmap with each item anchored (`#rm-item-<n>`), then every earlier version by month, linked to its notes on the second page |
+| `/whats-new/`, `/whats-new/earlier/` | changes/ and the commits that brought each note, CHANGELOG.md, ROADMAP.md | what changed in each part of Jig in the 14 days before the newest commit, the newest four of a part with a link to all notes, from the first sentence of each entry under Added (`website/src/lib/data/moving.ts` decides the part and leaves out code, internal names and what is switched off), then the latest releases, then the open roadmap with each item anchored (`#rm-item-<n>`), then every earlier version by month, linked to its notes on the second page |
 | `/stats/` | the code-stats skill's `--json` report, run by the build on the commit it builds | what Jig's own repository is made of, for transparency and as an example of the skill: headline figures (files, lines of code, the test-to-code ratio, the unclassified share), then a table per dimension with a bar per row: the areas in their rule order, the kinds, the languages with the most lines of code, and every module (each skill, plugin component, practice module and tool), sortable and filtered by the folder that holds it, a skill or a practice module linked to its page; the commit and date it counted. Totals only: no file path and no HTML report |
 | `/glossary.json`, `/search.json` | the same data | term definitions for the popovers, and the search index |
 
@@ -345,10 +388,21 @@ These rules bind everything a reader can press:
   by 790 the first figure of a page and its explanation are in view before
   anyone scrolls, and a later figure fits the window whole. At 1280 by 720 the
   chosen station and the beginning of its explanation are. On a phone (390 by
-  700) a station and its explanation fit the window together. Where the height
-  is short, the explanation stands beside the drawing. `bun run check-figures`,
-  in `website/` after a build, presses every control and measures this and the
-  next rule.
+  700) a page under How it works opens with its figure: every control and what
+  it says are in view before anyone scrolls, and the page's first sentence
+  stands after the figure. A drawing in steps may run on below its text, and a
+  part's named facts below what it says. In any other figure the explanation, or
+  the first 160 pixels of a longer one, is in view from the moment its control
+  can be pressed: it stays at the window's edge while the figure passes.
+  Where the height is short on a wide window, the explanation stands beside the
+  drawing. `bun run check-figures`, in `website/` after a build, presses every
+  control and measures this and the next two rules.
+- **An explanation does not cover its choices.** On a phone no choice lies
+  under the figure's own explanation when the page opens or when the choice is
+  scrolled to the middle of the window. An explanation taller than about a third
+  of the window follows its choices directly, before the drawing, and does not
+  stick. Where the choices themselves are too tall for that, as in the form on
+  `/models-and-learning/`, the result sticks and leaves the first group free.
 - **Nothing moves on the page.** The place for an explanation is as tall as
   its longest text at that width. The page's height and scroll position are
   the same before and after a press, and what was pressed stays under the
@@ -455,6 +509,11 @@ where they no longer fit. Before changing what the page says a person can do,
 check the [operator guide](../packages/hub/README.md) and the views in
 `packages/app/src`.
 
+Every page names a picture for the chats and networks that show one beside a
+link: the home page's opening, without the menu and the buttons. `bun run
+preview-picture` in `website/` takes it from the built site. The site's tests
+fail when README.md no longer opens with the words the picture shows.
+
 ### Interactions
 
 [The control rules](#controls) bind these too. Every page reads fully
@@ -473,8 +532,16 @@ and the adoption guides' profile choice.
   page's Markdown twin for a reader that prefers Markdown. The site sets no
   `robots.txt` or `X-Robots-Tag`. Only an address that forwards and the
   dashboard demo's own address carry `noindex`.
+- **Headers**: `website/worker/headers.ts` gives every answer a content
+  security policy that allows the site's own files only, `nosniff`, a referrer
+  policy and a rule on framing: the site may frame the app of its dashboard
+  demo, and nothing else may be framed by anyone. A script written into a page
+  is named there by its hash; the build runs `scripts/check-policy.ts`, which
+  fails when a page has one that is not. The browser checks serve the site with
+  the same headers and fail on whatever they block.
 - **Deploy**: `.github/workflows/website.yml` deploys every push to `main`
-  (the site renders the documents, so most changes reach it). It needs the
+  (the site renders the documents, so most changes reach it), and again when a
+  `channels` run moves `stable`. It needs the
   `CLOUDFLARE_API_TOKEN` secret of the `website` environment: a token
   limited to the account's Workers scripts and the zone's routes and
   domain-name records. To deploy from a machine instead, log in with
@@ -583,9 +650,9 @@ What a statement rests on decides who keeps it true:
 
 | Kept true by | Statements |
 |--------------|------------|
-| The repository, read at each build | version, modules, skills, glossary, roadmap, statistics |
+| The repository, read at each build | installable version, modules, skills, glossary, roadmap, statistics |
 | A test | addresses, links, the document parts each page needs, the dashboard's section names |
-| A hand | the sentences of the home page's scene, figures, the demo's sample team, the dashboard's pictures, Security, Models and learning, Why Jig |
+| A hand | the sentences of the home page's scene, figures, the demo's sample team, the dashboard's pictures, Security, Safeguards, Models and learning, Why Jig |
 
 Each new page records its sources and the date they were checked, so the
 review after a merge can flag it.
@@ -605,9 +672,9 @@ The [epic](https://github.com/jig-harness/jig/issues/1019) holds the work.
    **Dashboard** with its demo
    ([#4954](https://github.com/jig-harness/jig/issues/4954)), and Adopt and the
    reference pages in the new look, all on the shared parts.
-4. **Later**: Models and learning, Security, and Why Jig. Security goes live
-   once every code-scanning alert has a verdict and no confirmed serious one
-   is open.
+4. **Security**, **Models and learning** and **Why Jig**, in one pull request.
+   Before merging it, the maintainer checks that every code-scanning alert has
+   a verdict and that no confirmed serious one is open.
 
 Every merge to `main` publishes the site, so items 2 and 3 reach `main` in one
 merge. Their branches are joined on one branch first, and the pull request of

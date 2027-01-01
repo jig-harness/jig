@@ -1,4 +1,4 @@
-import { issueSourceKind } from "@jig/protocol/source-kind";
+import { issueSourceKind, JIRA_PUBLICATION } from "@jig/protocol/source-kind";
 import { reviewerHold } from "./reviewer-health.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import { endStoppedRounds } from "./one-more-round.ts";
@@ -39,7 +39,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
-import { linkedPullOpen } from "./linked-pulls.ts";
+import { type LinkedPull, linkedPullOpen, pullName } from "./linked-pulls.ts";
 import { takeoverInTheWay } from "./merged-rest.ts";
 import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
@@ -64,7 +64,7 @@ import {
 import {
   type ClaimedTrackerFields,
   type SourcePosition,
-  sourceEvidenceMatches,
+  currentReadMatches,
   startedEvidenceMatches,
 } from "./source.ts";
 import {
@@ -543,6 +543,21 @@ export function offeredScopeRefusal(
   return undefined;
 }
 
+/** Whether this is the work's newest offer, and the person who made it was told
+ * that this pull request may close the issue. */
+export function wentPast(tx: Queries, work: string, pull: LinkedPull, id = "") {
+  const row = first<{ body: string }>(
+    tx,
+    sql`SELECT body FROM event_record WHERE p='work' AND family='issue-offer-clock'
+      AND entity=${work} AND binding=${id}`,
+  );
+  type Kept = { offerId?: string; pastUnread?: string[] };
+  const kept = row && (parseStoredJson(row.body) as Kept);
+  // An older Hub renews the row for its own offer and leaves the names.
+  if (kept?.offerId !== id) return false;
+  return kept.pastUnread?.includes(pullName(pull)) ?? false;
+}
+
 /** Whether an offer still says what its source does. One of a round is decided
  * again, so a newer read that changes nothing does not end it. One of a
  * follow-up rests on a merge, which no later read changes. */
@@ -560,6 +575,7 @@ export function offerStands(
   nowMs: number,
   feedOffer = true,
   offerId?: string,
+  dispatchId = offerId,
 ): boolean {
   if (round) return roundStands(tx, workId, round, nowMs);
   if (followup) return followupStands(tx, workId, followup, nowMs);
@@ -587,7 +603,9 @@ export function offerStands(
   }
   return (
     !takeoverInTheWay(tx, workId, nowMs, automatic === true) &&
-    !linkedPullOpen(tx, workId) &&
+    !linkedPullOpen(tx, workId, (pull) =>
+      wentPast(tx, workId, pull, dispatchId),
+    ) &&
     !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer, addedLabel),
@@ -695,7 +713,8 @@ export function appliedClaimFields(
   workId: string,
   attempt: number,
 ): ClaimedTrackerFields | undefined {
-  if (issueSourceKind(workId) !== "linear") return undefined;
+  const kind = issueSourceKind(workId);
+  if (kind !== "linear" && kind !== "jira") return undefined;
   const rows = tx.all<{
     action: string | null;
     targetState: string | null;
@@ -712,7 +731,7 @@ export function appliedClaimFields(
   if (!rows.length) return undefined;
   const written = (
     action: string,
-    field: "targetState" | "assignee",
+    field: "targetState" | "assignee" = "targetState",
   ): ClaimedTrackerFields["stateMoved"] => {
     const row = rows.find((each) => each.action === action);
     const value = row?.[field];
@@ -724,11 +743,10 @@ export function appliedClaimFields(
         }
       : undefined;
   };
-  const stateMoved = written("state-transition", "targetState");
-  const assignedTo = written("assign", "assignee");
   return {
-    ...(stateMoved ? { stateMoved } : {}),
-    ...(assignedTo ? { assignedTo } : {}),
+    stateMoved: written("state-transition"),
+    assignedTo: written("assign", "assignee"),
+    movedAgain: kind === "jira" ? written(JIRA_PUBLICATION.status) : undefined,
   };
 }
 
@@ -888,9 +906,7 @@ export function workOperations<Result>(
           if (existing || workBlocked(tx, workId, target, now?.()))
             return refuse("work-unavailable");
           if (
-            !offer.inputs.every((position) =>
-              sourceEvidenceMatches(tx, position),
-            )
+            !offer.inputs.every((position) => currentReadMatches(tx, position))
           )
             return refuse("stale-evidence");
           return insertOffer(tx, input, offer, namesSource);

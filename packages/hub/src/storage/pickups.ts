@@ -14,7 +14,21 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { claimable, type PendingOffer, type PickupRecord } from "./offers.ts";
+import {
+  askedDispatch,
+  claimable,
+  dispatchAccepted,
+  type PendingOffer,
+  type PickupRecord,
+  waitingDispatch,
+} from "./offers.ts";
+import { type DeclineReason, lastDecline } from "./offer-declines.ts";
+import {
+  type PlaceLook,
+  placeNotes,
+  placeWaitKeeper,
+  settlePlaceWaits,
+} from "./place-waits.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import {
   canonicalJson,
@@ -28,6 +42,7 @@ import { readPosition } from "./recovery-position.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { sourceIneligibleUntil } from "./repo-hold-labels.ts";
 import {
+  dispatchReturned,
   ownClaimStands,
   returnedDispatch,
   returnedIssues,
@@ -288,6 +303,40 @@ function evaluationOf(
     : { evaluation: 0, record: {} };
 }
 
+/** What Work knows of idle work without an open offer. */
+export interface Unoffered {
+  readonly lastDecline?: DeclineReason;
+  /** The Hub would not offer this issue as it stands, and a person may. */
+  readonly startsByHand?: true;
+}
+
+/** Whether nothing but a person starts this issue, and a dispatch would. An
+ * evaluation leaves no record of one that is not up for pickup. A dispatch that
+ * waits for its next offer, or whose try just came back, has none either. */
+function startsByHand(db: Queries, workId: string, nowMs: number): boolean {
+  const unlisted = first(
+    db,
+    sql`SELECT 1 FROM work_order AS w WHERE w.p='work' AND w.work_id=${workId}
+      AND w.eligibility='{}'
+      AND NOT EXISTS (SELECT 1 FROM offer AS o WHERE o.p=w.p AND o.work_id=w.work_id
+        AND ((${waitingDispatch}) OR (${askedDispatch})))
+      AND NOT ${dispatchReturned(sql`w.work_id`)}`,
+  );
+  return unlisted !== undefined && dispatchAccepted(db, workId, nowMs);
+}
+
+export function unoffered(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+): Unoffered {
+  const decline = lastDecline(db, workId, nowMs);
+  return {
+    ...(decline ? { lastDecline: decline } : {}),
+    ...(startsByHand(db, workId, nowMs) ? { startsByHand: true } : {}),
+  };
+}
+
 /** Keep one record, and end the offer it withdraws, unless the issue has had
  * another generation since. Whether anything changed. */
 function keep(tx: Queries, kept: KeptPickup): boolean {
@@ -474,6 +523,10 @@ export function pickupReadOperations(read: Queries, now: () => number) {
   };
 }
 
+const isUnderWay = (db: Queries, workId: string, nowMs: number): boolean =>
+  openAttempt(db, workId).attempt !== undefined ||
+  openOffer(db, workId, nowMs).offer !== undefined;
+
 export function pickupOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -481,6 +534,7 @@ export function pickupOperations(
 ) {
   return {
     ...pickupReadOperations(read, now),
+    keepPlaceWaits: placeWaitKeeper(mutate, read, now, isUnderWay),
 
     keepDispatchBaseRefusal(
       { workId, target }: Pick<KeptPickup, "workId" | "target">,
@@ -505,7 +559,11 @@ export function pickupOperations(
 
     /** Keep what one evaluation says of the issues it did not offer now. An
      * issue it does not name is not up for pickup, so it keeps no record. */
-    keepPickups(kept: readonly KeptPickup[], offered: readonly string[]) {
+    keepPickups(
+      kept: readonly KeptPickup[],
+      offered: readonly string[],
+      places: PlaceLook = placeNotes(),
+    ) {
       for (const { workId, target, watermark } of kept) {
         identifier(workId);
         identifier(target);
@@ -527,7 +585,15 @@ export function pickupOperations(
           tx.run(sql`UPDATE work_order SET eligibility=CASE WHEN json_type(eligibility,'$.dispatchBaseRefusal') IS NULL
             THEN '{}' ELSE '' || json_object('dispatchBaseRefusal',json_extract(eligibility,'$.dispatchBaseRefusal')) END
             WHERE ${dropped}`);
-        return moved || gone ? changed : unchanged;
+        const nowMs = safeInteger(now(), "Hub clock");
+        const hasPlaces = settlePlaceWaits(
+          tx,
+          "pickups",
+          places,
+          nowMs,
+          isUnderWay,
+        );
+        return moved || gone || hasPlaces ? changed : unchanged;
       });
     },
   };

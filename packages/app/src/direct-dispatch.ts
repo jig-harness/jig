@@ -22,6 +22,7 @@ import {
   type GitHubTarget,
   isGitHubRepositoryId,
 } from "./github.ts";
+import { mayOperate } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError, ViewerRefusal } from "./protocol.ts";
 import { issueNumber } from "./structured-answer.ts";
@@ -263,8 +264,7 @@ function hostedDispatchFault(
   row: ViewerRowUpdate,
   state: LiveState,
 ): string | undefined {
-  const { authority } = state;
-  if (!authority?.capabilities.includes("work.operate"))
+  if (!mayOperate(state, row.repoId))
     return "Your Jig access does not allow dispatch.";
   if (state.view?.health.quarantineActive)
     return "Jig is recovering and not starting new work yet. Try again in a few minutes.";
@@ -314,6 +314,7 @@ const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
     "The issue changed, or an attempt started or ended, since this page showed it. Review it again.",
   "dependency-unavailable":
     "Jig cannot dispatch this issue right now: every machine is paused, busy or offline, or the source could not be read.",
+  "hub-busy": "Jig was busy and did not take this. Press again in a moment.",
   "not-found": "Jig could not find this issue.",
   "csrf-failed": "The browser session check failed. Reload and try again.",
 };
@@ -366,8 +367,18 @@ export function refusalProvesUncommitted(code: string): boolean {
   return PROVES_UNCOMMITTED.has(code);
 }
 
+/** What a dispatch went past. */
+export interface PastUnread {
+  /** The pull requests that Jig could not rule out, in its words. */
+  readonly unreadPulls?: string;
+}
+
 type HubDispatchStep =
-  | { readonly ok: true; readonly linearLabelConfirmed?: true }
+  | {
+      readonly ok: true;
+      readonly linearLabelConfirmed?: true;
+      readonly past?: PastUnread;
+    }
   | {
       readonly ok: false;
       readonly refused: true;
@@ -404,6 +415,7 @@ export async function runHubDispatch(
 ): Promise<HubDispatchStep> {
   try {
     let linearLabelConfirmed = false;
+    let unreadPulls: string | null = null;
     const plain = {
       workId: row.workId,
       expectedEvidenceRevision: row.evidenceRevision,
@@ -413,15 +425,18 @@ export async function runHubDispatch(
       viewer.change("work.dispatch", payload, signal, (headers) => {
         linearLabelConfirmed =
           headers.get("x-jig-linear-pickup-label") === "confirmed";
+        unreadPulls = headers.get("x-jig-unread-pulls");
       });
     const named = { ...plain, ...shownAttempt(row) };
     await send(named).catch(async (error: unknown) => {
       if (!("attempt" in named) || !attemptRefused(error)) throw error;
       return await send(plain);
     });
-    return linearLabelConfirmed
-      ? { ok: true, linearLabelConfirmed: true }
-      : { ok: true };
+    return {
+      ok: true,
+      ...(linearLabelConfirmed ? { linearLabelConfirmed: true } : {}),
+      ...(unreadPulls ? { past: { unreadPulls } } : {}),
+    };
   } catch (error) {
     return error instanceof ViewerRefusal
       ? {

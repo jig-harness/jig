@@ -14,6 +14,7 @@ import {
 } from "../server/startup.ts";
 import type { HubAddress, HubListener } from "../server/types.ts";
 import { readRunOutLeads } from "./run-out-watch.ts";
+import { readPayer } from "./payer.ts";
 import { readSpendCaps } from "./spend-caps.ts";
 import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
@@ -21,6 +22,7 @@ import { readConnectors } from "./connectors-config.ts";
 import { clientSecret, readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
+import { settingRows, trustsFrontIn } from "./setting-rows.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
   configuredSubjects,
@@ -30,6 +32,7 @@ import {
   typedSources,
   readSourceSecrets,
   type SourceSecrets,
+  jiraSubjects,
   registrySources,
 } from "./sources-config.ts";
 import { breakerRegistry } from "./source-breakers.ts";
@@ -93,6 +96,25 @@ export function readConfig(
   return readSecrets(input as Record<string, unknown>, config);
 }
 
+/** What asking the running Hub on its administration socket takes. Another
+ * account of this machine may ask too, such as root for the sign-ins it renews,
+ * and the Hub's secrets are its own account's alone. So this opens no file but
+ * the configuration. */
+export function readAdministration(file: string) {
+  const { instanceId, databasePath, databaseUrlFile, statePath } = Object(
+    JSON.parse(readFileSync(file, "utf8")),
+  ) as Record<string, unknown>;
+  if (!isId(instanceId)) throw new ConfigurationError("Invalid instanceId");
+  return {
+    storage: {
+      databasePath: path(
+        databaseUrlFile === undefined ? databasePath : statePath,
+      ),
+      instance: { instanceId },
+    },
+  };
+}
+
 function dashboardHosts(value: unknown): readonly string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 64 || !value.every(isId))
@@ -105,6 +127,16 @@ function agentQuestionsOption(value: unknown): boolean {
   if (typeof value !== "boolean")
     throw new ConfigurationError("Invalid agentQuestions");
   return value;
+}
+
+const DEFAULT_BACKUP_MIB = 100;
+
+/** How much a backup writes in a second, so that the Hub's own writes do not
+ * wait long behind it. */
+function backupRate(value: unknown = DEFAULT_BACKUP_MIB): number {
+  if (!isNonNegativeInteger(value) || value < 1 || value > 10_000)
+    throw new ConfigurationError("Invalid backupMiBPerSecond");
+  return value * 1024 * 1024;
 }
 
 function serviceWorkerOption(value: unknown): boolean {
@@ -146,6 +178,25 @@ function readRollout(value: unknown): RolloutTrust | undefined {
   return { roots, revocationMaxAgeMs: hours * HOUR };
 }
 
+/** Which fields name the database and the recovery log. */
+function fileFields(input: Record<string, unknown>) {
+  // The database is one file, or in PostgreSQL. The Hub then still keeps some
+  // files of its own.
+  const databaseFields =
+    "databaseUrlFile" in input
+      ? ["databaseUrlFile", "statePath"]
+      : ["databasePath"];
+  // The log is one file, or a PostgreSQL database that two roles connect to.
+  const recoveryFields =
+    "recoveryLogPath" in input
+      ? [
+          "recoveryLogPath",
+          ...("recoveryCopyPath" in input ? ["recoveryCopyPath"] : []),
+        ]
+      : ["recoveryUrlFile", "recoveryOperatorUrlFile"];
+  return { databaseFields, recoveryFields };
+}
+
 /** The fields that only some Hubs have, apart from those every Hub needs. */
 function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
@@ -162,7 +213,9 @@ function splitFields(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    payer,
     runOutWarning,
+    backupMiBPerSecond,
     oidc,
     ...input
   } = value as Record<string, unknown>;
@@ -170,27 +223,12 @@ function splitFields(value: unknown) {
     sourceFields === undefined ? undefined : readSources(sourceFields);
   if (sources) breakerRegistry(sources);
   // Only a Hub that trusts a front needs the secret that proves it.
-  const trustsFront = "authMode" in input && input.authMode !== "hub";
-  // The database is one file, or in PostgreSQL. The Hub then still keeps some
-  // files of its own.
-  const databaseFields =
-    "databaseUrlFile" in input
-      ? ["databaseUrlFile", "statePath"]
-      : ["databasePath"];
-  // The log is one file, or a PostgreSQL database that two roles connect to.
-  const recoveryFields =
-    "recoveryLogPath" in input
-      ? [
-          "recoveryLogPath",
-          ...("recoveryCopyPath" in input ? ["recoveryCopyPath"] : []),
-        ]
-      : ["recoveryUrlFile", "recoveryOperatorUrlFile"];
+  const trustsFront = trustsFrontIn(input);
   return {
     sources,
     connectors: readConnectors(connectors, readRepositories(sources)),
     input,
-    databaseFields,
-    recoveryFields,
+    ...fileFields(input),
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     agentQuestions: agentQuestionsOption(agentQuestions),
     serviceWorker: serviceWorkerOption(serviceWorker),
@@ -201,7 +239,9 @@ function splitFields(value: unknown) {
       sources ? configuredSubjects(sources) : [],
     ),
     spendCaps: readSpendCaps(spendCaps),
+    payingAccounts: readPayer(payer),
     runOutLeads: readRunOutLeads(runOutWarning),
+    backupBytesPerSecond: backupRate(backupMiBPerSecond),
     oidc: readOidc(oidc, input),
     trustsFront,
   };
@@ -251,7 +291,9 @@ function readBase(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    payingAccounts,
     runOutLeads,
+    backupBytesPerSecond,
     oidc,
   } = splitFields(value);
   exact(input, [
@@ -310,12 +352,14 @@ function readBase(value: unknown) {
         manifestDigest: expectedManifestDigest,
       },
       registrySources: registrySources(sources),
+      ...jiraSubjects(sources),
       pickupLabels: typedSources(sources ?? {}).flatMap(
         ({ pickupLabel = [] }) => pickupLabel,
       ),
       repositories: mergeRepositories(sources),
       sourceInstanceClaimKeys,
       spendCaps,
+      ...(payingAccounts ? { payingAccounts } : {}),
     },
     recoveryLogPath,
     recoveryCopyPath,
@@ -330,9 +374,12 @@ function readBase(value: unknown) {
     agentQuestions,
     pushFrontTermDays,
     runOutLeads,
+    backupBytesPerSecond,
     rollout,
     oidc,
     connectors,
+    /** What an export of the settings may tell. */
+    settings: settingRows(value as Readonly<Record<string, unknown>>),
     server: {
       instanceId,
       authMode,

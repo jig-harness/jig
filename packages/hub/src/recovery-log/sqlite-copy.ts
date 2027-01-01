@@ -1,20 +1,10 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  linkSync,
-  openSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
+import { closeSync, existsSync, openSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import anchorSchema from "./anchor.sql" with { type: "text" };
 import {
   addedPartitionKind,
-  type CoordinatorRow,
-  decodeFence,
-  decodeHead,
   failure,
   matchesFence,
   success,
@@ -27,6 +17,7 @@ import {
   type RecoveryFence,
   type RecoveryResult,
 } from "./port.ts";
+import { dropDraft, placeDraft, settleDraft } from "./sqlite-draft.ts";
 import { validCopySuffix } from "./sqlite-entries.ts";
 import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
@@ -36,13 +27,32 @@ import {
   noteChanged,
   noteChanging,
   noteFile,
+  NoWholeLog,
   RecoveryLogFault,
+  rewriteWal,
+  settleWal,
   syncDirectory,
 } from "./sqlite-place.ts";
+import {
+  type HeadTableRow,
+  isWhole,
+  readHeadsMap,
+  readSingleCoordinator,
+} from "./sqlite-whole.ts";
 
 export interface SqliteConnection {
   readonly db: Database;
   close(): void;
+}
+
+/** What an opening of the log says of its copy. */
+export interface CopyOptions {
+  /** A synchronous copy on another disk. Every write reaches it before it is
+   * acknowledged. */
+  readonly copyPath?: string;
+  /** Only compare the copy with the log, and leave one that lags as it is. The
+   * log is then open without it. */
+  readonly leaveCopy?: boolean;
 }
 
 export interface CopySupport {
@@ -56,13 +66,6 @@ export interface CopySupport {
 
 const entryPageSize = 256;
 const blobPageSize = 64;
-
-interface HeadTableRow {
-  readonly instance_id: string;
-  readonly p: string;
-  readonly seq: number | bigint;
-  readonly digest: string;
-}
 
 interface EntryTableRow {
   readonly instance_id: string;
@@ -100,7 +103,7 @@ interface PurgeTableRow {
   readonly recorded_ms: number | bigint;
 }
 
-interface RunTableRow {
+export interface RunTableRow {
   readonly instance_id: string;
   readonly coordinator_fence_token: number | bigint;
   readonly stopped_commits: number | bigint | null;
@@ -111,44 +114,6 @@ interface AuthorityAdvanceRow {
   readonly authority_generation: number | bigint;
   readonly coordinator_fence_token: number | bigint;
   readonly recovery_epoch: number | bigint;
-}
-
-function readSingleCoordinator(
-  db: Database,
-  path: string,
-): { readonly row: CoordinatorRow; readonly fence: RecoveryFence } {
-  const rows = db
-    .query<CoordinatorRow, []>(
-      "SELECT instance_id,coordinator_fence_token,recovery_epoch FROM coordinator",
-    )
-    .all();
-  const [row] = rows;
-  if (rows.length !== 1 || !row)
-    throw new RecoveryLogFault("log-invalid", path);
-  const fence = decodeFence(row);
-  if (!fence) throw new RecoveryLogFault("log-invalid", path);
-  return { row, fence };
-}
-
-function readHeadsMap(
-  db: Database,
-  instanceId: string,
-): Map<string, RecoveryCheckpoint> | undefined {
-  const rows = db
-    .query<HeadTableRow, []>(
-      "SELECT instance_id,p,seq,digest FROM anchor_head ORDER BY p COLLATE BINARY",
-    )
-    .all();
-  const heads = new Map<string, RecoveryCheckpoint>();
-  for (const row of rows) {
-    if (row.instance_id !== instanceId) return undefined;
-    const head = decodeHead(row);
-    if (!head) return undefined;
-    if (head.seq === 0 && head.digest !== EMPTY_RECOVERY_CHECKPOINT.digest)
-      return undefined;
-    heads.set(row.p, head);
-  }
-  return heads;
 }
 
 function headFits(
@@ -264,9 +229,12 @@ function entriesArePrefix(
   return true;
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return Buffer.compare(a, b) === 0;
-}
+/** SQLite can hold a number or text where bytes belong. That is damage, so it
+ * equals nothing. */
+const sameBytes = (a: unknown, b: unknown) =>
+  a instanceof Uint8Array &&
+  b instanceof Uint8Array &&
+  Buffer.compare(a, b) === 0;
 
 function payloadsArePrefix(
   older: Database,
@@ -360,7 +328,7 @@ function purgesArePrefix(
         Number(older.recorded_ms) !== Number(newer.recorded_ms)
       )
         return false;
-    } else if (oldRev > newRev) {
+    } else if (!(oldRev <= newRev)) {
       return false;
     }
   }
@@ -421,7 +389,7 @@ function evidenceIsPrefix(
   }
 }
 
-function runRowFits(
+export function runRowFits(
   older: RunTableRow,
   newer: RunTableRow,
   exact: boolean,
@@ -459,7 +427,7 @@ function runIsPrefix(
   return runRowFits(a, b, exact);
 }
 
-function fenceIsPrefix(
+export function fenceIsPrefix(
   olderFence: RecoveryFence,
   newerFence: RecoveryFence,
   exact: boolean,
@@ -794,7 +762,9 @@ export function reconcileCopyOnOpen(
   {
     countChanges,
     settledChanges,
-  }: Pick<CopySupport, "countChanges" | "settledChanges">,
+    leaveCopy = false,
+  }: Pick<CopySupport, "countChanges" | "settledChanges"> &
+    Pick<CopyOptions, "leaveCopy">,
 ): { readonly synced: boolean; readonly needsFold: boolean } {
   const pair = { primary, copy, primaryPath, copyPath };
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -819,6 +789,9 @@ export function reconcileCopyOnOpen(
       )
         return undefined;
       if (result instanceof RecoveryLogFault) throw result;
+      if (leaveCopy) return { synced: false, needsFold: false };
+      rewriteWal(primaryPath); // The copy holds nothing the log could lose.
+      rewriteWal(copyPath); // The fold below relies on all of it.
       try {
         copyStateIntoTarget(primary, copy, result, primaryChanges);
         copy.run("COMMIT");
@@ -907,20 +880,25 @@ function writeDraftCopy(
     db.run("INSERT INTO log_home VALUES (1,?,?,0)", [targetPath, file]);
     copyStateIntoTarget(sourceDb, db, coordinator, targetChanges);
   }).immediate();
+  settleDraft(db, draft);
 }
 
-function publishDraft(draft: string, targetPath: string, support: CopySupport) {
-  try {
-    linkSync(draft, targetPath);
-  } catch (error) {
-    if (existsSync(targetPath))
-      throw new RecoveryLogFault("log-exists", targetPath, error);
-    throw error;
-  }
-  rmSync(draft);
-  syncDirectory(targetPath);
-  noteChanged(targetPath);
-  support.connect(targetPath).close();
+/** The fence under which a rebuilt log of this instance begins. */
+function fenceAfter(
+  { instanceId, coordinatorFenceToken, recoveryEpoch }: RecoveryFence,
+  expected: string,
+): RecoveryResult<RecoveryFence> {
+  if (instanceId !== expected) return failure("unknown-head");
+  if (
+    coordinatorFenceToken >= Number.MAX_SAFE_INTEGER ||
+    recoveryEpoch >= Number.MAX_SAFE_INTEGER
+  )
+    return failure("invalid-input");
+  return success({
+    instanceId,
+    coordinatorFenceToken: coordinatorFenceToken + 1,
+    recoveryEpoch: recoveryEpoch + 1,
+  });
 }
 
 /** Build and atomically publish a copy of `sourceGiven` at `targetGiven`.
@@ -948,22 +926,16 @@ export function buildCopyFromSource(
     faultPath = sourcePath;
     source = support.connect(sourcePath);
     source.db.run("BEGIN IMMEDIATE");
+    settleWal(sourcePath); // The target must hold nothing the source could lose.
     const { fence } = readSingleCoordinator(source.db, sourcePath);
     let targetFence = fence;
     let targetChanges = support.countChanges(source.db);
     if (advanceForInstance !== undefined) {
-      if (fence.instanceId !== advanceForInstance)
-        return failure("unknown-head");
-      if (
-        fence.coordinatorFenceToken >= Number.MAX_SAFE_INTEGER ||
-        fence.recoveryEpoch >= Number.MAX_SAFE_INTEGER
-      )
-        return failure("invalid-input");
-      targetFence = {
-        instanceId: advanceForInstance,
-        coordinatorFenceToken: fence.coordinatorFenceToken + 1,
-        recoveryEpoch: fence.recoveryEpoch + 1,
-      };
+      const advanced = fenceAfter(fence, advanceForInstance);
+      if (!advanced.ok) return advanced;
+      if (!isWhole(source.db, sourcePath))
+        throw new RecoveryLogFault("log-invalid", sourcePath);
+      targetFence = advanced.value;
       targetChanges += 1;
     }
     faultPath = targetPath;
@@ -983,14 +955,27 @@ export function buildCopyFromSource(
     rollbackQuietly(source.db);
     source.close();
     source = undefined;
-    publishDraft(draft, targetPath, support);
+    placeDraft(draft, targetPath, targetChanges);
+    syncDirectory(targetPath);
+    // Another process may open the file by now, so this note is written like
+    // each later one.
+    const placed = support.connect(targetPath);
+    try {
+      placed.db.transaction(() => noteChanged(targetPath)).immediate();
+    } finally {
+      placed.close();
+    }
     draft = undefined;
     return success(targetFence);
   } catch (error) {
-    if (draft)
-      for (const suffix of ["", "-wal", "-shm"])
-        rmSync(draft + suffix, { force: true });
-    throw faultOf(error, faultPath);
+    if (draft) dropDraft(draft);
+    const fault = faultOf(error, faultPath);
+    // A log is rebuilt because there is none, and only from a copy that is whole
+    // and as the Hub left it.
+    throw advanceForInstance !== undefined &&
+      ["log-invalid", "log-replaced"].includes(fault.code)
+      ? new NoWholeLog(fault, true)
+      : fault;
   } finally {
     if (source) {
       rollbackQuietly(source.db);

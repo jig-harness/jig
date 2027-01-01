@@ -17,7 +17,7 @@ import Relay from "../../layouts/Relay.astro";
       <div class="text">
         <h1 class="display">Install Jig and audit your <em>repository</em></h1>
         <p class="lede">
-          Jig is a plugin for Claude Code and Codex. Its audit shows how your repository works today and what would help
+          The part of Jig you install is a plugin for Claude Code and Codex. Its audit shows how your repository works today and what would help
           your agents most. You decide what changes.
         </p>
         <p class="needs" id="requirements">
@@ -133,6 +133,24 @@ import Relay from "../../layouts/Relay.astro";
   @media (max-width: 860px) {
     .two {
       grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  /* So a phone's first window shows where the commands are. */
+  @media (width <= 760px) {
+    .two {
+      gap: 20px;
+      padding-block: 22px 36px;
+    }
+    h1.display {
+      margin-bottom: 12px;
+      font-size: clamp(34px, 9.6vw, 42px);
+    }
+    .needs {
+      margin-top: 10px;
+    }
+    .next h3 {
+      font-size: 23px;
+      line-height: 1.25;
     }
   }
 </style>

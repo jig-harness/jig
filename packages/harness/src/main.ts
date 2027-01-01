@@ -341,6 +341,15 @@ const COMMANDS: Readonly<
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);
   },
+  // An agent's own topic in the Hub, and the questions it asks there.
+  topic: async (args) => {
+    const { runTopic } = await import("./topic/main.ts");
+    return runTopic("topic", args);
+  },
+  decision: async (args) => {
+    const { runTopic } = await import("./topic/main.ts");
+    return runTopic("decision", args);
+  },
   run: async (args) => {
     const { runLocal } = await import("./local/run.ts");
     return runLocal(args, place());
@@ -354,6 +363,11 @@ const COMMANDS: Readonly<
   "reap-state": (args) => runHostCommand("reap-state", args),
   // Internal: stands by one attempt, and ends what is left of it when its harness is killed.
   [GUARD_COMMAND]: guardAttempt,
+  // Internal: what `jig doctor` starts to ask which private places open.
+  "probe-places": async () => {
+    const { printPlaces } = await import("./place-probe.ts");
+    return printPlaces();
+  },
   gc: (args) => runHostCommand("gc", args),
   budget: (args) => runHostCommand("budget", args),
   // Internal: what an install or an upgrade has the program it installed do.

@@ -14,6 +14,7 @@ import {
   type StoredToken,
 } from "@jig/protocol/token-file";
 
+import { type JiraSettings, jiraSettings } from "./jira-settings.ts";
 import { type LinearSettings, linearSettings } from "./linear-settings.ts";
 import { mergeSettings, type MergeSettings } from "./merge-settings.ts";
 import {
@@ -44,6 +45,8 @@ export interface PublisherSettings {
   readonly followupApproval?: boolean;
   readonly merge?: MergeSettings;
   readonly linear?: LinearSettings;
+  /** The sites whose issues this host has a token to claim with. */
+  readonly jira?: JiraSettings;
   /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
@@ -64,6 +67,7 @@ const FIELDS = [
   "server",
   "merge",
   "linear",
+  "jira",
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
@@ -108,6 +112,12 @@ function approvalsOf(settings: Record<string, unknown>) {
   };
 }
 
+/** The files that a host which sends merges keeps for it. */
+const mergeSecrets = (merge: MergeSettings | undefined): readonly string[] =>
+  merge?.send
+    ? [...Object.values(merge.tokenFiles), merge.frontSecretFile]
+    : [];
+
 export function parseSettings(text: string): PublisherSettings {
   let value: unknown;
   try {
@@ -134,9 +144,15 @@ export function parseSettings(text: string): PublisherSettings {
   const tokenFiles = ownerFiles(settings, owners);
   const merge = mergeSettings(settings.merge, tokenFiles);
   const linear = linearSettings(settings.linear, repositories);
+  const jira = jiraSettings(settings.jira, repositories, [
+    ...Object.values(tokenFiles),
+    ...mergeSecrets(merge),
+    ...Object.values(linear ?? {}).map(({ tokenFile }) => tokenFile),
+  ]);
   return {
     ...(merge ? { merge } : {}),
     ...(linear ? { linear } : {}),
+    ...(jira ? { jira } : {}),
     ...approvalsOf(settings),
     repositories,
     resolveThreads,
@@ -145,6 +161,9 @@ export function parseSettings(text: string): PublisherSettings {
     forge: forgeOf(server),
   };
 }
+
+/** A private file that is not there, as against one that is not private. */
+class MissingFile extends SettingsProblem {}
 
 /** A file of this account that no one else can read, as the token and the
  * settings must be. Returns contents plus canonical `(dev, ino)` identity. */
@@ -155,8 +174,11 @@ function readPrivateWithIdentity(path: string): {
   let file: number;
   try {
     file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    throw new SettingsProblem("A private file of the publisher cannot be read");
+  } catch (error) {
+    const isMissing =
+      error instanceof Error && "code" in error && error.code === "ENOENT";
+    const Problem = isMissing ? MissingFile : SettingsProblem;
+    throw new Problem("A private file of the publisher cannot be read");
   }
   try {
     const { mode, uid, dev, ino } = fstatSync(file);
@@ -176,6 +198,45 @@ function readPrivateWithIdentity(path: string): {
 const readPrivate = (path: string): string =>
   readPrivateWithIdentity(path).text;
 
+/** What a token file holds; undefined when there is none. */
+function heldToken(path: string): StoredToken | undefined {
+  try {
+    const stored = parseToken(readPrivate(path));
+    if (!stored)
+      throw new SettingsProblem("The token file does not hold one token");
+    return stored;
+  } catch (error) {
+    if (error instanceof MissingFile) return undefined;
+    throw error;
+  }
+}
+
+/** What a Jira site's token file holds now; undefined when there is none, since
+ * a sign-in that ends takes its file away. Throws when another setting's file
+ * is the same one or holds the same token. */
+function jiraToken(
+  { jira = {}, linear = {}, merge, tokenFiles }: PublisherSettings,
+  instanceId: string,
+): StoredToken | undefined {
+  const { [instanceId]: site, ...otherSites } = jira;
+  if (!site)
+    throw new SettingsProblem("The publisher settings name no such Jira site");
+  const held = heldToken(site.tokenFile);
+  if (!held) return undefined;
+  const others = [
+    ...Object.values(tokenFiles),
+    ...mergeSecrets(merge),
+    ...[linear, otherSites].flatMap((sources) =>
+      Object.values(sources).map(({ tokenFile }) => tokenFile),
+    ),
+  ];
+  if (others.some((file) => heldToken(file)?.token === held.token))
+    throw new SettingsProblem(
+      "Each Jira site must use its own distinct token file and credential",
+    );
+  return held;
+}
+
 export function readSettings(path: string): PublisherSettings {
   const settings = parseSettings(readPrivate(path));
   const seenFiles = new Set<string>();
@@ -192,6 +253,8 @@ export function readSettings(path: string): PublisherSettings {
     seenFiles.add(identity);
     seenTokens.add(stored.token);
   }
+  for (const instanceId of Object.keys(settings.jira ?? {}))
+    jiraToken(settings, instanceId);
   return settings;
 }
 
@@ -214,8 +277,10 @@ export function checkTokens({ tokenFiles }: PublisherSettings): void {
 }
 
 /** The token, if it is good for `forMs` longer. */
-export function readToken(path: string, forMs = 0): string {
-  const stored = storedToken(path);
+export const readToken = (path: string, forMs = 0): string =>
+  lastingToken(storedToken(path), forMs);
+
+function lastingToken(stored: StoredToken, forMs: number): string {
   if (endsWithin(stored, forMs))
     throw new SettingsProblem(
       `The forge token ends at ${stored.endsAt}, and nothing has renewed it`,
@@ -242,6 +307,19 @@ export const tokenUse = {
     Object.assign(() => readToken(path), {
       lasts: () => void readToken(path, LAST_USE_MS),
     }),
+  /** The token of a Jira site. The sign-in may write its file at any moment, so
+   * each use compares it with the other settings' again. */
+  ofJira: (settings: PublisherSettings, instanceId: string) => {
+    const read = (forMs: number) => {
+      const stored = jiraToken(settings, instanceId);
+      if (!stored)
+        throw new SettingsProblem("There is no token file for this Jira site");
+      return lastingToken(stored, forMs);
+    };
+    return Object.assign(() => read(0), {
+      lasts: () => void read(LAST_USE_MS),
+    });
+  },
   /** The token of a repository's owner, its file found when first used. */
   for: (settings: PublisherSettings, repo: string) =>
     Object.assign(() => tokenUse.of(tokenFileOf(settings, repo))(), {

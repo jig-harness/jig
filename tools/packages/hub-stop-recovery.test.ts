@@ -1,15 +1,25 @@
 // Scope: "When work stops" in the Hub's README names every way that an attempt
 // can end, a repair round can wait and a marked issue can wait. The recovery it
 // gives for each ending is what a Hub does, and so are the endings that reach
-// nobody.
+// nobody. The page has words of its own for every card about stopped rounds.
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
+import { roundsStopped } from "../../packages/app/src/round-card.ts";
+import { standingWaitOf } from "../../packages/app/src/standing-wait-card.ts";
 import {
   ROUND_WAIT_EXPIRED,
   ROUND_WAITS,
 } from "../../packages/hub/src/adapters/viewer/attempt-facts.ts";
-import { createInboxItems } from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
+import {
+  HELD_BACK,
+  HELD_BACK_LENGTH,
+} from "../../packages/hub/src/adapters/viewer/held-back-text.ts";
+import {
+  createInboxItems,
+  ROUND_HANDOFFS,
+  roundEntries,
+} from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
 import type { WaitReason } from "../../packages/hub/src/core/eligibility/index.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
 import type { RoundDecision } from "../../packages/hub/src/drives/round.ts";
@@ -74,6 +84,7 @@ function rowsAfter(lead: string): ReadonlyMap<string, readonly string[]> {
 const before = rowsAfter("These endings came before an agent started:");
 const after = rowsAfter("These came after its launch was recorded:");
 const roundWaits = rowsAfter("### What a repair round can wait for");
+const heldBack = rowsAfter("### What else can hold a repair round back");
 const pickupWaits = rowsAfter("### What a marked issue can wait for");
 
 /** The reasons with which a host gives back a lease on work. The other form of
@@ -124,6 +135,91 @@ test("every reason that a repair round does not start for is listed", () => {
   );
   expect(withRecovery("an hour, then a person").sort()).toEqual(
     Object.keys(ROUND_WAIT_EXPIRED).sort(),
+  );
+});
+
+test("everything that can hold a repair round back is listed and has its words", () => {
+  const since = "2026-12-27 10:12 UTC";
+  const listed = [...roundWaits.keys(), ...heldBack.keys()];
+  expect(Object.keys(HELD_BACK).sort()).toEqual(
+    listed.filter((reason) => reason !== "wait-expired").sort(),
+  );
+  const said = Object.values(HELD_BACK).flatMap((words) =>
+    [true, false].map((mayAsk) => words(since, mayAsk)),
+  );
+  for (const sentence of said) {
+    expect(sentence.toLowerCase()).toContain(`since ${since}`.toLowerCase());
+    expect(sentence).toMatch(/person|whoever|somebody|by itself/);
+    // The row has room for it beside what it says of its reads.
+    expect(sentence.length).toBeLessThanOrEqual(HELD_BACK_LENGTH);
+  }
+});
+
+/** Every decision that hands rounds to a person, with each reason that can hold
+ * them back beside it. */
+function* stoppedRounds() {
+  for (const reason of Object.keys(ROUND_HANDOFFS))
+    yield { decision: { kind: "person", reason }, heldBack: undefined };
+  const check = { name: "gates", app: null, sharedDeadlineAtMs: HOUR };
+  for (const waitingFor of Object.keys(ROUND_WAIT_EXPIRED)) {
+    // A wait for the base always has its check, and its card names it.
+    const isOnChecks = ["base-red", "unrelated-check"].includes(waitingFor);
+    const decision = {
+      kind: "person",
+      reason: "wait-expired",
+      waitingFor,
+      deadlineAtMs: HOUR,
+      baseBranch: "main",
+      checks: isOnChecks ? [check] : [],
+    };
+    const refusals = [
+      undefined,
+      "Every machine that serves this repository needs an update before it can take this.",
+      "No runner allowed by dispatch.allowed_providers serves this work.",
+      "The Hub could not read dispatch.allowed_providers from the managed base branch.",
+      "The base branch's .config/jig.yaml is invalid. The Hub could not read dispatch.allowed_providers.",
+    ];
+    for (const waitSinceMs of [undefined, 0])
+      for (const reason of [undefined, ...Object.keys(HELD_BACK)])
+        for (const baseRefusal of reason === "due" ||
+        reason === "machines-outdated"
+          ? refusals
+          : [undefined])
+          yield {
+            decision,
+            waitSinceMs,
+            heldBack: reason && { reason, sinceMs: 0 },
+            order: baseRefusal ? { baseRefusal } : undefined,
+          };
+  }
+}
+
+test("the page has words for every card about stopped rounds that the Hub can write", () => {
+  const cards = [...stoppedRounds()].flatMap(({ heldBack, order, ...repair }) =>
+    roundEntries(
+      {
+        workId: PULL_WORK,
+        open: true,
+        item: { kind: "pull", prNumber: 7, title: "Add a sample" },
+        changedAtMs: 0,
+        repair,
+        heldBack,
+        order,
+      } as unknown as Parameters<typeof roundEntries>[0],
+      REPO,
+      false,
+    ).map(({ item }) => item),
+  );
+  const [first] = cards;
+  assert(first);
+  const noReason = roundsStopped({ ...first, summary: "Something newer" });
+  expect(noReason).toContain("no reason");
+  const wordless = cards.filter(
+    (card) => !standingWaitOf(card) && roundsStopped(card) === noReason,
+  );
+  expect([...new Set(wordless.map(({ summary }) => summary))]).toEqual([]);
+  expect(new Set(cards.map(({ summary }) => summary)).size).toBeGreaterThan(
+    Object.keys({ ...ROUND_HANDOFFS, ...ROUND_WAIT_EXPIRED }).length,
   );
 });
 
@@ -511,8 +607,12 @@ const redBase = {
 };
 
 /** Run one round, and hand in these results. */
-async function runRound(on: On, results: readonly object[]) {
-  await on.read({}, redHead);
+async function runRound(
+  on: On,
+  results: readonly object[],
+  more: Record<string, unknown> = redHead,
+) {
+  await on.read({}, more);
   expect(await on.offer()).toMatchObject({ ok: true });
   const lease = await on.claim();
   assert(typeof lease === "object", String(lease));
@@ -522,13 +622,24 @@ async function runRound(on: On, results: readonly object[]) {
 const WAITS: Readonly<
   Record<
     string,
-    { more: object; names: string; prepare?: (on: On) => Promise<void> }
+    {
+      more: object;
+      names: string;
+      /** The title of the card in the app. */
+      asks: string;
+      prepare?: (on: On) => Promise<void>;
+    }
   >
 > = {
-  "base-red": { more: { ...redHead, ...redBase }, names: "gates" },
+  "base-red": {
+    more: { ...redHead, ...redBase },
+    names: "gates",
+    asks: "Fix “gates” on main?",
+  },
   "unrelated-check": {
     more: redHead,
     names: "gates",
+    asks: "“gates” failed outside the change on “Add a sample”",
     prepare: (on) =>
       runRound(on, [
         { ...PROPOSED, unrelatedChecks: ["gates"] },
@@ -538,8 +649,19 @@ const WAITS: Readonly<
   "comparison-refused": {
     more: redHead,
     names: "head and base",
+    asks: "Comparison refused on “Add a sample”: a machine reported a move",
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundComparisonMoved: true }]),
+  },
+  "conflict-gone": {
+    more: { ...checked("SUCCESS"), mergeable: "CONFLICTING" },
+    names: "found none",
+    asks: "Conflict not reproduced on “Add a sample”: a machine found none",
+    prepare: (on) =>
+      runRound(on, [{ outcome: "failed", roundConflictGone: true }], {
+        ...checked("SUCCESS"),
+        mergeable: "CONFLICTING",
+      }),
   },
 };
 
@@ -548,7 +670,7 @@ const decisionOf = (on: On) =>
 
 test.each(Object.entries(WAITS))(
   "a repair round that waits an hour for %s reaches a person once",
-  async (reason, { more, names, prepare }) => {
+  async (reason, { more, names, asks, prepare }) => {
     expect(Object.keys(ROUND_WAIT_EXPIRED)).toContain(reason);
     await using on = await pullOnHub();
     await prepare?.(on);
@@ -581,6 +703,13 @@ test.each(Object.entries(WAITS))(
         summary: expect.stringContaining(names),
       }),
     ]);
+    const [card] = cards;
+    assert(card);
+    // The card offers no further round, so its words name none.
+    expect(card.occurrenceId).toBe(card.inboxId);
+    const words = standingWaitOf(card);
+    expect(words?.title).toBe(asks);
+    expect(words?.why).toContain("nothing is wrong with the pull request");
     expect(decisionOf(on)).toMatchObject({
       kind: "person",
       reason: "wait-expired",

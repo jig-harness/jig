@@ -29,7 +29,8 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | 10 | All of the above | Add the [Push seed boundary](push-seed.sql) to the Hub database, which records the serial and baseline entries that a Push seed captured before its companion store sealed them |
 | 11 | All of the above | Add the [host status index](host-status-index.sql) to page reports by host and observation time |
 | 12 | All of the above | Add the [head changes](head-changes.sql) of each pull request, made from its stored reads, and the triggers that keep them |
-| 13 | All of the above | Validate and reopen |
+| 13 | All of the above | Add the [topics, decisions, tasks and shelf](topics-decisions-shelf.sql) tables and `topics_used` marker, all empty until a later release writes them |
+| 14 | All of the above | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
@@ -42,8 +43,9 @@ predecessor keeps its baseline. The current schema inputs
 [rollouts](rollouts.sql), [work groups](work-groups.sql),
 [trimmed lineage](trimmed-lineage.sql),
 [Push seed boundary](push-seed.sql),
-[host status index](host-status-index.sql) and
-[head changes](head-changes.sql)) match the freshly migrated schema.
+[host status index](host-status-index.sql),
+[head changes](head-changes.sql) and
+[topics, decisions and the shelf](topics-decisions-shelf.sql)) match the freshly migrated schema.
 
 ### The PostgreSQL side of a step
 
@@ -88,8 +90,10 @@ When an answer is missing:
    and read until the Hub starts again.
 
 The [store tests](../../tools/packages/hub-postgres-store.test.ts) run one set
-of contract cases on both engines, and break the connection in four ways at
-every statement of a decision. This writer has no recovery log yet.
+of contract cases on both engines, and
+[others](../../tools/packages/hub-postgres-store-breaks.test.ts) break the
+connection in four ways at every statement of a decision. This writer has no
+recovery log yet.
 
 ### Saying a statement to PostgreSQL
 

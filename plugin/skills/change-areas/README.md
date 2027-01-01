@@ -32,6 +32,22 @@ bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill change-areas reso
 bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill change-areas check
 ```
 
+**With a base, the base decides.** `--worktree --base`, a pull request
+(`--base` or `$GITHUB_BASE_REF`) and `--files` with `--base` read the
+configured catalog and `drive.change_areas_fields` from the base commit, not
+from the checkout: a branch can neither declare a field for itself nor move
+its own files to a cheaper area. When the change edits either file, the
+command says on standard error that the edit counts once it is merged; use
+`check` to validate the edit itself. A base that has no catalog exits 2 (add
+the catalog to the base in a change of its own first) and a base the clone
+does not hold exits 1 (fetch the base branch from its remote,
+or set `fetch-depth: 0` in the checkout step). A file `JIG_OVERLAY` or
+`drive.change_areas_catalog` names outside the repository, the user layer and
+the environment are the host's own and are read as they are. A run without a
+base (a push, a dispatched run, `--files` alone), `check`, an explicit
+`--catalog` and a composer's `catalogPath` read the files on disk, and so do
+`dorny`, `review-table` and `--area-paths` unless `--base` is given.
+
 An empty list means nothing changed and owes no checks, so a hook must not
 feed it the output of a git command that failed. Prefer `--worktree --base`
 for workspace changes: it collects each Git result internally and stops on failure.
@@ -66,7 +82,7 @@ commit since the last verified one; there is no default for it.
 | `--worktree` | Tracked and untracked workspace changes from the merge base; requires `--base <ref>` and refuses event or file-list options |
 | `--files <path\|->` | The changed files instead of git; `-` reads standard input |
 | `-z`, `--null` | `--files` is separated by null bytes, as Git prints its null-terminated changed-path list |
-| `--base <ref>` | A pull request's base branch; implies `--event pull_request` |
+| `--base <ref>` | A pull request's base branch, read as `origin/<ref>`; implies `--event pull_request`. With `--worktree` or `--files`, a revision (`origin/main`). The configured catalog and its fields are read from it |
 | `--event <name>` | `push`, `pull_request` or `workflow_dispatch` (default: `$GITHUB_EVENT_NAME`, else `push`) |
 | `--before <sha>` | With `push`: the commit the push moved from (default: the push event's `before`) |
 | `--head <ref>` | The commit to resolve (default `HEAD`) |
@@ -150,8 +166,13 @@ direction only) and `deployTier`. Optional blocks:
 | `ci`, `deploy`, `scaffolding`, `owner` | any | the repository's own tooling |
 
 An unknown field is an error, so a misspelt one cannot mean nothing in
-silence. `category`, `deployTier`, `agent`, tracker flags, post-deploy envs
-and the profile names take any text unless `vocabularies:` closes them.
+silence. Repositories that add extra area or `validation` fields without a
+composer declare them under `drive.change_areas_fields` in `.config/jig.yaml`
+(`boolean`, `string`, `string[]`, or a nonempty list of distinct non-empty,
+non-whitespace strings); an explicit `--catalog` flag or composer
+`options.catalogPath` runs standalone without reading Jig configuration. `category`,
+`deployTier`, `agent`, tracker flags, post-deploy envs and the profile names
+take any text unless `vocabularies:` closes them.
 
 **The validation plan** unions the profiles the seed areas select (an area
 without a profile takes the deepest), in declared order, and the deepest
@@ -237,8 +258,8 @@ resolver and checks, with `reviewRisk` as its field.
 | Code | `resolve.ts` | `check.ts` |
 |---|---|---|
 | 0 | resolved | the catalog is valid |
-| 1 | the resolution could not be made (a git command failed) | a problem, each printed |
-| 2 | a usage error (an event with no diff here, or a flag for another event's diff, included), a catalog that is missing, unreadable or invalid in its schema, its `impliedBy` graph or its output names, or a validation plan its profiles cannot make | a usage error, a catalog that is missing or cannot be parsed, or a repository whose files cannot be listed |
+| 1 | the resolution could not be made (a git command failed, or the clone does not hold the base) | a problem, each printed |
+| 2 | a usage error (an event with no diff here, or a flag for another event's diff, included), unreadable or malformed Jig configuration (such as an invalid `drive.change_areas_fields`), a base that has no catalog, a catalog that is missing, unreadable or invalid in its schema, its `impliedBy` graph or its output names, or a validation plan its profiles cannot make | a usage error, unreadable or malformed Jig configuration (such as an invalid `drive.change_areas_fields`), a catalog that is missing or cannot be parsed, or a repository whose files cannot be listed |
 
 A git failure never reads as an empty change, so a pre-push gate built on
 the resolver [fails closed](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);

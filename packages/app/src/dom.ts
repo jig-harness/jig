@@ -1,3 +1,5 @@
+import { isSameRow } from "./row-key.ts";
+
 type Child = Node | string | number | false | undefined | null;
 
 export function h<K extends keyof HTMLElementTagNameMap>(
@@ -12,6 +14,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(
       node.append(child instanceof Node ? child : String(child));
   }
   return node;
+}
+
+/** Leaves a text that did not change alone, so nothing announces it again. */
+export function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
 }
 
 export function svg<K extends keyof SVGElementTagNameMap>(
@@ -129,8 +136,10 @@ export function focusTarget(
   root: ParentNode = document,
 ): HTMLElement | undefined {
   if (!key) return undefined;
-  return [...root.querySelectorAll<HTMLElement>("[data-focus]")].find(
-    (element) => element.dataset.focus === key,
+  const nodes = [...root.querySelectorAll<HTMLElement>("[data-focus]")];
+  return (
+    nodes.find(({ dataset }) => dataset.focus === key) ??
+    nodes.find(({ dataset }) => isSameRow(dataset.focus ?? "", key))
   );
 }
 

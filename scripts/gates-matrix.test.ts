@@ -15,6 +15,7 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
     id?: string;
     name?: string;
     run?: string;
+    uses?: string;
     if?: unknown;
     env?: Record<string, string>;
   };
@@ -26,7 +27,7 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
       {
         strategy?: Record<string, unknown> & { matrix?: unknown };
         outputs?: Record<string, string>;
-        steps: Step[];
+        steps: (Step & { "continue-on-error"?: unknown })[];
         "continue-on-error"?: unknown;
       }
     >;
@@ -34,10 +35,15 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
   const job = jobs["gate-set"];
   if (job === undefined) throw new Error("no gate-set job");
   // Every leg must report: one failing leg may not cancel the others, and no
-  // leg may fail without failing the job.
+  // leg may fail without failing the job. The one step that may is the last,
+  // which runs no command: it keeps the times of the files that passed.
   expect(job.strategy?.["fail-fast"]).toBe(false);
   expect(job["continue-on-error"]).toBeUndefined();
-  expect(job.steps.some((step) => "continue-on-error" in step)).toBe(false);
+  const excused = job.steps.filter((step) => "continue-on-error" in step);
+  expect(excused).toEqual(job.steps.slice(-1));
+  expect(excused[0]?.name).toBe("Keep the times of this shard's files");
+  expect(excused[0]?.uses).toStartWith("actions/upload-artifact@");
+  expect(excused[0]).not.toHaveProperty("run");
   // The legs come from the change's resolution, written by the areas job.
   expect(job.strategy?.matrix).toBe(GATE_SET_MATRIX);
   expect(jobs.areas?.outputs?.matrix).toBe(

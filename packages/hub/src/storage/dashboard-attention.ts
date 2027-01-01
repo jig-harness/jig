@@ -5,11 +5,13 @@ import {
 import { sql } from "drizzle-orm/sql";
 import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
+import { heldBackDeadlinesAfter } from "./held-back.ts";
 import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
 import { resultAwayDeadlinesAfter } from "./lapse.ts";
 import { waitingDispatch } from "./offers.ts";
+import { offersIn, triedEach } from "./past-damage.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
 import { openedByIndex } from "./publication.ts";
@@ -29,11 +31,11 @@ import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 /** These are proofs of rest. Everything else, including a new stored value,
  * stays visible. Ended historical attempts and offers do not keep a row. */
-function unfinishedRecords(nowMs: number) {
+function unfinishedRecords(db: Queries, nowMs: number) {
   return sql`
     SELECT work_id AS target FROM work_order AS o WHERE p='work' AND (
       EXISTS (SELECT 1 FROM json_each(o.eligibility)
-        WHERE key NOT IN ('pickupPosition','offerId')
+        WHERE key NOT IN ('pickupPosition','offerId','offerRefused')
           AND NOT (key IN ('baseRefusal','dispatchBaseRefusal') AND value IS ''))
       OR coalesce((SELECT a.terminal NOT IN
         ('completed','published','released:completed','released:superseded','released:stopped')
@@ -46,7 +48,7 @@ function unfinishedRecords(nowMs: number) {
     UNION SELECT work_id FROM attempt WHERE p='work' AND terminal IS NULL
     UNION SELECT work_id FROM offer WHERE p='work' AND status NOT IN
       ('claimed','invalidated','declined') AND (status<>'pending' OR expires_ms>${nowMs})
-    UNION SELECT o.work_id FROM offer AS o JOIN work_order AS w
+    UNION SELECT o.work_id FROM ${offersIn(db)} AS o JOIN work_order AS w
       ON w.p=o.p AND w.work_id=o.work_id WHERE o.p='work' AND ${waitingDispatch}
     UNION SELECT work_id FROM effect WHERE p='work' AND status NOT IN
       ('abandoned','settled','confirmed-applied','confirmed-absent','operator-resolved')
@@ -70,7 +72,7 @@ function recordSubjects(
   nowMs: number,
 ) {
   const subjects = db.all<{ target: string }>(sql`
-    WITH targets AS (${unfinishedRecords(nowMs)})
+    WITH targets AS (${unfinishedRecords(db, nowMs)})
     SELECT target FROM targets
     UNION SELECT o.work_id FROM targets AS t
       CROSS JOIN work_order AS o ON o.p='work' AND o.target=t.target
@@ -174,8 +176,19 @@ function restSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
         AND ${within(repositoryIds)}`)
     .flatMap((ref) => workIdOf(ref) ?? []);
   if (open.length === 0) return [];
+  // Nobody can tell which pull request a damaged offer led to, so its issue
+  // stays in sight.
+  const lost: string[] = [];
   const opened = new Map(
-    openedByIndex(db, open).map(({ workId, pullId }) => [workId, pullId]),
+    triedEach(
+      db,
+      open,
+      (ids) => openedByIndex(db, ids),
+      (id) => {
+        if (!taken.has(id)) lost.push(id);
+        return [];
+      },
+    ).map(({ workId, pullId }) => [workId, pullId]),
   );
   const newest = open.flatMap((issue) => {
     const pullId = taken.get(issue) ?? opened.get(issue);
@@ -190,9 +203,12 @@ function restSubjects(db: Queries, repositoryIds: readonly WorkRepository[]) {
         WHERE json_extract(${storedSettlementBody},'$.outcome')='merged'`)
       .flatMap((ref) => workIdOf(ref) ?? []),
   );
-  return newest.flatMap(({ issue, pullId }) =>
-    merged.has(pullId) ? [issue] : [],
-  );
+  return [
+    ...lost,
+    ...newest.flatMap(({ issue, pullId }) =>
+      merged.has(pullId) ? [issue] : [],
+    ),
+  ];
 }
 
 /** The roster omits a subject only in the absence of unfinished work. Read
@@ -237,6 +253,7 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
       UNION ALL SELECT min(at) FROM (${readinessDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${repairWaitDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${standingWaitDeadlinesAfter(nowMs)})
+      UNION ALL SELECT min(at) FROM (${heldBackDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(at) FROM (${askedRoundDeadlinesAfter(nowMs, REPAIR_READ_BOUND_MS)})
       UNION ALL SELECT min(${wishUntil}) FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending') AND ${wishUntil}>${nowMs}

@@ -49,6 +49,7 @@ import {
 } from "../../packages/protocol/src/hold-labels.ts";
 import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { git } from "../plugin/artifact.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -570,7 +571,9 @@ exec cat "$f"`,
         config,
         hub: hostHubClient,
         slots,
+        disk: openDisk(),
         ledger,
+        ownIssues: async () => new Set(),
         async finish({ answer }) {
           finished += 1;
           answers.push(answer);

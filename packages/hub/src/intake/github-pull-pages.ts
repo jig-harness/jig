@@ -12,6 +12,7 @@ import { pullFacts } from "./github-facts.ts";
 import {
   againstBaseTip,
   comparisonMoved,
+  namedReviewers,
   readReadiness,
   reviewPoints,
   sameAcrossPages,
@@ -207,6 +208,11 @@ export class PullRead<F extends PullPageFound> {
     return this.#first;
   }
 
+  /** Take the pull with the rest of what it closes, once every page is in. */
+  complete(item: Json): void {
+    if (this.#first) this.#first = { ...this.#first, item };
+  }
+
   /** The pages of review threads that this read holds, in order. */
   get threadPages(): readonly ThreadPage[] {
     return this.#threadPages;
@@ -377,6 +383,7 @@ export class PullRead<F extends PullPageFound> {
         pull: combined,
         threads: this.threads.nodes,
         timeline: this.#timeline.nodes,
+        reviewers: this.#managed ? namedReviewers(found.policy) : undefined,
       },
       {
         forgeId: session.forgeId,

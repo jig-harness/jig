@@ -156,6 +156,10 @@ export interface PullReadinessFacts {
    * Null when the read could not see all of them. */
   readonly baseChecks?: readonly BaseCheck[] | null;
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
+  readonly earlierComparison?: {
+    readonly mergeable: "MERGEABLE" | "CONFLICTING";
+    readonly baseRefOid: string;
+  };
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
   readonly reviewedHead: boolean;
@@ -190,6 +194,7 @@ export interface PullJudgment {
   readonly checks: "queued" | "failed" | "passed" | null;
   /** The failed checks the merge waits for, the first ones by name. */
   readonly failedChecks?: readonly string[];
+  readonly readyCheckNote?: readonly string[];
   /** The findings the merge waits for, by severity and place. */
   readonly openFindings?: readonly string[];
   /** What the read could not see, where it leaves the merge state unknown. */
@@ -279,7 +284,25 @@ export function headChecks({ policy, checks }: PullReadinessFacts) {
   const missing = requiredChecks.filter(
     (name) => !required.some((check) => check.name === name),
   );
-  return { required, reviewers, missing, expectsReviewer: pattern !== null };
+  const skip = new Set([...required, ...reviewers]);
+  const optional = current.filter((c) => !skip.has(c));
+  return { required, reviewers, missing, optional, expectsReviewer: !!pattern };
+}
+
+/** Whether a required check of the head still runs or has not appeared, leaving
+ * aside those of the reviewer. */
+export function awaitsChecks(facts: PullReadinessFacts): boolean {
+  const head = headChecks(facts);
+  const pattern = facts.policy?.reviewerPattern;
+  const ofReviewer = pattern == null ? undefined : new RegExp(pattern, "i");
+  return (
+    !!head &&
+    (head.missing.some((name) => !ofReviewer?.test(name)) ||
+      head.required.some(
+        (check) =>
+          check.status === "pending" && !head.reviewers.includes(check),
+      ))
+  );
 }
 
 function checkResult(facts: PullReadinessFacts): PullJudgment["checks"] {

@@ -83,6 +83,23 @@ function parsed(body: string): unknown {
   }
 }
 
+/** What an unsigned reply says, for a person only: nobody proved who sent it.
+ * A paused hub cannot sign, because another one may have taken its place. */
+function unsignedProblem(status: number, bytes: Buffer): string {
+  try {
+    const message: unknown = JSON.parse(bytes.toString("utf8"));
+    if (
+      status === 503 &&
+      isErrorEnvelope(message) &&
+      message.payload.code === "recovery-paused"
+    )
+      return "it is not signed, and says that the hub is paused (recovery-paused)";
+  } catch {
+    // Whoever sent it, it is no message of a hub.
+  }
+  return "it is not signed";
+}
+
 /** The expected message of a reply that verified, or the hub's refusal. */
 function answer<T>(body: string, isReply: Guard<T>): T {
   const message = parsed(body);
@@ -149,6 +166,7 @@ export function createHubClient(
     const key = readPublicKey("Ed25519", wireKey);
     const epoch = Number(field("x-jig-recovery-epoch"));
     const digest = createHash("sha256").update(bytes).digest("base64");
+    if (!wireKey) throw unverified(unsignedProblem(response.status, bytes));
     if (!key || keyFingerprint(wireKey) !== pin.hubKeyFingerprint)
       throw unverified("another key signed it");
     for (const [name, expected, problem] of [
@@ -207,6 +225,16 @@ export function createHubClient(
       { "X-Jig-Recovery-Epoch": String(recoveryEpoch) },
       limits,
     );
+    // A proxy, or a hub out of time, names no request. A paused hub says so.
+    if (
+      response.status >= 500 &&
+      !response.headers.get("x-jig-nonce") &&
+      !bytes.includes("recovery-paused")
+    )
+      throw new EnrollmentFailure(
+        "hub-unreachable",
+        "The hub did not answer in time: it is not signed for this request",
+      );
     return answer(verified(response, bytes, challenge), isReply);
   }
 

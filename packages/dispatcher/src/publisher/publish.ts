@@ -4,11 +4,13 @@
 // replies to its review, or for the follow-up of a merge what it writes to the
 // tracker. The agent has none of this: not the token, not the repository copy
 // and no say in where the work goes.
+import { sentTextIn } from "./sent-text.ts";
 import type {
   WorkPublicationApprovedEvent,
   WorkResultRequest,
 } from "@jig/protocol/contract";
 import { DECIDED, type EffectTry } from "../effects/journal.ts";
+import { appliedProofs } from "./effects.ts";
 import type {
   AppliedProof,
   AttemptLease,
@@ -26,7 +28,7 @@ import {
   carryPreparedFollowup,
   carryFollowupOnBranch,
 } from "./followup-places.ts";
-import { githubForge, type ShownPull } from "./forge.ts";
+import { githubForge } from "./forge.ts";
 import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
 import { pullMark } from "./marks.ts";
 import {
@@ -77,6 +79,7 @@ import {
   ApprovalEnded,
   carryOut,
   codeOf,
+  copyRepairs,
   createPauses,
   Interrupted,
   look,
@@ -118,6 +121,8 @@ export interface PublisherOptions {
     attempt: AttemptRef,
     waiting: Omit<Waiting, "sinceMs">,
   ) => void;
+  /** Told before this host repairs its copy of the attempt's repository. */
+  readonly repairs?: (attempt: AttemptRef, reason: string) => void;
 }
 
 export interface ResumeRequest extends Reported {
@@ -130,7 +135,7 @@ export interface ResumeRequest extends Reported {
   readonly leaseWake?: () => AbortSignal;
   /** Told once the Hub holds the proposal. It renews no lease of an earlier
    * process before that. */
-  readonly proposed?: () => void;
+  readonly proposed?: (() => void) | undefined;
 }
 
 export interface PublishRequest extends ResumeRequest {
@@ -145,6 +150,7 @@ export interface PublishRequest extends ResumeRequest {
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
   const publications = openPublications(directory);
+  const { openedAs, wroteAs, wroteAt } = appliedProofs(now);
   /** Attempts that end at once share their repository's copy. */
   const inTurn = takeTurns();
   /** The token of the repository's owner, and no other owner's. */
@@ -183,6 +189,10 @@ export function createPublisher(options: PublisherOptions) {
     request: Pick<ResumeRequest, "claim" | "signal">,
     publication: Publication,
   ) => createPauses(request, publication, options);
+
+  const onCopy = copyRepairs(options, (repo, repair) =>
+    inTurn(repo, () => repair(places(repo).git)),
+  );
 
   const guardedBody = guardPickupBody(settings, onBase);
 
@@ -278,13 +288,6 @@ export function createPublisher(options: PublisherOptions) {
   const pushed = (prepared: Prepared) =>
     observePush(places(prepared.repo).git, prepared, now);
 
-  const openedAs = ({ number, pullRequest }: ShownPull): AppliedProof => ({
-    kind: "forge-write-applied",
-    forgeRecordId: String(number),
-    pullRequest,
-    observedAtMs: now(),
-  });
-
   /** What GitHub shows of the pull request, if it shows one. */
   async function opened(prepared: Prepared): Promise<AppliedProof | undefined> {
     const mark = pullMark(directory, prepared.id);
@@ -293,12 +296,6 @@ export function createPublisher(options: PublisherOptions) {
       ? openedAs(shown)
       : undefined;
   }
-
-  const wroteAs = (id: string): AppliedProof => ({
-    kind: "forge-write-applied",
-    forgeRecordId: id,
-    observedAtMs: now(),
-  });
 
   /** What GitHub shows of one answer to a thread, if it shows it. */
   async function answered(
@@ -315,12 +312,6 @@ export function createPublisher(options: PublisherOptions) {
         : await threads.resolved(place);
     return id === undefined ? undefined : wroteAs(id);
   }
-
-  const wroteAt = (revision: number): AppliedProof => ({
-    kind: "tracker-write-applied",
-    trackerRevision: revision,
-    observedAtMs: now(),
-  });
 
   /** What the tracker shows of one write of a follow-up, if it shows it. */
   async function written(
@@ -716,7 +707,9 @@ export function createPublisher(options: PublisherOptions) {
       await before?.(pause);
       let ended = publication.ended();
       if (!ended) {
-        const result = await end(publication, pause);
+        const result = await outcome(() =>
+          onCopy(request, async () => end(publication, pause)),
+        );
         const written = request.claim.followup
           ? publication.followupReceipts()
           : [];
@@ -800,7 +793,8 @@ export function createPublisher(options: PublisherOptions) {
     const { claim } = request;
     const asked = questions.of(claim);
     if (asked) return questions.tell(request, asked.question);
-    const kept = keptResult(claim, publications.of(instanceId, claim));
+    const publication = publications.of(instanceId, claim);
+    const kept = keptResult(claim, publication, history());
     if (kept) return publish({ ...request, ...kept }, true);
     request.proposed?.();
     return finish(
@@ -881,12 +875,18 @@ export function createPublisher(options: PublisherOptions) {
     ) {
       const { claim, signal } = request;
       const check = () =>
-        inTurn(claim.repo, () =>
-          checkConflictOffer(
-            claim,
-            places(claim.repo),
-            AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-          ),
+        onCopy(
+          request,
+          () =>
+            inTurn(claim.repo, () =>
+              checkConflictOffer(
+                claim,
+                places(claim.repo),
+                AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+              ),
+            ),
+          // An admission does not last, and no finished work is at stake.
+          afterAdmission ? [0, 0] : undefined,
         );
       try {
         if (afterAdmission) await check();
@@ -938,6 +938,8 @@ export function createPublisher(options: PublisherOptions) {
         now(),
       );
     },
+
+    sentText: sentTextIn(publications, instanceId, allowed),
 
     /** What the destination shows of an effect the ledger handed over before
      * this program last ended. Nothing, when it proves nothing. */

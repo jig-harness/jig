@@ -106,11 +106,11 @@ has the design and build order. Wave 1 ships the acceptance stage:
 write-permission-checked and `editedAt`-safe verdict reads with a deterministic
 child watermark (`epic-acceptance-meta`), where an invalid newest verdict
 blocks reliance on every older one; `/jig:accept-epic`; verdict-backed
-`epic-sweep.ts --settle-followups` (tail extraction for
-`ACCEPT-WITH-FOLLOWUPS`, never closing) and `--close-accepted` (closing only a
+`epic-sweep.ts --settle-followups` (moving out what an
+`ACCEPT-WITH-FOLLOWUPS` leaves, then closing) and `--close-accepted` (closing only a
 clean `ACCEPT`); tightening `reconcile_parent_status.ts` and `/jig:do-item`
-Step 5a so child counts alone or `ACCEPT-WITH-FOLLOWUPS` never close an epic
-and `ACCEPT` closures route through `epic-sweep.ts --close-accepted`; and
+Step 5a so child counts alone never close an epic and closures on a verdict
+route through `epic-sweep.ts`; and
 teaching `jig dispatch` (owner host) to detect finished-but-open and tail-only
 epics across all open/parked states, launch `epic-accept` under `ADR-0021`
 bounds and a shared tracker claim with exit settlement, crash lease expiry and
@@ -128,8 +128,8 @@ risk recorded in
 Done when a finished-but-open or tail-only epic on an owner dispatch host
 triggers one `/jig:accept-epic` pass per watermark, a clean `ACCEPT` surfaces
 a framed human close need (closing via `epic-sweep.ts --close-accepted`),
-`ACCEPT-WITH-FOLLOWUPS` surfaces a framed need to settle its tails and
-status-page cleanup and closes only on a fresh clean `ACCEPT`, an invalid
+`ACCEPT-WITH-FOLLOWUPS` surfaces a framed need whose one confirmation moves
+out what is left and closes the epic, an invalid
 newest verdict blocks closure, `REJECT` blocks closure and proposes gap
 sub-issues without looping until the watermark moves or a person runs
 `jig send ... accept`, `jig ask --epic <KEY>` joins bounded tracker state with
@@ -929,7 +929,7 @@ listener-isolation checks, and planted-secret telemetry tests all pass.
 
 ### 65. Jira Cloud as a source of the hosted Hub
 
-The hosted Hub reads issues from GitHub and Linear only, so a team that
+The hosted Hub starts work on GitHub and Linear issues only, so a team that
 tracks its work in Jira Cloud cannot use it. [design/hub-jira.md](hub-jira.md)
 has how it works: one account made for the Hub per Jira site, signed in
 through an OAuth 2.0 (3LO) app first and as a service account second, whose
@@ -938,9 +938,14 @@ holds; polling
 first; the Hub's lease as the lock and the claim proved from the issue's
 history; a served project served by that Hub alone; and no start from an
 assignment the issue's history cannot attribute to a person. Jira Cloud
-only; the code stays on GitHub. Steps 1 to 3 of its build order are built.
-Steps 4 and 5 can start now against a fake Jira, and step 8, the service
-account, after 5; steps 6 and 7 start when a team on Jira has a start date.
+only; the code stays on GitHub. Steps 1 to 4 of its build order are
+built, so the Hub reads and shows Jira's issues, and of step 5 the consent,
+the callback on the Hub's machine, the setup check, the renewal, the change of
+the account and the installer's commands for the read app; claiming
+and writing back are open. The rest of step 5 can start now against fakes of
+Jira and of Atlassian's sign-in, and so can step 8, the service account;
+webhooks come after 4 and 8, and steps 6 and 7 start when a team on Jira has
+a start date.
 
 Done when a Jira Cloud project served by the Hub has an issue picked up by
 label and by a person's assignment, claimed once under two concurrent
@@ -949,6 +954,55 @@ link and given a linked follow-up, on a Jira Cloud site of Jig's own signed in
 through a 3LO app; the same site is read and one issue claimed with a service
 account, across a renewal of its token; and
 every GitHub and Linear suite passes unchanged.
+
+### 66. Topics, decisions, tasks and the shelf on the Hub
+
+Agents ask people for many decisions and hand them small tasks. Those questions
+live in a notebook on one machine, in a chat or on an issue, so nobody else sees
+them and nothing keeps them current. [The design](topics-and-decisions.md) gives
+each one a number, a link, an owner and its evidence, in topics that are private
+until their owner shares them. The [schema](topics-and-decisions-schema.md) is
+step 14 of the Hub's database. The question-kind classifier and its four
+ordinary kinds (`scope`, `next-item`, `design`, `naming`) are on `main`
+(#5666), and schema 14's tables, readers and Hub-local random person numbers
+(#5702) are in place. An agent's session keeps a topic and asks up to five
+questions (#5712), a person answers them in the Inbox (#5713) and reads each topic
+on a page of its own (#5717), and a session waits for the answer (#5714) or
+reports one that the person gave in its chat (#5719). Still open there: Jig keeps
+such a message itself, before the agent reads it.
+
+First, and without a new table, the Inbox gets the tabs *All*, *Decisions*,
+*Tasks* and *Merges* and takes the place of the Merge page. Then the design's
+[build order](topics-and-decisions.md#build-order): the decision records,
+storage without a writer, and a first release for one owner's private topics.
+The epic [#5645](https://github.com/jig-harness/jig/issues/5645) is the work up
+to that release. The shelf, automatic updates, sharing, chat and the measuring
+of pauses go to a follow-up epic, only after the first release's trial helped.
+Sharing has a trial too, and the step after it waits for what that shows.
+
+Done when one busy topic has run for two weeks without a hand-kept list, a
+colleague has answered a question and taken a topic over, and people were asked
+no more often than before.
+
+### 67. Analytics: what came of the work
+
+A month later nobody can say what a finished change took, what it cost, or
+whether a new rule made the next ones better: the Hub forgets most of it after
+28 days. [design/analytics.md](analytics.md) has how it works: one row kept
+for each run and later one for each finished change, a page in Health that says in a few sentences what
+came of a week and opens the changes behind each number, a month for the
+person who pays, trials that deal starts out by chance so that "it helped" can
+be said, a right of its own for costs, and no list, order or total by
+person ([#3589](https://github.com/jig-harness/jig/issues/3589)). Recording comes
+first and shows nothing yet, because what is not kept can't be had again; the
+readers follow. One pull request per step,
+in the design's order.
+
+Done when a person opens the week on a phone and reads which finished changes
+took most and why, for changes whose raw records are gone; a person without the
+right to costs can't learn one from the page, the API or the export; and a
+trial of two equal settings finds a difference no more often than the design
+allows.
 
 ### 54. The line in a team's chat
 

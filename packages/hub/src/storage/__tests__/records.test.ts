@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { SQL } from "drizzle-orm/sql";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import { DamagedSharedRecord, markPastDamage } from "../past-damage.ts";
 import { quarantineState } from "../records.ts";
 
 test("the quarantine check visits only effects whose status could still block admission", () => {
@@ -63,4 +64,21 @@ test("the quarantine check visits only effects whose status could still block ad
     active: true,
     endsAtMs: null,
   });
+
+  // Past damaged records, evidence that can't be read decides nothing. Alone it
+  // ends a read, and never as the damage of the one item that was read.
+  const pinned = new Map<string, unknown>();
+  markPastDamage(pinned);
+  const past = { ...storage, pinned };
+  const state = () => quarantineState(past, 101).active;
+  expect(state()).toBe(true);
+  sqlite.exec("DELETE FROM effect WHERE reservation='revoked'");
+  expect(state()).toBe(false);
+  sqlite.exec(
+    `UPDATE effect SET evidence='{"reason":' WHERE reservation='voluntary'`,
+  );
+  expect(state()).toBe(true);
+  expect(() => quarantineState(storage, 101)).toThrow("malformed JSON");
+  sqlite.exec("UPDATE instance_root SET quarantine_until=-1");
+  expect(state).toThrow(DamagedSharedRecord);
 });

@@ -62,11 +62,11 @@ export interface Answers {
 export interface PickupCandidate {
   readonly names: IssueNames;
   readonly issue: PickupIssue;
-  /** Set for Linear issues so team-binding status can be checked separately. */
+  /** Set for Linear and Jira issues so team-binding status can be checked separately. */
   readonly teamId?: string;
 }
 
-/** Whether a returned dispatch needs Linear's queue check before pickup. */
+/** Whether a returned dispatch needs the tracker's queue check before pickup. */
 export const isReturnedLinearDispatch = ({
   issue,
   teamId,
@@ -134,7 +134,7 @@ export type IssueNames = Omit<ReturnType<typeof issueNames>, "find"> & {
   ) => GithubRepository | undefined;
 };
 
-/** An issue of the configured Linear teams, by its stored name. */
+/** An issue of the configured Linear teams or Jira projects, by its stored name. */
 export function linearIssueNames(
   forgeId: string,
   {
@@ -261,6 +261,10 @@ function notForPickupOf(
     ? {}
     : { notForPickup: { mark: found[0], label: found[1] } };
 }
+
+/** Whether these settings let a host pick the issue up. */
+export const mayBePickedUp = (issue: PickupIssue, base: ManagedBase) =>
+  !typeUnread(issue, base) && !notForPickupOf(issue, base).notForPickup;
 
 /** What already happened to the issue as work. */
 function progressOf(
@@ -458,8 +462,30 @@ export function notForPickupText({ reasons }: WaitingItem): string | undefined {
   }
 }
 
+/** What to keep of an issue whose offer was refused. An empty record would say
+ * that it is not up for pickup, and one that says more stays as it is. */
+export function refusedPickup(
+  issue: PickupIssue,
+  isOffered: boolean,
+): KeptPickup[] {
+  const { workId, target, watermark, evaluation, record } = issue;
+  const isEmpty = evaluation > 0 && Object.keys(record).length === 0;
+  return isEmpty && !isOffered
+    ? [
+        {
+          workId,
+          target,
+          watermark,
+          evaluation,
+          record: { offerRefused: true },
+        },
+      ]
+    : [];
+}
+
 /** What to keep of an issue that is not offered now. An offer or an attempt
- * has its own row, so only the evaluator's mark on its own offer is kept. */
+ * has its own row, so only the evaluator's mark on its own offer is kept. An
+ * empty record would say that the issue is not up for pickup. */
 export function keptPickup(
   issue: PickupIssue,
   item: WaitingItem,
@@ -486,7 +512,7 @@ export function keptPickup(
   return {
     ...kept,
     record: waitsFor(item, "active-lease")
-      ? waited
+      ? { ...waited, ...(record.offerId ? { offerId: record.offerId } : {}) }
       : {
           ...waited,
           waiting: { status, reasons, nextDeadlineMs },

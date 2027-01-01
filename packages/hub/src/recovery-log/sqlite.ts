@@ -1,5 +1,10 @@
 import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import {
+  appendEvidenceItems,
+  cloneAppendEvidence,
+  totalEvidenceBytes,
+} from "./evidence-list.ts";
+import {
   addedPartitionKind,
   decodeHead,
   digestBytes,
@@ -11,6 +16,7 @@ import {
   tailVerifier,
   validAdvance,
   validateAppend,
+  validateEvidence,
   validEvidenceKey,
   validPurgeMarker,
   validTail,
@@ -45,6 +51,7 @@ export {
   createSqliteRecoveryLog,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
+export { whileLogIsFree } from "./sqlite-free.ts";
 export {
   LOG_FAULT_CODES,
   type LogFaultCode,
@@ -117,6 +124,45 @@ function storeEvidence(
   return stored?.digest === digest && digestBytes(stored.bytes) === digest
     ? success(undefined)
     : failure("payload-digest-mismatch");
+}
+
+function isSqliteCorruptError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return false;
+  }
+  return (
+    typeof error.code === "string" && error.code.startsWith("SQLITE_CORRUPT")
+  );
+}
+
+function checkEvidenceIntegrity(
+  db: ReturnType<typeof openLogFile>["db"],
+): RecoveryResult<void> {
+  // Verify recovery_evidence and its key index once per start so index
+  // corruption cannot hide a live joining entry from a prefix scan.
+  let check: unknown[][];
+  try {
+    check = db.query("PRAGMA integrity_check('recovery_evidence')").values();
+  } catch (error) {
+    if (isSqliteCorruptError(error)) {
+      return failure("payload-digest-mismatch");
+    }
+    throw error;
+  }
+  if (check.length !== 1 || check[0]?.[0] !== "ok") {
+    return failure("payload-digest-mismatch");
+  }
+  return success(undefined);
+}
+
+function nextPrefixBound(prefix: string): string | undefined {
+  for (let i = prefix.length - 1; i >= 0; i -= 1) {
+    const code = prefix.charCodeAt(i);
+    if (code < 0xffff) {
+      return prefix.slice(0, i) + String.fromCharCode(code + 1);
+    }
+  }
+  return undefined;
 }
 
 const readStoredEvidence = (
@@ -217,18 +263,31 @@ export function openSqliteRecoveryLog(
   const { maxTailBytes = defaultTailBytes } = options;
   const file = openLogFile(path, options);
   const { db } = file;
+  let evidenceIndexChecked = false;
   return {
-    async append(request) {
+    isStopped: file.isStopped,
+    async append(input) {
+      // An entry without a list keeps the rules it had: no copy, no size limit.
+      const hasList = input.evidenceList !== undefined;
+      const request = hasList ? cloneAppendEvidence(input) : input;
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
-      const { instanceId, evidence } = request;
+      if (
+        hasList &&
+        (request.payload.byteLength > maxTailBytes ||
+          totalEvidenceBytes(request) > maxTailBytes)
+      )
+        return failure("tail-limit-exceeded");
+      const { instanceId } = request;
+      const items = appendEvidenceItems(request);
       return file.write(request, () => {
         const payload = storePayload(db, request);
         if (!payload.ok) return payload;
-        const stored = evidence
-          ? storeEvidence(db, instanceId, evidence)
-          : success(undefined);
-        return stored.ok ? storeEntry(db, request) : stored;
+        for (const item of items) {
+          const stored = storeEvidence(db, instanceId, item);
+          if (!stored.ok) return stored;
+        }
+        return storeEntry(db, request);
       });
     },
     async readTail(request) {
@@ -269,14 +328,15 @@ export function openSqliteRecoveryLog(
         (!Number.isSafeInteger(stoppedCommits) || stoppedCommits < 0)
       )
         return failure("invalid-input");
-      return file.write(expected, () => {
+      const record = () => {
         db.run(
           `INSERT INTO recovery_run VALUES (?,?,?) ON CONFLICT(instance_id) DO UPDATE
             SET coordinator_fence_token=excluded.coordinator_fence_token,stopped_commits=excluded.stopped_commits`,
           [expected.instanceId, expected.coordinatorFenceToken, stoppedCommits],
         );
         return success(undefined);
-      });
+      };
+      return file.write(expected, record, stoppedCommits !== null);
     },
     async withCurrentFence(expected, emit, purpose) {
       const run = () => synchronousValue(emit);
@@ -297,6 +357,76 @@ export function openSqliteRecoveryLog(
           ? success({ ...key, ...row })
           : failure("payload-digest-mismatch");
       }, expected);
+    },
+    async readEvidencePrefix(expected, prefix) {
+      if (!validText(prefix)) return failure("invalid-input");
+      const { instanceId } = expected;
+      const upper = nextPrefixBound(prefix);
+      return file.read(() => {
+        if (!evidenceIndexChecked) {
+          const checked = checkEvidenceIntegrity(db);
+          if (!checked.ok) return checked;
+          evidenceIndexChecked = true;
+        }
+        const rows = upper
+          ? db
+              .query<
+                {
+                  object_id: string;
+                  revision: number | bigint;
+                  digest: unknown;
+                  bytes: unknown;
+                },
+                [string, string, string]
+              >(
+                `SELECT e.object_id,e.revision,e.digest,e.bytes FROM recovery_evidence AS e
+                  WHERE e.instance_id=? AND e.object_id>=? AND e.object_id<?
+                    AND NOT EXISTS (
+                      SELECT 1 FROM purge_marker AS m
+                      WHERE m.instance_id=e.instance_id AND m.object_id=e.object_id AND m.through_rev>=e.revision
+                    )
+                  ORDER BY e.object_id COLLATE BINARY, e.revision`,
+              )
+              .all(instanceId, prefix, upper)
+          : db
+              .query<
+                {
+                  object_id: string;
+                  revision: number | bigint;
+                  digest: unknown;
+                  bytes: unknown;
+                },
+                [string, string, string]
+              >(
+                `SELECT e.object_id,e.revision,e.digest,e.bytes FROM recovery_evidence AS e
+                  WHERE e.instance_id=? AND substr(e.object_id,1,length(?))=?
+                    AND NOT EXISTS (
+                      SELECT 1 FROM purge_marker AS m
+                      WHERE m.instance_id=e.instance_id AND m.object_id=e.object_id AND m.through_rev>=e.revision
+                    )
+                  ORDER BY e.object_id COLLATE BINARY, e.revision`,
+              )
+              .all(instanceId, prefix, prefix);
+        return success(
+          rows.map((row) => ({
+            objectId: row.object_id,
+            revision: Number(row.revision),
+            digest:
+              typeof row.digest === "string" && row.bytes instanceof Uint8Array
+                ? row.digest
+                : "",
+            bytes:
+              row.bytes instanceof Uint8Array ? row.bytes : new Uint8Array(),
+          })),
+        );
+      }, expected);
+    },
+    async storeEvidence(expected, evidence) {
+      const invalid = validateEvidence(evidence);
+      if (invalid) return failure(invalid);
+      return file.write(expected, () =>
+        storeEvidence(db, expected.instanceId, evidence),
+      );
     },
     async readPurgeMarkers(expected) {
       return file.read(() => {

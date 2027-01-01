@@ -14,15 +14,17 @@ import {
   readQuery,
   storedInteger,
 } from "./connection.ts";
+import { AWAITED_ISSUE } from "./awaited-issue.ts";
 import {
   dashboardUnfinishedWork,
   dashboardDeadline,
 } from "./dashboard-attention.ts";
 import { FEED_DECISIONS, type FeedChange, ordersOn } from "./feed-changes.ts";
+import { heldBackDeadlinesAfter } from "./held-back.ts";
 import type { RepairHostsChanged } from "./host-load.ts";
 import { changedRepairPlaces } from "./repair-place-feed.ts";
 import type { managedPullRoster } from "./followup.ts";
-import { RESULT_AWAY_MS } from "./lapse.ts";
+import { RESULT_AWAY_MS, resultsOwedByHosts } from "./lapse.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
@@ -30,12 +32,13 @@ import {
   readMergeWishRow,
   type StoredMergeWish,
 } from "./merge-wish-rows.ts";
-import { managedPulls } from "./publication.ts";
+import { readablePulls } from "./damaged-work.ts";
+import { pastDamage } from "./past-damage.ts";
 import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
 import { standingWaitDeadlinesAfter } from "./standing-waits.ts";
-import { parseStoredJson } from "./records.ts";
+import { offerPayloadOf, parseStoredJson } from "./records.ts";
 import { readPosition } from "./recovery-position.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
 import type { SourceItemView } from "./source-model.ts";
@@ -176,6 +179,7 @@ function lapsed(
       UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT partition,item FROM (${standingWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${heldBackDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT partition,item FROM (${askedRoundDeadlinesAfter(fromMs, REPAIR_READ_BOUND_MS)}) WHERE at<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
@@ -205,7 +209,7 @@ function linkedIds(db: Queries, workId: string): readonly string[] {
     )
     .map(workIdOf)
     .filter((id) => id !== undefined);
-  const opened = managedPulls(db, ref).map((found) =>
+  const opened = readablePulls(db, ref).map((found) =>
     found.pullId === workId ? found.workId : found.pullId,
   );
   return [...stated, ...opened];
@@ -765,6 +769,12 @@ export function feedOperations(
     ): readonly string[] =>
       readQuery(() => {
         if (repositoryIds.length === 0) return [];
+        // Past damage, an offer that can't be read counts as what keeps its
+        // pull request in sight.
+        const isFollowup = (unread: boolean) =>
+          pastDamage(db)
+            ? sql`CASE WHEN json_valid(o.payload) THEN json_extract(o.payload,'$.followup') IS NOT NULL ELSE ${sql.raw(unread ? "TRUE" : "FALSE")} END`
+            : sql`json_extract(${offerPayloadOf(sql`a.work_id`)},'$.followup') IS NOT NULL`;
         const inRepos = (
           workIds: readonly string[],
           openIssueOnly = false,
@@ -813,9 +823,8 @@ export function feedOperations(
         const waiting = inRepos(
           db
             .all<{ work_id: string }>(
-              sql`SELECT DISTINCT work_id FROM attempt
-                  WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
-                    AND (expires_ms>${nowMs} OR expires_ms<=${nowMs - RESULT_AWAY_MS})`,
+              sql`SELECT DISTINCT work_id FROM (${resultsOwedByHosts}) AS owed
+                  WHERE expires_ms>${nowMs} OR expires_ms<=${nowMs - RESULT_AWAY_MS}`,
             )
             .map(({ work_id }) => work_id),
         );
@@ -829,7 +838,7 @@ export function feedOperations(
                   JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
                   JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
                   WHERE a.p='work' AND a.work_id LIKE 'pull:%'
-                    AND json_extract(o.payload,'$.followup') IS NOT NULL
+                    AND ${isFollowup(true)}
                   GROUP BY a.work_id
                   HAVING SUM(CASE WHEN a.terminal='completed' OR a.terminal IS NULL THEN 1 ELSE 0 END)=0
                      AND SUM(CASE WHEN a.terminal IS NOT NULL AND a.terminal<>'released:tracker-rate-limited' THEN 1 ELSE 0 END)>=3`,
@@ -882,21 +891,31 @@ export function feedOperations(
                       JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
                       JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
                       WHERE a.p='work' AND a.terminal='completed'
-                        AND json_extract(o.payload,'$.followup') IS NOT NULL
+                        AND ${isFollowup(false)}
                         AND a.work_id IN (SELECT value FROM json_each(${list(takenMerged)}))`,
                 )
                 .map(({ work_id }) => work_id),
             )
           : new Set<string>();
-        const refusedHolds = inRepos(
+        const heldControls = inRepos(
           db
             .all<{ target: string }>(
               sql`SELECT DISTINCT target FROM control_request
-                  WHERE p='work' AND action='hold' AND actor='hub'
-                    AND request_id LIKE 'refused:%' AND disposition IS NULL`,
+                  WHERE p='work' AND action='hold' AND ${controlInForce(nowMs)}
+                    AND ((actor='hub' AND request_id LIKE 'refused:%')
+                      OR (actor<>'hub' AND target LIKE 'pull:%'))`,
             )
             .map(({ target }) => target),
         );
+        const unproven = db
+          .all<{ partition: string; item: string }>(
+            sql`SELECT i.p AS partition,i.item FROM partition_head AS h
+              CROSS JOIN event_record AS e ON e.p=h.p AND e.family=${AWAITED_ISSUE}
+              JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
+              WHERE h.p>='repo:' AND h.p<'repo;'
+                AND json_extract(e.body,'$.againAtMs') IS NULL AND ${within(repositoryIds)}`,
+          )
+          .flatMap((ref) => workIdOf(ref) ?? []);
         const takenPending = takenMerged.filter(
           (id) => !completedTaken.has(id),
         );
@@ -906,9 +925,10 @@ export function feedOperations(
             ...waiting,
             ...failedFollowups,
             ...exhausted,
-            ...refusedHolds,
+            ...heldControls,
             ...asked,
             ...takenPending,
+            ...unproven,
           ]),
         ];
       }),

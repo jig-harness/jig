@@ -35,6 +35,9 @@ import hostStatusIndex from "./migrations/0012_host_status_index.sql" with {
 import headChanges from "./migrations/0013_head_changes.sql" with {
   type: "text",
 };
+import topicsDecisionsShelf from "./migrations/0014_topics_decisions_shelf.sql" with {
+  type: "text",
+};
 
 import {
   BACKUP_APPLICATION_ID,
@@ -61,6 +64,7 @@ export const migrations: readonly string[] = [
   pushSeed,
   hostStatusIndex,
   headChanges,
+  topicsDecisionsShelf,
 ];
 
 const ROLLOUT_TABLES = [
@@ -80,6 +84,40 @@ const TRIMMED_LINEAGE_INDEXES = [
   "trimmed_event",
   "trimmed_unlinked",
 ] as const;
+
+export const TOPIC_TABLES = [
+  "topics_used",
+  "entry_comment",
+  "citation",
+  "topic_shelf",
+  "shelf_version",
+  "shelf_banned",
+  "shelf_item",
+  "subject_link",
+  "ask_cause",
+  "ask_link",
+  "ask_answer",
+  "ask_revision",
+  "ask",
+  "topic_lead",
+  "topic_member",
+  "topic",
+] as const;
+
+/** The version whose release can open a database that `withoutTopics` left. */
+export const BEFORE_TOPICS = 13;
+
+function topicsUsed(db: Database): string | undefined {
+  const version = Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
+  if (version < 14) return undefined;
+  return TOPIC_TABLES.find((table) =>
+    db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
+  );
+}
+
+function dropTopics(db: Database) {
+  for (const table of TOPIC_TABLES) db.exec(`DROP TABLE IF EXISTS ${table}`);
+}
 
 /** The version whose release can open a database that `withoutHeadChanges`
  * left. */
@@ -103,21 +141,41 @@ function stampReturned(db: Database, version: number) {
   db.exec(`PRAGMA main.user_version = ${version}`);
 }
 
+/** Take the empty topic, decision and shelf tables away again, so that the
+ * release before them opens this database. Once `topics_used` has a row the
+ * recovery log may hold entries that release cannot repeat, even if all data
+ * rows were later deleted, so nothing is changed and the table is named. */
+export function withoutTopics(db: Database): string | undefined {
+  const used = topicsUsed(db);
+  if (used) return used;
+  dropTopics(db);
+  stampReturned(db, BEFORE_TOPICS);
+  return undefined;
+}
+
 /** Take the kept changes of each head away again, so that the release before
- * them opens this database. The stored reads make them, and the recovery log
- * never held one, so this loses nothing. */
-export function withoutHeadChanges(db: Database): undefined {
+ * them opens this database. When schema 14 tables are present they must be
+ * empty and unused (`topics_used`), or nothing is changed and the table is
+ * named. */
+export function withoutHeadChanges(db: Database): string | undefined {
+  const used = topicsUsed(db);
+  if (used) return used;
+  dropTopics(db);
   dropHeadChanges(db);
   stampReturned(db, BEFORE_HEAD_CHANGES);
+  return undefined;
 }
 
 /** The version whose release can open a database that `withoutRollouts` left. */
 export const BEFORE_ROLLOUTS = 7;
 
 /** Take the empty rollout tables away again, so that the release before them
- * opens this database. A row in one is also in the recovery log, which that
- * release cannot repeat, so then nothing is changed and the table is named. */
+ * opens this database. A row in one (or in `topics_used`) is also in the
+ * recovery log, which that release cannot repeat, so then nothing is changed
+ * and the table is named. */
 export function withoutRollouts(db: Database): string | undefined {
+  const topicUsed = topicsUsed(db);
+  if (topicUsed) return topicUsed;
   const used = ROLLOUT_TABLES.find((table) =>
     db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
   );
@@ -128,6 +186,7 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query("SELECT 1 FROM push_seed_boundary LIMIT 1").get()
   )
     return "push_seed_boundary";
+  dropTopics(db);
   dropHeadChanges(db);
   db.exec("DROP INDEX IF EXISTS host_status_observed");
   db.exec("DROP INDEX IF EXISTS open_work_groups");

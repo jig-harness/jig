@@ -1,8 +1,15 @@
+import { endPlaceWait } from "./place-waits.ts";
 import { reviewerHold } from "./reviewer-health.ts";
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
 import type { HostStage } from "./host-stages.ts";
-import { linkedPullOpen } from "./linked-pulls.ts";
+import { closedPullStep, type StartOfWork } from "./closed-pulls.ts";
+import {
+  linkedPullOpen,
+  linkedPullsInTheWay,
+  onlyUnread,
+  pullName,
+} from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
@@ -48,7 +55,13 @@ import { retryPublicationObstacle, retrySlotObstacle } from "./retry.ts";
 import { settlementOf } from "./pull-settlement.ts";
 import { takeoverInTheWay } from "./merged-rest.ts";
 import { closedSinceDispatch } from "./source.ts";
-import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import {
+  latestGap,
+  latestWatermark,
+  offerEvidenceMatches,
+  pickupBlocked,
+} from "./source-reads.ts";
 import { targetHeld, targetKey } from "./exclusive-target.ts";
 import {
   blockingControls,
@@ -58,6 +71,7 @@ import {
   offerBody,
   offeredEventRow,
   offerStands,
+  wentPast,
   type WorkOffer,
 } from "./work.ts";
 import { isolationVerified } from "./publication-record.ts";
@@ -65,6 +79,7 @@ import { questionsForOffer } from "./questions.ts";
 import { sourceItemOf } from "./work-id.ts";
 import {
   checkIssueReady,
+  issueRefusal,
   viewerDispatchOperations,
 } from "./viewer-dispatch.ts";
 
@@ -78,8 +93,11 @@ export interface PickupRecord {
   readonly wait?: OverlapWait;
   readonly baseRefusal?: string;
   readonly dispatchBaseRefusal?: string;
-  /** The open offer, if the evaluator made it and not a person's command. */
+  /** The open offer, if the evaluator made it and not a person's command. It
+   * stays while the attempt that claimed it runs. */
   readonly offerId?: string;
+  /** The issue is up for pickup, and its last offer was refused. */
+  readonly offerRefused?: true;
   /** Work could be offered except that no serving host could take it. */
   readonly waitingForHost?: true;
   /** The stage no serving host had room for. */
@@ -101,6 +119,9 @@ export interface OfferTerms
   readonly checkTrackerQueue?: true;
   /** The pickup label that a dispatch from the dashboard adds afterwards. */
   readonly addedLabel?: string;
+  /** A person asked for this very offer. It goes past the pull requests that
+   * only may close the issue. An offer that the Hub renews waits for them. */
+  readonly byPerson?: true;
   /** The repository that gets the branch of the attempt. */
   readonly publishTo: {
     readonly sourceInstanceId: string;
@@ -125,6 +146,8 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly deferred: readonly number[];
   /** The host takes work on pull requests that were handed over. */
   readonly takesOver: boolean;
+  /** The host checks whether a conflict is still real before launching an agent. */
+  readonly conflictPrecheck?: boolean;
   /** The host reads the GitHub pickup label in a follow-up target. */
   readonly readsPickupLabel?: boolean;
   /** Set for a host that carries its agents' questions to the Hub. */
@@ -201,15 +224,15 @@ function standingOf(
   return followup || isMerged ? "passed" : "waits";
 }
 
+type ObstacleTerms = Pick<
+  OfferTerms,
+  "workId" | "target" | "targets" | "evaluated" | "byPerson"
+>;
+
 /** Why this work cannot be offered now, whatever its source says. */
 function obstacle(
   tx: Queries,
-  {
-    workId,
-    target,
-    targets,
-    evaluated,
-  }: Pick<OfferTerms, "workId" | "target" | "targets" | "evaluated">,
+  { workId, target, targets, evaluated, byPerson }: ObstacleTerms,
   nowMs: number,
   keys = targets.map(targetKey),
 ): Decision {
@@ -245,7 +268,8 @@ function obstacle(
     )
       return refuse("already-published");
   }
-  if (linkedPullOpen(tx, workId)) return refuse("pull-open");
+  if (linkedPullOpen(tx, workId, () => byPerson === true))
+    return refuse("pull-open");
   if (
     first(
       tx,
@@ -261,6 +285,46 @@ function obstacle(
   return pending.some((offer) => claimable(tx, offer, nowMs))
     ? refuse("already-offered")
     : unchanged;
+}
+
+/** Whether a person's dispatch of this issue would be accepted, as far as the
+ * Hub's own records tell. These are the rules of the dispatch itself, without
+ * those about its caller, its machine and what it reads anew. */
+export function dispatchAccepted(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): boolean {
+  const ref = workId.startsWith("issue:") ? sourceItemOf(workId) : undefined;
+  const item =
+    ref && sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
+  if (!ref || !item || quarantined(tx, nowMs)) return false;
+  const [, sourceInstanceId = "", workspaceId = "", itemId = ""] =
+    workId.split(":");
+  const work = {
+    workId,
+    byPerson: true,
+    target: canonicalJson([ref.partition, ref.item]),
+    targets: [
+      { kind: "tracker-assignment", sourceInstanceId, workspaceId, itemId },
+    ],
+  } as const;
+  if (!obstacle(tx, work, nowMs).ok) return false;
+  const source = { partition: ref.partition, target: ref.item };
+  const watermark = latestWatermark(tx, source);
+  // An open issue of the forge states no workflow. A tracker's states one, and
+  // its Triage reads as a backlog here, which only the tracker can tell apart.
+  const { workflow } = item;
+  return (
+    watermark > 0 &&
+    workflow !== "backlogged" &&
+    !issueRefusal(
+      tx,
+      { workId, inputs: [{ ...source, watermark }] },
+      item,
+      workflow !== null,
+    )
+  );
 }
 
 /** The generation of this offer. The evaluator's answer holds only for the
@@ -286,16 +350,24 @@ export function announce(
   { hostId }: Pick<OfferTerms, "hostId">,
   {
     offeredAtMs,
+    pastUnread,
     ...event
   }: Omit<OfferedWork, "streamSeq"> & {
     readonly offeredAtMs?: number;
+    /** The pull requests that the offer goes past: they only may close the
+     * issue. */
+    readonly pastUnread?: readonly string[];
   },
 ) {
   if (offeredAtMs !== undefined) {
+    const body = canonicalJson({
+      version: 1,
+      ...(pastUnread?.length ? { pastUnread, offerId: event.offerId } : {}),
+    });
     tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
-      VALUES ('work','issue-offer-clock',${event.workId},1,${event.offerId},${offeredAtMs},'{"version":1}')
+      VALUES ('work','issue-offer-clock',${event.workId},1,${event.offerId},${offeredAtMs},${body})
       ON CONFLICT(p,family,entity,revision) DO UPDATE SET
-        binding=excluded.binding, occurred_ms=excluded.occurred_ms`);
+        binding=excluded.binding, occurred_ms=excluded.occurred_ms, body=excluded.body`);
   }
   tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
     SELECT p,${AUDIENCE},applied_seq+1,0,${event.evaluationGeneration},${hostId},${canonicalJson(event)}
@@ -351,6 +423,7 @@ function recordOffer(
     namesSource,
   );
   if (!stored.ok) return stored;
+  endPlaceWait(tx, workId, nowMs);
   if (terms.evaluated) {
     const { wait } = terms.evaluated;
     const { pickupPosition } = terms.evaluated;
@@ -376,6 +449,8 @@ function recordOffer(
     grantRevision,
     offerExpiresAtMs: expiresAtMs,
     offeredAtMs: nowMs,
+    // Nothing else was let past them, and the person was told of them.
+    pastUnread: linkedPullsInTheWay(tx, workId).map(pullName),
   });
   return stored;
 }
@@ -430,12 +505,17 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
   readonly lifetimeMs: number;
 };
 
+/** A read that left an open gap on the issue is tried again after this long. */
+const GAP_RETRY_MS = 60_000;
+
+const explicitOffer = sql`json_type(o.payload,'$.automatic') IS NULL
+  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL`;
+
 // A decline starts a retry of the explicit dispatch. Its last offer can then
 // expire on a dispatcher that never declines. A claim ends this retry.
 export const waitingDispatch = sql`o.evaluation=w.evaluation
   AND o.status IN ('declined','pending','invalidated')
-  AND json_type(o.payload,'$.automatic') IS NULL
-  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
+  AND ${explicitOffer}
   AND EXISTS (SELECT 1 FROM offer d WHERE d.p=o.p AND d.work_id=o.work_id
     AND d.status='declined' AND d.evaluation > COALESCE((
       SELECT max(evaluation) FROM offer c WHERE c.p=o.p AND c.work_id=o.work_id AND c.status='claimed'
@@ -445,8 +525,7 @@ export const waitingDispatch = sql`o.evaluation=w.evaluation
 // work for it any more. `reofferDispatch` finds this offer stale, so its caller
 // renews the dispatch from a fresh read of the issue.
 export const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
-  AND json_type(o.payload,'$.automatic') IS NULL
-  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
+  AND ${explicitOffer}
   AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r
       ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
     WHERE a.p=o.p AND a.work_id=o.work_id AND a.terminal='asked' AND r.offer_id=o.offer_id
@@ -532,6 +611,7 @@ function replaceDeclined(
     namesSource,
   );
   if (stored.ok) {
+    endPlaceWait(tx, workId, nowMs);
     clearBaseRefusal(tx, workId);
     announce(tx, input, {
       ...original,
@@ -643,6 +723,36 @@ export function offerOperations(
       );
     },
 
+    /** The issues whose open explicit offer only waits for a newer read of the
+     * issue and of its closing pull requests, and when each is due. */
+    heldDispatches() {
+      return readQuery(() =>
+        read
+          .all<{ offer_id: string; work_id: string }>(
+            sql`SELECT o.offer_id,o.work_id FROM offer AS o
+              WHERE o.p='work' AND o.status='pending' AND o.expires_ms>${now()}
+                AND ${explicitOffer}`,
+          )
+          .flatMap(({ offer_id: offerId, work_id: workId }) => {
+            const pulls = linkedPullsInTheWay(read, workId).filter(
+              (pull) =>
+                !(onlyUnread(pull) && wentPast(read, workId, pull, offerId)),
+            );
+            const due = pulls.flatMap(({ issueDueAtMs }) => issueDueAtMs ?? []);
+            // A read that did not find the issue holds the offer back alone.
+            const { partition, item: target = "" } = sourceItemOf(workId) ?? {};
+            const gap =
+              pulls.length === 0 && partition
+                ? latestGap(read, { partition, target })
+                : undefined;
+            if (gap?.open) due.push(gap.observedAtMs + GAP_RETRY_MS);
+            // One that is known to be open keeps the offer back all the same.
+            if (due.length === 0 || due.length < pulls.length) return [];
+            return [{ offerId, workId, dueAtMs: Math.min(...due) }];
+          }),
+      );
+    },
+
     reofferDispatch(input: Reoffer) {
       const row = readQuery(() => declinedOrder(read, input.previous.offerId));
       if (!row) return Promise.resolve(refuse("stale-evidence"));
@@ -666,8 +776,17 @@ export function offerOperations(
     /** Refuses what `offerWork` would refuse before it looks at the source.
      * Reading an item again ends the offers made on its earlier evidence, so
      * a caller asks this first. */
-    offerObstacle: (work: Pick<OfferTerms, "workId" | "target" | "targets">) =>
+    offerObstacle: (work: Omit<ObstacleTerms, "evaluated">) =>
       readQuery(() => obstacle(read, work, now())),
+
+    /** The next write that carries a closed pull request of this work over to
+     * the work partition, and the time to name with it. */
+    closedPullStep(workId: string, start: StartOfWork) {
+      return readQuery(() => {
+        const position = closedPullStep(read, workId, start);
+        return position && { position, atMs: now() };
+      });
+    },
 
     /** Record one offer and its place in the host's feed in one decision. */
     offerWork(terms: OfferTerms, signal?: AbortSignal) {
@@ -803,7 +922,7 @@ function offerForHost(
   read: Queries,
   offer: FeedOffer,
   nowMs: number,
-  { takesOver, readsPickupLabel, questions }: OfferPosition,
+  { takesOver, conflictPrecheck, readsPickupLabel, questions }: OfferPosition,
   verified: boolean,
 ) {
   const standing = standingOf(read, offer, nowMs);
@@ -811,6 +930,8 @@ function offerForHost(
   const event = decodeEvent(offer.delta, offer.stream_seq);
   // A newer dispatcher may resume this cursor with takeover support.
   if (!takesOver && "takenOver" in event.target) return "waits";
+  if (!conflictPrecheck && decodeOffer(offer.payload).round?.comparedBaseSha)
+    return "waits";
   const { targetKind } = event.target;
   if (targetKind !== "pickup" && targetKind !== "followup") return event;
   const known = readsPickupLabel ? event : withoutLabels(event);

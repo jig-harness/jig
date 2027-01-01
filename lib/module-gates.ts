@@ -523,65 +523,65 @@ export function roundConverged(args: string[], env: Environment): Result {
     `Round ${round} settled with all ${expected} named reviewers reported and no open threads — the loop may stop.`,
   );
 }
-/** Expression contexts that name the base side of a pull request. Under
- * `pull_request_target` a `ref:`/`repository:` value is trusted only when every
- * expression in it is one of these. Anything else (the head, an `env.` or step
- * output indirection, bracket access, an operator) counts as untrusted, and so
- * does a `pull/` ref, so a spelling the lint does not know over-flags rather
- * than passes. */
+const PRIVILEGED = ["pull_request_target", "issue_comment", "workflow_run"];
+const PR_HEAD_SHA = /^\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}$/;
 const BASE_CONTEXT =
-  /^github\.(?:base_ref|sha|ref|ref_name|repository|repository_owner|event\.repository\.(?:full_name|default_branch)|event\.pull_request\.base\.(?:sha|ref|repo\.full_name))$/;
-const untrustedRef = (value: string) =>
-  /(?:^|\/)pull\//.test(value) ||
-  value
-    .replace(/\$\{\{([\s\S]*?)\}\}/g, (_, body: string) =>
-      BASE_CONTEXT.test(body.trim()) ? "" : "${{",
-    )
-    .includes("${{");
+  /^github\.(?:sha|ref|ref_name|repository|repository_owner|event\.repository\.(?:full_name|default_branch))$/;
+const PR_BASE =
+  /^github\.(?:base_ref|event\.pull_request\.base\.(?:sha|ref|repo\.full_name))$/;
 interface WorkflowShape {
+  events: string[];
   untrusted: boolean;
   executes: boolean;
 }
+function untrustedRef(value: string, events: string[]) {
+  const target = events.includes("pull_request_target");
+  if (/(?:^|\/)pull\//.test(value)) return true;
+  return value
+    .replace(/\$\{\{([\s\S]*?)\}\}/g, (_, body: string) =>
+      BASE_CONTEXT.test(body.trim()) || (target && PR_BASE.test(body.trim()))
+        ? ""
+        : "${{",
+    )
+    .includes("${{");
+}
 const SCRIPT_TYPES = new Set(["string", "number", "boolean"]);
-/** Whether a `with:` map (a step's or a reusable-workflow call's inputs)
- * selects an untrusted `ref` or `repository`. GitHub matches input names
- * without regard to case, so `REF` counts as `ref`. */
-function untrustedInputs(inputs: unknown): boolean {
+/** The two follow-up events supply no pull_request object. A bare PR SHA
+ * in a shared workflow selects a head only on the ordinary PR event. */
+function untrustedInputs(inputs: unknown, events: string[], uses: unknown) {
   if (!inputs || typeof inputs !== "object" || Array.isArray(inputs))
     return false;
-  return Object.entries(inputs).some(
-    ([key, value]) =>
-      ["ref", "repository"].includes(key.toLowerCase()) &&
-      value != null &&
-      untrustedRef(String(value)),
-  );
+  const entries = Object.entries(inputs);
+  const prOnly =
+    typeof uses === "string" &&
+    uses.startsWith("actions/checkout@") &&
+    events.includes("pull_request") &&
+    !events.includes("pull_request_target") &&
+    !entries.some(([key]) => key.toLowerCase() === "repository");
+  return entries.some(([key, value]) => {
+    if (value == null || !["ref", "repository"].includes(key.toLowerCase()))
+      return false;
+    if (prOnly && PR_HEAD_SHA.test(String(value))) return false;
+    return untrustedRef(String(value), events);
+  });
 }
-/** Record what one mapping of a parsed workflow contributes: inputs under its
- * `with:` that select untrusted code, or one of the two ways a job runs
- * checked-out code, a `run:` script and a local `uses: ./` action. Only `with:`
- * inputs are read, so an `env:` value named `ref` is data, not a checkout. */
 function mappingShape(map: Record<string, unknown>, shape: WorkflowShape) {
   for (const [key, value] of Object.entries(map))
-    if (key.toLowerCase() === "with" && untrustedInputs(value))
+    if (
+      key.toLowerCase() === "with" &&
+      untrustedInputs(value, shape.events, map.uses)
+    )
       shape.untrusted = true;
   const local =
     typeof map.uses === "string" && map.uses.trim().startsWith("./");
   if (local || SCRIPT_TYPES.has(typeof map.run)) shape.executes = true;
 }
-/** Whether a parsed workflow's `on:` names `pull_request_target`, written as
- * one event, a list of events or a map keyed by event. */
-function privilegedTrigger(doc: unknown): boolean {
-  if (!doc || typeof doc !== "object") return false;
+function workflowEvents(doc: unknown): string[] {
+  if (!doc || typeof doc !== "object") return [];
   const on = (doc as Record<string, unknown>).on;
-  const events =
-    typeof on === "string"
-      ? [on]
-      : Array.isArray(on)
-        ? on.map(String)
-        : on && typeof on === "object"
-          ? Object.keys(on)
-          : [];
-  return events.includes("pull_request_target");
+  if (typeof on === "string") return [on];
+  if (Array.isArray(on)) return on.map(String);
+  return on && typeof on === "object" ? Object.keys(on) : [];
 }
 function workflowShape(
   node: unknown,
@@ -594,8 +594,7 @@ function workflowShape(
     mappingShape(node as Record<string, unknown>, shape);
   for (const child of Object.values(node)) workflowShape(child, shape, seen);
 }
-/** The workflow files under `dir`; a missing folder holds none, and one that
- * cannot be read is an error result. */
+/** A missing workflows folder holds none. An unreadable one is an error. */
 function workflowFiles(dir: string): string[] | Result {
   const listing = listWorkflows(dir);
   if ("missing" in listing)
@@ -608,20 +607,18 @@ function workflowFiles(dir: string): string[] | Result {
     );
   return listing.files;
 }
-/** Whether one workflow is fork-unsafe, or an error result when it cannot be
- * read as YAML. js-yaml rejects a repeated key, which a parser keeping the
- * last copy would let hide an unsafe step. */
+/** Pair input and execution signals anywhere in the workflow. */
 function unsafeWorkflow(path: string): boolean | Result {
   const read = readYaml(path);
   if ("error" in read) return error(read.error);
-  const { raw, doc } = read;
-  const shape = { untrusted: false, executes: false };
-  workflowShape(doc, shape, new Set());
-  // The raw text also counts, so a trigger spelling the parsed check does not
-  // know over-flags rather than passes.
-  const privileged =
-    privilegedTrigger(doc) || raw.includes("pull_request_target");
-  return privileged && shape.untrusted && shape.executes;
+  const events = workflowEvents(read.doc);
+  // A reusable workflow runs on its caller's event, so on: does not name it.
+  if (read.raw.includes("pull_request_target"))
+    events.push("pull_request_target");
+  if (!events.some((event) => PRIVILEGED.includes(event))) return false;
+  const shape = { events, untrusted: false, executes: false };
+  workflowShape(read.doc, shape, new Set());
+  return shape.untrusted && shape.executes;
 }
 export function prTargetSafety(args: string[], env: Environment): Result {
   const files = args.length
@@ -633,7 +630,7 @@ export function prTargetSafety(args: string[], env: Environment): Result {
     const unsafe = unsafeWorkflow(path);
     if (typeof unsafe !== "boolean") return unsafe;
     if (unsafe)
-      out += `UNSAFE ${path}\n  pull_request_target + checkout of untrusted head/fork code + a run: step or local action.\n  A forked PR can exfiltrate this job's secrets.\n  Fix: under pull_request_target, check out the BASE ref only and treat\n       fork code as data; run the PR's own code on the pull_request\n       trigger (no secrets) and pass results back via artifacts.\n\n`;
+      out += `UNSAFE ${path}\n  Privileged trigger + untrusted ref or repository + a run: step or local action.\n  Check out only the base. Treat pull requests and triggering runs as data.\n\n`;
   }
   return out
     ? result(
@@ -641,7 +638,10 @@ export function prTargetSafety(args: string[], env: Environment): Result {
         out +
           "PR-target safety lint FAILED — fork-unsafe reviewer wiring found.\n",
       )
-    : result(0, "OK — no fork-unsafe pull_request_target workflows\n");
+    : result(
+        0,
+        "OK — no unsafe checkout and execution pair on a privileged trigger\n",
+      );
 }
 interface Entry {
   section: string;

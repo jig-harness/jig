@@ -19,10 +19,19 @@ import {
   ViewerRefusal,
 } from "./protocol.ts";
 import { isRunning } from "./record-presentation.ts";
-import { ROUND_PRESSES } from "./round-card.ts";
+import { ROUND_PRESSES, ROUND_RETRY_REFUSALS } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
+
+/** Whether the Hub takes a request on work of this repository: from who may
+ * read and operate it there. A Hub names the repositories to act in only when
+ * they are not all that the person reads. */
+export const mayOperate = ({ authority }: LiveState, repoId: string): boolean =>
+  authority?.capabilities.includes("work.operate") === true &&
+  authority.capabilities.includes("work.read") &&
+  (authority.operateRepositories?.includes(repoId) ?? true);
+
 type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
 /** What settles an Inbox item: one request, or for a pull request whose rounds
  * stopped, one more round or a stop. */
@@ -31,6 +40,8 @@ interface Settles {
   readonly inboxId: string;
   /** The hold a refused item stands for: a release lifts this one alone. */
   readonly holdId?: string;
+  /** What releasing a merged pull request's hold lets Jig do next. */
+  readonly releaseEffect?: "publish-result" | "start-followup";
   /** What a request for one more round names, while one could start. */
   readonly oneMore?: string;
 }
@@ -40,7 +51,7 @@ interface Intent {
   readonly verb: Verb;
   /** The one hold or stop that a release names. */
   readonly holdId?: string;
-  /** What the pressed button of a stopped pull request's card said. */
+  /** What the confirmed act of a stopped pull request's card is called. */
   readonly round?: string;
   readonly send: (signal: AbortSignal) => Promise<{
     requestId: string;
@@ -121,7 +132,11 @@ const noAttemptsLeft = ({ reason = "" }: ViewerRowUpdate): boolean =>
   /\bNo attempts remain\./.test(reason);
 
 /** What a release leads to once no hold or stop is left. */
-function afterRelease(row: ViewerRowUpdate): string {
+function afterRelease(row: ViewerRowUpdate, settles?: Settles): string {
+  if (settles?.releaseEffect === "publish-result")
+    return "If none is left, its machine can publish the finished follow-up result.";
+  if (settles?.releaseEffect === "start-followup")
+    return "If none is left, Jig may let a machine begin the follow-up.";
   const { state, prNumber, reason = "" } = row;
   if (noAttemptsLeft(row))
     return "No attempts remain, so this starts no new attempt. Ask for a retry afterwards if you want one.";
@@ -146,9 +161,10 @@ const openText = ({ verb, hold }: Choice, several: boolean): string =>
 function askText(
   { verb, hold, attempt }: Choice,
   row: ViewerRowUpdate,
+  settles?: Settles,
 ): string {
   if (hold)
-    return `Release ${hold.name}? Any other hold or stop stays. ${afterRelease(row)}`;
+    return `Release ${hold.name}? Any other hold or stop stays. ${afterRelease(row, settles)}`;
   return verb === "stop"
     ? `Stop attempt ${attempt}? ${quick.stop.ask}`
     : quick[verb].ask;
@@ -250,18 +266,26 @@ const retryRefusals: Readonly<Record<string, string>> = {
     "A hold or stop blocks this retry. In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Evaluate again or retry from Inbox.",
   "budget-exhausted":
     "Jig gives no further attempt now: one is open or running already, or the issue or its pull request has moved on. Look at it again in Work.",
+  "hub-busy": "Jig was busy and did not take this. Press again in a moment.",
 };
 
-function refusedText(error: unknown, verb: Verb | undefined): string {
+function refusedText(
+  error: unknown,
+  verb: Verb | undefined,
+  round = false,
+): string {
   const code = error instanceof ViewerError ? error.code : "";
   return (
-    (verb === "retry" ? retryRefusals[code] : undefined) ??
+    (verb === "retry"
+      ? ((round ? ROUND_RETRY_REFUSALS[code] : undefined) ??
+        retryRefusals[code])
+      : undefined) ??
     (verb !== "retry" && code === "work-stopped" ? named : refusals[code]) ??
     diagnostic(error, "Jig refused this.")
   );
 }
 
-/** `round` is what the button of a stopped pull request's card said. */
+/** `round` is what the confirmed act of a stopped pull request's card is called. */
 type Recorded = (workId: string, verb: Verb, round?: string) => void;
 
 const RETRY_PRESS = { open: "Retry", ask: "Ask Jig for another attempt?" };
@@ -304,7 +328,7 @@ export class HubActions {
     (error) =>
       this.#intent
         ? diagnostic(error, "Jig did not confirm this.")
-        : refusedText(error, this.#asked),
+        : refusedText(error, this.#asked, this.#settles?.verb === "round"),
   );
   #version = -1;
   #epoch = 0;
@@ -385,8 +409,7 @@ export class HubActions {
     if (asked && asked.state !== "sending" && isShown(asked, row))
       this.#intents.delete(asked.key);
     this.#more.hidden = settles !== undefined;
-    this.root.hidden =
-      !row || !state.authority?.capabilities.includes("work.operate");
+    this.root.hidden = !row || !mayOperate(state, row.repoId);
     const recorded = this.#intent?.state === "recorded";
     if (
       recorded &&
@@ -575,7 +598,7 @@ export class HubActions {
         ),
     }[verb];
     const key = settles?.inboxId ?? workId;
-    const round = this.#roundPress(verb)?.open;
+    const round = this.#roundPress(verb)?.status;
     const intent: Intent = {
       key,
       workId,
@@ -706,7 +729,7 @@ export class HubActions {
     const press = (verb: Verb) =>
       this.#roundPress(verb) ?? (verb === "retry" ? retry : undefined);
     const question = (choice: Choice): string =>
-      press(choice.verb)?.ask ?? (row ? askText(choice, row) : "");
+      press(choice.verb)?.ask ?? (row ? askText(choice, row, settles) : "");
     // A question about a hold or a commit that is gone is not asked about
     // another.
     this.#asking = choices.find((one) => same(one, this.#asking));
@@ -804,7 +827,7 @@ export class HubActions {
   }
 
   #describeIntent(intent: Intent, live: boolean): HTMLElement[] {
-    const name = words(intent.verb);
+    const name = intent.round ?? words(intent.verb);
     const act = (text: string, work: () => void) => {
       const control = button(text);
       control.dataset.focus = text;

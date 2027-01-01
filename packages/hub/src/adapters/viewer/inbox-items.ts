@@ -24,6 +24,7 @@ import {
 } from "../../storage/work-id.ts";
 import {
   attemptDeclineOf,
+  AWAITED_RESULTS,
   awaitsApproval,
   isFollowup,
   isPublished,
@@ -31,6 +32,7 @@ import {
   ROUND_WAIT_EXPIRED,
   time,
 } from "./attempt-facts.ts";
+import { dueCard } from "./held-back-text.ts";
 import {
   inConflict,
   isLiveAttempt,
@@ -39,6 +41,7 @@ import {
   sourceEnd,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
+import { withoutNames } from "./shown-names.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { type BoundRepository, repositoryNameOf } from "./work-rows.ts";
 
@@ -229,7 +232,9 @@ function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   );
 }
 
-const ROUND_HANDOFFS: Record<
+/** The page has its own words for each summary of a card about stopped rounds,
+ * and knows it by how it begins: round-card.ts and standing-wait-card.ts. */
+export const ROUND_HANDOFFS: Record<
   Exclude<Extract<RoundDecision, { kind: "person" }>["reason"], "wait-expired">,
   string
 > = {
@@ -308,7 +313,10 @@ type ExpiredWait = Extract<RoundDecision, { readonly reason: "wait-expired" }>;
 /** Which wait ended without a change, and the checks it waited for. A pull
  * request that Jig could not read says nothing about its repairs, so its card
  * says since when. */
-function expiredText({ repair }: WorkItem, expired: ExpiredWait): string {
+function expiredText(work: WorkItem, expired: ExpiredWait): string {
+  const lacking = dueCard(work);
+  if (lacking) return `${lacking} — needs a person`;
+  const { repair } = work;
   if (expired.waitingFor === "evidence" && repair?.waitSinceMs !== undefined)
     return `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)} — needs a person`;
   const checks = "checks" in expired ? expired.checks : [];
@@ -321,7 +329,7 @@ const isBaseRed = (decision: RoundDecision): decision is SharedWait =>
   decision.waitingFor === "base-red" &&
   decision.checks.length > 0;
 
-function roundEntries(
+export function roundEntries(
   work: WorkItem,
   repoId: string,
   hostVisible: boolean,
@@ -389,32 +397,54 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
-/** What an open attempt still owes that only its host can say or do. One that
- * opened its pull request and owes nothing more is ended by the Hub. Of an
- * unknown write only a viewer is told who may see the host. */
+function unprovenEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  const { workId, followupAwaits: a, changedAtMs, controls } = work;
+  if (a?.againAtMs !== null || controls.includes("stop")) return undefined;
+  const inboxId = inboxSubjectId("followup-manual", workId);
+  const said = a.result
+    ? ` (${AWAITED_RESULTS[a.result].replace(/\.$/, "")})`
+    : "";
+  const msg = `Follow-up needs a person, ${a.key} is not known${said}: ${itemName(work)}`;
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(msg),
+      createdAtMs: Math.max(0, changedAtMs),
+    },
+  };
+}
+
+/** What an attempt still owes that only its host can say or do. A stop gives
+ * up an unpublished result, but settles no write. An unknown write counts also
+ * after the work was closed, because it still keeps other work waiting, and
+ * only a viewer is told of it who may see the host. One that opened its pull
+ * request and owes nothing more is ended by the Hub. */
 function owedByHost(
-  attempt: Attempt,
+  { item, settled, controls }: WorkItem,
+  { terminal, publication, hasUnknownWrite }: Attempt,
   hostVisible: boolean,
 ): string | undefined {
-  const { terminal, publication, hasUnknownWrite } = attempt;
-  if (terminal !== null || !publication) return undefined;
-  if (publication.state !== "opened") return "an unpublished result";
+  if (!publication) return undefined;
+  const isGivenUp = terminal !== null || controls.includes("stop");
+  if (!isGivenUp && publication.state !== "opened")
+    // A merged pull request counts while its follow-up is owed.
+    return !sourceEnd(item) || settled?.followup
+      ? "an unpublished result"
+      : undefined;
   return hasUnknownWrite && hostVisible
     ? "a write of unknown outcome"
     : undefined;
 }
 
-/** Whether a person still has to decide about the work. A merged pull request
- * counts while its follow-up is owed. An unknown write counts also after its
- * issue was closed, because it keeps the open pull request waiting. */
-const isUndecided = ({ item, settled, controls, attempt }: WorkItem): boolean =>
-  !controls.includes("stop") &&
-  (!sourceEnd(item) || !!settled?.followup || !!attempt?.hasUnknownWrite);
-
 /** An unpublished result, or a write of unknown outcome beside an open pull
- * request, whose host stayed away. The Hub starts nothing in its place, so a
- * person waits for the host, or stops the work of an unpublished result, or
- * revokes the host of an unknown write. */
+ * request or after a stop, whose host stayed away. The Hub starts nothing in
+ * its place, so a person waits for the host, or stops the work of an
+ * unpublished result, or revokes the host of an unknown write. */
 function awayEntry(
   work: WorkItem,
   repoId: string,
@@ -422,12 +452,8 @@ function awayEntry(
   nowMs: number,
 ): RankedItem | undefined {
   const { attempt } = work;
-  const owed = attempt && owedByHost(attempt, hostVisible);
-  if (
-    !owed ||
-    nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS ||
-    !isUndecided(work)
-  )
+  const owed = attempt && owedByHost(work, attempt, hostVisible);
+  if (!owed || nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS)
     return undefined;
   const inboxId = inboxSubjectId("away", `${work.workId}:${attempt.number}`);
   return {
@@ -590,10 +616,56 @@ function refusalHoldEntry(
   };
 }
 
+function personHoldEntry(
+  work: WorkItem,
+  repoId: string,
+): RankedItem | undefined {
+  if (
+    work.item.kind !== "pull" ||
+    work.settled?.settlement.outcome !== "merged"
+  )
+    return undefined;
+  const hold = work.holds?.find(
+    ({ kind, placedBy }) => kind === "hold" && placedBy !== "hub",
+  );
+  if (!hold) return undefined;
+  const { followup } = work.settled;
+  const finishedWaiting =
+    followup === "working" &&
+    work.attempt?.terminal === null &&
+    isFollowup(work) &&
+    work.attempt.publication !== undefined &&
+    work.attempt.publication.state !== "opened" &&
+    !work.controls.includes("stop");
+  const notBegun =
+    followup === "held" &&
+    work.attempt?.terminal !== null &&
+    work.attempt?.question === undefined;
+  if (!finishedWaiting && !notBegun) return undefined;
+  const lead = finishedWaiting ? "Follow-up result held" : "Follow-up held";
+  return {
+    rank: 2,
+    item: {
+      inboxId: hold.holdId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: hold.holdId,
+      category: "budget-exhausted",
+      summary: clipSummary(`${lead}: ${itemName(work)}`),
+      createdAtMs: Math.max(
+        0,
+        Math.trunc(hold.placedAtMs ?? 0),
+        work.changedAtMs,
+      ),
+    },
+  };
+}
+
 function exhaustedEntry(
   work: WorkItem,
   repoId: string,
   hostVisible: boolean,
+  writeVisible: boolean,
 ): RankedItem | undefined {
   const { attempt } = work;
   const eligible =
@@ -604,7 +676,9 @@ function exhaustedEntry(
     attempt.terminal !== null &&
     !isSettled(work) &&
     work.order?.remaining === 0 &&
-    !(hostVisible && isPublished(work));
+    !(hostVisible && isPublished(work)) &&
+    // The Hub refuses a retry while the outcome of a write is unknown.
+    !(writeVisible && attempt.hasUnknownWrite);
   if (!eligible) return undefined;
   const inboxId = retryInboxId(work.workId, attempt.number);
   return {
@@ -646,6 +720,10 @@ function independentInbox(
   for (const id of works.keys()) if (id.startsWith("pull:")) return undefined;
   return subjects;
 }
+
+/** The cards of a damaged item can't be told, so its row stands for them. */
+const unreadableIn = (works: ReadonlyMap<string, WorkItem | undefined>) =>
+  [...works].flatMap(([workId, work]) => (work?.unreadable ? [workId] : []));
 
 export function createInboxItems({
   storage,
@@ -753,16 +831,24 @@ export function createInboxItems({
     return [
       publicationEntry(work, repoId, hostVisible, nowMs),
       refusalHoldEntry(work, repoId),
+      personHoldEntry(work, repoId),
       questionEntry(work, repoId),
       ...roundEntries(work, repoId, hostVisible),
       followupEntry(work, repoId),
+      unprovenEntry(work, repoId),
       // The card of a write with an unknown outcome comes first.
       escalatedWork.has(work.workId)
         ? undefined
         : awayEntry(work, repoId, hostVisible, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
-      exhaustedEntry(work, repoId, hostVisible),
+      exhaustedEntry(
+        work,
+        repoId,
+        hostVisible,
+        // The write of a revoked host is seen by whoever sees the whole fleet.
+        hostVisible || escalatedWork.has(work.workId),
+      ),
     ].filter((entry): entry is RankedItem => entry !== undefined);
   }
 
@@ -803,14 +889,17 @@ export function createInboxItems({
       yield* prepareFrom(storage, candidates, index);
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
-      if (!work || !repoId) continue;
-      found.push(...workEntries(work, repoId, access, nowMs, escalated));
+      if (!work || !repoId || work.unreadable) continue;
+      const shown = withoutNames(work, access, repoId);
+      found.push(...workEntries(shown, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)
-      found.forEach(({ item }) => {
-        attention.add(item.workId);
-      });
+      [...found.map(({ item }) => item.workId), ...unreadableIn(works)].forEach(
+        (workId) => {
+          attention.add(workId);
+        },
+      );
     const reusableSubjects = independentInbox(managedPulls, attention, works);
     const entries = withSharedCards(found);
     entries.sort(

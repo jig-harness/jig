@@ -5,14 +5,21 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { openFirstRun, REPO, type FirstRun } from "./first-run-fixture.ts";
-import { openHostUnit } from "./first-run-host.ts";
+import { PRELOAD } from "./hub-sources-fixture.ts";
+import { openHostUnit, type Item, workIdOf } from "./first-run-host.ts";
 import { homeEnv, installInto, type Suite } from "./harness/suite.ts";
+import { openHostForwarder } from "./hub-enrollment-helpers.ts";
 import {
-  openHostForwarder,
   type Program,
   provisionAnchor,
   withProgram,
 } from "./hub-program-install.ts";
+import {
+  clockEffects,
+  hasEffectInFlight,
+  hasHarnessProbe,
+  stepWhileIdle,
+} from "./two-hosts-clock.ts";
 
 /** The Hub admits nothing in its first six minutes. */
 const HOLD_MS = 360_000;
@@ -91,9 +98,15 @@ export interface TwoHosts {
   readonly advance: (ms: number) => void;
   readonly now: () => number;
   /** Wait while a few minutes pass, so that what is tried again only after a
-   * minute is. They are fewer than a lease has. No minute passes between a
-   * claim and its result: it would end the deadlines of the agent's start. */
-  readonly inMinutes: <T>(awaited: Promise<T>) => Promise<T>;
+   * minute is. Each step stays below the harness handshake and Hub read
+   * deadlines, and pauses while a host probes its harness or works on an
+   * attempt or publication. Use `reconciling` when the forge accepted a write
+   * before the host lost its connection to the Hub and needs time to retry
+   * reporting it. */
+  readonly inMinutes: <T>(
+    awaited: Promise<T>,
+    options?: { readonly reconciling: Item },
+  ) => Promise<T>;
   /** Run the Hub on its stored data during `walk`, then stop or kill it. */
   readonly serve: (
     walk: () => Promise<void>,
@@ -110,9 +123,32 @@ export const withTwoHosts = (
     const { config, clock } = program;
     clock.movesTimers();
     await using world = await openFirstRun(suite, program);
+    // Outage walkthroughs keep the ordinary source-read collapse pause, as on main.
+    world.apis.start.preload = PRELOAD;
+    const { apis, forge, sources } = world;
+    // Serve drafts opened on the loopback forge so Hub pull-readiness reads
+    // confirm their closing lists instead of recording a 60 s closing-unread
+    // hold that blocks later automatic pickups.
+    apis.showPulls(
+      (number) => {
+        const pull = forge.pulls.find((one) => one.number === number);
+        if (!pull) return undefined;
+        const headRefOid = forge.head(pull.head);
+        return {
+          state: "OPEN",
+          isDraft: pull.draft,
+          headRefOid,
+          headRefName: pull.head,
+          headRef: { target: { oid: headRefOid, statusCheckRollup: null } },
+          baseRefOid: forge.baseSha,
+          baseRefName: pull.base,
+          mergeable: "UNKNOWN",
+        };
+      },
+      () => forge.pulls.map(({ number }) => number),
+    );
     using second = await openSecondHost(suite, program);
     await using link = await openHostForwarder();
-    const { sources } = world;
     Object.assign(sources.github, { pickupLabel: PICKUP_LABEL });
     await using anchor = await provisionAnchor(postgres);
     writeFileSync(config.recoveryUrlFile, anchor.writer);
@@ -139,21 +175,28 @@ export const withTwoHosts = (
       },
       advance,
       now: clock.now,
-      async inMinutes(awaited) {
-        let isOver = false;
-        const over = awaited.finally(() => {
-          isOver = true;
+      inMinutes: (awaited, options) => {
+        // Exempt only the already-sent writes of the named issue. A later
+        // admission, including one for the same issue, still holds the clock.
+        const reconciling = options && workIdOf(options.reconciling);
+        const existing =
+          reconciling === undefined
+            ? undefined
+            : new Set(
+                clockEffects(config.databasePath, clock.now())
+                  .filter(
+                    ({ workId, status }) =>
+                      workId === reconciling && status === "possibly-sent",
+                  )
+                  .map(({ reservation }) => reservation),
+              );
+        return stepWhileIdle(awaited, {
+          isBusy: () =>
+            hosts.some(isAtWork) ||
+            hasHarnessProbe(suite.scratch) ||
+            hasEffectInFlight(config.databasePath, clock.now(), existing),
+          advance,
         });
-        for (let minutes = 0; minutes < 4; ) {
-          // Time for a host to ask for its feed again: the Hub offers nothing
-          // to one that it has not heard for two minutes.
-          await Promise.race([over, Bun.sleep(8_000)]);
-          if (isOver) break;
-          if (hosts.some(isAtWork)) continue;
-          advance(60_000);
-          minutes += 1;
-        }
-        return await over;
       },
       serve: (walk, options) =>
         program.serve(

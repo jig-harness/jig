@@ -2,7 +2,10 @@
 // by provider group and per person, revocation, and the refusal page.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import type { WorkListReply } from "../../packages/protocol/src/contract/entry.ts";
+import type {
+  ViewerHelloReply,
+  WorkListReply,
+} from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { viewerCommands } from "../../packages/hub/src/program/viewer-commands.ts";
 import {
@@ -129,7 +132,8 @@ test("two groups never add up to a pair that neither gives", async () => {
     await both.read("/feed/work/show", "work.show", { workId: HIDDEN }),
   ).toEqual(refused(404, "not-found"));
   expect(await hold(both, ISSUE)).toEqual(refused(404, "not-found"));
-  expect(await hold(both, HIDDEN)).toMatchObject({ status: 200 });
+  // A hold, like every request on work, takes both rights in its repository.
+  expect(await hold(both, HIDDEN)).toEqual(refused(404, "not-found"));
   // A token cannot ask for the combination either.
   const asked = (repositories: string[]) =>
     both.read("/feed/tokens/issue", "viewer.token.issue", {
@@ -158,6 +162,56 @@ test("a group and the person's own terms never add up either", async () => {
     repositories: [SECRETS.repoId],
     capabilities: terms.capabilities,
   });
+});
+
+test("the repeat of a recorded request takes both rights in its repository", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings({ ...READERS, repositories: [SECRETS.repoId] });
+  await using hub = await openWork(scratch, { oidc });
+  storeOrders(hub);
+  await hub.admin.allowViewer(personal("mixed"));
+  const again = async () =>
+    hold(await signedIn(hub, "mixed", ["readers"]), ISSUE);
+  expect(await again()).toMatchObject({ status: 200 });
+  expect(await again()).toMatchObject({ status: 200 });
+  // Acts here and reads only elsewhere, through the group.
+  await hub.admin.allowViewer(
+    personal("mixed", { capabilities: ["work.operate"] }),
+  );
+  expect(await again()).toEqual(refused(404, "not-found"));
+});
+
+test("a page that asks learns where the person may read and not act", async () => {
+  using scratch = enrollmentScratch();
+  const { oidc } = oidcSettings(READERS, OPERATORS);
+  await using hub = await openWork(scratch, { oidc });
+  const rights = async (browser: SignedIn, asks: object) => {
+    const { status, payload } = await browser.read(
+      "/feed/hello",
+      "viewer.hello",
+      { clientKind: "browser", protocolVersions: [1] },
+      { "x-jig-active-work": "1", ...asks },
+    );
+    expect(status).toBe(200);
+    const hello = payload as unknown as ViewerHelloReply["payload"];
+    return [hello.repositories, hello.operateRepositories];
+  };
+  const asks = { "x-jig-operate-repositories": "1" };
+  const both = await signedIn(hub, "both", ["readers", "operators"]);
+  expect(await rights(both, asks)).toEqual([[WIDGETS.repoId], []]);
+  // A page from before the field refuses a reply that has it.
+  expect(await rights(both, {})).toEqual([[WIDGETS.repoId], undefined]);
+  await hub.admin.allowViewer(
+    personal("mixed", { repositories: [SECRETS.repoId] }),
+  );
+  const mixed = await signedIn(hub, "mixed", ["readers"]);
+  const [reads, acts] = await rights(mixed, asks);
+  expect([...(reads ?? [])].sort()).toEqual([SECRETS.repoId, WIDGETS.repoId]);
+  expect(acts).toEqual([SECRETS.repoId]);
+  // Who may act wherever they read is told nothing more.
+  await hub.admin.allowViewer(personal("own"));
+  const own = await signedIn(hub, "own");
+  expect((await rights(own, asks))[1]).toBeUndefined();
 });
 
 test("the group's `all` is what the Hub serves", async () => {
@@ -225,7 +279,7 @@ test.each([
   ["issuer", { issuer: "https://moved.example.test" }],
   ["groupClaim", { groupClaim: "roles" }],
 ])(
-  "another %s ends the provider's open sessions, and a start that changes nothing doesn't",
+  "another %s ends the provider's open sessions and their tokens, and a start that changes nothing doesn't",
   async (_setting, changed) => {
     using scratch = enrollmentScratch();
     const { settings, oidc } = oidcSettings(READERS);
@@ -238,7 +292,25 @@ test.each([
       "viewer.token.issue",
       issue("one").payload,
     );
+    // Somebody allowed by name has a token of a session, and one of the server.
+    const { viewer } = await hub.admin.allowViewer(personal("allowed"));
+    const { payload: made } = await (
+      await signedIn(hub, "allowed", ["readers"])
+    ).read("/feed/tokens/issue", "viewer.token.issue", issue("two").payload);
+    const given = await hub.admin.issueToken({
+      viewer,
+      tokenClass: "human-cli",
+      label: "server",
+      lifetimeMs: HOUR,
+    });
+    const named = () =>
+      Promise.all(
+        [made.token, given.token].map(
+          async (token) => (await hello(hub, bearer(token), "cli")).status,
+        ),
+      );
     await hub.restart();
+    expect(await named()).toEqual([200, 200]);
     expect((await member.me()).status).toBe(200);
     Object.assign(settings, changed);
     await hub.restart();
@@ -248,6 +320,7 @@ test.each([
     ).toBeGreaterThanOrEqual(401);
     const { sessionHash } = hub.hub.findToken(payload.tokenId) ?? {};
     expect(hub.hub.findSession(sessionHash ?? "")).toBeUndefined();
+    expect(await named()).toEqual([401, 200]);
     // A session that no provider opened is not concerned.
     const alice = { Cookie: `__Host-jig_session=${front.token}` };
     expect((await ask(hub, "auth", "/auth/me", alice)).status).toBe(200);
@@ -340,6 +413,17 @@ test("the command allows without a scope only a person of the provider", async (
     ["oidc-subject:one", { scope: null }],
   ] as const)
     expect(() => allow(viewer, more)).toThrow("invalid scope capabilities");
+  // Only a group of the provider puts anybody in a team.
+  for (const fleetScope of ["team-scoped", "owned"]) {
+    const scope = {
+      capabilities: ["fleet.read"],
+      repositories: [],
+      fleetScope,
+    };
+    expect(() => allow("oidc-subject:one", { scope })).toThrow(
+      "invalid scope fleetScope",
+    );
+  }
 });
 
 test("a name that is no digest revokes and allows nobody", async () => {
@@ -549,6 +633,49 @@ test("a narrowed mapping holds from the first request after the start, and raise
   // The same mapping again changes nobody.
   await hub.restart();
   expect(revisionOf(hub, "worker")).toBe(3);
+});
+
+test("turning company sign-in off ends every way in that it opened, also once it is on again", async () => {
+  using scratch = enrollmentScratch();
+  const { settings } = oidcSettings(READERS);
+  let on = true;
+  await using hub = await openWork(scratch, {
+    oidc: () => (on ? settings : undefined),
+  });
+  await hub.admin.allowViewer(personal("allowed"));
+  const browsers = [
+    await signedIn(hub, "allowed", ["readers"]),
+    await signedIn(hub, "member", ["readers"]),
+  ];
+  const headers: Record<string, string>[] = [];
+  for (const { read } of browsers) {
+    const { payload } = await read(
+      "/feed/tokens/issue",
+      "viewer.token.issue",
+      issue("cli").payload,
+    );
+    headers.push(bearer(payload.token));
+  }
+  const answers = async () => ({
+    sessions: await Promise.all(
+      browsers.map(async ({ me }) => (await me()).status),
+    ),
+    tokens: await Promise.all(
+      headers.map(async (proof) => (await hello(hub, proof, "cli")).status),
+    ),
+  });
+  expect(await answers()).toEqual({ sessions: [200, 200], tokens: [200, 200] });
+  const shut = { sessions: [401, 401], tokens: [401, 401] };
+  on = false;
+  await hub.restart();
+  expect(await answers()).toEqual(shut);
+  on = true;
+  await hub.restart();
+  expect(await answers()).toEqual(shut);
+  // Nobody was revoked: each signs in again and has what they had.
+  expect((await (await signedIn(hub, "allowed")).me()).status).toBe(200);
+  const member = await signedIn(hub, "member", ["readers"]);
+  expect((await member.me()).status).toBe(200);
 });
 
 test("a Hub without a provider keeps no mapping and signs nobody in", async () => {

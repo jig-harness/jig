@@ -1070,6 +1070,14 @@
         },
         "createdAtMs": {
           "$ref": "#/$defs/epochMs"
+        },
+        "authorTrust": {
+          "type": "string",
+          "enum": ["writer", "app", "outside", "unknown"]
+        },
+        "clipped": {
+          "type": "boolean",
+          "const": true
         }
       },
       "additionalProperties": false
@@ -1338,7 +1346,9 @@
         "fleet.read",
         "work.operate",
         "fleet.admin",
-        "work.merge"
+        "work.merge",
+        "hub.export",
+        "teams.configure"
       ],
       "type": "string"
     },

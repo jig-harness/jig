@@ -5,7 +5,13 @@ import { join } from "node:path";
 import type { SignInReport } from "../../identity/sign-in-report.ts";
 import { createScriptedClock } from "../../core/__tests__/scripted-clock.ts";
 import type { RawOidcResponse } from "../../oidc/transport.ts";
-import { type DoctorOptions, findingLine, signInFindings } from "../doctor.ts";
+import {
+  type DoctorOptions,
+  type HubAnswer,
+  jiraFindings,
+  signInFindings,
+} from "../doctor.ts";
+import { findingLine } from "../finding.ts";
 import { Refusal } from "../failure.ts";
 
 const ISSUER = "https://company.example.test";
@@ -16,6 +22,9 @@ const report: SignInReport = {
   names: [{ issuer: ISSUER, viewers: ["oidc:one"] }],
   frontViewers: ["front:owner@example.test"],
   groups: { signIns: 3, missing: 0, malformed: 0, "too-many": 0, unmapped: 0 },
+  letsIn: { groups: 1, people: 0 },
+  teams: [],
+  damagedTeams: [],
 };
 const discovery = {
   issuer: ISSUER,
@@ -117,6 +126,7 @@ test("a Hub that is set up right passes every check with one question to the pro
     "ok provider",
     "ok issuer",
     "ok front",
+    "ok people",
     "ok groups",
   ]);
   expect(findings[1]?.text).toEndWith(
@@ -144,6 +154,42 @@ test("the only grant for the front is named, since doctor does not know the owne
     level: "ok",
     text: "Nobody may come in through the front without signing in.",
   });
+});
+
+test("company sign-in that lets nobody in is a warning that names nobody and says what to do", async () => {
+  const none = { letsIn: { groups: 0, people: 0 } };
+  const people = async (world: World) =>
+    (await said(world)).findings.find(({ check }) => check === "people");
+  const empty = await people({ oidc: { groupGrants: [] }, report: none });
+  expect(empty).toEqual({
+    level: "warn",
+    check: "people",
+    text: "Company sign-in is on and lets nobody in: groupGrants is empty, and nobody is allowed by name. Add a group to groupGrants and restart the Hub, or allow a person by oidc-subject.",
+  });
+  // The settings have a group that the running Hub does not know of.
+  const waiting = await people({ report: none });
+  expect(waiting).toEqual({
+    level: "warn",
+    check: "people",
+    text: "Company sign-in is on and lets nobody in: the running Hub started without the groups that groupGrants has now, and nobody is allowed by name. Restart the Hub.",
+  });
+  // One way in is enough, and it is not told whose it is.
+  for (const letsIn of [
+    { groups: 0, people: 1 },
+    { groups: 2, people: 0 },
+  ])
+    expect(await people({ report: { letsIn } })).toEqual({
+      level: "ok",
+      check: "people",
+      text: `Company sign-in can let people in. Groups in groupGrants: ${letsIn.groups}. People allowed by name: ${letsIn.people}. Whether a group has members, and is sent, shows only when one of them signs in.`,
+    });
+  expect(await people({ report: { letsIn: undefined } })).toEqual({
+    level: "warn",
+    check: "people",
+    text: "The running Hub is of an earlier release and does not say whether company sign-in lets anybody in. Restart it with this release.",
+  });
+  // One that started without company sign-in is told to restart already.
+  expect(await people({ report: { ...none, issuer: null } })).toBeUndefined();
 });
 
 test("a name cannot steer the terminal it is told on", () => {
@@ -325,6 +371,23 @@ test.each<[what: string, world: World, says: string]>([
     "warn issuer: The running Hub started without company sign-in",
   ],
   [
+    "teams that show their members less than they say",
+    {
+      report: {
+        teams: [
+          { team: "north", withoutGrant: ["blue", "green"], gone: [] },
+          { team: "south", withoutGrant: [], gone: ["abc"] },
+        ],
+      },
+    },
+    'warn teams: north shows no machine to blue, green: groupGrants gives the group no "fleetScope": "team-scoped". south names machines that are no longer enrolled as shared ones: abc.',
+  ],
+  [
+    "a team whose stored record is damaged",
+    { report: { damagedTeams: ["north"] } },
+    "fail teams: The stored record of north is damaged, so the team shows no machine to anybody. Set the team again, or remove it.",
+  ],
+  [
     "a second person at the front",
     {
       report: {
@@ -393,6 +456,15 @@ test.each([
   },
 );
 
+test("a running Hub of an earlier release, which has no teams, is no fault", async () => {
+  const { teams: _teams, damagedTeams: _damaged, ...earlier } = report;
+  expect(
+    await wrong({
+      ask: async () => ({ ok: true, value: earlier as SignInReport }),
+    }),
+  ).toEqual([]);
+});
+
 test.each([
   ["a list", []],
   ["nothing", null],
@@ -433,4 +505,36 @@ test("a configuration that is no JSON is not quoted", async () => {
       text: "The configuration cannot be read as JSON.",
     },
   ]);
+});
+
+test("doctor names a stopped Jira project, and asks nothing where no Jira is read", async () => {
+  const file = join(directory, "jira.json");
+  const asked: string[] = [];
+  const said = async (settings: object, answer: HubAnswer) => {
+    writeFileSync(file, JSON.stringify(settings));
+    const findings = await jiraFindings(file, async (path) => {
+      asked.push(path);
+      return answer;
+    });
+    return findings.map(findingLine);
+  };
+  const jira = { sources: { jira: {} } };
+  const rows = [
+    { source: "10001", state: "another-hub", evidence: [{}], hint: "PROJ is." },
+    { source: "10002", state: "served" },
+    // Another Hub's pull request on GitHub: `list` alone tells of that.
+    { source: "a/b", state: "another-hub", otherHub: "hub-b", hint: "x" },
+  ];
+  for (const settings of [{}, { sources: {} }, { sources: null }])
+    expect(await said(settings, { ok: true, value: rows })).toEqual([]);
+  expect(asked).toEqual([]);
+  expect(await said(jira, { ok: true, value: rows })).toEqual([
+    expect.stringContaining("PROJ is."),
+  ]);
+  expect(await said(jira, { ok: true, value: [rows[1]] })).toEqual([]);
+  expect(await said(jira, { ok: false, code: "hub-unreachable" })).toEqual([
+    expect.stringContaining("(hub-unreachable)"),
+  ]);
+  writeFileSync(file, "no JSON");
+  expect(await jiraFindings(file)).toEqual([]);
 });

@@ -2,10 +2,11 @@
 // Merge use: Publish, Retry and Merge, and with the answer to a write whose
 // outcome nobody saw. Each is bound to what the item showed.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
-import { HubActions } from "./hub-actions.ts";
-import { kindOf } from "./inbox-words.ts";
+import { HubActions, mayOperate } from "./hub-actions.ts";
+import { kindOf, READY_FROM_WORK } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { MergeActions, type Withheld } from "./merge-actions.ts";
+import type { MergesAsked } from "./merges-asked.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { oneMoreRoundOf } from "./round-card.ts";
 import { relayHref } from "./routes.ts";
@@ -36,11 +37,13 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
         ? "Retry"
         : undefined;
     case "refused":
+    case "hold":
+    case "hold-result":
       return "Release";
     case "round":
       return "Round";
     case "merge-ready":
-      return "Merge";
+      return item?.inboxId.startsWith(READY_FROM_WORK) ? undefined : "Merge";
     case "unknown-write":
       return "Answer";
     default:
@@ -48,16 +51,18 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
   }
 }
 
-export function mayPress(state: LiveState, press: Press): boolean {
+export function mayPress(
+  state: LiveState,
+  press: Press,
+  repoId: string,
+): boolean {
   const { authority } = state;
   if (!authority) return false;
   const { capabilities, principalKind } = authority;
   if (press === "Merge") return capabilities.includes("work.merge");
   return (
-    capabilities.includes("work.operate") &&
-    (press === "Retry" || principalKind === "human") &&
-    ((press !== "Publish" && press !== "Answer") ||
-      capabilities.includes("work.read"))
+    mayOperate(state, repoId) &&
+    (press === "Retry" || principalKind === "human")
   );
 }
 
@@ -73,11 +78,17 @@ function settles(item: ViewerInboxItem) {
       ...(oneMore === undefined ? {} : { oneMore }),
     } as const;
   }
+  const kind = kindOf(item);
   return press === "Release"
     ? ({
         verb: "release",
         inboxId,
         ...(occurrenceId === undefined ? {} : { holdId: occurrenceId }),
+        ...(kind === "hold-result"
+          ? { releaseEffect: "publish-result" as const }
+          : kind === "hold"
+            ? { releaseEffect: "start-followup" as const }
+            : {}),
       } as const)
     : ({ verb: "retry", inboxId } as const);
 }
@@ -97,6 +108,7 @@ export class InboxSettlement {
     viewer: LiveViewer,
     recorded: (workId: string, press: Press, said?: string) => void,
     answered: () => void,
+    asked?: MergesAsked,
   ) {
     this.#viewer = viewer;
     this.#publication = new PublicationReview(viewer, (workId) =>
@@ -111,6 +123,7 @@ export class InboxSettlement {
       viewer,
       (workId) => recorded(workId, "Merge"),
       answered,
+      asked,
     );
     this.#write = new UnknownWrite(viewer, (workId, said) =>
       recorded(workId, "Answer", said),
@@ -198,8 +211,13 @@ export class InboxSettlement {
   ): ViewerRowUpdate | undefined {
     const { view, phase, scopeEpoch } = state;
     const row = item && view?.rows.get(item.workId);
+    const press = pressOf(item);
     const key =
-      item && !row && phase === "live" && mayPress(state, "Retry")
+      item &&
+      !row &&
+      phase === "live" &&
+      press !== undefined &&
+      mayPress(state, press, item.repoId)
         ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
         : undefined;
     if (this.#rowRead?.key === key) return row ?? this.#rowRead?.row;

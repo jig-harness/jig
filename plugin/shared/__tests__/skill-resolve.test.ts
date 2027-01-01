@@ -7,6 +7,7 @@ import {
   parseSkillName,
   resolveSkill,
   type SkillSearch,
+  settingsLayers,
   skillSearch,
 } from "../../../packages/harness/src/shared/skill-resolve.ts";
 
@@ -79,6 +80,18 @@ describe("resolveSkill", () => {
       JSON.stringify({ enabledPlugins: { "other@m": false } }),
     );
     expect(resolveSkill("other:fmt", rec)).toBeNull();
+  });
+
+  it("scans the cache of a plugins directory kept elsewhere", () => {
+    const file = skillAt(
+      ...["moved", "cache", "m", "apart", "1.0.0", "skills", "own"],
+    );
+    skillAt(
+      ...["claude", "plugins", "cache", "m", "apart", "1.0.0", "skills", "old"],
+    );
+    const moved = { ...search, pluginsDir: join(dir, "moved") };
+    expect(resolveSkill("apart:own", moved)).toBe(file);
+    expect(resolveSkill("apart:old", moved)).toBeNull();
   });
 
   it("finds another plugin's skill in the plugin cache", () => {
@@ -303,6 +316,68 @@ describe("resolveSkill against the install record", () => {
     mkdirSync(file, { recursive: true });
     writeFileSync(join(file, "SKILL.md"), "---\nname: x\n---\n");
     expect(resolveSkill("other:fmt", none)).not.toBeNull();
+  });
+});
+
+describe("settingsLayers", () => {
+  it.each<[string, string, Record<string, string>, string[]]>([
+    [
+      "a checkout",
+      "main",
+      {},
+      [
+        "home/.claude.json",
+        "home/.claude/.config.json",
+        "home/.claude/settings.json",
+        "main/.claude/settings.json",
+        "main/.claude/settings.local.json",
+        "main/.claude/settings.local.json",
+      ],
+    ],
+    [
+      "a subfolder of a linked worktree, with folders of its own",
+      "linked/pkg",
+      { CLAUDE_CONFIG_DIR: "conf", CLAUDE_CODE_USE_COWORK_PLUGINS: "true" },
+      [
+        "conf/.claude.json",
+        "conf/.config.json",
+        "conf/cowork_settings.json",
+        "linked/pkg/.claude/settings.json",
+        "linked/pkg/.claude/settings.local.json",
+        "main/.claude/settings.local.json",
+      ],
+    ],
+    [
+      "a subfolder of a home that is a repository",
+      "home/pkg",
+      {},
+      [
+        "home/.claude.json",
+        "home/.claude/.config.json",
+        "home/.claude/settings.json",
+        "home/pkg/.claude/settings.json",
+        "home/pkg/.claude/settings.local.json",
+        "home/pkg/.claude/settings.local.json",
+      ],
+    ],
+  ])("lists the files of %s, the winning one last", (_, at, env, files) => {
+    const base = join(dir, "layers");
+    for (const folder of ["main/.git", "home/.git", "home/pkg", "linked/pkg"])
+      mkdirSync(join(base, folder), { recursive: true });
+    writeFileSync(
+      join(base, "linked", ".git"),
+      `gitdir: ${join(base, "main", ".git", "worktrees", "linked")}\n`,
+    );
+    const search = skillSearch(join(base, at), {
+      HOME: join(base, "home"),
+      ...env,
+      ...(env.CLAUDE_CONFIG_DIR
+        ? { CLAUDE_CONFIG_DIR: join(base, "conf") }
+        : {}),
+    });
+    expect(
+      settingsLayers({ ...search, platform: "linux" }).map(({ file }) => file),
+    ).toEqual(files.map((file) => join(base, file)));
   });
 });
 

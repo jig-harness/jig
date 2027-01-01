@@ -26,6 +26,8 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
@@ -33,6 +35,7 @@ import {
   teamRoute,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
   trackerSubject,
 } from "../program/issue-offers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
@@ -41,12 +44,15 @@ import {
   forViewer,
   obstacleOf,
   offerObstacleAfterReading,
+  type OfferHub,
+  passedPulls,
   pullReaderOf,
   type RefusalReader,
 } from "./linked-pulls.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
-import { trackerPartition } from "../storage/records.ts";
+import type { SourceItemView } from "../storage/source-model.ts";
+import { canonicalJson, trackerPartition } from "../storage/records.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -97,10 +103,10 @@ export function dispatchTarget(
     );
   }
   const [, workspace, teamId, issueId] = workId.split(":");
-  const linear = source.linear;
+  const linear = trackerOf(source, workspace);
   if (
     !linear ||
-    workspace !== linear.organizationId ||
+    !workspace ||
     !teamId ||
     !issueId ||
     !sourceItemOf(workId) ||
@@ -121,7 +127,7 @@ export function dispatchTarget(
       sourceInstanceId: source.forgeId,
       repositoryId: repository.repositoryId,
     }),
-    label: linear.pickupLabel,
+    label: linear.readOnly ? undefined : linear.pickupLabel,
     refusal,
     linear: {
       subject: trackerSubject(workspace, teamId),
@@ -130,6 +136,8 @@ export function dispatchTarget(
       isRouted: team.labelled !== undefined,
       labelIssue: linear.labelIssue,
       startOf: linear.startOf,
+      isReadable: () => isTrackerReadable(linear),
+      readOnly: linear.readOnly,
     },
   };
 }
@@ -149,10 +157,7 @@ const routeRefused = (refusal: RouteRefusal) =>
  * `requireVisible` refuses a repository that the reader may not see, before
  * anything is said of the labels that lead there. */
 export async function routedTarget(
-  hub: Pick<
-    RecoveredHubStorage,
-    "offerObstacle" | "readUpToDate" | "sourceItem" | "linkedPullsInTheWay"
-  >,
+  hub: OfferHub & Pick<RecoveredHubStorage, "readUpToDate" | "sourceItem">,
   source: IssueSource,
   target: DispatchTarget,
   reader: RefusalReader,
@@ -226,7 +231,9 @@ export async function requireStartable(
 ) {
   if (!linear) return;
   const start = await linear.startOf?.(linear.teamId, linear.issueId, signal);
-  if (start === undefined) throw new RequestRefusal("dependency-unavailable");
+  // A tracker can answer for one issue and still refuse the Hub's other reads.
+  if (start === undefined || !linear.isReadable())
+    throw new RequestRefusal("dependency-unavailable");
   if (start !== "ready") throw new RequestRefusal(START_REFUSALS[start]);
 }
 
@@ -244,7 +251,7 @@ export async function labelLinear(
   signal: AbortSignal,
 ): Promise<"confirmed" | "unconfirmed" | undefined> {
   const { linear } = target;
-  if (!linear) return undefined;
+  if (!linear || linear.readOnly) return undefined;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(2_000)]);
   try {
     return (await linear.labelIssue?.(
@@ -294,7 +301,13 @@ export function mapDispatchRefusal(
   code: string,
   reason?: string,
 ): RequestRefusal {
-  if (code === "busy") return new RequestRefusal("hub-busy", 1_000);
+  if (code === "busy")
+    return new RequestRefusal(
+      "hub-busy",
+      1_000,
+      undefined,
+      reason && asSentence(reason),
+    );
   return new RequestRefusal(
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
     undefined,
@@ -376,10 +389,12 @@ function replyRecorded(
   },
   access: ReturnType<typeof accessFor>,
   nowMs: number,
-  linearPickupLabel?: "confirmed" | "unconfirmed",
+  linearPickupLabel: "confirmed" | "unconfirmed" | undefined,
+  unreadPulls: string | undefined,
 ) {
   return {
     status: 200,
+    ...(unreadPulls ? { unreadPulls } : {}),
     ...(linearPickupLabel ? { linearPickupLabel } : {}),
     message: {
       kind: "request.recorded" as const,
@@ -394,6 +409,22 @@ function replyRecorded(
       },
     },
   };
+}
+
+/** The revision that the person's page would show now. The dispatch reads the
+ * issue itself, which moves the revision also when nothing changed. */
+function revisionNow(
+  asked: number,
+  shown: SourceItemView | undefined,
+  read: SourceItemView | undefined,
+): number {
+  const facts = (item: SourceItemView) =>
+    canonicalJson({ ...item, evidenceRevision: 0, families: {} });
+  return shown?.evidenceRevision === asked &&
+    read &&
+    facts(shown) === facts(read)
+    ? read.evidenceRevision
+    : asked;
 }
 
 export function workDispatchActions(
@@ -421,6 +452,11 @@ export function workDispatchActions(
       if (!known.linear?.isRouted) requireVisible(repoName(known.repository));
 
       return await inTurn(async () => {
+        const reader = forViewer(
+          pullReaderOf(source),
+          access,
+          viewers.verifyAccess,
+        );
         const replayed = hub.findViewerDispatchReplay(
           access.principalId,
           message,
@@ -437,6 +473,7 @@ export function workDispatchActions(
             access,
             clock.wallMs(),
             await labelLinear(known, false, request.signal),
+            passedPulls(hub, reader, known.issue.work.workId),
           );
         }
         requireVisible(repoName(known.repository));
@@ -449,11 +486,6 @@ export function workDispatchActions(
           request.signal,
           AbortSignal.timeout(READ_MS),
         ]);
-        const reader = forViewer(
-          pullReaderOf(source),
-          access,
-          viewers.verifyAccess,
-        );
         const target = await routedTarget(
           hub,
           source,
@@ -466,6 +498,9 @@ export function workDispatchActions(
         const repo = repoName(repository);
         requireVisible(repo);
         await boundTarget(source, target);
+        const item = () =>
+          hub.sourceItem(issue.source.partition, issue.source.target);
+        const shown = item();
         const obstacle = await offerObstacleAfterReading(
           hub,
           reader,
@@ -473,6 +508,11 @@ export function workDispatchActions(
           signal,
         );
         if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
+        const expectedEvidenceRevision = revisionNow(
+          message.payload.expectedEvidenceRevision,
+          shown,
+          item(),
+        );
         requireDispatchHost(
           hostChoice(hub, clock.wallMs()).pick(
             repo,
@@ -509,6 +549,8 @@ export function workDispatchActions(
             base.holdLabels,
             base.holdLabelsObservedAtMs ?? clock.wallMs(),
           );
+        if (!isWorkReadable(source, issue.work.workId))
+          throw new RequestRefusal("dependency-unavailable");
         const offerId = random(16).toString("hex");
         const decision = await hub.dispatchViewerWork(
           {
@@ -523,6 +565,7 @@ export function workDispatchActions(
           },
           {
             message,
+            expectedEvidenceRevision,
             access,
             signal: request.signal,
             verify: () => viewers.verifyAccess(access),
@@ -547,6 +590,7 @@ export function workDispatchActions(
             viewers.verifyAccess(access).ok,
             request.signal,
           ),
+          passedPulls(hub, reader, issue.work.workId),
         );
       });
     },

@@ -22,7 +22,6 @@ import {
   synchronousValue,
   validDigest,
 } from "../recovery-log/integrity.ts";
-import type { RecoveryResult } from "../recovery-log/port.ts";
 import { advanceBurnTip, verifyJournalExtension } from "./burn.ts";
 import {
   changed,
@@ -43,6 +42,8 @@ import {
   sameTrackerWrite,
   withinFollowup,
 } from "./followup.ts";
+import { toldRefusal } from "./launch-payer.ts";
+import type { AskPayer } from "./stand-in.ts";
 import { reserveSpend, type SpendCaps } from "./launch-spend.ts";
 import { madeEffect } from "./publication.ts";
 import { checkDutyLease } from "./owner-leases.ts";
@@ -56,10 +57,10 @@ import {
 import {
   checkWorkReplay,
   conflict,
-  type grantStale,
   type KeyedRequest,
   replayIdentity,
   saveReplay,
+  type Signed,
   workAdmissionRefusal,
 } from "./replay.ts";
 import { spentEffectReceipt } from "./spent-effect-receipt.ts";
@@ -563,6 +564,7 @@ function newEffectRefusal(
   request: EffectReservation,
   successor: boolean,
   spendCaps: SpendCaps,
+  askPayer: AskPayer | undefined,
 ) {
   if (
     alreadyAsked(tx, request, successor) ||
@@ -571,13 +573,16 @@ function newEffectRefusal(
     !hasDraftPush(tx, request)
   )
     return conflict("effect-forbidden");
-  return reserveSpend(tx, spendCaps, request);
+  return (
+    askPayer?.(tx, request.target, request) ??
+    reserveSpend(tx, spendCaps, request)
+  );
 }
 
 type SignUnderFence = <T>(
   emit: () => T,
   host?: Omit<CheckedHost, "nowMs">,
-) => Promise<RecoveryResult<T> | typeof grantStale>;
+) => Promise<Signed<T>>;
 
 export function effectOperations(
   mutate: RecoveryMutation,
@@ -587,9 +592,22 @@ export function effectOperations(
   now: () => number,
   pickupLabels: readonly string[] = [],
   spendCaps: SpendCaps = new Map(),
+  /** Whether the Jira project of this work is stopped. */
+  isStopped: (db: Queries, workId: string) => boolean = () => false,
+  askPayer?: AskPayer,
 ) {
   const ready = (tx: Queries, input: EffectAttempt, target: EffectTarget) =>
     readyAttempt(tx, input, target, pickupLabels);
+  /** The refusal of a launch in a stopped project is final, so the dispatcher
+   * ends the attempt and takes its claim back. What was launched before goes on. */
+  const startableReservation = (tx: Queries, input: ConsumeEffect) => {
+    const checked = unspentReservation(tx, input);
+    return checked.ok &&
+      checked.effect.effect_kind === "launch" &&
+      isStopped(tx, input.workId)
+      ? conflict("stale-evidence")
+      : checked;
+  };
   const issuable = new WeakSet<AdmissionReceipt>();
   return {
     reserveEffect(
@@ -723,6 +741,7 @@ export function effectOperations(
             { ...request, nowMs },
             current.attempt.offer_boot !== input.boot,
             spendCaps,
+            askPayer,
           );
           if (refused) return refused;
           bindPublisherLease(tx, input, current.attempt.boot);
@@ -742,7 +761,7 @@ export function effectOperations(
           return { ...changed, value };
         },
         { retryKey: identity.key },
-      );
+      ).then(toldRefusal);
     },
     async consumeEffect(
       request: ConsumeEffect,
@@ -766,17 +785,20 @@ export function effectOperations(
         hostId,
         incarnation: boot,
       };
-      const result = await mutate("work", ["directory"], (tx, opId) => {
+      const decided = await mutate("work", ["directory"], (tx, opId) => {
         const input = decidedNow(request, now);
         const { nowMs } = input;
         const refusal = workAdmissionRefusal(tx, input, "continue");
         if (refusal) return refusal;
-        const checked = unspentReservation(tx, input);
+        const checked = startableReservation(tx, input);
         if (!checked.ok) return checked;
         const { effect } = checked;
         const target = parseStoredJson(effect.target_body) as EffectTarget;
         const current = ready(tx, input, target);
         if (!current.ok) return current;
+        // The setting, or who can start, may have changed since the reservation.
+        const unpaid = askPayer?.(tx, target, input);
+        if (unpaid) return unpaid;
         const targetRefusal = checkAdmissionTarget(
           tx,
           input,
@@ -826,6 +848,7 @@ export function effectOperations(
         });
         return { ...changed, value };
       });
+      const result = toldRefusal(decided);
       if (result.ok) issuable.add(result.value);
       return result;
     },

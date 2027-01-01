@@ -13,7 +13,7 @@ import { MODEL_TOKEN_PATTERN } from "../pickup/routing-fields.ts";
  * rather than a silent default.
  */
 import { isAbsolute, join } from "node:path";
-import { layersFingerprint } from "../config-layers.ts";
+import { layersFingerprint, sourceOf } from "../config-layers.ts";
 import { DecodeError, isDistinctNameList } from "../guards.ts";
 import {
   botEntries,
@@ -32,6 +32,10 @@ import {
   reviewerBotLogin,
   reviewerProfile,
 } from "../reviewer-profiles.ts";
+import {
+  DRIVE_JUDGMENT_FIELDS,
+  driveJudgmentConfig,
+} from "./judgment-policy.ts";
 import { attachedTree } from "./driven-branch.ts";
 import { codexPassArgsProblem } from "./codex-pass-args.ts";
 import { ghCall, git, gitCallTimeoutSeconds } from "./proc.ts";
@@ -53,12 +57,39 @@ export function readOptionalOverlay(): Record<string, unknown> {
   return value;
 }
 
-function section(name: string): Record<string, unknown> {
-  const value = readOptionalOverlay()[name];
+function section(
+  name: string,
+  values = readOptionalOverlay(),
+  source = configSource,
+): Record<string, unknown> {
+  const value = values[name];
   if (value === undefined || value === null) return {};
   if (typeof value !== "object" || Array.isArray(value))
-    throw new Error(`${name} must be an object: ${configSource(name)}`);
+    throw new Error(`${name} must be an object: ${source(name)}`);
   return value as Record<string, unknown>;
+}
+
+function policyFor(field: string, root?: string) {
+  return DRIVE_JUDGMENT_FIELDS.has(field) ? driveJudgmentConfig(root) : null;
+}
+
+/** The selected field in a drive's policy, or the ordinary overlay outside a drive. */
+export function driveOverlayValue(
+  sectionName: string,
+  key: string,
+  root?: string,
+): unknown {
+  const policy = policyFor(`${sectionName}.${key}`, root);
+  return policy === null
+    ? section(sectionName)[key]
+    : section(sectionName, policy.values, (field) => sourceOf(policy, field))[
+        key
+      ];
+}
+
+export function driveOverlaySource(field: string, root?: string): string {
+  const policy = policyFor(field, root);
+  return policy === null ? configSource(field) : sourceOf(policy, field);
 }
 
 /** A nonempty string field of one overlay section, if set. */
@@ -69,13 +100,23 @@ export function optionalOverlayString(
   return optionalString(sectionName, key);
 }
 
-function optionalString(sectionName: string, key: string): string | undefined {
-  const value = section(sectionName)[key];
+function optionalString(
+  sectionName: string,
+  key: string,
+  root?: string,
+  workingTree = false,
+): string | undefined {
+  const value = workingTree
+    ? section(sectionName)[key]
+    : driveOverlayValue(sectionName, key, root);
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string" || value.trim() === "")
-    throw new Error(
-      `${sectionName}.${key} must be a nonempty string: ${configSource(`${sectionName}.${key}`)}`,
-    );
+  if (typeof value !== "string" || value.trim() === "") {
+    const field = `${sectionName}.${key}`;
+    const source = workingTree
+      ? configSource(field)
+      : driveOverlaySource(field, root);
+    throw new Error(`${field} must be a nonempty string: ${source}`);
+  }
   return value;
 }
 
@@ -169,7 +210,7 @@ export function reviewerEvidence(): ReviewerEvidence {
     return reviewerProfile(reviewerApp())?.evidence ?? "sticky";
   if (!(REVIEWER_EVIDENCE as readonly string[]).includes(value))
     throw new DecodeError(
-      configSource("review.reviewer_evidence"),
+      driveOverlaySource("review.reviewer_evidence"),
       "$.review.reviewer_evidence",
       `must be one of ${REVIEWER_EVIDENCE.join(", ")} (got '${value}')`,
     );
@@ -238,7 +279,7 @@ export function skipNoticeMarker(): string {
 
 /** `review.bots` entries, else a known reviewer app's bot; else `undefined`. */
 export function reviewBotEntries(): (string | ReviewBot)[] | undefined {
-  const bots = section("review").bots;
+  const bots = driveOverlayValue("review", "bots");
   if (bots === undefined && reviewerProfile(reviewerApp()))
     return [reviewerBotLogin(reviewerApp())];
   if (!Array.isArray(bots)) return undefined;
@@ -262,7 +303,7 @@ export function reviewBots(): string[] {
  * it.
  */
 export function reviewSeverityFormats(): unknown {
-  return section("review").severity_formats;
+  return driveOverlayValue("review", "severity_formats");
 }
 
 /**
@@ -285,8 +326,17 @@ export function gatesCommand(): string | undefined {
  * `drive.validation_plan_command`: changed files on stdin (one per line), the
  * validation plan as JSON on stdout.
  */
-export function validationPlanCommand(): string | undefined {
-  return optionalString("drive", "validation_plan_command");
+export function validationPlanCommand({
+  workingTree = false,
+}: {
+  workingTree?: boolean;
+} = {}): string | undefined {
+  return optionalString(
+    "drive",
+    "validation_plan_command",
+    undefined,
+    workingTree,
+  );
 }
 
 /** `drive.load_guard_command`: waits until the machine can take heavy checks. */
@@ -301,7 +351,7 @@ export function loadGuardCommand(): string | undefined {
 export function changeAreasCatalogPath(
   root = consumerRoot(),
 ): string | undefined {
-  const path = optionalString("drive", "change_areas_catalog");
+  const path = optionalString("drive", "change_areas_catalog", root);
   if (path === undefined) return undefined;
   return isAbsolute(path) ? path : join(root, path);
 }
@@ -339,11 +389,11 @@ export const DEFAULT_PASS_TRANSPORT_RETRIES = 2;
 
 /** `drive.pass_deadline_retries`: whole number ≥ 0; `undefined` when not configured. */
 export function passDeadlineRetriesSetting(): number | undefined {
-  const value = section("drive").pass_deadline_retries;
+  const value = driveOverlayValue("drive", "pass_deadline_retries");
   if (value === undefined || value === null) return undefined;
   if (!Number.isSafeInteger(value) || (value as number) < 0)
     throw new DecodeError(
-      configSource("drive.pass_deadline_retries"),
+      driveOverlaySource("drive.pass_deadline_retries"),
       "$.drive.pass_deadline_retries",
       "must be a whole number of at least 0",
     );
@@ -352,11 +402,11 @@ export function passDeadlineRetriesSetting(): number | undefined {
 
 /** `drive.pass_transport_retries`: whole number ≥ 0; `undefined` when not configured. */
 export function passTransportRetriesSetting(): number | undefined {
-  const value = section("drive").pass_transport_retries;
+  const value = driveOverlayValue("drive", "pass_transport_retries");
   if (value === undefined || value === null) return undefined;
   if (!Number.isSafeInteger(value) || (value as number) < 0)
     throw new DecodeError(
-      configSource("drive.pass_transport_retries"),
+      driveOverlaySource("drive.pass_transport_retries"),
       "$.drive.pass_transport_retries",
       "must be a whole number of at least 0",
     );
@@ -365,11 +415,11 @@ export function passTransportRetriesSetting(): number | undefined {
 
 /** `drive.ci_repair_rounds`: whole number ≥ 0; `undefined` when not configured. */
 export function ciRepairRoundsSetting(): number | undefined {
-  const value = section("drive").ci_repair_rounds;
+  const value = driveOverlayValue("drive", "ci_repair_rounds");
   if (value === undefined || value === null) return undefined;
   if (!Number.isSafeInteger(value) || (value as number) < 0)
     throw new DecodeError(
-      configSource("drive.ci_repair_rounds"),
+      driveOverlaySource("drive.ci_repair_rounds"),
       "$.drive.ci_repair_rounds",
       "must be a whole number of at least 0",
     );
@@ -414,7 +464,7 @@ export const PASS_ARG_PATTERN =
  * is not here: `refusedPassArgs` refuses it wherever it stands. An option whose
  * value is optional (`--debug`, `--resume`) leaves a following dash word alone.
  */
-const VALUE_OPTIONS: ReadonlySet<string> = new Set([
+export const VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--add-dir",
   "--agent",
   "--agents",
@@ -560,11 +610,11 @@ export function armDriveSetting(): ArmDriveMode | undefined {
  * branch's protection). An empty list is a deliberate "none".
  */
 export function requiredChecksSetting(): string[] | undefined {
-  const value = section("ci").required_checks;
+  const value = driveOverlayValue("ci", "required_checks");
   if (value === undefined || value === null) return undefined;
   if (!isDistinctNameList(value))
     throw new Error(
-      `ci.required_checks must be a list of distinct nonempty check names: ${configSource("ci.required_checks")}`,
+      `ci.required_checks must be a list of distinct nonempty check names: ${driveOverlaySource("ci.required_checks")}`,
     );
   return value;
 }
@@ -641,7 +691,7 @@ export async function baseBranch(
       ],
       {
         cwd: root,
-        stderr: "ignore",
+        stderr: "pipe",
         ...definedFields({ timeoutSec }),
       },
     );
@@ -758,7 +808,7 @@ async function pullRequestBase(
     ["pr", "view", ...selector, "--json", "baseRefName,url"],
     {
       cwd: root,
-      stderr: "ignore",
+      stderr: "pipe",
       ...definedFields({ timeoutSec }),
     },
   );

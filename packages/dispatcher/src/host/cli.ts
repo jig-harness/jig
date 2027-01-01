@@ -17,6 +17,7 @@ import { writePrivate } from "../private-file.ts";
 import { accountWaits } from "./account-waits.ts";
 import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
+import { readFailures } from "./failures.ts";
 import { hostHub } from "./hub.ts";
 import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
@@ -28,18 +29,20 @@ import {
   openGroup,
   StillRunning,
 } from "./process.ts";
+import { pacePreparations } from "./write-pace.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
 import { accountWaitKey, quotaWindows, reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS, signInFile } from "./runners.ts";
 import { accountUses, followSignIns } from "./sign-in-moves.ts";
 import { openSlots } from "./slot.ts";
-import { hostUnit, REPLACED } from "./unit.ts";
+import { checkUnit, hostUnit, REPLACED } from "./unit.ts";
 
 const COMMANDS = [
   "run",
   "pause",
   "resume",
   "unit",
+  "failures",
   "report-limit",
   "clear-limit",
 ] as const;
@@ -67,8 +70,10 @@ type Effects = (
   | "ledger"
   | "finish"
   | "refuses"
+  | "discardUnfinishedAnswer"
   | "over"
   | "linear"
+  | "ownIssues"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
@@ -99,6 +104,7 @@ export async function follow(
   effects: Effects,
   file?: string,
 ): Promise<void> {
+  checkUnit(log);
   const signIn = takeSignIn();
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
@@ -108,6 +114,7 @@ export async function follow(
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
   limitAgents(config.agentLimits, log);
+  pacePreparations(config.preparationMiBPerSecond, log);
   await openGroup("check")?.clear(clock);
   const lifecycle = hostLifecycle(state, digest, clock, installed);
   const hub = hostHub(state, clock, {
@@ -217,6 +224,13 @@ function report(
   });
 }
 
+function printFailures(config: HostConfig) {
+  for (const failure of readFailures(config, clock.now(), (file) =>
+    console.error(`unreadable: ${file}`),
+  ))
+    console.log(JSON.stringify(failure));
+}
+
 function perform(
   command: Command,
   file: string,
@@ -226,6 +240,8 @@ function perform(
   switch (command) {
     case "report-limit":
       return report(config, reportOptions);
+    case "failures":
+      return printFailures(config);
     case "clear-limit":
       return clearLimit(config, reportOptions.runner);
     case "run":
@@ -249,7 +265,8 @@ function perform(
       const program = realpathSync(process.argv[1] ?? "");
       const runtime = [process.execPath, "--no-install", "--no-env-file"];
       const command = [...runtime, program, "run", "--config", resolve(file)];
-      process.stdout.write(hostUnit(command, join(config.state, "agent.env")));
+      const signInFile = join(config.state, "agent.env");
+      process.stdout.write(hostUnit({ command, program, signInFile }));
     }
   }
 }

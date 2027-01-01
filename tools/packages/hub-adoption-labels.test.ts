@@ -64,7 +64,8 @@ const threadsBeforeLaunch = (on: Adoption) => {
     on.store(),
     on.source.refresher,
     FORGE,
-    async () => undefined,
+    async () => ({ ok: true, value: undefined }),
+    on.scratch.clock.now,
   );
   assert(read);
   return read(String(REPO_ID), 7, MERGE, never);

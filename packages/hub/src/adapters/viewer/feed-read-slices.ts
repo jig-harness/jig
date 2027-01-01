@@ -1,7 +1,7 @@
 import type { ViewerSnapshotRequest } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../../storage/index.ts";
-import type { ReadTurn } from "../../storage/viewer-read.ts";
+import { type ReadTurn, goingPastDamage } from "../../storage/viewer-read.ts";
 import {
   type WorkRepository,
   workRepositoryMatches,
@@ -37,6 +37,15 @@ export interface FeedQuery {
   readonly repoId: string | null;
   readonly activeWork?: boolean;
 }
+export const queryOf = (
+  { views, repoFilter }: ViewerSnapshotRequest["payload"],
+  activeWork = false,
+): FeedQuery => ({
+  ...(activeWork && views.includes("work") ? { activeWork } : {}),
+  views: [...new Set(views)].sort((a, b) => a.localeCompare(b)),
+  repoId: repoFilter ?? null,
+});
+
 export interface FeedRead {
   readonly nowMs: number;
   readonly position: FeedPosition;
@@ -182,7 +191,10 @@ export function readChangesInSlices({
   }
 
   let moment = 0;
-  return storage.readViewer(
+  const readViewer = query.views.includes("work")
+    ? goingPastDamage(storage.readViewer)
+    : storage.readViewer;
+  return readViewer(
     () => {
       moment = now();
       if (

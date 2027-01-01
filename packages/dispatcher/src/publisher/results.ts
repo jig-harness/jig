@@ -8,6 +8,7 @@ import {
 } from "@jig/protocol/followup-writes";
 import {
   isWorkResultReply,
+  type WorkResultProposalPayload,
   type WorkResultRequest,
 } from "@jig/protocol/contract";
 import {
@@ -16,7 +17,8 @@ import {
   randomId,
 } from "@jig/protocol/hub-client";
 import { renderParkedDecision } from "../../../../plugin/shared/decisions/park.ts";
-import { digestOf, type PublicationClaim } from "./proposal.ts";
+import { digestOf, type Proposal, type PublicationClaim } from "./proposal.ts";
+import { NO_CONFLICT } from "./git.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import type {
   Asked,
@@ -33,6 +35,8 @@ import type { Measured } from "../host/usage.ts";
 export interface Reported {
   /** What the attempt used. */
   readonly measured?: Measured | undefined;
+  /** Told each time the disk took a note of what the publication waits for. */
+  readonly noted?: (() => void) | undefined;
 }
 
 /** What an attempt did to the pull request that its result names. A question
@@ -72,6 +76,9 @@ export function terminalResult(
     outcome: OUTCOMES[end.state],
     ...(claim.round && end.state === "failed" && comparisonMoved(end.reason)
       ? { roundComparisonMoved: true as const }
+      : {}),
+    ...(claim.round && end.state === "failed" && end.reason === NO_CONFLICT
+      ? { roundConflictGone: true as const }
       : {}),
     evidenceRevision: claim.evidenceRevision,
     ...(executionMeta ? { executionMeta } : {}),
@@ -144,6 +151,58 @@ export function measuredResult(
   };
 }
 
+const REVIEW_ANSWERS = {
+  fixed: "fixed",
+  replied: "answered",
+  deferred: "deferred",
+  "needs-human": "person",
+  rejected: "rejected",
+} as const;
+const THREAD_ID = /^[A-Za-z0-9._:/-]{1,128}$/;
+
+type ReviewAnswer = (typeof REVIEW_ANSWERS)[keyof typeof REVIEW_ANSWERS];
+
+function validReviewAnswer(
+  one: unknown,
+): { threadId: string; answer: ReviewAnswer } | undefined {
+  if (typeof one !== "object" || one === null) return undefined;
+  const { threadId, disposition } = one as Record<string, unknown>;
+  if (typeof threadId !== "string" || !THREAD_ID.test(threadId))
+    return undefined;
+  if (
+    typeof disposition !== "string" ||
+    !Object.hasOwn(REVIEW_ANSWERS, disposition)
+  )
+    return undefined;
+  return {
+    threadId,
+    answer: REVIEW_ANSWERS[disposition as keyof typeof REVIEW_ANSWERS],
+  };
+}
+
+/** Review thread answers for a review round only: id and disposition, never text
+ * or logins, one entry per thread (last wins) and capped at 200. Invalid entries
+ * are skipped so a report never fails. */
+function reviewAnswersOf(
+  claim: PublicationClaim,
+  proposal: Proposal,
+): WorkResultProposalPayload["reviewAnswers"] {
+  if (!claim.round || !("threadOutcomes" in proposal)) return undefined;
+  if (!Array.isArray(proposal.threadOutcomes)) return undefined;
+  const byThread = new Map<string, ReviewAnswer>();
+  for (const one of proposal.threadOutcomes) {
+    const valid = validReviewAnswer(one);
+    if (!valid) continue;
+    if (byThread.size >= 200 && !byThread.has(valid.threadId)) continue;
+    byThread.set(valid.threadId, valid.answer);
+  }
+  // An empty list says that the round answered none. Entries that can't be read
+  // say nothing.
+  if (byThread.size === 0 && proposal.threadOutcomes.length > 0)
+    return undefined;
+  return [...byThread].map(([threadId, answer]) => ({ threadId, answer }));
+}
+
 /** Build the keyed result once, so every retry sends the same payload. */
 export function proposalResult(
   request: Pick<
@@ -156,6 +215,7 @@ export function proposalResult(
 ): WorkResultRequest["payload"] {
   const { claim, proposal } = request;
   const preview = dashboardApproval && asked ? prepared.preview : undefined;
+  const reviewAnswers = reviewAnswersOf(claim, proposal);
   return {
     // The owner may turn the approval off while a proposal waits for it. That
     // is another report, and a key stands for one report.
@@ -186,6 +246,7 @@ export function proposalResult(
     ...("unrelatedChecks" in proposal && proposal.unrelatedChecks
       ? { unrelatedChecks: proposal.unrelatedChecks }
       : {}),
+    ...(reviewAnswers ? { reviewAnswers } : {}),
     summary: proposal.summary,
     completedAtMs: prepared.preparedAtMs,
   };
@@ -234,13 +295,33 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
   };
 }
 
-/** The same report for Hubs before a part of it: without the failed checks
- * found outside the change, without the lost caches, without the newer counts,
- * and without where the run took place. */
+/** The same report for Hubs before a part of it: without review answers,
+ * without the failed checks found outside the change, without the lost caches,
+ * without the newer counts, and without where the run took place. */
 function olderForms(
   payload: WorkResultRequest["payload"],
 ): WorkResultRequest["payload"][] {
-  if (!("unrelatedChecks" in payload) || !payload.unrelatedChecks)
+  if ("roundConflictGone" in payload && payload.roundConflictGone) {
+    const { roundConflictGone: _, ...rest } = payload;
+    const moved = { ...rest, roundComparisonMoved: true as const };
+    return [moved, ...countsAndPlace(moved)];
+  }
+  return withoutReviewAnswers(payload);
+}
+
+function withoutReviewAnswers(
+  payload: WorkResultRequest["payload"],
+): WorkResultRequest["payload"][] {
+  if (!("reviewAnswers" in payload) || payload.reviewAnswers === undefined)
+    return withoutUnrelatedChecks(payload);
+  const { reviewAnswers: _, ...known } = payload;
+  return [known, ...withoutUnrelatedChecks(known)];
+}
+
+function withoutUnrelatedChecks(
+  payload: WorkResultRequest["payload"],
+): WorkResultRequest["payload"][] {
+  if (!("unrelatedChecks" in payload) || payload.unrelatedChecks === undefined)
     return countsAndPlace(payload);
   const { unrelatedChecks: _, ...known } = payload;
   return [known, ...countsAndPlace(known)];

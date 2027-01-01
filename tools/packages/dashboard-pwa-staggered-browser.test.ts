@@ -32,6 +32,7 @@ import {
   advanceReleaseTime,
   cycleFeed,
   dashboardLoads,
+  instrumentStaggeredRelay,
   openCachedPage,
   type TestPage,
   waitForBuild,
@@ -56,20 +57,8 @@ beforeAll(async () => {
   await prepareProtocol();
   builtDir = mkdtempSync(join(tmpdir(), "jig-pwa-staggered-"));
   const { digest } = await buildPackage(ROOT, "packages/app", builtDir);
-  baseRelay = changedRelay(loadRelay(builtDir, digest), "", (app) => {
-    // Let the release policy see simulated time while the feed and its wake
-    // detector keep the real clock. The fixture updates the integrity hashes.
-    const adopter =
-      /^\/\/ packages\/app\/src\/sw-register\.ts\n[\s\S]+?(?=^\/\/ \S+\.ts\n)/m;
-    assert.match(app, adopter);
-    return app.replace(adopter, (code) => {
-      assert.match(code, /\bdeviceNow\(\)/);
-      return code.replaceAll(
-        "deviceNow()",
-        "(globalThis.staggeredReleaseNow?.() ?? deviceNow())",
-      );
-    });
-  });
+  const relay = loadRelay(builtDir, digest);
+  baseRelay = changedRelay(relay, "", instrumentStaggeredRelay);
 }, 120_000);
 
 afterAll(() => {
@@ -557,6 +546,14 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
     },
     { omitBuildHeader: () => headerless },
   );
+  const cleanUp = async () => {
+    await context.close();
+    stackA?.close();
+    stackB?.close();
+    await stackA?.stopHub();
+    await stackB?.stopHub();
+    proxy.close();
+  };
   try {
     const startBuild = relayBuildName(baseRelay);
     const nextRelay = changedRelay(
@@ -583,6 +580,18 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
     await openCachedPage(page, proxy.origin, startBuild);
     await page.getByText("Live", { exact: true }).waitFor();
     await page.waitForLoadState("load");
+
+    // Push visits also look up the registration: let them finish first.
+    await page
+      .waitForFunction(
+        () =>
+          document.documentElement.dataset.pushVisitsOpen === "0" ||
+          !Reflect.has(globalThis, "PushManager") ||
+          typeof Reflect.get(globalThis, "Notification") === "undefined",
+      )
+      .catch((cause) => {
+        throw new Error("Waiting for push visits to finish", { cause });
+      });
 
     // Assets move ahead to B while feed still announces A.
     await advanceReleaseTime(page, 10_500);
@@ -643,14 +652,11 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
     await waitForBuild(page, startBuild);
     await page.getByText("Live", { exact: true }).waitFor();
     expect(loads()).toBe(loadsBeforeRollback + 1);
-  } finally {
-    await context.close();
-    stackA?.close();
-    stackB?.close();
-    await stackA?.stopHub();
-    await stackB?.stopHub();
-    proxy.close();
+  } catch (error) {
+    await cleanUp().catch(() => undefined); // Keep the case's own error.
+    throw error;
   }
+  await cleanUp();
 }
 
 /**

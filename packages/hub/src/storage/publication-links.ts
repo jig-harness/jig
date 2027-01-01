@@ -55,12 +55,19 @@ function pullIdOf(row: LinkRow): string | undefined {
  * its number. The same number may exist in several repositories. */
 export type PublicationLinks = ReadonlyMap<string, readonly Link[]>;
 
+const newestLaunch = sql`(SELECT rowid FROM effect WHERE p=e.p AND work_id=e.work_id AND attempt_no=e.attempt_no
+          AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
+          ORDER BY json_extract(evidence,'$.startedAtMs') DESC,consumed_ms DESC,reservation DESC LIMIT 1)`;
+
 /** The takeovers of the requested issues are sought by binding in each
  * repository. Without statistics SQLite may instead build a temporary index
- * over all records, reading every one of them, so the index is named. */
+ * over all records, reading every one of them, so the index is named. With
+ * `isPast` nothing is told of the runs, as one of them may be damaged, and a
+ * damaged handover links nothing. */
 export function* publicationLinks(
   readRows: WorkReadRows,
   workIds: readonly string[],
+  isPast = false,
 ): Generator<void, PublicationLinks> {
   const requested = workIds.map((id) => [id, ...id.split(":")]);
   const rows = readRows<LinkRow>(sql`WITH requested AS MATERIALIZED (
@@ -87,6 +94,7 @@ export function* publicationLinks(
       FROM taken_rows AS e
       WHERE e.revision=(SELECT MAX(n.revision) FROM event_record AS n
         WHERE n.p=e.p AND n.family=e.family AND n.entity=e.entity)
+        ${isPast ? sql`AND json_valid(e.body)` : sql``}
     ), proven AS MATERIALIZED (
       SELECT e.rowid AS effect_row,e.work_id,e.p,e.attempt_no,${openedPullNumber} AS number
       FROM effect AS e WHERE ${openedPullEffect}
@@ -96,25 +104,24 @@ export function* publicationLinks(
       UNION ALL
       SELECT pull.id,pull.kind,e.effect_row
       FROM proven AS e JOIN requested_pulls AS pull ON pull.number=e.number
-      WHERE ${opensPullInRepo(sql`pull.forge`, sql`pull.repo`)}
+      WHERE ${opensPullInRepo(sql`pull.forge`, sql`pull.repo`, isPast)}
     ), opened AS (
       SELECT r.id AS requested_id,e.work_id,e.attempt_no,
         CASE WHEN r.kind='pull' THEN r.id END AS pull_id,${openedPullNumber} AS number,
         json_extract(e.target_body,'$.repo') AS repo,a.host_id,
         CASE WHEN r.kind<>'pull' THEN ${publicationBranch} END AS branch_target,
-        (SELECT rowid FROM effect WHERE p=e.p AND work_id=e.work_id AND attempt_no=e.attempt_no
-          AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
-          ORDER BY json_extract(evidence,'$.startedAtMs') DESC,consumed_ms DESC,reservation DESC LIMIT 1) AS launch
+        ${isPast ? sql`CAST(NULL AS INTEGER)` : newestLaunch} AS launch
       FROM matching AS r JOIN effect AS e ON e.rowid=r.effect_row JOIN attempt AS a
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
     )
     SELECT requested_id,opened.work_id AS work_id,pull_id,number,repo,host_id,branch_target,
-      NULL AS taken_p,NULL AS taken_item,${agentRunFields},0 AS taken_order,opened.attempt_no AS attempt_no
+      NULL AS taken_p,NULL AS taken_item,NULL AS taken_number,${agentRunFields},0 AS taken_order,opened.attempt_no AS attempt_no
     FROM opened LEFT JOIN effect ON effect.rowid=opened.launch
     UNION ALL
-    SELECT t.requested_id,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,NULL,NULL,NULL,1,0
+    SELECT t.requested_id,t.issue,NULL,NULL,t.repo,NULL,NULL,t.p,t.entity,
+      CAST(json_extract(t.entity,'$[1]') AS INTEGER),NULL,NULL,NULL,1,0
     FROM taken AS t
-    ORDER BY taken_order,taken_p,taken_item,work_id,attempt_no`);
+    ORDER BY taken_order,taken_p,taken_number,taken_item,work_id,attempt_no`);
   const byWork = new Map<string, Link[]>();
   for (const row of rows) {
     yield;

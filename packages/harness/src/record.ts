@@ -74,7 +74,8 @@ export const dependencyDirName = that(
 );
 export const programEntries = closed({ git: path }, { gh: path });
 
-const RECORD = closed(
+/** The whole record. The plugin's launcher reads the same one, and a test holds its fields to these. */
+export const RECORD = closed(
   {
     schema: literal(RECORD_SCHEMA),
     sequence: whole(1),

@@ -390,7 +390,8 @@ can be added post-cutover without breaking clients:
 
 1. **Closed read-versus-mutate viewer `capabilities[]`.** `viewer.hello`
    (`OP-VIEW-01`) returns a closed list of granted capability tokens
-   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`, `work.merge`).
+   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`, `work.merge`,
+   `hub.export`, `teams.configure`).
    Only a human with a recorded forge login may hold `work.merge`, and the
    Hub exposes it to their dashboard session.
    Operator mutation endpoints (`OP-VIEW-09`–`OP-VIEW-12`) enforce
@@ -418,7 +419,7 @@ can be added post-cutover without breaking clients:
 
 ### The API for agents
 
-Planned, not built. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
+`api.describe`, the calls about teams and the export are built. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
 says what it is for, which rules are defaults and which scenarios prove it. This
 section says how it goes over the wire.
 
@@ -430,7 +431,7 @@ and the [common rules](#common-schema-and-wire-rules).
 | Call | Route | Capability | Idempotency |
 | --- | --- | --- | --- |
 | `api.describe` | `POST /feed/api` | Any valid token | `read-idempotent` |
-| `export.start` | `POST /feed/export/start` | `hub.export`, and what [each collection](../hub-two-people.md#the-export) asks for | `keyed-replay` |
+| `export.start` | `POST /feed/export/start` | `hub.export`, and what [each collection](../hub-two-people.md#the-export) asks for | `read-idempotent` |
 | `export.page` | `POST /feed/export/page` | The same | `read-idempotent` |
 | `teams.list` | `POST /feed/teams/list` | `fleet.read` or `health.read` | `read-idempotent` |
 | `teams.history` | `POST /feed/teams/history` | `teams.configure` | `read-idempotent` |
@@ -440,47 +441,53 @@ and the [common rules](#common-schema-and-wire-rules).
 
 - **Proof.** `Authorization: Bearer` with a token of `OP-ID-13`, and nothing else:
   no session and no front, so no page can be made to send a team write.
-- **The new capabilities**, `hub.export` and `teams.configure`, join the closed
-  list of `viewer.hello`. A client that does not know a value refuses the whole
-  answer. So readers are upgraded before anybody is given one, as with
+- **The new capabilities:** `teams.configure` is in the closed list of
+  `viewer.hello`, and `hub.export` is to join it. A client that does not know a
+  value refuses the whole answer. So readers are upgraded before anybody is given one, as with
   `work.merge`. `teams.configure` is narrower than `fleet.admin`, which also
   covers a host's configuration and ownership (`OP-EXT-18`, `OP-EXT-19`).
   Neither includes the other.
 - **The description** is an [OpenAPI](https://spec.openapis.org/oas/v3.1.0) 3.1
-  document in the reply's payload, generated from the definitions in
-  `packages/protocol`. That version
+  document in the reply's payload, under `description`, generated from the
+  definitions in `packages/protocol`. Which calls a token can make is decided in
+  [`token-calls.ts`](../../packages/protocol/src/token-calls.ts), and a call that is
+  not decided there is refused to every token. That version
   uses the JSON Schema draft that the contract already uses.
-- **`export.start`** takes the collections and returns the header: schema
-  version, time, instance, the classes left out, a cursor for `viewer.changes`
-  and the first page cursor. It writes one history record.
-  **`export.page`** returns a `PagedCollection<T>` with at most 200 rows and 1 MiB,
-  within 5 seconds. Rows are ordered by their stable ID, and the cursor is bound as
-  [rule 6](#common-schema-and-wire-rules) says. A cursor ends one hour after
-  `export.start`. It pins no revision set: that is `OP-EXT-14`.
-- **The lane for exports** has two slots for the Hub and one for a viewer, apart
-  from the other viewer slots. A full lane answers `hub-busy` or `rate-limited`
-  with `retryMs`.
-- **A team** is `{ teamId, name, groups[], hostIds[], teamRevision }`: at most 200
-  teams, and 20 group values and 200 hosts in each. The team writes take a body
+- **`export.start`** takes the collections and returns the header: the export's
+  ID, the time, the grant, the classes left out, the usage withheld for want of
+  `health.read` and the first page cursor. It
+  writes one history record, and a repeated start is another export. A viewer has
+  12 starts an hour, counted since the Hub last started.
+  **`export.page`** returns at most 200 rows and 1 MiB, within 15 seconds, and no
+  count of what is left. Rows are ordered by their stable ID, and the cursor is
+  bound as [rule 6](#common-schema-and-wire-rules) says, and to its token. A
+  cursor ends one hour after `export.start`. It pins no revision set: that is
+  `OP-EXT-14`.
+- **The turns for exports** are two for the Hub and one for a viewer. Whoever
+  finds none is answered `hub-busy` or `rate-limited`, with `retryMs`. The read of
+  a page gives way to any other reader, and is then answered `hub-busy`.
+- **A team** is `{ teamId, groups[], hostIds[], teamRevision }`, and its `teamId` is
+  its name: at most 200 teams, and 20 group values and 200 hosts in each. The team writes take a body
   of up to 64 KiB, because 200 of the longest host IDs do not fit the 16 KiB of
   the other viewer calls. `teams.create` names no revision. `teams.replace` and
   `teams.remove` carry `expectedTeamRevision`, and a different one is
   `stale-revision`.
-- **`teams.list` and `teams.history`** return a `PagedCollection<T>` with at most 200
-  rows and 1 MiB. A page that reaches the size first ends there and has a cursor.
+- **`teams.list` and `teams.history`** return `teams[]` or `changes[]` and a
+  `nextCursor`, which is null on the last page, with at most 200 rows and 1 MiB. A page that reaches the size first ends there and has a cursor.
   The history keeps a write for 24 months, and the newest write of each team as
   long as the team exists.
 - **Order of the checks of a write:** the token and the current grant, then the
   `idempotencyKey`, then the revision, then the content. An unknown or revoked
-  host is `invalid-request`.
+  host is `invalid-request`, and its reason names the host. One person's tokens
+  make at most 60 writes of teams an hour; a further one is `rate-limited`.
 - **`dryRun: true`** runs the same checks and returns the difference. It
   uses up no key and writes no history record.
 - **The commit** goes through the directory and its recovery log, with the
   history record in the same transaction. Whoever it narrows gets a new
   `grantRevision` in every partition before the reply (`OP-EFF-07`).
 
-`jig hub api`, `jig hub export` and `jig hub teams` are clients of these calls,
-and use the definitions the description is made from.
+`jig hub api` and `jig hub teams` are clients of these calls, and use the
+definitions the description is made from. So will `jig hub export` be.
 
 ### Cutover hooks for shared scaffolding, per-model token metrics and learnings
 

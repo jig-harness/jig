@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { diskWaits } from "../../packages/dispatcher/src/host/disk-waits.ts";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
@@ -110,6 +111,7 @@ export function stubRunners(): AttemptRunners {
     accountWaiting: () => false,
     spendCapped: () => undefined,
     spendCapOn: () => undefined,
+    keptBackOf: () => undefined,
     capacityUntil: () => undefined,
     ready: async () => ({}),
     start: () => true,
@@ -135,6 +137,7 @@ export function openAttempts(
   world: Awaited<ReturnType<typeof openE2eWorld>>,
   harness: Parameters<typeof makeStubHarness>[3] = {},
   runnerChecks: Partial<AttemptRunners> = {},
+  publisherSleep?: Parameters<typeof hostEffects>[5],
 ) {
   const capture = join(world.dir, "worker-capture.json");
   const raw = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
@@ -152,12 +155,20 @@ export function openAttempts(
   const log = (event: string, details?: object) => {
     events.push({ event, ...(details ? { details } : {}) });
   };
-  const effects = hostEffects(config, state.current().hostId, hub, clock, log);
+  const effects = hostEffects(
+    config,
+    state.current().hostId,
+    hub,
+    clock,
+    log,
+    publisherSleep,
+  );
   const shutdown = new AbortController();
   const ports = {
     ...effects,
     config,
     hub,
+    disk: diskWaits(log, () => undefined, shutdown.signal),
     slots: openSlots(
       join(config.state, `${config.instance}.attempts`),
       join(config.state, `${config.instance}.attempt.json`),
