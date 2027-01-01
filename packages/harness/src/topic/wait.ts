@@ -191,18 +191,27 @@ const openIn = ({ open, openTasks = [] }: TopicWaited): StillOpen => ({
 const NOTHING: StillOpen = { questions: [], tasks: [] };
 const isOver = ({ questions, tasks }: StillOpen): boolean =>
   questions.length + tasks.length === 0;
-const listed = (one: string, names: readonly (string | number)[]): string =>
+const listed = (
+  one: string,
+  names: readonly (string | number)[],
+  [is, are] = ["is", "are"],
+): string =>
   names.length < 2
-    ? `${one} ${names.join("")} is`
-    : `${one}s ${names.slice(0, -1).join(", ")} and ${names.at(-1)} are`;
+    ? `${one} ${names.join("")} ${is}`
+    : `${one}s ${names.slice(0, -1).join(", ")} and ${names.at(-1)} ${are}`;
+const WERE: [string, string] = ["was", "were"];
+/** As of the Hub's check: what was read after it can have closed one. */
 const stillOpen = ({ questions, tasks }: StillOpen): string =>
   [
-    questions.length ? ` ${listed("Question", questions)} still open.` : "",
+    questions.length
+      ? ` ${listed("Question", questions, WERE)} still open at the Hub's check.`
+      : "",
     tasks.length
       ? ` ${listed(
           "Task",
           tasks.map((number) => `T${number}`),
-        )} still open.`
+          WERE,
+        )} still open at the Hub's check.`
       : "",
   ].join("");
 /** Whether the entry is about a task, whose number a question can have too. */
@@ -227,7 +236,7 @@ function toDo(entries: readonly Entry[], more: boolean): string {
       : []),
     ...(unclear.size
       ? [
-          `Your person did not understand question ${[...unclear].join(" and question ")}. Explain it where you talk with them.`,
+          `Explain question ${[...unclear].join(" and question ")} where you talk with your person.`,
         ]
       : []),
     ...(entries.some(isOfTask)
@@ -237,6 +246,7 @@ function toDo(entries: readonly Entry[], more: boolean): string {
       : []),
     ...(more ? ["There are more: run jig topic read answers."] : []),
     "Name this revision in your next write.",
+    "If the write says the revision is stale, read the topic again.",
   ].join(" ");
 }
 
@@ -263,18 +273,32 @@ function tasksSaid(done: readonly string[], words: readonly string[]) {
   ];
 }
 
-/** That the person answered, and why the wait ended then. Nothing where only
- * tasks were spoken of: none of that is an answer. */
+/** What the person did, and why the wait ended: that is as of the Hub's check,
+ * and what was read after it can be newer. Nothing where only tasks were spoken
+ * of. */
 function answeredWhy(
   entries: readonly Entry[],
   last: boolean | undefined,
   tasks: boolean,
 ): string {
   if (entries.every(isOfTask)) return "";
+  const has = (kind: string) => entries.some(({ what }) => what === kind);
+  const chosen = new Set(
+    entries.flatMap(({ what, number }) =>
+      what === "answered" ? [number] : [],
+    ),
+  );
+  const did = [
+    ...(chosen.size
+      ? [`answered question ${[...chosen].join(" and question ")}`]
+      : []),
+    ...(has("own-words") ? ["sent a message in their own words"] : []),
+    ...(has("explain") ? ["asks for an explanation"] : []),
+  ].join(" and ");
   const why = last
-    ? `no${tasks ? "thing" : " question"} that you waited for is open any more`
-    : "nothing more came for three minutes";
-  return `Your person answered, and ${why}. `;
+    ? `no${tasks ? "thing" : " question"} that you waited for was open any more`
+    : "nothing new had come for three minutes on what you waited for";
+  return `Your person ${did}. When the Hub checked, before these entries were read, ${why}. `;
 }
 
 /** Why the wait ended, and what the session does next. */

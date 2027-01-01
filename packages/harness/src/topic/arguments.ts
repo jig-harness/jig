@@ -32,21 +32,22 @@ A find that says "more" has not looked at every topic, even if it found none. Ru
 
 read answers prints what the person answered and said since you last read it, and then tells the
 Hub that you have it. An answer that "changes" an earlier one takes its place. An
-"explain" says that the person did not understand the question: explain it where you talk with them.
+"explain" asks for an explanation of the question: give it where you talk with them.
 A "task-done" says that the person did a task, on their word alone, and "task-words" is what they
 wrote about one. If "more" is true, run it again. Use --after to see answers after a revision without marking them received.
 
-wait stands until your person has answered, and nothing else runs meanwhile. Start it as the last
+wait stands until your person has said something, and nothing else runs meanwhile. Start it as the last
 thing you do, when you can go no further without an answer. Do not read in a loop:
   jig topic wait --lead lead-0123456789abcdef
-It ends three minutes after the last answer, so that answers given in a row come back together. Name
+It ends three minutes after the last thing they said, so that several in a row come back together. Name
 the questions and tasks that you need, such as wait D3 D4 T2, if you can go on without the others.
-A number alone is a question. Then it ends as soon as none of them is open, with 0 when there is an answer to act on and with 20 when there is
-no new answer to those. What was said to others then stays unread, and "say"
+A number alone is a question. Then it ends as soon as none of them is open, with 0 when there is something to act on and with 20 when there is
+nothing new on those. What was said to others then stays unread, and "say"
 tells you how to read it. It ends at the latest shortly before the token does, after a day,
 or after --for minutes. A Hub that is away for a while does not end it. Its one line of JSON
-has "end", "say" with what to do next, and in "entries" the answers that you have not read. The
-Hub then counts them as read, as after read answers. The exit code tells you how the wait ended:
+has "end", "say" with what to do next, and in "entries" what you have not read. The
+Hub then counts them as read, as after read answers. The exit code tells you how the wait ended,
+and "answered" stands for a message and a request for an explanation too:
   0   answered          20  questions-ended    21  time-limit
   22  lead-lost         23  access-lost        130 or 143  cancelled
 If another session takes the lead between reading the answers and confirming receipt, the printed

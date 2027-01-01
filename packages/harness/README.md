@@ -188,13 +188,13 @@ under *Tasks* in their Inbox, and ends when they press *Done* there.
 ### How a wait ends
 
 `jig topic wait` prints one line of JSON: `end`, `say` with the next act, and in
-`entries` the answers that no session has read yet, a hundred at most. The exit
-code tells the ends apart.
+`entries` what your person said that no session has read yet, a hundred at most.
+The exit code tells the ends apart.
 
 | `end` | Exit code | When |
 | --- | --- | --- |
-| `answered` | 0 | Three minutes after the last answer, so that several in a row come back together. A wait for named questions and tasks (`jig topic wait 3 T4 --lead <name>`) ends at once when none of them is open any more and one was answered or done. |
-| `questions-ended` | 20 | No question or task is open any more, and there is no new answer to one: it was withdrawn, has expired or was closed. What your person said to other questions is not printed and stays unread, and `say` tells how to read it. |
+| `answered` | 0 | Three minutes after the last answer, message or request for an explanation, so that several in a row come back together. A wait for named questions and tasks (`jig topic wait 3 T4 --lead <name>`) ends at once when none of them is open any more and your person said something new about one. |
+| `questions-ended` | 20 | No question or task is open any more, and there is nothing new from your person about one: it was withdrawn, has expired or was closed. What your person said to other questions is not printed and stays unread, and `say` tells how to read it. |
 | `time-limit` | 21 | 30 seconds before the token ends, after 24 hours, or after `--for <minutes>`. Act on the `entries` first. The same command goes on where this one stopped. |
 | `lead-lost` | 22 | Another session leads the topic. |
 | `access-lost` | 23 | The token was revoked, or the person lost the access. Nothing of the topic is shown. |
@@ -208,9 +208,9 @@ the wait has begun, a Hub that is away or restarts does not end it, and the time
 limit holds without the Hub. An answer that comes after the end is kept for the
 next wait, the next read or the next session.
 
-The Hub counts an answer as read only after the command has printed it and
+The Hub counts an entry as read only after the command has printed it and
 confirmed receipt. If the command is killed before confirmation, the next read
-shows the answer if it is still unread. When the Hub is away just then, the
+shows the entry if it is still unread. When the Hub is away just then, the
 command tries for at most two minutes more, also past `--for`.
 
 ## Refused hand-ins

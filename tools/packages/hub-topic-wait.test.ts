@@ -98,7 +98,9 @@ describe.each(ENGINES)("a wait on %s", (engine) => {
       more: false,
       open: [3],
     });
-    expect(shown.say).toContain("Question 3 is still open.");
+    expect(shown.say).toContain(
+      "Question 3 was still open at the Hub's check.",
+    );
     expect(through).toBe(shown.revision);
     // The revision is the one that the next write names.
     const { status } = await send(hub, agent, "topic.write", {
@@ -130,7 +132,7 @@ describe.each(ENGINES)("a wait on %s", (engine) => {
     // Nobody waits three minutes once nothing named is open.
     const { shown } = await session.end();
     expect(shown.end).toBe("answered");
-    expect(shown.say).toContain("no question that you waited for is open");
+    expect(shown.say).toContain("no question that you waited for was open");
     expect(shown.say).not.toContain("three minutes");
     expect(shown.entries.map(({ number }) => number)).toEqual([3, 1, 2]);
     expect(shown.open).toEqual([]);
