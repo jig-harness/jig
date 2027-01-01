@@ -1,9 +1,9 @@
 // Scope: until when a merge's follow-up waits for a request limit that a host
 // ran into. The host names the time when it gives the attempt back, and no host
 // is offered the follow-up before it.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
-import { canonicalJson } from "./records.ts";
+import { canonicalJson, jsonOrNone } from "./records.ts";
 
 /** One record for each attempt that a request limit ended. */
 export const FOLLOWUP_WAIT = "followup-wait";
@@ -14,7 +14,8 @@ const LEAST_WAIT_MS = 60_000;
  * again within an hour, so a later time is a host's mistake. */
 const MAX_FOLLOWUP_WAIT_MS = 24 * 60 * 60_000;
 
-const untilMs = sql`CAST(json_extract(body,'$.untilMs') AS INTEGER)`;
+const untilOf = (body: SQL) =>
+  sql`CAST(json_extract(${body},'$.untilMs') AS INTEGER)`;
 
 /** Keep the wait of an attempt whose lease its host gives back, or that lapsed
  * before the host could say so. Only the lapse can outlast the wait. The first
@@ -46,7 +47,7 @@ export function followupWaitUntil(
 ): number | undefined {
   const until = first<{ at: bigint | null }>(
     db,
-    sql`SELECT max(${untilMs}) AS at FROM event_record
+    sql`SELECT max(${untilOf(sql`body`)}) AS at FROM event_record
       WHERE p='work' AND family=${FOLLOWUP_WAIT} AND entity=${workId}`,
   )?.at;
   if (until == null) return undefined;
@@ -55,6 +56,8 @@ export function followupWaitUntil(
 }
 
 /** Clock boundaries that end a wait without a write. */
-export const followupWaitDeadlinesAfter = (nowMs: number) =>
-  sql`SELECT entity AS id,${untilMs} AS at FROM event_record
+export function followupWaitDeadlinesAfter(nowMs: number) {
+  const untilMs = untilOf(jsonOrNone(sql`body`));
+  return sql`SELECT entity AS id,${untilMs} AS at FROM event_record
     WHERE p='work' AND family=${FOLLOWUP_WAIT} AND ${untilMs}>${nowMs}`;
+}

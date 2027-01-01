@@ -3689,8 +3689,45 @@ stays in the Hub's history. The Hub needs no new schema for this.
 
 If an earlier attempt of an item is damaged, the export goes on. The copy names
 it as left out, and the log has `hub.export-left-out` with the work item and the
-attempt. Damage of an item itself or of its newest attempt still ends the export
-with an error, as it does the Work page.
+attempt. If the item itself or its newest attempt is damaged, the copy leaves
+the item's own row out too, and names it with the collection `work`. The last
+page of the items also names those that no list can show.
+
+#### An item that can't be read
+
+When a stored record of one work item is damaged, the Work page and `work.list`
+still show every other item. The damaged one says that Jig can't read it, and
+shows only its title, its number and the other plain facts of its source. A fact
+that can't be read is left out. It keeps its place in `work.list`. The page shows
+running work first and can't tell whether a damaged item runs, so there it
+stands behind that. A filter of `work.list` on a fact that can be read applies to
+a damaged item too. If nobody can tell whether a filter fits, the item is shown,
+but never as done, free or ready to merge. The log has `hub.work-unreadable` with
+the work item and its newest attempt, once an hour while somebody reads it. After
+the record is put right, the next read shows the item as before.
+
+If an item says so after you went back to an earlier release, change nothing in
+the store: that release may only not know the form in which the newer one wrote
+the record. Update to the newer release again, and the item is shown as before.
+
+An item whose revision can't be read is shown only if the Hub judged it at a
+known one. Otherwise no list has it, and the log names it. If its key or its
+repository is damaged, it is in no list and the log is silent too: the Hub can't
+tell what it is or who may see it.
+
+While the evidence of a launch with an unknown outcome can't be read, Health says
+that no work may begin, and none does: every decision to begin work ends on that
+record. A row whose review rounds rest on a damaged record shows none, and a
+damaged handover takes them from every row until it is whole. An issue whose
+damaged offer led to a pull request stays on the page of active work and is
+marked, as nobody can tell which pull request it was.
+
+Hold, stop, retry and merge still refuse a damaged item. The Inbox opened alone
+and the totals of past runs end with an error. So does every read when the disk
+or the database fails, or when the damage is in a record that several items
+share: the write that opened a pull request or a hold. A person's damaged request
+for one more round ends each read that shows a pull request. An order's damaged
+queue place ends the page of active work and a `work.list` by group.
 
 **Before you go back to an earlier release,** take `hub.export` and
 `teams.configure` out of every grant with `allow` while this release still runs,

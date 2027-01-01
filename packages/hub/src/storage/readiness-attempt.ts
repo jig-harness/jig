@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm/sql";
 import { latestWatermark } from "./source-fence.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import { first, type Queries } from "./connection.ts";
+import { jsonOrNone } from "./records.ts";
 import type { SourceItemRef, SourceTarget } from "./source-model.ts";
 
 export const READINESS_ATTEMPT = "readiness-attempt";
@@ -186,11 +187,12 @@ export const openPullsWithLatest = (family: string) =>
 /** Open pulls whose current unanswered run crosses its deadline after this time. */
 export function readinessDeadlinesAfter(fromMs: number, repairWaitMs?: number) {
   const waitMs = repairWaitMs ?? READINESS_UNANSWERED_MS;
-  const since = sql`json_extract(e.body,'$.since')`;
+  const body = jsonOrNone(sql`e.body`);
+  const since = sql`json_extract(${body},'$.since')`;
   const head =
     repairWaitMs === undefined
       ? sql`1`
-      : sql`i.head_sha=json_extract(e.body,'$.headSha')`;
+      : sql`i.head_sha=json_extract(${body},'$.headSha')`;
   return sql`
     SELECT i.p AS partition,i.item,${since}+${waitMs} AS at
     FROM ${openPullsWithLatest(READINESS_ATTEMPT)}

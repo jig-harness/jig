@@ -13,7 +13,11 @@ import type {
   WorkItems,
 } from "../../storage/index.ts";
 import type { SnapshotContent } from "../../storage/feed.ts";
-import { type ReadTurn, scanWork } from "../../storage/viewer-read.ts";
+import {
+  type ReadTurn,
+  goingPastDamage,
+  scanWork,
+} from "../../storage/viewer-read.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { createInboxItems, inboxStampOf } from "./inbox-items.ts";
 import { dashboardRows } from "./dashboard-roster.ts";
@@ -210,7 +214,11 @@ export function readWorkSnapshot(
   from?: PartStart,
 ) {
   let nowMs = 0;
-  return storage.readViewer(
+  // An Inbox alone has no place for an item that can't be read.
+  const readViewer = view.views.includes("work")
+    ? goingPastDamage(storage.readViewer)
+    : storage.readViewer;
+  return readViewer(
     () => (nowMs = moment()),
     async (read, turn): Promise<SnapshotRead> => {
       const position = read.feedPosition(nowMs, repositoryIds);
@@ -306,7 +314,8 @@ export function readWorkSnapshot(
         position,
         repositoryIds,
         rows: storedRows(rows),
-        activeUntil: active?.deadline,
+        // A page that went past damage is not told as current, so it is read again.
+        activeUntil: read.damaged?.size ? 0 : active?.deadline,
         ...(active && rest ? { members: [...active.members] } : {}),
         ...(rest ? { rest } : {}),
         // The first part has the Inbox of the whole snapshot.

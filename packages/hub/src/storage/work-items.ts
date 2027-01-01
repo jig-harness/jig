@@ -10,6 +10,15 @@ import {
   type WeightedLane,
 } from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import {
+  checkedAt,
+  itemPastDamage,
+  linkedRunOf,
+  listedRevision,
+  peerOf,
+} from "./damaged-work.ts";
+import { pastDamage } from "./past-damage.ts";
+import type { LostFact } from "./plain-item.ts";
 import { type AskedRetryView, askedRetryField } from "./asked-retries.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { type PullRounds, roundView } from "./drive-rounds.ts";
@@ -22,7 +31,6 @@ import {
 import { completeWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 import {
   type AgentRun,
-  agentRunOf,
   managedPulls,
   type SharedPullOpenings,
   openedPullsIn as readOpenedPullsIn,
@@ -53,17 +61,20 @@ import {
   type WorkAttempt,
 } from "./work-attempt.ts";
 import {
-  groupCandidates,
   isOpen,
   readWorkGroups,
-  refsIn,
-  workFromRefs,
   type WorkGroup,
   type WorkGroupCounts,
   type WorkGroupScope,
   type WorkGroupSelection,
   type WorkGroups,
 } from "./work-groups.ts";
+import {
+  candidateFacts,
+  type CandidateRow,
+  candidateWindow,
+  mayLinkIssues,
+} from "./candidate-window.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import {
   trackerKeysOf,
@@ -83,6 +94,10 @@ export type { SettledPull } from "./work-publication.ts";
 export interface WorkItem extends PullState, PullRounds, Unoffered {
   readonly workId: string;
   readonly item: SourceItemView;
+  /** A stored record of it is damaged: only its plain columns are here. */
+  readonly unreadable?: true;
+  /** Which of them can't be read either. */
+  readonly lost?: ReadonlySet<LostFact>;
   /** Open at its source, or with an open attempt. */
   readonly open: boolean;
   readonly group?: WorkGroup;
@@ -180,7 +195,7 @@ export interface WorkCandidate {
   readonly pickupPosition?: number | null;
 }
 
-interface WorkListRead {
+export interface WorkListRead {
   readonly linkedRepositories: readonly WorkRepository[];
   readonly rejectOverflow?: boolean;
   readonly groups?: WorkGroupSelection;
@@ -210,51 +225,6 @@ interface SearchableItem {
 interface CandidateFilter {
   readonly linkedIssueRepositories: readonly WorkRepository[] | undefined;
   matches(item: SearchableItem, mayHaveLinkedIssues: boolean): boolean;
-}
-
-// Pulls may have an issue link from a dispatcher, without a source edge.
-const mayLinkIssues = (repositories: readonly WorkRepository[]) => {
-  const visiblePeer = sql`peer.source_kind='issue' AND ${within(repositories, "peer")}`;
-  return sql`(i.source_kind='pull' OR EXISTS (
-    SELECT 1 FROM item_edge e JOIN source_item peer ON peer.p=e.peer_p AND peer.item=e.peer
-      WHERE e.p=i.p AND e.item=i.item AND e.relation<>'blocked-by' AND ${visiblePeer}
-    UNION ALL
-    SELECT 1 FROM item_edge e JOIN source_item peer ON peer.p=e.p AND peer.item=e.item
-      WHERE e.peer_p=i.p AND e.peer=i.item AND e.relation<>'blocked-by' AND ${visiblePeer}
-  ))`;
-};
-
-function candidateWindow(
-  running: readonly SourceItemRef[],
-  closedSinceMs: number | undefined,
-  selection: WorkListRead | undefined,
-  groups: WorkGroups | undefined,
-) {
-  if (selection?.refs)
-    return { source: workFromRefs(selection.refs), allowed: sql`1` };
-  const scope = selection?.groups;
-  const groupRefs = groupCandidates(scope, groups);
-  const open = selection?.endedOnly
-    ? sql`0`
-    : groupRefs
-      ? sql`${isOpen} AND ${refsIn(groupRefs.values())}`
-      : isOpen;
-  const includeEnded = !scope || scope.selected === "active";
-  const source =
-    groupRefs && closedSinceMs === undefined
-      ? workFromRefs(
-          new Map([
-            ...groupRefs,
-            ...(includeEnded ? running : []).map(
-              (ref) => [workIdOf(ref) ?? "", ref] as const,
-            ),
-          ]).values(),
-        )
-      : sql`source_item AS i`;
-  const ended = includeEnded
-    ? sql`NOT ${isOpen} AND (i.closed_ms>=${closedSinceMs ?? null} OR ${refsIn(running)})`
-    : sql`0`;
-  return { source, allowed: sql`((${open}) OR (${ended}))` };
 }
 
 export function workItemOperations(
@@ -507,7 +477,45 @@ export function workItemOperations(
     return found && { ...found, changed: sourceChangedAt(db, partition, item) };
   }
 
-  function load(
+  /** The other end of a link. The right to see it is asked of its repository
+   * before anything of it is decoded, so that damage of what somebody may not
+   * see changes nothing for them. */
+  function visiblePeer(
+    ref: SourceItemRef,
+    repositoryIds: readonly WorkRepository[],
+  ): SourceItemView | undefined {
+    const { partition, item } = ref;
+    const known = itemFacts(db)?.items.get(sourceKey(partition, item));
+    const row =
+      known === undefined
+        ? first<{ repo: unknown }>(
+            db,
+            sql`SELECT repo FROM source_item WHERE p=${partition} AND item=${item}`,
+          )
+        : known?.row;
+    return row &&
+      workRepositoryContains(
+        repositoryIds,
+        partition,
+        row.repo as string | null,
+      )
+      ? peerOf(db, ref, () => sourceItem(partition, item))
+      : undefined;
+  }
+
+  const load = (...asked: Parameters<typeof loadRecords>) => {
+    const [workId, ref, sourceChangedMs, sourceOpen] = asked;
+    return itemPastDamage(
+      db,
+      { workId, ref, sourceChangedMs, sourceOpen },
+      () => loadRecords(...asked),
+      () => sourceItem(ref.partition, ref.item),
+      () => orderOf(workId)?.order,
+      now(),
+    );
+  };
+
+  function loadRecords(
     workId: string,
     ref: SourceItemRef,
     sourceChangedMs: number,
@@ -608,22 +616,18 @@ export function workItemOperations(
       groups,
     );
     let revision = 0;
-    const rows = db.all<{
-      p: string;
-      item: string;
-      evidence_rev: bigint;
-      changed: bigint | null;
-      open: bigint;
-      repo: string;
-      title: string | null;
-      issue_key: string | null;
-      pr_number: bigint | null;
-      epic_id: string | null;
-      may_link: bigint;
-      priority: bigint | null;
-      closed_ms: bigint | null;
-      readiness_expires: bigint | null;
-    }>(
+    const rows = db.all<
+      {
+        p: string;
+        item: string;
+        evidence_rev: bigint;
+        changed: bigint | null;
+        open: bigint;
+        repo: string;
+        may_link: bigint;
+        readiness_expires: bigint | null;
+      } & CandidateRow
+    >(
       sql`SELECT i.p,i.item,i.evidence_rev,${changeField(db, search)},
           ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
           ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM ${source}
@@ -637,14 +641,9 @@ export function workItemOperations(
         changed,
         open,
         repo,
-        title,
-        issue_key,
-        pr_number,
-        epic_id,
         may_link,
-        priority,
-        closed_ms,
         readiness_expires,
+        ...facts
       }) => {
         const ref = { partition: p, item };
         const workId = workIdOf(ref);
@@ -653,20 +652,18 @@ export function workItemOperations(
           (open === 1n && groups?.representedByPull.has(workId))
         )
           return [];
-        revision = Math.max(
-          revision,
-          storedInteger(evidence_rev, "source_item.evidence_rev", 1),
-        );
+        const listedAt = listedRevision(db, workId, evidence_rev);
+        if (listedAt === undefined) return [];
+        revision = Math.max(revision, listedAt);
+        const { searched, isLost, ...known } = candidateFacts(facts);
         if (
           search &&
+          !isLost &&
           !search.matches(
             {
               partition: p,
               repositoryId: repo,
-              ...(title === null ? {} : { title }),
-              ...(issue_key === null ? {} : { issueKey: issue_key }),
-              ...(epic_id === null ? {} : { epicId: epic_id }),
-              ...(pr_number === null ? {} : { prNumber: Number(pr_number) }),
+              ...searched,
             },
             may_link === 1n,
           )
@@ -680,9 +677,7 @@ export function workItemOperations(
             workId,
             changed,
             sourceOpen: open === 1n,
-            priority: priority === null ? null : Number(priority),
-            prNumber: pr_number === null ? null : Number(pr_number),
-            closedAtMs: closed_ms === null ? null : Number(closed_ms),
+            ...known,
             readinessExpires: readiness_expires,
           },
         ];
@@ -726,8 +721,7 @@ export function workItemOperations(
       : undefined;
     const newestRead = ({ ref, readinessExpires }: Candidate) => {
       if (readinessExpires === null || readinessExpires <= nowMs) return 0;
-      const item = sourceItem(ref.partition, ref.item);
-      return item ? (pullJudgment(db, item, nowMs)?.checkedAtMs ?? 0) : 0;
+      return checkedAt(db, () => sourceItem(ref.partition, ref.item), nowMs);
     };
     const byId = new Map(
       matching.map((candidate) => [candidate.workId, candidate]),
@@ -796,9 +790,12 @@ export function workItemOperations(
         ...(selected ? { remaining: selected.remaining } : {}),
       },
       records: () =>
-        shown.length ? recordedWork(workIds, !options) : undefined,
+        shown.length && !pastDamage(db)
+          ? recordedWork(workIds, !options)
+          : undefined,
+      // Past damage each item reads its own, so that a damaged one is alone.
       publications: () =>
-        shown.length && options
+        shown.length && options && !pastDamage(db)
           ? publicationLinks(readRows, workIds)
           : undefined,
       links: (managed: PublicationLinks | undefined) =>
@@ -922,16 +919,8 @@ export function workItemOperations(
         const links: LinkedItem[] = [];
         let unseenBlocker = false;
         for (const link of itemLinks(db, partition, item)) {
-          const peer = sourceItem(link.peer.partition, link.peer.item);
-          if (
-            peer &&
-            workRepositoryContains(
-              repositoryIds,
-              peer.partition,
-              peer.repositoryId,
-            )
-          )
-            links.push({ ...link, peer });
+          const peer = visiblePeer(link.peer, repositoryIds);
+          if (peer) links.push({ ...link, peer });
           else if (
             link.relation === "blocked-by" &&
             link.direction !== "incoming"
@@ -942,27 +931,21 @@ export function workItemOperations(
         const id = workIdOf(ref);
         const published = managedPulls(db, ref).flatMap(
           ({ workId, attempt, pullId, hostId, repoId }): PublishedLink[] => {
+            const other = sourceItemOf(id === pullId ? workId : pullId);
+            const peer = other && visiblePeer(other, repositoryIds);
+            if (!peer) return [];
             const agentRun =
               attempt === undefined
                 ? undefined
-                : agentRunOf(db, workId, attempt);
-            const other = sourceItemOf(id === pullId ? workId : pullId);
-            const peer = other && sourceItem(other.partition, other.item);
-            return peer &&
-              workRepositoryContains(
-                repositoryIds,
-                peer.partition,
-                peer.repositoryId,
-              )
-              ? [
-                  {
-                    peer,
-                    repoId,
-                    ...(hostId === undefined ? {} : { hostId }),
-                    ...(agentRun ? { agentRun } : {}),
-                  },
-                ]
-              : [];
+                : linkedRunOf(db, workId, attempt);
+            return [
+              {
+                peer,
+                repoId,
+                ...(hostId === undefined ? {} : { hostId }),
+                ...(agentRun ? { agentRun } : {}),
+              },
+            ];
           },
         );
         return { links, unseenBlocker, published };

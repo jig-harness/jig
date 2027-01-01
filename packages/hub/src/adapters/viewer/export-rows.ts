@@ -142,10 +142,18 @@ export function* itemEntries(
   collections: readonly ExportCollection[],
   access: ViewerAccess,
   after: number,
+  isDamaged = false,
 ): Generator<readonly Entry[]> {
   const { workId } = item;
   if (after < 0 && collections.includes("work"))
-    yield [{ place: 0, sent: { row: exportRow("work", item) } }];
+    yield [
+      {
+        place: 0,
+        sent: isDamaged
+          ? { leftOut: { workId, collection: "work" } }
+          : { row: exportRow("work", item) },
+      },
+    ];
   if (!attemptsOf || after === ATTEMPTS) return;
   let place = ATTEMPTS;
   let attempt: number | undefined;

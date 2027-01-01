@@ -9,6 +9,7 @@ import type {
 } from "@jig/protocol/contract";
 import { carriedLabel } from "../../../../../plugin/shared/pr-labels/projection.ts";
 import type { WorkItem } from "../../storage/index.ts";
+import { answerPastDamage } from "./unreadable-filter.ts";
 
 type Row = ViewerRowUpdate;
 type Filter = Required<WorkListFilter>;
@@ -170,7 +171,10 @@ export function matches(
 ): boolean {
   const passes = <Field extends keyof Filter>(field: Field) => {
     const wanted = filter[field] as Filter[Field] | undefined;
-    if (wanted === undefined || RULES[field](row, wanted, work)) return true;
+    if (wanted === undefined) return true;
+    const answer = answerPastDamage(field, wanted, work);
+    if (answer !== undefined) return answer;
+    if (RULES[field](row, wanted, work)) return true;
     if (!linkedTitles || typeof wanted !== "string") return false;
     const issues = row.linkedIssues ?? [];
     if (field === "titleContains")

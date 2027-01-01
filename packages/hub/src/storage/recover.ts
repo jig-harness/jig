@@ -58,6 +58,7 @@ import { type PushTransitionKeys, pushTransitionReads } from "./push-seed.ts";
 import { changeKind, RefusedChange } from "./refused-change.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
 import type { RowWrite } from "./row-changes.ts";
+import type { UnreadableWork } from "./past-damage.ts";
 import { type RecoveryStore, sqliteStore } from "./recovery-store.ts";
 import { readDecisionTime, readPosition } from "./recovery-position.ts";
 
@@ -72,6 +73,8 @@ export interface HubRecoveryOptions {
   readonly start?: { readonly hubDigest: string; readonly cleanStop: boolean };
   /** The cause, and the partition and entry it concerns when one is known. */
   readonly onFailure?: (error: unknown, context?: FailureContext) => void;
+  /** Told of a work item with a damaged record that a list has gone past. */
+  readonly onUnreadableWork?: (found: UnreadableWork) => void;
   /** A rehearsal that succeeded shows what the recovery would leave. */
   readonly onRehearsed?: (read: Queries) => void;
   /** Told of the new fence once the log has confirmed it, before this recovery

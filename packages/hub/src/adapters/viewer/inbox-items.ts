@@ -721,6 +721,10 @@ function independentInbox(
   return subjects;
 }
 
+/** The cards of a damaged item can't be told, so its row stands for them. */
+const unreadableIn = (works: ReadonlyMap<string, WorkItem | undefined>) =>
+  [...works].flatMap(([workId, work]) => (work?.unreadable ? [workId] : []));
+
 export function createInboxItems({
   storage,
   repositories,
@@ -885,15 +889,17 @@ export function createInboxItems({
       yield* prepareFrom(storage, candidates, index);
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
-      if (!work || !repoId) continue;
+      if (!work || !repoId || work.unreadable) continue;
       const shown = withoutNames(work, access, repoId);
       found.push(...workEntries(shown, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)
-      found.forEach(({ item }) => {
-        attention.add(item.workId);
-      });
+      [...found.map(({ item }) => item.workId), ...unreadableIn(works)].forEach(
+        (workId) => {
+          attention.add(workId);
+        },
+      );
     const reusableSubjects = independentInbox(managedPulls, attention, works);
     const entries = withSharedCards(found);
     entries.sort(

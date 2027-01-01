@@ -111,6 +111,7 @@ import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { hubExportHandlers } from "../viewer/hub-export.ts";
 import { EXPORT_LOG_EVENTS, logLeftOut } from "./export-log.ts";
+import { UNREADABLE_WORK_EVENTS } from "./unreadable-work-log.ts";
 import { LOOP_STALL_LOG_EVENTS, loopStallLog } from "./loop-stall-log.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 import {
@@ -907,6 +908,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         ...SIGN_IN_LOG_EVENTS,
         ...RUN_OUT_LOG_EVENTS,
         ...EXPORT_LOG_EVENTS,
+        ...UNREADABLE_WORK_EVENTS,
         ...DEFECT_LOG_EVENTS,
         ...ADOPTION_LOG_EVENTS,
         "hub.unknown-write-found": { reservationId: "identifier" },

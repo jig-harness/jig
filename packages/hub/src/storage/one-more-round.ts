@@ -5,11 +5,12 @@
 // leaves it standing. The round waits for a read that began after
 // the request. Where the rounds stopped because a wait expired, the request
 // starts that wait again.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { once } from "./item-facts.ts";
 import { horizons } from "./measurement/periods.ts";
+import { jsonOrNone } from "./records.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { MAY_PROVE_UNSTARTED } from "./unstarted.ts";
 import { inboxSubjectId } from "./work-id.ts";
@@ -26,10 +27,13 @@ export const oneMoreRoundId = (
 export const asksOneMoreRound = (named: unknown): named is string =>
   typeof named === "string" && named.startsWith(`${PREFIX}:`);
 
-const named = sql`json_extract(r.arguments,'$.args.expectedInboxId')`;
+const namedIn = (body: SQL) =>
+  sql`json_extract(${body},'$.args.expectedInboxId')`;
+const asksRoundIn = (body: SQL) => sql`r.p='work' AND r.action='retry'
+  AND r.target LIKE 'pull:%' AND ${namedIn(body)} LIKE ${`${PREFIX}:%`}`;
+const named = namedIn(sql`r.arguments`);
+const asksRound = asksRoundIn(sql`r.arguments`);
 /** A request for one more round that no stop has ended. */
-const asksRound = sql`r.p='work' AND r.action='retry'
-  AND r.target LIKE 'pull:%' AND ${named} LIKE ${`${PREFIX}:%`}`;
 const standing = sql`${asksRound} AND r.disposition IS NULL`;
 
 /** When a person last asked for one of these rounds. Another head that the Hub
@@ -154,11 +158,13 @@ export function endStoppedRounds(tx: Queries): void {
 /** When the waits that a person started again end, so Work and Inbox wake for
  * them. The target of a pull request's order names its partition and item. */
 export function askedRoundDeadlinesAfter(fromMs: number, waitMs: number) {
-  const askedAt = sql`CAST(json_extract(r.arguments,'$.recordedAtMs') AS INTEGER)`;
+  const body = jsonOrNone(sql`r.arguments`);
+  const askedAt = sql`CAST(json_extract(${body},'$.recordedAtMs') AS INTEGER)`;
   return sql`
     SELECT CAST(json_extract(o.target,'$[0]') AS TEXT) AS partition,
       CAST(json_extract(o.target,'$[1]') AS TEXT) AS item,
       ${askedAt}+${waitMs} AS at
     FROM control_request AS r JOIN work_order AS o ON o.p=r.p AND o.work_id=r.target
-    WHERE ${standing} AND ${askedAt}>${fromMs - waitMs}`;
+    WHERE ${asksRoundIn(body)} AND r.disposition IS NULL
+      AND ${askedAt}>${fromMs - waitMs}`;
 }

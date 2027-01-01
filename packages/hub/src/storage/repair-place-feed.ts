@@ -4,6 +4,7 @@ import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
 import type { Queries } from "./connection.ts";
 import { readEnrollments } from "./enrollment-records.ts";
 import { TAKEOVER_FAMILY } from "./pull-takeover.ts";
+import { jsonOrNone } from "./records.ts";
 import { PULL_READINESS, REPAIR_PLACE_WAIT } from "./round-waits.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { workIdOf } from "./work-id.ts";
@@ -27,7 +28,7 @@ export function changedRepairPlaces(
         .filter(({ hostId }) => hosts.has(hostId))
         .flatMap(({ scope }) => scope.repositories)
     : [];
-  const scope = sql`('repository:' || lower(json_extract(t.body,'$.repo')))`;
+  const scope = sql`('repository:' || lower(json_extract(${jsonOrNone(sql`t.body`)},'$.repo')))`;
   const changed = [
     ...changedScopes,
     ...repos.map((repo) => `repository:${repo}`),
