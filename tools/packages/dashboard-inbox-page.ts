@@ -22,6 +22,12 @@ export interface Shown {
   readonly capabilities?: readonly string[];
   /** The logins of the person at GitHub. */
   readonly logins?: readonly string[];
+  /** The login of the person at each owner, as a newer Hub tells it. */
+  readonly reviewLogins?: readonly {
+    readonly source: string;
+    readonly id: string;
+    readonly owners: readonly string[];
+  }[];
   /** The readable scope from hello, including repositories with no live rows. */
   readonly repositories?: readonly string[];
   readonly degraded?: readonly string[];
@@ -120,6 +126,7 @@ window.showInbox = (shown) => {
       workIdentities: (shown.logins ?? []).map((id) => ({
         source: "github.com", id,
       })),
+      reviewLogins: shown.reviewLogins,
     },
     dataVersion: state.dataVersion + 1,
     now: shown.now ?? state.now,

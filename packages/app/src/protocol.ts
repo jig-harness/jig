@@ -601,7 +601,11 @@ export class ViewerProtocol {
 
   #requestProfile(kind: Route): Record<string, string> {
     if (kind === "viewer.hello")
-      return { [ACTIVE_WORK_HEADER]: "1", "x-jig-operate-repositories": "1" };
+      return {
+        [ACTIVE_WORK_HEADER]: "1",
+        "x-jig-operate-repositories": "1",
+        "x-jig-review-logins": "1",
+      };
     return this.#activeWork &&
       (kind === "viewer.snapshot" || kind === "viewer.changes")
       ? { [ACTIVE_WORK_HEADER]: "1" }

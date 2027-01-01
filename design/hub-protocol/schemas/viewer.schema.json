@@ -1974,6 +1974,33 @@
       "maxItems": 32,
       "uniqueItems": true
     },
+    "reviewLogins": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": ["source", "id", "owners"],
+        "properties": {
+          "source": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          },
+          "id": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          },
+          "owners": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9._-]{1,198}$"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "viewerHelloReply": {
       "type": "object",
       "required": ["kind", "v", "id", "replyTo", "payload"],
@@ -2051,6 +2078,9 @@
             },
             "workIdentities": {
               "$ref": "#/$defs/workIdentities"
+            },
+            "reviewLogins": {
+              "$ref": "#/$defs/reviewLogins"
             },
             "repositories": {
               "type": "array",
