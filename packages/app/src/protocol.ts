@@ -9,7 +9,10 @@ import {
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
-import type { BrowserCalls } from "@jig/protocol/bindings/browser";
+import {
+  type BrowserCalls,
+  VIEWER_HELLO_MAX_BYTES,
+} from "@jig/protocol/bindings/browser";
 import {
   type AudienceBinding,
   createClient,
@@ -308,7 +311,7 @@ const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
-  "viewer.hello": [5_000, 128 * 1024],
+  "viewer.hello": [5_000, VIEWER_HELLO_MAX_BYTES],
   "viewer.snapshot": [SNAPSHOT_TIMEOUT_MS, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],

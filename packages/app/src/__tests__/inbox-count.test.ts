@@ -357,7 +357,7 @@ const login = (id: string, owners: string[], source = FORGE) => ({
 });
 const owners: readonly (readonly [
   string,
-  Logins,
+  Logins | undefined,
   readonly number[],
   boolean,
 ])[] = [
@@ -396,8 +396,11 @@ const owners: readonly (readonly [
     false,
   ],
   ["no login at all", [], [], true],
+  ["the greeting gives no logins by owner", undefined, [], true],
 ];
-const personWith = (reviewLogins?: Logins): Partial<LiveState> => ({
+const personWith = (
+  reviewLogins?: Logins,
+): { authority: NonNullable<LiveState["authority"]> } => ({
   authority: {
     ...hello,
     capabilities: ["work.read"],
@@ -428,6 +431,11 @@ test.each(owners)(
       );
       const line = page.root.querySelector(".inbox-merges .merge-elsewhere");
       expect(line?.textContent?.includes(CANNOT_TELL)).toBe(unknown);
+      if (unknown && !mine.length) {
+        expect(
+          page.root.querySelector(".inbox-merges .results-panel")?.textContent,
+        ).toContain("No pull requests are listed here.");
+      }
       expect(line?.querySelector("a")?.getAttribute("href")).toBe(
         "#work?work=pulls",
       );
@@ -435,6 +443,36 @@ test.each(owners)(
       expect(await page.go(relayHref("work"))).toEqual(inWork(number));
     }),
 );
+
+test("the unknown-login warning waits for a current feed after a failed reconnect", () =>
+  withStorage(async () => {
+    const live = stateOf(ofOwners, personWith());
+    using page = open(ofOwners, { over: personWith() });
+    await page.go(inboxHref("merges"));
+    const panel = () =>
+      page.root.querySelector(".inbox-merges .results-panel")?.textContent;
+    await until(() => panel()?.includes(CANNOT_TELL) === true);
+    const grid = page.root.querySelector(".view-grid");
+
+    page.set({
+      ...live,
+      phase: "connecting",
+      current: false,
+      withheld: true,
+      view: undefined,
+    });
+    expect(grid?.hasAttribute("data-covered")).toBe(true);
+
+    page.set({ ...live, phase: "offline", current: false });
+    expect(grid?.hasAttribute("data-covered")).toBe(false);
+    expect(panel()).toContain("No pull requests are listed here.");
+    expect(panel()).not.toContain(CANNOT_TELL);
+
+    page.set({ ...live, phase: "catching-up", current: false });
+    expect(panel()).not.toContain(CANNOT_TELL);
+    page.set(live);
+    await until(() => panel()?.includes(CANNOT_TELL) === true);
+  }));
 
 test("another login or another right changes the number and the list of an open page", () =>
   withStorage(async () => {
@@ -470,9 +508,14 @@ test("another login or another right changes the number and the list of an open 
     }
   }));
 
-test("an older Hub that names no owners says nothing about several of them", () =>
+test("a greeting from an earlier Hub still identifies one login at one owner", () =>
   withStorage(async () => {
-    using page = open(ofOwners, { over: personWith() });
-    expect(await page.go(inboxHref("merges"))).toEqual(everywhere(""));
+    const authority = {
+      ...personWith().authority,
+      repositories: ["acme/app"],
+      workIdentities: [{ source: FORGE, id: "octo" }],
+    };
+    using page = open(ofOwners.slice(0, 4), { over: { authority } });
+    expect(await page.go(inboxHref("merges"))).toEqual(everywhere("1"));
     expect(page.root.textContent).not.toContain(CANNOT_TELL);
   }));

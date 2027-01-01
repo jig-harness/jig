@@ -19,8 +19,8 @@ const namesOf = ({ requestedReviewers = [] }: Pull) =>
     .filter((name) => !name.includes("/"))
     .map((name) => name.toLowerCase());
 
-/** A Hub from before `reviewLogins` gives logins without their owners. Use a
- * single login only when every readable repository is under this owner. */
+/** Without `reviewLogins`, use a single login only when every readable
+ * repository is under this owner. */
 function loginWithoutOwners(
   authority: NonNullable<Authority>,
   { forge, owner }: ReturnType<typeof placeOf>,
@@ -61,9 +61,8 @@ export function reviewAsked(pull: Pull, authority: Authority): boolean {
   return login !== undefined && names.includes(login);
 }
 
-/** Whether somebody is asked by name where the Hub said it knows no login of
- * the person, so that nobody can tell if it is them. */
+/** Whether somebody is asked by name where Jig cannot tell the viewer’s login. */
 export const mayBeAsked = (pull: Pull, authority: Authority): boolean =>
-  !!authority?.reviewLogins &&
+  authority !== undefined &&
   namesOf(pull).length > 0 &&
   loginAt(pull, authority) === undefined;
