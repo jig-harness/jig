@@ -581,7 +581,7 @@ describe("the fixture records", () => {
     const m14 = modules
       .find((m) => m.module === "M14")
       ?.criteria.map((c) => c.key);
-    expect(m14?.length).toBe(19);
+    expect(m14?.length).toBe(20); // Includes M14/test-loss-reviewed.
     expect(added).toEqual(addedAfter("0.26.0"));
     expect(added).toEqual(expect.arrayContaining(m14 ?? []));
   });

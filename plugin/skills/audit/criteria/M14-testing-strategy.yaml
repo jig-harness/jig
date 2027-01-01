@@ -268,6 +268,27 @@ criteria:
     probe:
       files: *ci-config
 
+  - id: test-loss-reviewed
+    level: strict
+    requires: mechanical
+    since: next
+    statement: >-
+      A pull request's test report is compared with the report from its
+      exact base. The comparison reports signs of removals, new skips or
+      smaller assertion counts for cases that ran on the base, where measured.
+      A quiet comparison does not prove that all tests still run or check the
+      same things. When cases are flagged, the merge check requires a person's
+      decision on the tested comparison. The person sees the names and
+      the reason for the change before approving.
+    observe:
+      - "CI compares reports from the exact base and tested pull request with the same runner settings, scopes partial runs to common files and recognises moves where report identities support the match"
+      - "an unavailable or invalid report is visibly a failed comparison, and the configured reporter's output shows whether counts are available per test; missing counts on either side leave assertion changes unknown"
+      - "a change with findings waits for approval tied to the tested revision through a channel the agent cannot use; a written rule about approval under a shared sign-in is a convention"
+      - "a comparison that only reports is advisory"
+    probe:
+      mechanical:
+        files: *ci-config
+
   - id: dependency-workarounds-pinned
     level: standard
     requires: convention

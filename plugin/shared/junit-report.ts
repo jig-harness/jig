@@ -33,6 +33,10 @@ export interface JunitCase {
   classname: string;
   failed: boolean;
   skipped: boolean;
+  /** The source file, when the runner wrote a case-level `file` attribute. */
+  file?: string;
+  /** The case-level assertion count, or null when the attribute is present but invalid. */
+  assertions?: number | null;
   /** A failed case's failure message: the `message` attribute of its first <failure> or <error>, empty when it has none. */
   message?: string;
   /** What its `time` attribute declared, in seconds, when that is a non-negative finite number. */
@@ -449,6 +453,22 @@ function checkPlaces(element: Element, parent: string | undefined): void {
 /** A suite open around the element being read, with its index in `JunitReport.suites`. */
 type Open = { index: number; suite: JunitSuite }[];
 
+/** Optional source and count metadata for checks that compare individual cases. */
+function caseMetadata(
+  element: Element,
+): Pick<JunitCase, "file" | "assertions"> {
+  const file = element.attributes.get("file");
+  const count = element.attributes.get("assertions");
+  const assertions =
+    count !== undefined && /^\d+$/.test(count) ? Number(count) : Number.NaN;
+  return {
+    ...(file ? { file } : {}),
+    ...(count !== undefined
+      ? { assertions: Number.isSafeInteger(assertions) ? assertions : null }
+      : {}),
+  };
+}
+
 /** Record one case, counted into every suite that holds it. */
 function readCase(element: Element, open: Open, report: JunitReport): void {
   const skipped = hasChild(element, "skipped");
@@ -462,6 +482,7 @@ function readCase(element: Element, open: Open, report: JunitReport): void {
     failed: failure !== undefined,
     skipped,
     suites: open.map((o) => o.index),
+    ...caseMetadata(element),
     ...(failure ? { message: failure.attributes.get("message") ?? "" } : {}),
     ...(time !== undefined ? { time } : {}),
   });
@@ -485,17 +506,45 @@ function suitesWithin(element: Element, open: Open, report: JunitReport): Open {
   return [...open, { index: report.suites.push(suite) - 1, suite }];
 }
 
-function readSuites(element: Element, open: Open, report: JunitReport): void {
+/** For inventory comparison, a supplied total must count every listed case. */
+function validateTestCount(element: Element, listed: number): void {
+  if (!element.attributes.has("tests")) return;
+  const label = `<${element.name}> ${JSON.stringify(element.attributes.get("name") ?? "")}`;
+  const count = declaredTests(element);
+  if (count === undefined || !Number.isSafeInteger(count))
+    throw new JunitReportError(`${label} has an invalid tests count`);
+  if (count !== listed)
+    throw new JunitReportError(
+      `${label} declares ${count} tests but lists ${listed}`,
+    );
+}
+
+function readSuites(
+  element: Element,
+  open: Open,
+  report: JunitReport,
+  validateCounts: boolean,
+): void {
   if (element.name === "testcase") {
     readCase(element, open, report);
     return;
   }
   const within = suitesWithin(element, open, report);
-  for (const child of element.children) readSuites(child, within, report);
+  const before = report.cases.length;
+  for (const child of element.children)
+    readSuites(child, within, report, validateCounts);
+  if (
+    validateCounts &&
+    (element.name === "testsuite" || element.name === "testsuites")
+  )
+    validateTestCount(element, report.cases.length - before);
 }
 
 /** The suites and cases of one JUnit report; throws a JunitReportError on one it cannot read. */
-export function parseJunitReport(text: string): JunitReport {
+export function parseJunitReport(
+  text: string,
+  { validateCounts = false } = {},
+): JunitReport {
   if (!text.trim()) throw new JunitReportError("the report is empty");
   const root = new Parser(text).document();
   if (root.name !== "testsuites" && root.name !== "testsuite")
@@ -509,6 +558,6 @@ export function parseJunitReport(text: string): JunitReport {
     rootDeclaredTests:
       root.name === "testsuites" ? declaredTests(root) : undefined,
   };
-  readSuites(root, [], report);
+  readSuites(root, [], report, validateCounts);
   return report;
 }

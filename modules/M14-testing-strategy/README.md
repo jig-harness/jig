@@ -27,6 +27,8 @@ rules that make a passing test mean something.
 > a test or a registered exemption; a job that exists for a suite fails
 > unless the suite executed at least one test; a failure is attributed to a
 > change only after it is reproduced on a freshly fetched base; every
+> test report is compared with its exact base for signs of lost coverage,
+> with a person reviewing findings before a Strict merge; every
 > workaround for a dependency's defect has a test that pins the defect and
 > names the workaround; the suites run against the next release of the
 > runtime on a schedule that blocks nothing; tests never touch the
@@ -260,6 +262,28 @@ the [glossary](../../GLOSSARY.md).
     workflow; the next-release channel per runtime is in
     [mappings](mappings.md#canary-on-the-next-release).
 
+15. **Show which tests a change takes away.** Compare the test runner's
+    machine-readable report from the change with the report from its exact
+    base. Report signs that a test that ran on the base is gone, now skips or
+    runs with fewer assertions where the runner counts them per test. Use case
+    names, files and suite context to recognise moves where the reports provide
+    enough evidence. Show removed and new names in columns grouped by file. For
+    a partial run, scope the comparison to test files both reports cover. A
+    quiet comparison does not prove that all tests still run or check the same
+    things. A missing, empty or unreadable report is a failed comparison with
+    a reason. Keep the report from the base's ordinary CI run so a change can
+    reuse it without running the suite twice.
+    Start by reporting findings. Record how often a change would have waited,
+    which changes a person found justified, and how much CI time the comparison
+    added before choosing whether to enforce it. At Strict, the merge check
+    waits for a person to review the names and the change's reasons for the
+    tested revision. Use an approval channel only that person can use. When
+    an agent shares the person's sign-in, the host sees the same identity.
+    An instruction reserving approval for the person is a convention there.
+    [The reference program](reference/test-changes/) reads the same JUnit form as
+    the skip tripwire. [Mappings](mappings.md#show-which-tests-a-change-takes-away)
+    list which runners count assertions.
+
 ## Check where the expected answer came from
 
 A test can fail on a broken implementation and still encode the same
@@ -298,7 +322,9 @@ either answer as a defect.
   isolation predicates are tested in CI against the real engine; test runs
   are isolated from developer state mechanically; test doubles and builders
   are typed against the real contracts; coverage is published as a
-  scheduled trend that rejects incomplete data; and a scheduled canary that
+  scheduled trend that rejects incomplete data; CI compares test reports and
+  a person reviews findings about removals, new skips and smaller assertion counts;
+  and a scheduled canary that
   blocks nothing runs the most informative suites, and a compiled-binary
   smoke test where there is a binary, against the next release of the
   runtime, recording the build it used.
@@ -353,7 +379,11 @@ authorization layer has no isolation predicate to prove. The
    at the suites with behaviour pins and the integration tier, and register
    its next-release pin as an exception in your toolchain-pins declaration
    ([M2](../M2-generated-artifact-freshness/README.md#one-version-source)).
-   This is **Strict**.
+8. Run [the test comparison](reference/test-changes/) on pull requests in
+   report-only mode. Keep reports from ordinary base runs alongside their
+   commit IDs, and review the findings and runtime cost before adding the
+   decision step for a person. This is **Strict** when the merge check
+   requires approval of the tested revision through a channel reserved for a person.
 
 ## Status
 
@@ -367,6 +397,7 @@ authorization layer has no isolation predicate to prove. The
 | [`reference/fixed-delay/`](reference/fixed-delay/) | The gate that fails a fixed delay without a `fixed-delay: <reason>` token, a token without a reason, and a token with no delay beside it |
 | [`reference/poll-until/`](reference/poll-until/) | A polling helper with a hard deadline, a named diagnostic and an injected clock |
 | [`reference/tests-executed/`](reference/tests-executed/) | The skip tripwire: fails a job whose suites executed zero tests, counted from the runner's report |
+| [`reference/test-changes/`](reference/test-changes/) | Compares two runs and names possible test removals, new skips or reductions in assertion counts |
 | [`lib/test-helpers/expect-spawn-exit.ts`](../../lib/test-helpers/expect-spawn-exit.ts) | The exit-status assertions for a spawned process, which print the child's output on a mismatch; Jig's lint rule for the bare shape is [`tools/quality/grit/no-bare-exit-code-assertion.grit`](../../tools/quality/grit/no-bare-exit-code-assertion.grit) |
 | [`lib/test-helpers/fake-program.ts`](../../lib/test-helpers/fake-program.ts) | A fake `gh`, `git` or `claude` on `PATH` that works the same way on every platform: the script itself on POSIX, a small executable that runs it under Git Bash on Windows (where a shebang means nothing and a `.cmd` wrapper is not found by a spawn); with `script-argv.ts` for running a script, and `windows-skip.ts` for a skip that names the piece of work lifting it, and a branch inside a test that says why |
 | [`fix-ci`'s fresh-base probe](../../packages/harness/src/skills/fix-ci/probe-base.ts) | The runnable form of the triage: reproduces a failing check on a freshly fetched base in a throwaway worktree and says whether the failure is the change's, pre-existing, or undecidable |

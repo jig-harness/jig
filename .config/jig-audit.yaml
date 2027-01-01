@@ -1042,6 +1042,10 @@ criteria:
     # Every CI job that exists for a suite that can run nothing (a job that provisions a database, a queue, a browser or a credential the suite skips itself without; a shard or path selection of one suite) fails when that suite executed zero tests, counted from the runner's machine-readable report as the test cases not skipped, and fails when the report is missing (expected-absent where no job exists for such a suite).
     score: absent
     evidence: "At b144696 .github/workflows/gates.yml runs the drive-pr suite in four shard jobs (bun run test --shard=N/4 ./plugin/skills/drive-pr/) with Bun's default reporter, and no step reads an executed count; bun test exits 0 and writes no report when a shard or path filter matches no file, so a shard that ran nothing would pass. No job provisions a dependency"
+  M14/test-loss-reviewed:   # strict, requires mechanical
+    # Compare exact-base and changed test reports, with a person's decision on named losses.
+    score: absent
+    evidence: "At b144696, .github/workflows/gates.yml runs bun run test. The package.json script runs bun test --timeout 30000 --parallel. The workflow does not compare per-case results with the base."
   M14/dependency-workarounds-pinned:   # standard, requires convention
     # Every workaround for a defect in a dependency has a test beside it that asserts the defective behaviour against the real dependency and names the workaround, and the written rule is that a pin failing after an upgrade retires or adapts the workaround rather than updating the assertion (expected-absent where the repository has no such workaround).
     score: expected-absent

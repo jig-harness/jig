@@ -318,6 +318,37 @@ The report path the second step names is the one the first wrote; a path
 the runner did not write fails the step. The same two commands go into a
 GitLab CI `script:` list, a Jenkins `sh` step or a CircleCI `run`.
 
+## Show which tests a change takes away
+
+Use the report flags above and keep the original reports from ordinary runs
+on the base branch, identified by commit. Compare reports for the same
+runner and configuration. The
+[reference program](reference/test-changes/) needs a file path for each case
+in its `file` attribute or in an enclosing suite. The assertion comparison
+uses a case-level `assertions` count on both sides.
+
+| JUnit reporter | File identity for the reference | Reports assertion counts per case |
+|----------------|---------------------------------|-----------------------------------|
+| Bun | Built in | Yes, the number of expectations Bun counted |
+| Vitest | JUnit reporter option `addFileAttribute: true` | [No](https://github.com/vitest-dev/vitest/blob/main/packages/vitest/src/node/reporters/junit.ts) |
+| Jest with `jest-junit` | `JEST_JUNIT_ADD_FILE_ATTRIBUTE=true`. Set `JEST_JUNIT_TITLE={title}` to keep the case name separate from the suite | [No](https://github.com/jest-community/jest-junit/blob/master/utils/buildJsonResults.js) |
+| Playwright | `PLAYWRIGHT_JUNIT_ADD_FILE_ATTRIBUTE=true` or the reporter's `addFileAttribute` option. Case titles include enclosing suite names | [No](https://github.com/microsoft/playwright/blob/main/packages/playwright/src/reporters/junit.ts) |
+| pytest | `-o junit_family=xunit1` | [No](https://docs.pytest.org/en/latest/_modules/_pytest/junitxml.html) |
+| Go with `gotestsum` | Add file paths from a source map | [No](https://github.com/gotestyourself/gotestsum/blob/main/internal/junitxml/report.go) |
+| JVM with Surefire, Failsafe or Gradle | Map each test class to its source file | [No](https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd) |
+| .NET with `JunitXml.TestLogger` | Add file paths from a source map | [No](https://www.nuget.org/packages/JunitXml.TestLogger) |
+| Ruby with `rspec_junit_formatter` | Built in | [No](https://github.com/sj26/rspec_junit_formatter/blob/main/lib/rspec_junit_formatter.rb) |
+| PHPUnit | Built in | [Yes](https://github.com/sebastianbergmann/phpunit/blob/main/src/Logging/JUnit/JunitXmlLogger.php) |
+
+Keep case titles stable across files and suites. Use the same name filters,
+retry settings and runner settings for both reports. A runner that includes
+suite names in case titles can make a suite move look like a rename. To
+track such moves, use a reporter or preprocessing that keeps the case title
+separate. If a report lacks file paths, use an output option or a mapping where the runner
+can identify source files. A package or class name alone leaves file coverage
+unknown.
+
+
 ## Triage before attribution
 
 The [fresh-base probe](../../GLOSSARY.md) is runner-independent:
