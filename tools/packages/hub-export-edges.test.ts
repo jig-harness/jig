@@ -637,6 +637,7 @@ test("damage of a repository that the reader does not see shows nowhere", async 
       db.run("PRAGMA wal_autocheckpoint=0");
       expect(db.run(statement, [workId]).changes).toBeGreaterThan(0);
     });
+  await hub.waitForFirstConnectorSweep();
   // One issue was also offered on the other repository.
   write(
     `UPDATE offer SET payload=json_set(payload,'$.inputs[1]',
