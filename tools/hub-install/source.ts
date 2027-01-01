@@ -275,7 +275,8 @@ export function hubCommand(options: HubSourceRunner, args: readonly string[]) {
   ];
 }
 
-function hubOptions(options: HubSourceRunner) {
+/** The hub's account and its surroundings, for one command of the hub. */
+export function hubOptions(options: HubSourceRunner) {
   return {
     cwd: `${options.installed}/hub`,
     uid: options.hub.uid,

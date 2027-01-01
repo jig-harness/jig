@@ -2,20 +2,22 @@ import { join, resolve } from "node:path";
 import { strictOptions } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
+import { checkDashboardLogin, confirmDashboardLogin } from "./access-answer.ts";
 import {
   cleanupStagedAgents,
   type CollectAgentsOptions,
   collectAgentsJob,
+  prompterFor,
 } from "./answers.ts";
 import { buildAndInstall } from "./build.ts";
 import { readCompanySignIn } from "./company-sign-in.ts";
 import { INSTALL_ROOT } from "./install.ts";
 import { layoutWith, pathsOf } from "./layout.ts";
-import { checkMachine } from "./machine.ts";
+import { checkMachine, type MachineReport } from "./machine.ts";
 import { HubInstallError } from "./staging.ts";
 
 const USAGE =
-  "usage: bun --no-env-file tools/hub-install/main.ts --key <private signing key path> [--oidc-file path] [--repository owner/name] [--hub-token-file path] [--dispatcher-token-file path] [--publish-token-file path] [--agent name] [--agent-token-file path]";
+  "usage: bun --no-env-file tools/hub-install/main.ts --key <private signing key path> [--oidc-file path] [--repository owner/name] [--hub-token-file path] [--dispatcher-token-file path] [--publish-token-file path] [--agent name] [--agent-token-file path] [--dashboard-login name]";
 
 interface PrivilegedOutput {
   readonly installed: string;
@@ -31,6 +33,7 @@ export interface MainOptions {
   readonly "publish-token-file"?: string;
   readonly agent?: string;
   readonly "agent-token-file"?: string;
+  readonly "dashboard-login"?: string;
 }
 
 function sudoCommand(script: string, args: readonly string[]): string[] {
@@ -96,18 +99,19 @@ async function runPrivilegedInstall(
   return parsePrivilegedOutput(await out);
 }
 
-async function runPrivilegedAgents(jobPath: string): Promise<void> {
-  const proc = Bun.spawn(
-    sudoCommand("agents-privileged.ts", ["--job", jobPath]),
-    {
-      cwd: "/",
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-    },
-  );
-  if ((await proc.exited) !== 0)
-    throw new HubInstallError("The agents' setup did not complete");
+/** One root step that speaks to the person itself. */
+async function runPrivilegedStep(
+  script: string,
+  args: readonly string[],
+  failure: string,
+): Promise<void> {
+  const proc = Bun.spawn(sudoCommand(script, args), {
+    cwd: "/",
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  if ((await proc.exited) !== 0) throw new HubInstallError(failure);
 }
 
 function collectOptionsFrom(
@@ -140,21 +144,43 @@ function collectOptionsFrom(
 async function runAgentsPhase(
   installed: string,
   values: MainOptions,
-  availableAgents?: readonly string[],
+  { agents, tailscale }: Pick<MachineReport, "agents" | "tailscale">,
 ): Promise<void> {
   console.log("A new hub waits six minutes before it admits work.");
   console.log("The questions come meanwhile.");
   const collected = await collectAgentsJob(
-    collectOptionsFrom(installed, values, availableAgents),
+    collectOptionsFrom(installed, values, agents),
   );
+  const repo = `${collected.job.repository.owner}/${collected.job.repository.name}`;
+  let login: string | undefined;
   try {
-    const repo = `${collected.job.repository.owner}/${collected.job.repository.name}`;
     console.log(`  ok  three distinct tokens can reach ${repo}`);
-    await runPrivilegedAgents(collected.jobPath);
+    login = await confirmDashboardLogin({
+      tailscale,
+      installed,
+      repository: repo,
+      given: values["dashboard-login"],
+      prompter: prompterFor({}),
+    });
+    await runPrivilegedStep(
+      "agents-privileged.ts",
+      ["--job", collected.jobPath],
+      "The agents' setup did not complete",
+    );
     console.log(`  ok  ${repo} is bound and the agents' files are ready`);
   } finally {
     cleanupStagedAgents(collected.stageDir);
   }
+  // It can wait for minutes, so the staged tokens are gone before it begins.
+  await runPrivilegedStep(
+    "finish-privileged.ts",
+    [
+      `--installed=${installed}`,
+      `--repository=${repo}`,
+      ...(login === undefined ? [] : [`--dashboard-login=${login}`]),
+    ],
+    "The last step did not complete. Run the same command again",
+  );
 }
 
 /** The options that say what the agents work on, and with what. */
@@ -165,6 +191,7 @@ const AGENT_OPTIONS = [
   "publish-token-file",
   "agent",
   "agent-token-file",
+  "dashboard-login",
 ] as const satisfies readonly (keyof MainOptions)[];
 
 const signInIsOn = (installed: string) => `Company sign-in is on. What is left:
@@ -179,7 +206,7 @@ const signInIsOn = (installed: string) => `Company sign-in is on. What is left:
 export async function finishInstall(
   installed: string,
   values: MainOptions,
-  agentsPhase = runAgentsPhase,
+  agentsPhase: (installed: string, values: MainOptions) => Promise<void>,
 ): Promise<void> {
   const isForSignIn =
     values["oidc-file"] !== undefined &&
@@ -200,6 +227,7 @@ export async function runInstaller(): Promise<number> {
         "publish-token-file": { type: "string" },
         agent: { type: "string" },
         "agent-token-file": { type: "string" },
+        "dashboard-login": { type: "string" },
       },
     },
     USAGE,
@@ -218,6 +246,7 @@ export async function runInstaller(): Promise<number> {
   console.log("Checking this machine before installation");
   const report = checkMachine({ layout, agent: values.agent });
   for (const check of report.checks) console.log(`  ok  ${check.detail}`);
+  checkDashboardLogin(report.tailscale, values["dashboard-login"]);
   // The protected step reads the file again. Here a mistake in it costs no build.
   const oidcFile = values["oidc-file"] && resolve(values["oidc-file"]);
   if (oidcFile) {
@@ -244,12 +273,12 @@ export async function runInstaller(): Promise<number> {
     `  ok  programs installed at ${dir}\n  ok  accounts, services and private boundary ready`,
   );
   if (dashboardOrigin !== undefined)
-    console.log(`Dashboard: ${dashboardOrigin}`);
+    console.log(`Dashboard, from another device: ${dashboardOrigin}`);
   console.log(
     `Programs: ${dir}\nHarness trust key: ${join(dir, "harness/release.pub")}`,
   );
   await finishInstall(dir, values, (installed, options) =>
-    runAgentsPhase(installed, options, report.agents),
+    runAgentsPhase(installed, options, report),
   );
   return 0;
 }
