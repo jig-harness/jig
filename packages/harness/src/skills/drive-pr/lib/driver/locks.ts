@@ -23,11 +23,11 @@ import {
   takeLockRow,
 } from "../state/lock.ts";
 import {
-  fallbackPendingPass,
-  removeFallbackPendingPass,
+  fallbackPath,
+  RUNNING,
   pendingPassFault,
-  pendingPassOf,
   pendingPassReason,
+  removeFallbackPendingPass,
 } from "./pending-pass-record.ts";
 
 // ── Single-instance locking ─────────────────────────────────────────────────
@@ -105,7 +105,7 @@ export interface Claim {
 }
 
 /** The claim a lock row records. */
-function claimOf(row: LockRow): Claim {
+function claimOf(row: LockRow, stateDir: string): Claim {
   return {
     name: row.name,
     nonce: row.token,
@@ -117,14 +117,14 @@ function claimOf(row: LockRow): Claim {
     platform: row.platform,
     diag: row.detail === null ? null : parseDiagText(row.detail),
     renewedAt: row.renewed_at,
-    pendingPassReason: pendingPassReason(row),
+    pendingPassReason: pendingPassReason(row, stateDir),
   };
 }
 
 /** The holder of driver lock `name`, or `null` when nobody holds it. */
 export function inspectLock(stateDir: string, name: string): Claim | null {
   const row = readLockRow(driveDb(stateDir), name);
-  return row === null ? null : claimOf(row);
+  return row === null ? null : claimOf(row, stateDir);
 }
 
 /**
@@ -186,6 +186,20 @@ function takeLock(lock: DriveLock, seen: LockRow | null): boolean {
   return taken;
 }
 
+/** Equal for two reads of one acquisition with no write between them. */
+const rowKey = (r?: LockRow) => r && `${r.token} ${r.renewed_at} ${r.detail}`;
+
+/** Refuse a lock whose recorded pass may still run, saying which row it is. */
+function refuseRetained(lock: DriveLock, row: LockRow, why: string): never {
+  const { clone } = driveDb(lock.stateDir);
+  fail(
+    11,
+    `drive.ts: ${lock.what} lock retains an unwitnessed pass: ${why}. Recheck the processes on the original host and re-arm once the scan is clear.`,
+    `Lock: ${lockLabel(lock)}, clone ${clone}, token ${row.token}, taken ${row.acquired_at} by driver pid ${row.pid} on ${row.host || "this host"} (a container's driver has its pid there, not on the host).`,
+    `Once that driver and everything its pass started have ended, the next start goes on by itself. Only where no start can see that: make sure on that host, in every container and under every user, that they have ended. Then delete the row with exactly this clone and token from the locks table, and ${fallbackPath(lock.stateDir, row.token)} if it exists. Another clone's row can have the same name.`,
+  );
+}
+
 /**
  * Acquire, recovering a lock whose holder is gone by replacing the row that
  * was observed: of two contenders that observed the same stale holder, one
@@ -195,7 +209,7 @@ function takeLock(lock: DriveLock, seen: LockRow | null): boolean {
 export function acquire(lock: DriveLock, pr: string, checked?: LockRow): void {
   if (takeLock(lock, null)) return;
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
-  const held = row === null ? null : claimOf(row);
+  const held = row === null ? null : claimOf(row, lock.stateDir);
   if (held !== null && claimAlive(held)) {
     const about =
       held.diag === null
@@ -215,16 +229,10 @@ export function acquire(lock: DriveLock, pr: string, checked?: LockRow): void {
   }
   if (
     row !== null &&
-    pendingPassOf(row) !== null &&
-    (checked?.token !== row.token ||
-      checked.detail !== row.detail ||
-      checked.renewed_at !== row.renewed_at)
-  ) {
-    fail(
-      11,
-      `drive.ts: ${lock.what} lock retains an unwitnessed pass. Check it on its original host and re-arm once the scan is clear.`,
-    );
-  }
+    held?.pendingPassReason &&
+    rowKey(checked) !== rowKey(row)
+  )
+    refuseRetained(lock, row, "nothing has rechecked it since its last write");
   if (held !== null) {
     console.error(
       `drive.ts: recovered a stale ${lock.what} lock (owner pid ${held.pid} is gone)`,
@@ -244,40 +252,31 @@ export async function acquireAfterPendingPass(
   pr: string,
 ): Promise<void> {
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
-  const fallback =
-    row === null
-      ? null
-      : fallbackPendingPass({ stateDir: lock.stateDir, nonce: row.token });
-  if (row === null || (pendingPassOf(row) === null && fallback === null))
+  if (row === null) return acquire(lock, pr);
+  const claim = claimOf(row, lock.stateDir);
+  if (claim.pendingPassReason === null || claimAlive(claim))
     return acquire(lock, pr);
-  const claim = claimOf(row);
-  if (!holderGone(claim))
-    fail(
-      11,
-      `drive.ts: ${lock.what} lock retains an unwitnessed pass. Recheck it on its original host after the driver exits, then re-arm once the scan is clear.`,
-    );
-  const fault = await pendingPassFault(row, fallback);
-  if (fault !== null)
-    fail(
-      11,
-      `drive.ts: ${lock.what} lock retains an unwitnessed pass: ${fault}. Recheck the processes on the original host and re-arm once the scan is clear.`,
-    );
-  if (fallback !== null) removeFallbackPendingPass(lock);
-  return acquire(lock, pr, row);
+  const fault = holderGone(claim)
+    ? await pendingPassFault(row, lock.stateDir)
+    : "its driver is not confirmed gone";
+  if (fault !== null) refuseRetained(lock, row, fault);
+  acquire(lock, pr, row);
+  removeFallbackPendingPass({ stateDir: lock.stateDir, nonce: row.token });
 }
 
-/** Reserve exactly the acquisition whose complete termination a recovery witnessed. */
+/** Reserve exactly the acquisition whose complete termination a recovery witnessed, at `checked` when a pass was running. */
 export function acquireObservedLock(
   lock: DriveLock,
   expectedNonce: string | null,
+  checked?: LockRow,
 ): boolean {
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
+  const reason = row === null ? null : pendingPassReason(row, lock.stateDir);
   return (
     (row?.token ?? null) === expectedNonce &&
     (row === null ||
-      (pendingPassOf(row) === null &&
-        fallbackPendingPass({ stateDir: lock.stateDir, nonce: row.token }) ===
-          null)) &&
+      reason === null ||
+      (reason === RUNNING && rowKey(checked) === rowKey(row))) &&
     takeLock(lock, row)
   );
 }
@@ -310,4 +309,5 @@ export function release(lock: DriveLock): void {
   const registry = processRegistryDir(lock);
   if (registry !== null) rmSync(registry, { recursive: true, force: true });
   releaseLockRow(driveDb(lock.stateDir), lock.name, lock.nonce);
+  removeFallbackPendingPass(lock);
 }

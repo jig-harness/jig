@@ -31,11 +31,7 @@ import {
   inspectLock,
   prLockName,
 } from "./driver/locks.ts";
-import {
-  fallbackPendingPass,
-  pendingPassFault,
-  pendingPassOf,
-} from "./driver/pending-pass-record.ts";
+import { pendingPassFault } from "./driver/pending-pass-record.ts";
 import { type DriverRecord, readDriverRecord } from "./ledger-stop.ts";
 import { readLockRow } from "./state/lock.ts";
 import { pidAlive } from "../../../../../../plugin/shared/drive/proc.ts";
@@ -162,10 +158,7 @@ async function retainedPass(
   pr: string,
 ): Promise<string | null> {
   const row = readLockRow(driveDb(stateDir), prLockName(pr));
-  if (row === null) return null;
-  const fallback = fallbackPendingPass({ stateDir, nonce: row.token });
-  if (pendingPassOf(row) === null && fallback === null) return null;
-  return pendingPassFault(row, fallback);
+  return row === null ? null : pendingPassFault(row, stateDir);
 }
 
 /** A lock holder proved dead on this host: gone once no process works in the run's tree, else unknown with why. */

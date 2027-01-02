@@ -1,5 +1,6 @@
 /** A person's stop of a drive that holds no lock: recorded on the retained acquisition before the ledger settles. */
 import { readDriverRecord, recoverIdleStop } from "./ledger-stop.ts";
+import { RUNNING } from "./driver/pending-pass-record.ts";
 import { type LockRow, recheckPendingPass } from "./lock-listing.ts";
 import {
   markIdlePersonStop,
@@ -12,9 +13,10 @@ export async function retainedStopMessage(
 ): Promise<string | null> {
   if (row.state !== "stale" || row.pendingPass === undefined) return null;
   const pending = await recheckPendingPass(row);
+  if (pending?.reason === RUNNING && pending.fault === null) return null;
   return pending?.fault === null
     ? `PR #${row.key}'s driver already stopped and the retained pass now reads clear. Re-arm it to recover the locks.`
-    : `PR #${row.key}'s driver already stopped on a liveness read: ${pending?.fault ?? row.pendingPass.reason}. Recheck the processes on the original host and re-arm once the scan is clear.`;
+    : `PR #${row.key}'s driver already stopped, and its pass is not witnessed gone: ${pending?.fault ?? row.pendingPass.reason}. Recheck the processes on the original host and re-arm once the scan is clear.`;
 }
 
 /**

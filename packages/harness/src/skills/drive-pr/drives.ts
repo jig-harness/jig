@@ -310,7 +310,7 @@ function pendingPassDoctor(
   pending: NonNullable<LockRow["pendingPass"]>,
   classified: DoctorRow,
 ): DoctorRow {
-  const reason = `stopped on an unanswered liveness read: ${pending.reason}`;
+  const reason = `stopped with a pass not witnessed gone: ${pending.reason}`;
   if (pending.fault === null)
     return {
       ...classified,
@@ -451,7 +451,7 @@ function printHuman(
       );
     } else if (row.state === "stale") {
       console.log(
-        `○ ${row.lock} — stale (owner pid ${row.pid} ${row.pid !== null && pidAlive(row.pid, row.host ?? "") ? "stopped refreshing" : "is gone"}); the next drive recovers it`,
+        `○ ${row.lock} — stale (owner pid ${row.pid} ${row.pid !== null && pidAlive(row.pid, row.host ?? "") ? "stopped refreshing" : "is gone"}); the next drive ${row.pendingPass === undefined ? "recovers it" : "rechecks its retained pass first"}`,
       );
     } else {
       console.log(
