@@ -21,7 +21,7 @@
 #   holds the list to that digest and every file to the list. The private key
 #   exists only as a variable of the step's shell: it is never in a file, an
 #   argument or the log. scripts/check-release-signing.ts, one of the gates,
-#   holds `inputs`, `compare` and `sign` to the text that was reviewed.
+#   holds everything here but `try` to the text that was reviewed.
 # - `try` installs the signed files on a Linux and a macOS machine of each
 #   processor type and runs a skill there, without a checkout.
 #
@@ -45,6 +45,7 @@ on:
       - scripts/check-release-signing.ts
       - tools/packages/release/**
       - tools/packages/harness/compile.ts
+      - tools/packages/harness/release.ts
       - tools/packages/build-package.ts
       - tools/plugin/artifact.ts
       - packages/harness/src/archive.ts

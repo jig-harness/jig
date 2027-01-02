@@ -1352,6 +1352,7 @@ areas:
       - "scripts/check-release-signing.ts"
       - "tools/packages/release/**"
       - "tools/packages/harness/compile.ts"
+      - "tools/packages/harness/release.ts"
       - "tools/packages/build-package.ts"
       - "tools/plugin/artifact.ts"
       - "packages/harness/src/archive.ts"

@@ -69,6 +69,7 @@ high_risk_path_patterns:
   - source: '^scripts/check-release-signing\.ts$'
   - source: '^tools/packages/release/'
   - source: '^tools/packages/harness/compile\.ts$'
+  - source: '^tools/packages/harness/release\.ts$'
   - source: '^tools/packages/build-package\.ts$'
   - source: '^tools/plugin/artifact\.ts$'
   - source: '^packages/harness/src/archive\.ts$'

@@ -25,7 +25,7 @@ import { readYaml } from "../lib/workflows.ts";
 const GATE = "release-signing";
 /** The workflow as it was last reviewed (`reviewedDigest`). */
 const REVIEWED =
-  "1008968262ff31366c6420264c4fbb39322fad21c5ca6497592b8f35604e2cf8";
+  "8770ea9e98444eec60b99511e924a5ff276ca09bfe3551d38bdf2f47d0ca9592";
 export const WORKFLOW = ".github/workflows/release-build.yml";
 
 const PINNED = /^(actions\/(?:download|upload)-artifact)@[0-9a-f]{40}$/;
