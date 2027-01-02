@@ -191,6 +191,9 @@ filing session uses `/jig:file-issue`'s tracker operations and the procedure
 established in step 6. Separating it keeps verification and tracker mechanics
 out of the person's discussion.
 
+The filing session files where a hub manages the repository too. There a
+person starts the work with the Hub's Dispatch; no session assigns or starts it.
+
 Start the important defects, with the person's approval, through the
 work-start mechanism and identity established in step 6, even when they sit
 outside the agreed topic's first wave. Record which defects were started and
@@ -228,7 +231,8 @@ After approval, send the first wave to a fresh filing session using
 session sees nothing else. Then start the approved items the way step 6
 found, and tell the person which way you used.
 
-For `hub`, a person starts the work: give them the issue keys to start with
+For `hub`, the filing session files the issues as it does anywhere, and a
+person starts the work: give them the issue keys to start with
 the Hub's Dispatch, and do not assign the issues yourself. If the Hub does
 not let them, ask how to start the work. Record which items they started.
 

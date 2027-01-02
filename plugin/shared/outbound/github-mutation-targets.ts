@@ -99,17 +99,32 @@ function readNodes(
   return nodes;
 }
 
+/** One mutation of a form this module knows: its name and the fields of its input. */
+export interface GithubMutation {
+  readonly name: string;
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
+/** The mutation a document sends, or nothing for a document of any other form. */
+export function githubMutation(
+  document: string,
+  variables: unknown,
+): GithubMutation | undefined {
+  const match = OPERATION.exec(document);
+  if (match === null) return undefined;
+  const [, name = "", input = "", selection = ""] = match;
+  if (!Object.hasOwn(TARGET, name) || !oneSelection(selection))
+    return undefined;
+  const fields = inputFields(input, object(variables) ?? Object.create(null));
+  return fields === undefined ? undefined : { name, fields };
+}
+
 export function githubMutationTargets(
   document: string,
   variables: unknown,
 ): string[] | undefined {
-  const match = OPERATION.exec(document);
-  if (match === null) return undefined;
-  const [, mutation = "", input = "", selection = ""] = match;
-  const primary = Object.hasOwn(TARGET, mutation)
-    ? TARGET[mutation]
-    : undefined;
-  if (primary === undefined || !oneSelection(selection)) return undefined;
-  const fields = inputFields(input, object(variables) ?? Object.create(null));
-  return fields === undefined ? undefined : readNodes(fields, primary);
+  const mutation = githubMutation(document, variables);
+  return mutation === undefined
+    ? undefined
+    : readNodes(mutation.fields, TARGET[mutation.name] as string);
 }
