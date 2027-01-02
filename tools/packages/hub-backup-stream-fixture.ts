@@ -265,8 +265,13 @@ export async function backUpBesideWrites(
                   "No backup succeeded after the log had grown, so there is no pace beside one to compare.",
                 ).toBeGreaterThan(0);
                 // The other backups and these writes share one minute.
+                const leftMs = minuteEnds - performance.now();
+                expect(
+                  leftMs,
+                  "The backups after the log had grown took the whole minute that they share with the last writes.",
+                ).toBeGreaterThan(0);
                 const after = await measured(() =>
-                  moreWrites(AFTER_BACKUPS, minuteEnds - performance.now()),
+                  moreWrites(AFTER_BACKUPS, leftMs),
                 );
                 alone.push(after.pace);
                 // The Hub answered beside the backups too. It is compared with
