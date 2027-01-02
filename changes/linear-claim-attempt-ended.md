@@ -1,0 +1,3 @@
+### Fixed
+
+- The dispatcher no longer resets a Linear issue that another agent may be working on. When no agent starts on an issue, or the agent is stopped or refuses the work, the dispatcher puts the issue's state and assignee back. It asks the Hub first whether the attempt still has the issue, and writes nothing when the Hub says that the attempt is over. Without an answer it goes by its own clock. Each question waits up to two seconds for the Hub, so stopping the dispatcher can take a few seconds longer. It can take over ten seconds longer if the Hub was restored from a backup just then, because the dispatcher then has to sign in to it again first. For a Jira issue the dispatcher asks the same question before each step, so a slow Hub delays that more.

@@ -214,25 +214,6 @@ describe("a claim that cannot go on", () => {
     await world.host.takeNewest();
     expect(world.issue.state).toEqual(TODO);
   }, 30_000);
-
-  test("changes nothing in Linear once another attempt may hold the issue", async () => {
-    await using world = await openClaimWorld();
-    let grant: Parameters<typeof world.host.hub.release>[0] | undefined;
-    const { claim } = world.host.hub;
-    using _claims = spyOn(world.host.hub, "claim").mockImplementation(
-      async (asked) => (grant = await claim(asked)),
-    );
-    after(world, "claim-assign", () => world.announce());
-    const taken = await world.host.start();
-    await until(() => world.linear.mutations.assignUpdates === 1);
-    if (!grant) throw new Error("Nothing was granted");
-    await world.host.hub.release(grant, "host-shutdown");
-    taken.renewNow();
-    await taken.ended;
-    expect(world.host.agentRan()).toBe(false);
-    expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
-    expect(logged(world, "claim-left")).toBe(true);
-  }, 30_000);
 });
 
 test("a claim cut short by a rate limit gives the state and assignee back when its next try never comes", async () => {

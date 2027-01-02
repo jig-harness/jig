@@ -704,7 +704,7 @@ export function hostHub(
       return payload;
     },
 
-    async renew(grant: Grant): Promise<Renewal> {
+    async renew(grant: Grant, limits?: RequestLimits): Promise<Renewal> {
       const { leaseId, workId, attempt } = grant;
       const askedAtMs = clock.now();
       const { payload } = await ask(
@@ -712,6 +712,7 @@ export function hostHub(
         "lease.renew",
         { leases: [{ leaseId, workId, attempt }] },
         isLeaseRenewReply,
+        limits,
       );
       const result = payload.results.find((each) => each.leaseId === leaseId);
       if (!result)
