@@ -205,6 +205,14 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     that keeps the binding in its own store. So a caller that found no registry
     also reads the newest 100 open pull requests of the repository, and fails
     closed when one carries a hub's mark. No mark is no proof of absence.
+  - **No proof without a registry (local runs, proposed and not built):** For a
+    source without a registry, a local run will need none of the three proofs. It
+    looks for a registry, a [sign](../../GLOSSARY.md#hub-sign) and a hub's mark,
+    and goes ahead when it finds none and the same answer showed it the source
+    itself. A read that fails, and a registry that the organization's property
+    names and the caller cannot read, still fail closed. That is no proof of
+    absence: a hub without a sign is not detected
+    ([working without a hub](../work-without-a-hub.md)).
   - **Fail-closed on uncertainty:** An HTTP `401`/`403`/`5xx`/timeout, a narrow
     token that cannot prove organization visibility, an unreadable or corrupt
     registry file, or a mismatch with a local hub profile never proves absence

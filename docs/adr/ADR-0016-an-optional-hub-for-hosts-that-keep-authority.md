@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.26"
+version: "1.27"
 last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-11-17
@@ -456,6 +456,32 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2027-01-02 · Without a registry, a local write needs a check and no proof (v1.27)
+
+Touches the 2026-12-16 amendment (v1.11): "Require proof of no prior enrollment
+or a drained, authorized removal at a higher generation before allowing local
+publication. Uncertainty blocks action."
+
+For a source without a registry that proof is no longer required. Hardly anybody
+without a hub can give it, and it misses a hub that keeps its
+[bindings in its own store](ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md).
+
+- **Before every write** `jig` looks for a hub on each target of that write: a
+  registry, the hub's visible sign, or its mark on a pull request. Found: refused.
+  Could not check: refused. None found, and the check saw the target itself: sent.
+- **No setup.** Nobody is asked anything.
+- **A named registry is never passed over.** When the organization's property names
+  one that the caller cannot read, the write is refused.
+- **Filing an issue** beside a hub stays allowed as the amendment below (v1.26)
+  says. A sign does not stop it. Managed work publishes as before.
+
+The accepted limit: a hub that shows no sign cannot be detected. The likely harm is
+duplicate work. So the sign goes on every source of a running hub before anybody
+there uses the new `jig`, and later a hub starts nothing new without it.
+
+None of this is built yet. The first public release waits for it. The design is
+[design/work-without-a-hub.md](../../design/work-without-a-hub.md).
 
 ### 2027-01-02 · An agent may file issues where a hub manages the repository (v1.26)
 

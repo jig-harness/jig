@@ -2269,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "f448e2293ed323ecd2ea55dc536449e5143ef8c8bfc774ea8b06593284040c29",
+      "specSha256": "a7ecfbf27ed310bc664d6c5b0d93bb81b3dbae6b6564263e11556dfa5d7da402",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The check itself is as before. Its allowed effects now also name the one act that a confirmed managed status leaves to a local run, the filing of a new issue. The operation has no model."
+      "unchangedReason": "The operation is as before, and so is the filing that a confirmed managed status leaves to a local run. The text now also names a proposed rule, which is not built: without a registry, a check that saw the source and found no hub is enough."
     },
     {
       "id": "OP-ID-12",
@@ -2745,10 +2745,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ccfb562e63ebf2659f3a10c32839ea9f3e100a8e59e9c86def01906fe4f2c092",
+      "specSha256": "41a044a993d3166d3325935229994a7021376e2748e6e1646d2eba44c8287080",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The added text lets a person's local run file one new issue, with the relations its draft names, in a repository that a hub manages. The model follows the permissions of the hub's launches, which this act neither reserves nor consumes, and it claims no issue and starts no launch. Every other local write there stays refused."
+      "unchangedReason": "The operation is as before, and so is the one filing it allows beside a hub. The text now also names a proposed rule, which is not built: without a registry, a check that saw each target of the write and found no hub is enough."
     },
     {
       "id": "OP-WORK-10",

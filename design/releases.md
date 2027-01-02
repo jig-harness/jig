@@ -1021,13 +1021,23 @@ the first publication is a decision of the owner after it, made by
    use is deleted, and the dispatcher reads the digests from the installation
    record. The install command no longer needs a clone
    ([#626](https://github.com/jig-harness/jig/issues/626)).
-8. The daily release and the weekly promotion, rehearsed with a throwaway key on
+8. People and teams without a hub can keep working on github.com and with Linear:
+   the steps "before the first publication" of
+   [working without a hub](work-without-a-hub.md#build-order). Until then `jig`
+   refuses most of their writes, which the published plugin does not. One of these
+   steps is no pull request: whoever operates a running hub puts the label
+   `jig:managed` on every source it works in, and checks it. They do not depend on
+   the steps above and can go first.
+9. The daily release and the weekly promotion, rehearsed with a throwaway key on
    a test channel. Before the merge that covers a release, a promotion, a
    withdrawal without its approval, and a key change. The environments accept
    only `main`, so the real approval of a withdrawal is rehearsed after the
    merge, while the daily run is still off. Every file gets its build record from
    the first publication on. The record names the commit at which its run started,
    so the build runs in a run that starts at the release's commit.
+   **This step waits for step 8**
+   ([#5890](https://github.com/jig-harness/jig/issues/5890)), and the daily run
+   stays off until the rehearsal and the security review in step 8 are done.
 
 **Then: the first public hub release**
 
@@ -1055,7 +1065,10 @@ the first publication is a decision of the owner after it, made by
     two machines, once with a check that fails and once cut off in each phase,
     on SQLite and on PostgreSQL. No attempt may end, and the hub is ready within
     2 minutes, with a recovery log as large as the largest we run.
-11. The first public hub release, once all of these are proven.
+11. A hub offers new work only from a repository or tracker project that carries its
+    visible sign, so that `jig` stops a person's own session there
+    ([how](work-without-a-hub.md#how-a-hub-shows-itself)).
+12. The first public hub release, once all of these are proven.
 
 **After it**
 
@@ -1073,10 +1086,10 @@ Issues [#3569](https://github.com/jig-harness/jig/issues/3569),
 [#3573](https://github.com/jig-harness/jig/issues/3573) describe parts of this
 for the hub's first activation. What they still ask for moves into these steps.
 
-Done when a person on a clean machine installs `jig` with one command, upgrades
-and goes back, and when a hub from a published release has taken an upgrade
-within 2 minutes while the agents of an older release worked on, without losing
-an attempt or a result.
+Done when a person on a clean machine installs `jig` with one command, works with
+it without a hub, upgrades and goes back, and when a hub from a published release
+has taken an upgrade within 2 minutes while the agents of an older release worked
+on, without losing an attempt or a result.
 
 ## Open questions
 

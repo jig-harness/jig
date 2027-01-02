@@ -1,11 +1,11 @@
 ---
 title: "ADR-0035: A hub keeps its bindings until an owner adds a registry"
 type: adr
-status: approved
+status: amended
 description: "A hub records in its own store which repositories and tracker teams it works, so an owner starts with one command; a protected registry outside the hub is an optional, later tightening that then decides alone"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-12-21
+version: "1.1"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-12-21
 supersedes: ~
@@ -18,7 +18,7 @@ tags: [adr, hub, source-binding, registry, security, onboarding]
 
 # ADR-0035: A hub keeps its bindings until an owner adds a registry
 
-**Status:** Approved · **Date:** 2026-12-21 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-12-21 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -117,3 +117,26 @@ The rules are behaviour, so tests hold them, not a pattern check:
 `tools/packages/hub-store-bindings-program.test.ts` cover a kill at each write,
 the pause after a restore, and a named registry that is never passed over.
 `tools/packages/hub-registry-moves.test.ts` covers the moves in both directions.
+
+## Amendments
+
+### 2027-01-02 · A hub shows its binding at the source (v1.1)
+
+Touches the Costs' "A person's local run cannot see a binding in a hub's store,
+only an open pull request of that hub".
+
+Each repository and tracker project that a hub works in will carry a visible sign,
+the label `jig:managed`. The person who binds the source makes it. From the first
+public hub release on, a hub offers no new work from a source without it. A
+person's local run looks for it before each write and stops when it is there,
+beside the registry and the mark on a pull request. That is all the run needs where
+there is no registry
+([ADR-0016](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2027-01-02--without-a-registry-a-local-write-needs-a-check-and-no-proof-v127)).
+
+The sign is a detection, like the mark: anybody who can make a label can make or
+remove it, so it may stop work and never start it. It does not exclude a second
+hub, and a hub that shows no sign is not detected. One place still decides for each
+owner, and a named registry is never passed over.
+
+None of this is built yet
+([design](../../design/work-without-a-hub.md#how-a-hub-shows-itself)).
