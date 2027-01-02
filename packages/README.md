@@ -1151,14 +1151,17 @@ kept and how a release will be published.
 
 A release made this way is a build from a checkout: each part says its commit
 and no version number. Two builds of one commit on one machine, with one Bun,
-give the same files, whatever folder they are built in.
+give the same parts, whatever folder they are built in. The list is the same
+too when the number, the day and the key are: it holds the day on which each
+part was first released.
 
 `tools/packages/release/` holds what a numbered release adds. `inputs.ts` says
 what goes into each part: the modules its bundle reaches in the commit, its
 dependencies from the lockfile, Bun and the builder itself. So a change to a
 test or a document asks for no new version, and another Bun for a new version
 of every product built with it. `plan.ts` names an unchanged part again from
-the list before, with its version, commit and digests.
+the list before, with its version, commit and digests. A product that is given
+a version though nothing of it changed is built again whole.
 
 ### Its tests
 

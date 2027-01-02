@@ -15,6 +15,8 @@ import {
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { git } from "../../plugin/artifact.ts";
 import { buildName, makeRelease, type Numbered } from "../harness/release.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
+import { buildPlugin } from "./plugin.ts";
 import { copiedRepository } from "./repo-fixture.ts";
 
 const { privateKey: key } = generateKeyPairSync("ed25519");
@@ -248,3 +250,68 @@ test.each<[string, number, Numbered["versions"], string]>([
     }),
   ).rejects.toThrow(reason);
 });
+
+test("a release with versions builds its own plugin and takes no folder for it", async () => {
+  git(repo.root, ["checkout", "-q", "-f", "--detach", firstCommit]);
+  await expect(
+    makeRelease({
+      root: repo.root,
+      out: folder("handed"),
+      key,
+      sequence: 1,
+      date: "2027-01-11",
+      tools: ["claude-code"],
+      plugin: join(repo.root, "plugin"),
+      numbered: { versions: FIRST },
+    }),
+  ).rejects.toThrow("builds the plugin from its commit");
+});
+
+test("a release that would leave out a platform of the one before is refused", async () => {
+  git(repo.root, ["checkout", "-q", "-f", "--detach", firstCommit]);
+  const [program] = first.parts.jig.files;
+  if (program === undefined) throw new Defect("the first release has no jig");
+  const other = { ...program, name: "jig-other", platform: "plan9-mips" };
+  const manifest: ReleaseManifest = {
+    ...first,
+    parts: {
+      ...first.parts,
+      jig: { ...first.parts.jig, files: [program, other] },
+    },
+  };
+  await expect(
+    release("fewer", 2, {
+      versions: { harness: "0.500.1" },
+      previous: { manifest, folder: folder("first") },
+    }),
+  ).rejects.toThrow("release 1 has jig for plan9-mips");
+});
+
+test.each([
+  ".claude-plugin/plugin.json",
+  ".codex-plugin/plugin.json",
+  "runtime/build.json",
+])(
+  "a plugin handed to a build from a checkout is refused when its %s is another build's",
+  async (path) => {
+    git(repo.root, ["checkout", "-q", "-f", "--detach", firstCommit]);
+    const name = path.replaceAll("/", "-");
+    const plugin = buildPlugin(repo.root, folder(`handed${name}`));
+    const at = join(plugin, path);
+    writeFileSync(
+      at,
+      readFileSync(at, "utf8").replaceAll(firstCommit, "b".repeat(40)),
+    );
+    await expect(
+      makeRelease({
+        root: repo.root,
+        out: folder(`signed${name}`),
+        key,
+        sequence: 1,
+        date: "2027-01-11",
+        tools: ["claude-code"],
+        plugin,
+      }),
+    ).rejects.toThrow("is no build of this checkout");
+  },
+);

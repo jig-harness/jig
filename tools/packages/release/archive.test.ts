@@ -168,8 +168,23 @@ test.each([
   "",
   "a\\b.ts",
   "a\u0000b.ts",
+  "a/con",
+  "NUL.txt",
+  "com1/b.ts",
+  "a./b.ts",
+  "a.ts ",
+  "what?.ts",
+  "a|b.ts",
   `${"n".repeat(101)}`,
   `${"d".repeat(160)}/file.ts`,
 ])("no archive is made of a file called %j", (path) => {
   expect(archiveOf(new Map([[path, Buffer.from("x")]])).ok).toBe(false);
 });
+
+test.each(["console.ts", ".com1", "a b/c d.ts", "nulls/com.ts", "[id].ts"])(
+  "an archive holds a file called %j",
+  (path) => {
+    const made = archiveOf(new Map([[path, Buffer.from("x")]]));
+    expect(made.ok && filesOf(made.value).ok).toBe(true);
+  },
+);

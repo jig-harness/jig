@@ -362,6 +362,24 @@ describe("a release list is refused", () => {
       /twice|not in the form/,
     ],
     [
+      "with more programs than a list holds",
+      part("jig", {
+        files: Array.from({ length: 65 }, (_, at) => ({
+          ...sampleList().parts.jig.files[0],
+          name: `jig-${at}`,
+          platform: `linux-x64-${at}`,
+        })),
+      }),
+      FORM,
+    ],
+    [
+      "with more tools than a list holds",
+      part("plugin", {
+        tools: Array.from({ length: 65 }, (_, at) => `tool-${at}`),
+      }),
+      FORM,
+    ],
+    [
       "with two programs for one platform",
       part("jig", { files: [program, { ...program, name: "jig-other" }] }),
       /names a platform twice|files of the jig once each/,

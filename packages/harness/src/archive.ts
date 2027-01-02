@@ -14,10 +14,23 @@ const END = BLOCK * 2;
 /** A folder's files: each path below it, `/` between its names, with the content. */
 export type Files = ReadonlyMap<string, Buffer>;
 
-/** Plain ASCII, so no file system reads two spellings of a letter as one, without `\\` and `:`. */
+/** A name that Windows keeps for a device, whatever follows its first dot. */
+const DEVICE = /^(?:aux|con|nul|prn|(?:com|lpt)[0-9])(?:\.|$)/i;
+
+/**
+ * Names that every file system holds as written: plain ASCII, so none reads
+ * two spellings of a letter as one, and nothing that Windows refuses or cuts.
+ */
 const isPath = (path: string): boolean =>
-  /^[ -9;-[\]-~]+$/.test(path) &&
-  path.split("/").every((name) => !["", ".", ".."].includes(name));
+  path
+    .split("/")
+    .every(
+      (name) =>
+        /^[ -~]*[!-~]$/.test(name) &&
+        !/["*:<>?\\|]/.test(name) &&
+        !name.endsWith(".") &&
+        !DEVICE.test(name),
+    );
 
 /**
  * A path that some file system cannot hold beside another one of the archive,

@@ -71,7 +71,12 @@ import {
   THIS_BUN,
   type Versions,
 } from "../release/plan.ts";
-import { buildPlugin } from "../release/plugin.ts";
+import {
+  BUILD_FILE,
+  buildFileText,
+  buildPlugin,
+  PLUGIN_MANIFESTS,
+} from "../release/plugin.ts";
 import { compileHarness, ReleaseError } from "./compile.ts";
 
 const USAGE =
@@ -134,7 +139,7 @@ export interface ReleaseRequest {
   readonly sequence: number;
   /** The release's day (UTC), as `2027-01-15`. */
   readonly date: string;
-  /** The built plugin's folder when it stands somewhere already; else it is built too. */
+  /** For a build from a checkout, the built plugin's folder when it stands somewhere already; else it is built too. */
   readonly plugin?: string;
   /** The agent tools the release was tested with. */
   readonly tools: readonly ToolId[];
@@ -286,10 +291,15 @@ function pluginPart(work: Work, root: string) {
       `${root} holds ${TESTS}, so it is a source tree; pass the plugin/ folder that bun tools/packages/release/plugin.ts <directory> writes`,
     );
   const build = buildOf(work, "plugin");
-  const said = pluginField(root, ".claude-plugin/plugin.json", "version");
-  if (said !== versionOf(build))
+  const other = PLUGIN_MANIFESTS.find(
+    (file) => pluginField(root, file, "version") !== versionOf(build),
+  );
+  if (
+    other !== undefined ||
+    readFileSync(join(root, BUILD_FILE), "utf8") !== buildFileText(build)
+  )
     throw new ReleaseError(
-      `the plugin at ${root} says it is ${String(said)}, and this release's is ${versionOf(build)}`,
+      `the plugin at ${root} is no build of this checkout: ${other ?? BUILD_FILE} does not say ${versionOf(build)}`,
     );
   const tree = pluginTreeDigest(root);
   if (!tree.ok) throw new ReleaseError(tree.reason);
@@ -408,6 +418,10 @@ function planOf(request: ReleaseRequest, checkout: Build): Plan {
       versions: {},
     };
   const { versions, previous } = numbered;
+  if (request.plugin !== undefined)
+    throw new ReleaseError(
+      "a release with a version builds the plugin from its commit, and takes no folder for it",
+    );
   if (checkout.changed || checkout.commit === null)
     throw new ReleaseError(
       "a release with a version is built from a commit, and this checkout has changes",
@@ -421,12 +435,22 @@ function planOf(request: ReleaseRequest, checkout: Build): Plan {
     throw new ReleaseError(
       `release ${sequence} does not come after release ${previous.manifest.sequence}`,
     );
-  return planRelease(
+  const plan = planRelease(
     root,
     commitTree(root, checkout.commit),
     versions,
     previous?.manifest,
   );
+  const left = plan.built.includes("jig")
+    ? (previous?.manifest.parts.jig.files ?? [])
+        .map(({ platform }) => platform)
+        .filter((platform) => platform !== hostPlatform())
+    : [];
+  if (left.length > 0)
+    throw new ReleaseError(
+      `release ${previous?.manifest.sequence} has jig for ${left.join(" and ")}, and this machine builds it for ${hostPlatform()} alone`,
+    );
+  return plan;
 }
 
 /** Refuses a list that no machine would take, before anything of it is in place. */

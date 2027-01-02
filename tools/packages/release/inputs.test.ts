@@ -17,6 +17,7 @@ import {
   inputsOf,
   PRODUCT_NAMES,
   PRODUCTS,
+  type ProductName,
   unlistedInputs,
 } from "./inputs.ts";
 import { sampleList, withHub } from "./list-fixture.ts";
@@ -83,7 +84,10 @@ function asked(commit: string, bun = THIS_BUN) {
       return true;
     }
   });
-  return { products, built: plan(commit, NEXT, bun).built };
+  const given = Object.fromEntries(
+    products.map((product) => [product, NEXT[product]]),
+  );
+  return { products, built: plan(commit, given, bun).built };
 }
 
 const EVERY: readonly PartName[] = Object.values(PRODUCTS).flat();
@@ -253,22 +257,35 @@ describe("a version", () => {
     expect(() => plan(first, { harness: version })).toThrow(reason);
   });
 
-  test("of a build from a checkout follows another one's", () => {
-    const products = { version: "0.0.0-dev.gabc" };
-    const before = {
-      ...released,
-      products: { plugin: products, harness: products, hub: products },
-    };
-    const next = { harness: "0.0.0-dev.gdef" };
-    const tree = commitTree(repo.root, first);
-    expect(planRelease(repo.root, tree, next, before).versions.harness).toBe(
-      "0.0.0-dev.gdef",
-    );
-    expect(
-      planRelease(repo.root, tree, { harness: "0.500.0" }, before).versions
-        .harness,
-    ).toBe("0.500.0");
+  test("given without a change builds all of its product again, so its parts say it", () => {
+    const { built, kept, versions } = plan(first, { harness: "0.500.1" });
+    expect(built).toEqual(["jig", "dispatcher"]);
+    expect(Object.keys(kept)).toEqual(without("jig", "dispatcher"));
+    expect(versions.harness).toBe("0.500.1");
   });
+
+  test.each(["product", "part"])(
+    "never follows a %s built from a checkout, which would keep saying so",
+    (what) => {
+      const version = "0.0.0-dev.gabc";
+      const before: ReleaseManifest =
+        what === "product"
+          ? {
+              ...released,
+              products: { ...released.products, harness: { version } },
+            }
+          : {
+              ...released,
+              parts: {
+                ...released.parts,
+                jig: { ...released.parts.jig, version },
+              },
+            };
+      expect(() =>
+        planRelease(repo.root, commitTree(repo.root, first), NEXT, before),
+      ).toThrow("comes after a published one");
+    },
+  );
 });
 
 test("a bundle's file that no input names is found", () => {
@@ -301,4 +318,26 @@ test("the changelog check asks for a note of each product a file goes into", () 
   });
   // Each belongs in changelog.products.<product>.release_paths in .config/jig.yaml.
   expect(missed.sort()).toEqual([]);
+});
+
+test("the changelog check asks for no note of a test or a document, and of nothing else that the plugin does not hold", () => {
+  const configured =
+    loadChangelogConfig(join(import.meta.dir, "../../.."))?.products ?? [];
+  const tree = commitTree(repo.root, first);
+  const surplus = configured.map((product) => {
+    const inputs = new Set(
+      PRODUCTS[product.name as ProductName].flatMap((part) => [
+        ...inputsOf(tree, part).keys(),
+      ]),
+    );
+    return [...tree.blobs.keys()].filter(
+      (path) =>
+        matchesProductReleasePaths(path, product) &&
+        !inputs.has(path) &&
+        // A program's paths are folders, so they also hold a few modules that
+        // no bundle reaches. Such a version is built anew as a whole.
+        (product.name === "plugin" || /\.(?:md|test\.tsx?)$/.test(path)),
+    );
+  });
+  expect(surplus.flat()).toEqual([]);
 });

@@ -20,7 +20,8 @@ release:
   harness lacks an operation that the plugin needs, is refused. An installation
   from before the first release is told to install anew. **Consumer action:**
   required at machine. This is only for a machine whose `jig` was built and
-  installed from a clone: remove `~/.jig/harness/installation.json` and run
+  installed from a clone: remove the installation record that the message names
+  (`~/.jig/harness/installation.json` unless Jig's folder is elsewhere) and run
   `jig install` again. The machine stays enrolled with its hub.
 - `jig install --trust-key` takes the public key as one line of base64, as a
   release's own `release.pub` holds it, and no longer as PEM.

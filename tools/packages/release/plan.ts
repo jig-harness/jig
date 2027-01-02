@@ -1,7 +1,8 @@
 // Scope: what the next release builds. A product gets a new version when an
 // input of one of its parts changed since the release that first carried that
 // part, and only the changed parts are built again. The list names the others
-// once more, as they are.
+// once more, as they are. A product that is given a version though nothing of it
+// changed is built again whole, so that a version is always one its parts say.
 import type {
   PartName,
   ReleaseManifest,
@@ -78,13 +79,11 @@ function versionOfProduct(
     return given;
   }
   if (given !== undefined) {
-    // Two builds from a checkout have no order, and none follows a release.
-    if (!isReleased(given) && !isReleased(before)) return given;
     if (!isReleased(given))
       throw new PlanError(
         `the ${product}'s ${given} is a build from a checkout, and ${before} is released`,
       );
-    if (isReleased(before) && compareVersions(given, before) <= 0)
+    if (compareVersions(given, before) <= 0)
       throw new PlanError(`the ${product}'s ${given} is not above ${before}`);
     return given;
   }
@@ -95,6 +94,18 @@ function versionOfProduct(
   return before;
 }
 
+/** Refuses a build from a checkout as the earlier release: what is named again from it would go on saying so. */
+function checkPublished({ sequence, products, parts }: ReleaseManifest): void {
+  if (
+    [...Object.values(products), ...Object.values(parts)].some(
+      ({ version }) => !isReleased(version),
+    )
+  )
+    throw new PlanError(
+      `release ${sequence} holds a build from a checkout, and a release with versions comes after a published one`,
+    );
+}
+
 /** Plans the release of `now` after `previous`, which is undefined for the first one. */
 export function planRelease(
   repo: string,
@@ -103,6 +114,7 @@ export function planRelease(
   previous: ReleaseManifest | undefined,
   bun: Bun = THIS_BUN,
 ): Plan {
+  if (previous !== undefined) checkPublished(previous);
   const built: PartName[] = [];
   const kept: Record<string, Part> = {};
   const versions: Partial<Record<ProductName, string>> = {};
@@ -111,15 +123,18 @@ export function planRelease(
     // A release has no hub until the hub's first version.
     if (product === "hub" && before === undefined && given.hub === undefined)
       continue;
-    const changed: string[] = [];
-    for (const name of PRODUCTS[product]) {
+    const parts = PRODUCTS[product].map((name: PartName) => {
       const part = previous?.parts[name];
       const differs =
         part === undefined ? [name] : changedSince(repo, part, name, now, bun);
-      if (part !== undefined && differs.length === 0) kept[name] = part;
+      return { name, part, differs };
+    });
+    const changed = parts.flatMap(({ differs }) => differs);
+    const isWhole = changed.length === 0 && given[product] !== undefined;
+    for (const { name, part, differs } of parts)
+      if (part !== undefined && differs.length === 0 && !isWhole)
+        kept[name] = part;
       else built.push(name);
-      changed.push(...differs);
-    }
     versions[product] = versionOfProduct(
       product,
       given[product],

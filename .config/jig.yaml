@@ -305,6 +305,7 @@ changelog:
         - "**/*.test.ts"
         - "plugin/AGENTS.md"
         - "plugin/CLAUDE.md"
+        - "plugin/**/README.md"
       consumer_actions_record: plugin/consumer-actions.json
       placeholders:
         - files:
@@ -341,6 +342,7 @@ changelog:
         - mise.toml
       exclude_paths:
         - "packages/**/*.md"
+        - "plugin/**/README.md"
         - "**/__tests__/**"
         - "**/*.test.ts"
         - "**/*.test.tsx"
