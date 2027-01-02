@@ -2,8 +2,9 @@
 // the words of design/topics-and-decisions.md. A test holds them to it. What
 // happens to a question changes these words and nothing else on its card.
 import type { DecisionCard, ShownAnswer } from "@jig/protocol/decision-calls";
+import type { Act } from "./decision-presses.ts";
 import { revealProse } from "./reveal.ts";
-import { type Act, type Draft, lostAnswers } from "./topic-questions.ts";
+import type { Draft } from "./topic-questions.ts";
 
 const DAY_MS = 86_400_000;
 const NOT_RECORDED = "Your answer was not recorded.";
@@ -119,8 +120,13 @@ export function refusedWords(
   code: string,
   act: Pressed,
   unsure: readonly Pressed[] = [],
+  retryMs?: number,
 ): string {
-  const why = REFUSED[code] ?? `Jig refused this (${code}).`;
+  const seconds = Math.ceil((retryMs ?? 0) / 1_000);
+  const why =
+    seconds && code === "hub-busy"
+      ? `Jig is busy. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`
+      : (REFUSED[code] ?? `Jig refused this (${code}).`);
   if (unsure.includes(act))
     return code === "already-consumed"
       ? `An answer is already recorded. ${earlierWords(unsure)}`
@@ -221,10 +227,9 @@ function answeredWords(
 
 /** An answer that came without this page knowing it. The option chosen here
  * may be another one, so the words never say just "Recorded". */
-function otherAnswerWords(
-  { latest, late, found, pick }: Draft,
-  now: number,
-): string | undefined {
+function otherAnswerWords(draft: Draft, now: number): string | undefined {
+  const { latest, found, pick } = draft;
+  const late = draft.late && !draft.lost.some(({ act }) => act === "answer");
   if (!latest?.answer) return undefined;
   if (latest.answer.reported) {
     const reported = reportedWords(latest.answer, now, answerName(latest));
@@ -282,14 +287,17 @@ function asideWords({ state, laterUntilMs }: DecisionCard, now: number) {
 /** What came of words or of a request, beside the news of an answer: refused,
  * since the card did not show that answer, or sent after it did. */
 function toldWords(draft: Draft): string | undefined {
-  const { said, lost, last, latest, seen } = draft;
+  const { said, last, latest, seen } = draft;
   if (!said || !last || last.act === "answer" || last.act === "later")
     return undefined;
   const { act, came } = said;
   if (typeof came === "object" && came.code === "already-consumed")
-    return lost.some((press) => press.act === act)
-      ? earlierWords([act])
-      : `${SENT[act][1]} not recorded. Send ${act === "words" ? "them" : "it"} again if you still want to.`;
+    return withEarlier(
+      draft.lost.some((press) => press.act === act)
+        ? ""
+        : `${SENT[act][1]} not recorded. Send ${act === "words" ? "them" : "it"} again if you still want to.`,
+      draft,
+    );
   const knew = last.asked.answerSeen;
   return knew > seen && knew === latest?.answerNo
     ? saidWords(draft, said)
@@ -299,9 +307,25 @@ function toldWords(draft: Draft): string | undefined {
 /** What changed since the reader's last look, or what their press recorded. */
 function recentWords(draft: Draft, now: number, aside: string | undefined) {
   const news = newsWords(draft, now);
-  if (news !== undefined)
-    return [news, toldWords(draft), aside].filter(Boolean).join(" ");
+  if (news !== undefined) {
+    const { said } = draft;
+    const came = said?.came;
+    const busy =
+      typeof came === "object" &&
+      (came.code === "rate-limited" || came.code === "hub-busy");
+    const told = busy && said ? saidWords(draft, said) : toldWords(draft);
+    return [told ? news : withEarlier(news, draft), told, aside]
+      .filter(Boolean)
+      .join(" ");
+  }
   return draft.said && saidWords(draft, draft.said);
+}
+
+function withEarlier(text: string, { lost }: Draft): string {
+  const acts = [...new Set(lost.map(({ act }) => act))];
+  return acts.length
+    ? [text, earlierWords(acts)].filter(Boolean).join(" ")
+    : text;
 }
 
 /** What came of the last press, beside what is not known of the ones before. */
@@ -315,17 +339,25 @@ function saidWords(
     const words = unknownWords(act);
     return others.length ? `${words} ${earlierWords(others)}` : words;
   }
-  if (came !== "recorded") return refusedWords(came.code, act, unsure);
+  if (came !== "recorded") {
+    if (came.code === "press-storage-unavailable")
+      return withEarlier(
+        "This browser can’t keep this press. Allow site storage and try again.",
+        draft,
+      );
+    return refusedWords(came.code, act, unsure, came.retryMs);
+  }
   const recorded =
     act === "explain"
       ? "Recorded: the agent is asked to explain this."
       : "Your words are recorded for the agent.";
   const { latest } = draft;
   if (latest?.closedBy === "protected")
-    return `${recorded} ${REFUSED["effect-forbidden"]} ${placeWords(latest)}`;
-  // Whether *Later* arrived is seen on the card.
-  const others = unsure.filter((one) => one !== "later");
-  if (others.length) return `${recorded} ${earlierWords(others)}`;
+    return withEarlier(
+      `${recorded} ${REFUSED["effect-forbidden"]} ${placeWords(latest)}`,
+      draft,
+    );
+  if (unsure.length) return withEarlier(recorded, draft);
   return `${recorded} ${latest?.answer ? "The answer stands." : "The question stays open."}`;
 }
 
@@ -334,19 +366,20 @@ export function statusWords(draft: Draft, now: number): string {
   const { read, latest, sending } = draft;
   if (draft.absent) return ABSENT;
   if (!read || !latest) return draft.unread ? UNREAD : WAITING;
-  if (sending) return "Sending…";
+  if (sending) return withEarlier("Sending…", draft);
   const { closedBy, state } = latest;
-  if (closedBy === "settled") return ENDED[state] ?? "This question is closed.";
+  if (closedBy === "settled")
+    return withEarlier(ENDED[state] ?? "This question is closed.", draft);
   const aside = asideWords(latest, now);
   const recent = recentWords(draft, now, aside);
   if (recent !== undefined) return recent;
   if (closedBy === "protected")
-    return `${CLOSED.protected} ${placeWords(latest)}`;
-  if (closedBy !== null) return CLOSED[closedBy];
-  const stands = answeredWords(latest, now) ?? aside ?? waitsWords(latest, now);
-  return lostAnswers(draft).length
-    ? `${stands} ${earlierWords(["answer"])}`
-    : stands;
+    return withEarlier(`${CLOSED.protected} ${placeWords(latest)}`, draft);
+  if (closedBy !== null) return withEarlier(CLOSED[closedBy], draft);
+  return withEarlier(
+    answeredWords(latest, now) ?? aside ?? waitsWords(latest, now),
+    draft,
+  );
 }
 
 /** The line at the button: what one press does, and after a press what came of
@@ -357,7 +390,7 @@ export function noteWords(draft: Draft, now: number): string {
   const stands = latest.answer && latest.answerNo <= draft.seen;
   if (latest.closedBy === "settled") return "";
   const news = newsWords(draft, now);
-  const came = stands || said !== undefined || news;
+  const came = stands || said !== undefined || news || draft.lost.length > 0;
   const status = came ? statusWords(draft, now) : "";
   if (latest.closedBy !== null || news !== undefined) return status;
   if (stands) return `${status} To change it, choose another option.`;

@@ -3,7 +3,7 @@
 // nothing moving; after somebody else, over a newer version, without a
 // connection, and where no answer can be given. An answer from the agent's chat
 // is shown as reported.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -11,19 +11,41 @@ import {
   type BrowserContext,
   chromium,
   type Page,
+  type Response as PlaywrightResponse,
 } from "playwright-core";
 import { firstWords } from "../../packages/app/src/decision-words.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import type { DecisionCard } from "../../packages/protocol/src/decision-calls.ts";
 import { buildPackage } from "./build-package.ts";
-import { launchOptions, routeAsAlice } from "./dashboard-browser-fixture.ts";
+import {
+  forwardAsAlice,
+  launchOptions,
+  routeAsAlice,
+} from "./dashboard-browser-fixture.ts";
+import {
+  act,
+  atRest,
+  ENDPOINT,
+  hasFocus,
+  note,
+  option,
+  places,
+  pressCard,
+  presses,
+  says,
+  send,
+  status,
+  WAIT,
+} from "./dashboard-decision-card.ts";
 import {
   answerTo,
   askBobToo,
   askedAlice,
   bobsPage,
   cardOf,
+  numberOf,
   pageOf,
+  principalOfAlice,
   pressAnswer,
 } from "./hub-decision-fixture.ts";
 import { enrollmentScratch, ORIGIN } from "./hub-enrollment-fixture.ts";
@@ -38,7 +60,6 @@ import {
 } from "./hub-topic-write-fixture.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
-const WAIT = { timeout: 15_000 };
 /** A reply that was lost, after somebody else's answer. */
 const unknownAfterAnswer = (name: string) =>
   `${firstWords(name, "on Dec 28", false)} The agent has not received it yet. Jig’s reply did not arrive, so your request may be recorded or not. Sending it again is safe.`;
@@ -97,6 +118,7 @@ async function visit(
   hash = "",
   who?: Readonly<Record<string, string>>,
   held?: DecisionCard,
+  keepReading = false,
 ) {
   const context = await browser.newContext({
     serviceWorkers: "block",
@@ -104,7 +126,7 @@ async function visit(
   });
   const page = await context.newPage();
   await routeAsAlice(page, opened.hub, who);
-  if (held) await holdBack(page, held);
+  if (held) await holdBack(page, held, keepReading);
   await page.goto(`${ORIGIN}/#inbox${hash}`, {
     waitUntil: "domcontentloaded",
     ...WAIT,
@@ -118,51 +140,6 @@ async function visit(
     },
   };
 }
-
-const status = (page: Page) => page.locator(".decision-status");
-const says = (page: Page, text: string | RegExp) =>
-  status(page)
-    .filter({ hasText: text })
-    .waitFor(WAIT)
-    .catch(async (cause: unknown) => {
-      throw new Error(`The card says: ${await status(page).textContent()}`, {
-        cause,
-      });
-    });
-/** The line at the button. */
-const note = (page: Page) => page.locator(".decision-note");
-const send = (page: Page) => page.locator(".decision-send");
-const option = (page: Page, name: string) =>
-  page.locator(".decision-card .answer-option", { hasText: name });
-const act = (page: Page, name: string) =>
-  page.locator(".decision-card").getByRole("button", { name, exact: true });
-
-/** Where everything on the card stands in the window, but what comes below its
- * controls. */
-const places = (page: Page) =>
-  page
-    .locator(
-      ".decision-card :is(h2, .decision-status, .answer-option, .button, details):not(.decision-below *)",
-    )
-    .evaluateAll((nodes) =>
-      nodes.map((node) => {
-        const { x, y, width, height } = node.getBoundingClientRect();
-        return [node.className || node.tagName, x, y, width, height];
-      }),
-    );
-/** The places once the window has come to rest. */
-async function atRest(page: Page) {
-  let last = await places(page);
-  for (let look = 0; look < 40; look += 1) {
-    await page.waitForTimeout(50);
-    const next = await places(page);
-    if (Bun.deepEquals(next, last)) return next;
-    last = next;
-  }
-  throw new Error("The card does not come to rest");
-}
-const hasFocus = async (page: Page) =>
-  (await page.locator(".decision-send:focus").count()) === 1;
 
 async function storedAnswers(askId: string) {
   const rows = await opened.rows("ask_answer", `ask_id='${askId}'`);
@@ -377,10 +354,13 @@ test("a protected question shows its options and has no button that answers", as
 
 /** The page reads this card until it sends something, as a page does that has
  * not heard of a change yet. */
-async function holdBack(page: Page, held: DecisionCard) {
+async function holdBack(page: Page, held: DecisionCard, keep = false) {
   let holds = true;
   await page.route("**/decisions/*", async (route) => {
-    if (!route.request().url().endsWith("/list")) holds = false;
+    if (!route.request().url().endsWith("/list")) {
+      if (!keep) holds = false;
+      return route.fallback();
+    }
     if (!holds) return route.fallback();
     const { id } = JSON.parse(route.request().postData() ?? "{}");
     await route.fulfill({
@@ -496,6 +476,80 @@ test("an answer to an older version is refused, and both versions stand side by 
     .waitFor(WAIT);
 }, 60_000);
 
+test("changed evidence alone refuses a press and shows both facts", async () => {
+  const { hub } = opened;
+  const topic = await newTopic(hub, agents.agent);
+  const plain = question("Evidence");
+  const withFact = (text: string) => ({
+    ...plain,
+    wording: { ...plain.wording, facts: [{ text, source: "The survey" }] },
+  });
+  const other = await newTopic(hub, agents.agent);
+  const versions = [
+    await asked(hub, agents.agent, topic, [
+      withFact("There is room on the left."),
+    ]),
+    await asked(hub, agents.agent, other, [
+      withFact("There is room on the right."),
+    ]),
+  ];
+  const [before, after] = await Promise.all(
+    versions
+      .flatMap(({ asked }) => asked)
+      .map(({ askId }) => cardOf(hub, agents.page, askId)),
+  );
+  if (!before?.words || !after?.words)
+    throw new Error("Both versions are needed");
+  const { facts: beforeFacts, ...beforeWording } = before.words.wording;
+  const { facts: afterFacts, ...afterWording } = after.words.wording;
+  expect(beforeWording).toEqual(afterWording);
+  expect(beforeFacts).toEqual([
+    { text: "There is room on the left.", source: "The survey" },
+  ]);
+  expect(afterFacts).toEqual([
+    { text: "There is room on the right.", source: "The survey" },
+  ]);
+  expect(before.digest).not.toBe(after.digest);
+
+  await using visited = await visit(DESKTOP, `/${before.askId}`);
+  const { page } = visited;
+  const evidence = page.getByText("Evidence · version 1", { exact: true });
+  await evidence.click(WAIT);
+  await page
+    .locator(".decision-card")
+    .getByText("There is room on the left. (The survey)", { exact: true })
+    .waitFor(WAIT);
+  await evidence.click(WAIT);
+  await option(page, "Left").locator("input").press("Space", WAIT);
+  const chosen = send(page).filter({ hasText: "Send “Left”" });
+  await chosen.waitFor(WAIT);
+  expect(await chosen.getAttribute("aria-disabled")).toBeNull();
+  await holdBack(page, before);
+  await opened.changeNow(`INSERT INTO ask_revision (p,ask_id,revision,content_digest,text_object,asked_ms)
+    SELECT p,'${before.askId}',2,content_digest,text_object,asked_ms FROM ask_revision
+    WHERE ask_id='${after.askId}'`);
+  await opened.changeNow(
+    `UPDATE ask SET revision=2,content_digest='${after.digest}' WHERE ask_id='${before.askId}'`,
+  );
+  const answers: PlaywrightResponse[] = [];
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/feed/decisions/answer")
+      answers.push(response);
+  });
+  await chosen.press("Enter", WAIT);
+  await says(page, "This question now cites version 2. You read version 1.");
+  expect(answers.map((answer) => answer.status())).toEqual([409]);
+  expect(await answers[0]?.text()).toContain("stale-revision");
+  const columns = page.locator(".decision-versions > div");
+  expect(await columns.nth(0).textContent()).toContain(
+    "There is room on the left.",
+  );
+  expect(await columns.nth(1).textContent()).toContain(
+    "There is room on the right.",
+  );
+  expect(await storedAnswers(before.askId)).toEqual([]);
+}, 60_000);
+
 test("a question put aside leaves the list of this person alone", async () => {
   const { askId } = card(6);
   await using visited = await visit(DESKTOP, `/${askId}`);
@@ -573,6 +627,7 @@ test("more than fifty questions all stand in the list, also when nobody can tell
   );
   await page.reload(WAIT);
   await says.waitFor(WAIT);
+  await rows.nth(54).waitFor(WAIT);
   expect(await rows.count()).toBe(55);
 }, 60_000);
 
@@ -678,3 +733,263 @@ test("a colleague sees whose answer was reported, and no word of the message", a
   );
   await picture(bob.page, "colleague-desktop");
 }, 60_000);
+
+describe("receipts on the question card", () => {
+  beforeAll(async () => {
+    await opened[Symbol.asyncDispose]();
+    opened = await openTopicHub("SQLite", scratch(), { relay });
+    agents = await askedAlice(opened, [question("First")]);
+  }, 50_000);
+
+  let spare: DecisionCard[] = [];
+  let made = 0;
+  const nextQuestion = () => question(`Q${++made}`);
+
+  async function newCard(name: string, shared = false) {
+    if (shared) {
+      const { hub } = opened;
+      const topic = await newTopic(hub, agents.agent, { title: name });
+      const result = await asked(hub, agents.agent, topic, [nextQuestion()]);
+      const first = result.asked[0];
+      if (!first) throw new Error("The new question is missing");
+      const { askId } = first;
+      const bob = await bobsPage(opened);
+      await askBobToo(opened, topic.topicId, askId);
+      return { read: await cardOf(hub, await pageOf(opened), askId), bob };
+    }
+    if (!spare.length) {
+      const { hub } = opened;
+      const topic = await newTopic(hub, agents.agent, { title: name });
+      const { asked: cards } = await asked(
+        hub,
+        agents.agent,
+        topic,
+        Array.from({ length: 4 }, nextQuestion),
+      );
+      const person = await pageOf(opened);
+      spare = await Promise.all(
+        cards.map(({ askId }) => cardOf(hub, person, askId)),
+      );
+    }
+    const card = spare.shift();
+    if (!card) throw new Error("The new question is missing");
+    return { read: card };
+  }
+
+  test.each(presses)(
+    "%s after %s from %s",
+    async (press, outcome, from) => {
+      const { read } = await newCard("A repeat");
+      const { askId } = read;
+      const known = outcome === "known";
+      const recorded = outcome !== "unknown and not recorded";
+      const options =
+        from === "same page"
+          ? { ...PHONE, viewport: { ...PHONE.viewport, width: 360 } }
+          : from === "reload"
+            ? PHONE
+            : DESKTOP;
+      await using visited = await visit(
+        options,
+        `/${askId}`,
+        undefined,
+        known ? undefined : read,
+      );
+      const { page, context } = visited;
+      await says(page, /^Waits for your answer/);
+      if (!known) {
+        await page.route(
+          `**/decisions/${ENDPOINT[press]}`,
+          async (route) => {
+            if (recorded)
+              expect((await forwardAsAlice(route, opened.hub)).ok).toBe(true);
+            await route.abort("connectionreset");
+          },
+          { times: 1 },
+        );
+      }
+      await pressCard(
+        page,
+        press,
+        from === "second tab",
+        from !== "second tab",
+      );
+      const receipt = {
+        answer: /^Recorded /,
+        words: /Your words are recorded for the agent/,
+        explain: /the agent is asked to explain this/,
+        later: /^Put aside until /,
+      }[press];
+      await says(page, known ? receipt : /may be recorded or not/);
+      let again = page;
+      if (from === "reload") await page.reload(WAIT);
+      if (from === "second tab") {
+        again = await context.newPage();
+        await routeAsAlice(again, opened.hub);
+        if (!known) await holdBack(again, read);
+        await again.goto(`${ORIGIN}/#inbox/${askId}`, WAIT);
+      }
+      // An answer already shown and a question already put aside have no second
+      // press of the same kind. The two other controls can send another message.
+      if (known && press === "answer") {
+        await send(again).filter({ hasText: "Answered “Left”" }).waitFor(WAIT);
+        expect(await send(again).getAttribute("aria-disabled")).not.toBeNull();
+      } else if (known && press === "later") {
+        await act(again, "Bring it back").waitFor(WAIT);
+      } else {
+        await option(again, "Left").waitFor(WAIT);
+        await pressCard(
+          again,
+          press,
+          from === "second tab",
+          from !== "second tab",
+        );
+        await says(again, receipt);
+      }
+      if (press === "answer")
+        expect(await storedAnswers(askId)).toEqual(["o2"]);
+      else if (press === "later") {
+        const live = await cardOf(opened.hub, await pageOf(opened), askId);
+        expect(live.laterUntilMs).not.toBeNull();
+      } else {
+        expect(
+          await opened.rows("entry_comment", `entry_id='${askId}'`),
+        ).toHaveLength(known ? 2 : 1);
+      }
+    },
+    30_000,
+  );
+
+  test("a second tab offline does not deny words whose reply was lost", async () => {
+    const { read } = await newCard("Offline repeat");
+    await using visited = await visit(PHONE, `/${read.askId}`);
+    const { page, context } = visited;
+    await page.route(
+      "**/decisions/tell",
+      async (route) => {
+        expect((await forwardAsAlice(route, opened.hub)).ok).toBe(true);
+        await route.abort("connectionreset");
+      },
+      { times: 1 },
+    );
+    await pressCard(page, "words", false, true);
+    await says(page, /your words may be recorded or not/);
+    const again = await context.newPage();
+    await routeAsAlice(again, opened.hub);
+    await again.goto(`${ORIGIN}/#inbox/${read.askId}`, WAIT);
+    await option(again, "Left").waitFor(WAIT);
+    await context.setOffline(true);
+    await again.locator('[data-phase="offline"]').first().waitFor(WAIT);
+    await pressCard(again, "words", false, true);
+    await says(
+      again,
+      "No connection to Jig. Your earlier words may be recorded or not. Sending it again is safe.",
+    );
+    expect(
+      await opened.rows("entry_comment", `entry_id='${read.askId}'`),
+    ).toHaveLength(1);
+  }, 30_000);
+
+  test("a Later that reached Jig is still uncertain when another answer closes it", async () => {
+    const { read, bob } = await newCard("A lost Later", true);
+    const { askId } = read;
+    if (!bob) throw new Error("A second person's page is needed");
+    await using visited = await visit(
+      PHONE,
+      `/${askId}`,
+      undefined,
+      read,
+      true,
+    );
+    const { page } = visited;
+    await page.route(
+      "**/decisions/later",
+      async (route) => {
+        expect((await forwardAsAlice(route, opened.hub)).ok).toBe(true);
+        await route.abort("connectionreset");
+      },
+      { times: 1 },
+    );
+    await act(page, "Later").tap(WAIT);
+    await says(page, /may be recorded or not/);
+    expect(
+      (await cardOf(opened.hub, await pageOf(opened), askId)).laterUntilMs,
+    ).not.toBeNull();
+    expect((await pressAnswer(opened.hub, bob, answerTo(read))).status).toBe(
+      200,
+    );
+    await act(page, "Later").tap(WAIT);
+    await says(
+      page,
+      /This question is closed\. Your earlier press may be recorded or not\./,
+    );
+  }, 30_000);
+
+  test.each([360, 390, 1280])(
+    "lost words stay beside another answer at %d px",
+    async (width) => {
+      const { read, bob } = await newCard("An answer came", true);
+      if (!bob) throw new Error("A second person's page is needed");
+      const touch = width !== 1280;
+      const options = touch
+        ? { ...PHONE, viewport: { ...PHONE.viewport, width } }
+        : DESKTOP;
+      await using visited = await visit(options, `/${read.askId}`);
+      const { page } = visited;
+      await says(page, "Waits for your answer.");
+      await page.route(
+        "**/decisions/tell",
+        async (route) => {
+          expect((await forwardAsAlice(route, opened.hub)).ok).toBe(true);
+          await route.abort("connectionreset");
+        },
+        { times: 1 },
+      );
+      await pressCard(page, "words", !touch, touch);
+      await says(page, /your words may be recorded or not/);
+      const before = await atRest(page);
+      expect((await pressAnswer(opened.hub, bob, answerTo(read))).status).toBe(
+        200,
+      );
+      // A fresh decision read can arrive on the next regular look.
+      await status(page)
+        .filter({
+          hasText:
+            /answered this today.*Your earlier words may be recorded or not/,
+        })
+        .waitFor({ timeout: 42_000 });
+      expect(await atRest(page)).toEqual(before);
+      expect(await status(page).textContent()).not.toMatch(/^You /);
+      await pressCard(page, "words", !touch, touch);
+      await says(page, /Your words are recorded for the agent/);
+      expect(await status(page).textContent()).not.toContain(
+        "may be recorded or not",
+      );
+      expect(
+        await opened.rows("entry_comment", `entry_id='${read.askId}'`),
+      ).toHaveLength(1);
+    },
+    65_000,
+  );
+
+  test("the hourly limit says to try again later, also on a second press", async () => {
+    const LIMIT = /^You sent very much in the last hour\. Try again later\./;
+    const { read } = await newCard("At the limit");
+    const person = await numberOf(opened, principalOfAlice);
+    await opened.change(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<240)
+    INSERT INTO entry_comment (p,comment_id,topic_id,entry_id,entry_version,author,session_id,to_agent,text_rev,text_digest,created_ms,removed_ms)
+    SELECT 'work','tell_planted_'||i,'${read.topicId}','${read.askId}',1,'${person}',NULL,1,1,'sha256:${"0".repeat(64)}',${read.askedAtMs},NULL FROM n`);
+    await using visited = await visit(DESKTOP, `/${read.askId}`);
+    const { page } = visited;
+    const refusal = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/decisions/tell") && response.status() === 429,
+      WAIT,
+    );
+    await pressCard(page, "explain", true, false);
+    await refusal;
+    await says(page, LIMIT);
+    await pressCard(page, "explain", true, false);
+    await says(page, LIMIT);
+  }, 30_000);
+});

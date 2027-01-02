@@ -36,6 +36,15 @@ function wordsOf(state: string): string {
   return row?.[1] ?? "";
 }
 
+test("only a busy Hub is tried again in seconds, and the hourly limit later", () => {
+  expect(refusedWords("hub-busy", "words", [], 60_000)).toBe(
+    "Jig is busy. Try again in 60 seconds. Your words were not recorded.",
+  );
+  expect(refusedWords("rate-limited", "words", [], 60_000)).toBe(
+    "You sent very much in the last hour. Try again later. Your words were not recorded.",
+  );
+});
+
 test("the card says each state in the words of the design", () => {
   expect(changedWords(3, 2)).toBe(wordsOf("Evidence changed while reading"));
   expect(firstWords("Sam", "today")).toBe(wordsOf("Somebody was first"));

@@ -94,7 +94,7 @@ export class DeviceKeep {
   update(): void {
     const keeps = keepsView(this.#storage);
     const text = keeps
-      ? "This device keeps the last list it was shown, so Jig opens at once. It holds the titles of your work, private repositories too, and no token. Nothing in it can be acted on until Jig answers."
+      ? "This device keeps the last list it was shown, so Jig opens at once. It holds the titles of your work, private repositories too, and no token. Nothing in it can be acted on until Jig answers. This device can retry a question press for up to a day. It keeps a mark of the words, without the words themselves."
       : "This device keeps nothing. Jig reads the whole list each time it opens.";
     const action = keeps
       ? button("Forget this device")
@@ -113,9 +113,9 @@ export class DeviceKeep {
   async #toggle(keeps: boolean): Promise<void> {
     const done = await setKeeping(this.#storage, !keeps, this.#forget);
     this.#said = !done
-      ? "The browser did not remove the old list, so this device keeps and shows none. Clearing this site's data in the browser's settings removes it."
+      ? "The browser did not remove what Jig kept, so this device keeps and shows none. Clearing this site's data in the browser's settings removes it."
       : keeps
-        ? "Forgotten. This device keeps no list now."
+        ? "Forgotten. This device keeps nothing now."
         : "";
     this.update();
   }

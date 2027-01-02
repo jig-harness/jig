@@ -1,7 +1,7 @@
 // Scope: the card of a task and what the page keeps of it: *Done* and words
 // under one key, what a refusal and a lost reply leave, a task revised or
 // opened again under the person's eyes, the ticks, and steps that are only text.
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type { TaskCard, TasksListed } from "@jig/protocol/task-calls";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
@@ -65,6 +65,12 @@ const lists = (waiting: TaskCard[], settled: TaskCard[] = []): TasksListed => ({
   settled,
 });
 
+/** A page that stays would read again after 30 seconds, with its document gone. */
+const pages: TopicTasks[] = [];
+afterEach(() => {
+  for (const page of pages.splice(0)) page.dispose();
+});
+
 /** A page whose Hub lists `hub.list` and does `press` with each press. */
 async function opened(
   press: (kind: string) => Promise<object> = () =>
@@ -94,6 +100,7 @@ async function opened(
     },
   } as unknown as LiveViewer;
   const tasks = new TopicTasks(viewer);
+  pages.push(tasks);
   const panel = new TaskPanel(tasks);
   document.body.replaceChildren(panel.root);
   tasks.subscribe(() => panel.update(state, askId));
@@ -288,6 +295,21 @@ test("a task revised while it is open says so, and is not done until it is read"
     revision: 2,
     digest: revised.digest,
   });
+});
+
+test("the second in which a new version rests is not held against another task", async () => {
+  const page = await opened();
+  const other = { ...task, askId: `ask_${"8".repeat(32)}`, number: 2 };
+  page.hub.list = lists([revised, other]);
+  await page.live();
+  await page.press("look-now");
+  const isOff = () => page.done().hasAttribute("aria-disabled");
+  const state = { phase: "live", now: NOW } as LiveState;
+  page.panel.update(state, other.askId);
+  expect(isOff()).toBe(false);
+  page.panel.update(state, askId);
+  expect(isOff()).toBe(true);
+  await page.alive();
 });
 
 test("Done for words that changed a moment ago is refused, and says that nothing counts", async () => {

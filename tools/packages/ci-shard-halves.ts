@@ -44,6 +44,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/after-merge-stops.test.ts": 59.01,
   "tools/packages/after-merge.test.ts": 56.38,
   "tools/packages/agent-question.test.ts": 23.44,
+  "tools/packages/dashboard-decision-retry-browser.test.ts": 56.56,
   "tools/packages/dashboard-topics-browser.test.ts": 18,
   "tools/packages/dispatcher-host-refusal.test.ts": 71.16,
   "tools/packages/first-run-answer-kills.test.ts": 65,
