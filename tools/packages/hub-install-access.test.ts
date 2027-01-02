@@ -144,7 +144,7 @@ function installation({ cwd, config, clock }: Program) {
         repository: REPOSITORY,
         ...(confirmed === null ? {} : { dashboardLogin: confirmed }),
         layout,
-        hub: account,
+        accounts: { hub: account, agents: account },
       },
     };
     return Bun.spawn(

@@ -69,7 +69,7 @@ function standingIn(value: unknown): Standing {
   };
 }
 
-function printedJson(stdout: string): unknown {
+export function printedJson(stdout: string): unknown {
   try {
     return JSON.parse(stdout);
   } catch {
@@ -144,7 +144,7 @@ function holdEnd(refusal: string): number | undefined {
 
 /** Wait for the end of the hold, and say at the start and every minute how
  * long is left. */
-async function waitFor(endsAtMs: number): Promise<void> {
+export async function waitFor(endsAtMs: number): Promise<void> {
   let told = Number.POSITIVE_INFINITY;
   for (;;) {
     const seconds = Math.ceil((endsAtMs - now()) / 1_000);
@@ -162,7 +162,7 @@ async function waitFor(endsAtMs: number): Promise<void> {
 
 const now = () => Temporal.Now.instant().epochMilliseconds;
 
-const timeOf = (ms: number) =>
+export const timeOf = (ms: number) =>
   `${Temporal.Instant.fromEpochMilliseconds(ms).toLocaleString("en-GB", {
     timeZone: "UTC",
     dateStyle: "long",

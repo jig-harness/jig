@@ -27,6 +27,8 @@ export interface DriverInput {
   /** Where the test answers for GitHub. */
   readonly github: string;
   readonly bin: string;
+  /** What starts the built programs in the last step, where it is not Bun. */
+  readonly bun?: string;
   /** Every command with its surroundings, one line each. */
   readonly calls: string;
   /** Kill this program at its n-th change of a file in the agents' setup. */
@@ -65,7 +67,9 @@ syncBuiltinESMExports();
 
 const send = globalThis.fetch;
 globalThis.fetch = Object.assign(
-  (address: string | URL | Request, init?: RequestInit) => {
+  (address: string | URL | Request, init?: BunFetchRequestInit) => {
+    // The Hub of this machine, which answers for itself.
+    if (init?.unix !== undefined) return send(address, init);
     const url = new URL(address instanceof Request ? address.url : address);
     assert.equal(url.origin, "https://api.github.com");
     return send(new URL(url.pathname + url.search, input.github), init);
@@ -235,7 +239,9 @@ cli(async () => {
             repository: option(args, "repository") ?? "",
             dashboardLogin: option(args, "dashboard-login"),
             layout,
-            hub: accounts.hub,
+            accounts,
+            join: option(args, "join"),
+            bun: input.bun ?? process.execPath,
             runner,
           });
           return;

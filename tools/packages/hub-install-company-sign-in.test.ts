@@ -298,6 +298,7 @@ test.each<[what: string, values: MainOptions]>([
   ["a repository", { "oidc-file": "/f", repository: "acme/app" }],
   ["a token's file", { "oidc-file": "/f", "hub-token-file": "/t" }],
   ["an agent", { "oidc-file": "/f", agent: "codex" }],
+  ["the join", { "oidc-file": "/f", join: "acme/app" }],
 ])("the installer goes on to the repository with %s", async (_what, values) => {
   expect(await ending({ key: "k", ...values })).toEqual({
     hasAsked: true,

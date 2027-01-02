@@ -14,6 +14,7 @@ import { buildAndInstall } from "./build.ts";
 import { readCompanySignIn } from "./company-sign-in.ts";
 import { defaultStageDirectory, ensureStageDirectory } from "./credentials.ts";
 import { INSTALL_ROOT } from "./install.ts";
+import { confirmJoin } from "./join-answer.ts";
 import { type HubInstallLayout, layoutWith, pathsOf } from "./layout.ts";
 import { checkMachine, type MachineReport } from "./machine.ts";
 import {
@@ -26,7 +27,7 @@ import {
 import { HubInstallError } from "./staging.ts";
 
 const USAGE =
-  "usage: bun --no-env-file tools/hub-install/main.ts --key <private signing key path> [--oidc-file path] [--repository owner/name] [--hub-token-file path] [--dispatcher-token-file path] [--publish-token-file path] [--agent name] [--agent-token-file path] [--dashboard-login name]";
+  "usage: bun --no-env-file tools/hub-install/main.ts --key <private signing key path> [--oidc-file path] [--repository owner/name] [--hub-token-file path] [--dispatcher-token-file path] [--publish-token-file path] [--agent name] [--agent-token-file path] [--dashboard-login name] [--join owner/name]";
 
 interface PrivilegedOutput {
   readonly installed: string;
@@ -43,6 +44,7 @@ export interface MainOptions {
   readonly agent?: string;
   readonly "agent-token-file"?: string;
   readonly "dashboard-login"?: string;
+  readonly join?: string;
 }
 
 function sudoCommand(script: string, args: readonly string[]): string[] {
@@ -214,6 +216,7 @@ export async function runAgentsPhase(
   });
   const repo = `${collected.job.repository.owner}/${collected.job.repository.name}`;
   let login: string | undefined;
+  let joins = false;
   try {
     console.log(`  ok  three distinct tokens can reach ${repo}`);
     // Whoever the Hub has on record already is told so by the last step.
@@ -223,6 +226,15 @@ export async function runAgentsPhase(
         installed,
         repository: repo,
         given: values["dashboard-login"],
+        prompter: prompterFor({}),
+      });
+    // A machine that has a key here joins no second time, so the last step only
+    // says how it stands at the Hub.
+    if (!saved.isJoinSettled || values.join !== undefined)
+      joins = await confirmJoin({
+        installed,
+        repository: repo,
+        given: values.join,
         prompter: prompterFor({}),
       });
     await steps.run(
@@ -241,8 +253,9 @@ export async function runAgentsPhase(
       `--installed=${installed}`,
       `--repository=${repo}`,
       ...(login === undefined ? [] : [`--dashboard-login=${login}`]),
+      ...(joins ? [`--join=${repo}`] : []),
     ],
-    "The last step did not complete. Run the same command again",
+    "The last step did not complete. Unless a line above says otherwise, run the same command again",
   );
 }
 
@@ -255,6 +268,7 @@ const AGENT_OPTIONS = [
   "agent",
   "agent-token-file",
   "dashboard-login",
+  "join",
 ] as const satisfies readonly (keyof MainOptions)[];
 
 const signInIsOn = (installed: string) => `Company sign-in is on. What is left:
@@ -291,6 +305,7 @@ export async function runInstaller(): Promise<number> {
         agent: { type: "string" },
         "agent-token-file": { type: "string" },
         "dashboard-login": { type: "string" },
+        join: { type: "string" },
       },
     },
     USAGE,
