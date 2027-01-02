@@ -360,6 +360,42 @@ describe.skipIf(
       expect(m.seen().channel).toBe("stable");
     });
 
+    test.concurrent("the channel that was asked for is followed only once its release is in force", async () => {
+      using m = await onTwo();
+      m.show("latest", { release: m.publish("three", 3) });
+      m.setFaults([{ path: "vthree/jig-plugin.tar", status: 503 }]);
+      await expectRefused(m, "HTTP 503", "--channel", "latest");
+      expect(m.seen().channel).toBe("stable");
+      m.setFaults([]);
+      await expectUpgraded(m, 3, "--channel", "latest");
+      expect(m.seen().channel).toBe("latest");
+    });
+
+    test.concurrent("a withdrawal that another command learns while the release is downloaded", async () => {
+      using m = await onTwo();
+      const three = m.publish("three", 3);
+      const isAsked = Promise.withResolvers<void>();
+      const goesOn = Promise.withResolvers<void>();
+      m.show("stable", { release: three });
+      m.setFaults([
+        {
+          path: "vthree/jig-dispatcher.tar",
+          asked: isAsked.resolve,
+          until: goesOn.promise,
+        },
+      ]);
+      const ran = upgrade(m);
+      await isAsked.promise;
+      m.show("stable", { withdrawals: [withdrawal([m.named(three)], m.main)] });
+      const doctor = await m.jig(["doctor", "--json"]);
+      expect(m.seen().withdrawals, doctor.stdout).toHaveLength(1);
+      goesOn.resolve();
+      const refused = await ran;
+      expectSpawnExitNot(refused, 0);
+      expect(refused.stderr).toContain("release 3 was withdrawn");
+      expect(m.record().sequence).toBe(2);
+    });
+
     test.concurrent("two lists with one number", async () => {
       using m = await onTwo();
       m.show("stable", { release: m.publish("three", 3) });

@@ -3,6 +3,7 @@
 // launcher, which holds each set to the key that signed it. What the machine
 // knows of the keys is never behind the set in force, and never lost.
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { activation, cuts, type Point } from "./interrupted-fixture.ts";
@@ -82,4 +83,37 @@ describe.skipIf(
     },
     240_000,
   );
+});
+
+describe.skipIf(
+  skipsOnWindows("process-lifecycle", "a kill that cannot be caught"),
+)("the first install of a machine that follows a channel", () => {
+  test("killed at each step around its record, it never leaves a record without the keys", async () => {
+    using m = trustMachine();
+    const two = m.publish("two", 2);
+    m.save("before");
+    m.rig({ count: "install" });
+    expectSpawnExit(await m.follow(two), 0, "nobody interrupts it");
+    const steps = m.steps();
+    const learnt = learns(steps);
+    const activates = activation(steps);
+    expect(learnt).toBeGreaterThan(-1);
+    const points = cuts(steps).filter(
+      ({ at }) =>
+        at >= Math.min(learnt, activates) &&
+        at <= Math.max(learnt, activates) + 1,
+    );
+    expect(points.length).toBeGreaterThan(3);
+    for (const { at, how, step } of points) {
+      const where = `killed ${how} step ${at}, ${step}`;
+      m.restore("before");
+      m.rig({ cut: { command: "install", at, how } });
+      expect((await m.follow(two)).signalCode, where).toBe("SIGKILL");
+      m.rig();
+      if (existsSync(m.recordFile))
+        expect(existsSync(m.trustFile), where).toBe(true);
+      expectSpawnExit(await m.follow(two), 0, `${where}: once more`);
+      expect(m.record(), where).toMatchObject({ sequence: 2, keyChanges: 0 });
+    }
+  }, 240_000);
 });

@@ -107,8 +107,12 @@ export type Fault =
   | { readonly path: string; readonly cutAfter: number }
   | { readonly path: string; readonly change: (bytes: Buffer) => Buffer }
   | { readonly path: string; readonly status: number }
-  /** Never answers, and says when it was asked. */
-  | { readonly path: string; readonly asked: () => void }
+  /** Says when it was asked, and answers after `until`, or never. */
+  | {
+      readonly path: string;
+      readonly asked: () => void;
+      readonly until?: Promise<void>;
+    }
   | { readonly path: string; readonly to: string };
 
 const RAW = "raw.githubusercontent.com/jig-harness/jig";
@@ -137,7 +141,7 @@ export function trustMachine() {
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 30,
-    fetch(request) {
+    async fetch(request) {
       const { pathname } = new URL(request.url);
       asked.push(pathname);
       const fault = faults.find(({ path }) => pathname.endsWith(path));
@@ -145,7 +149,8 @@ export function trustMachine() {
         return new Response("no", { status: fault.status });
       if (fault !== undefined && "asked" in fault) {
         fault.asked();
-        return new Promise<Response>(() => undefined);
+        await (fault.until ?? new Promise<void>(() => undefined));
+        return new Response(Bun.file(join(web, pathname)));
       }
       if (fault !== undefined && "to" in fault)
         return new Response(null, {
