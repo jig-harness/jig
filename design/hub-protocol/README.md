@@ -708,6 +708,89 @@ closed lowercase decline reasons `no-capacity`, `account-wall`,
 verified locally), or `connector-unapproved` (a requested `requiredConnectors[]`
 profile is not present in the host's local approval table).
 
+## Compatibility across releases
+
+A hub works with every machine whose release is at most 8 weeks (56 whole days)
+older than its own ([ADR-0040](../../docs/adr/ADR-0040-a-hub-works-with-older-machines.md),
+[How the protocol stays compatible](../releases.md#how-the-protocol-stays-compatible)).
+Machines are everything that talks to the hub over the network: the dispatcher,
+the integration runtime, and the `jig hub` command (its Model Context Protocol
+tool client included). Local messages between `jig` and the dispatcher on one
+machine are excluded because they are replaced together, and browser-only
+dashboard calls are excluded because an open page reloads itself.
+
+Every pull request compares the whole machine contract—both
+`packages/protocol/src/contract/` and the routes beside the frozen contract in
+`packages/protocol/src/` (such as topics, tasks, teams, exports, health reads,
+and host-beside calls)—against every stored release copy still inside the 8
+weeks under `packages/protocol/compatibility/releases/`. Until the first public
+release is recorded, the baseline copy from commit `5f77882da9`
+(`baseline-5f77882da9.json`) stays in use; the first recorded release replaces
+it, and each release copy lapses once it is more than 56 whole days old.
+
+The direction of a message decides what may change:
+
+| | What a machine sends (`machine-to-hub`) | What the hub sends (`hub-to-machine`) |
+| --- | --- | --- |
+| Passes | A new optional field, a wider value, or a new route/message | A new optional field, value, or union variant that is declared, or a new route/message version |
+| Fails | A new required field, a removed field, a narrower value, or a removed route | A field removed, made optional or changed, a widened bound, or an undeclared new field, value, or variant |
+
+### Declaring a gated addition
+
+Jig's messages are closed (`additionalProperties: false`), so an older machine
+refuses any field, enum value, or union variant it does not know. To add one to
+what the hub sends on an existing message version:
+
+1. Make the new field optional in the schema (or introduce a new message
+   version `v`, keeping the earlier version unchanged).
+2. Gate the hub so it sends the addition only to machines that announced they
+   understand it—through a new message version, a named sign-in capability
+   (registered in `SIGN_IN_CAPABILITIES` in `packages/protocol/src/contract/opt-in.ts`
+   or `viewerCapability`), or an opt-in request header (exported as `*_HEADER`
+   from `packages/protocol/src/`). The check refuses a declaration whose gate
+   does not exist in the current contract, whose gate an active older copy
+   already knows, or that matches no difference against any active copy.
+3. Declare the addition in
+   [`packages/protocol/compatibility/declared-additions.json`](../../packages/protocol/compatibility/declared-additions.json).
+
+Example of a declared optional field:
+
+```json
+{
+  "route": "viewer.hello",
+  "version": 1,
+  "message": "viewer.hello",
+  "path": "$.payload.reviewLogins",
+  "change": "field",
+  "gate": {
+    "kind": "header",
+    "name": "x-jig-review-logins",
+    "value": "1"
+  },
+  "reason": "Sent only when the caller opts in with x-jig-review-logins: 1."
+}
+```
+
+Use `"change": "value"` with `"value"` to declare a new enum value (for
+example, a new history kind at `$.payload[view="history"].entries[].what`), and
+`"change": "variant"` with `"discriminator": { "field": "...", "value": "..." }`
+to declare a new union branch (for example, a new event kind in `host.batch`).
+
+### Running the check and storing a release copy
+
+Run the compatibility check locally:
+
+```sh
+bun tools/design/hub-compat/check.ts
+```
+
+Store the contract copy of a new release (from the checked-out commit, or from
+a specific git revision with `--commit`, never from a running hub):
+
+```sh
+bun tools/design/hub-compat/record.ts --id <release-id> --date <YYYY-MM-DD> [--commit <rev>]
+```
+
 ## Review
 
 On 2026-12-17 independent reviewers examined the original Stage 2 communication

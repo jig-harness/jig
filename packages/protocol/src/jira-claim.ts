@@ -46,13 +46,13 @@ export type JiraEvidence = ReadShape<typeof EVIDENCE>;
 
 const HELD = { workId: id, attempt: safeInt(1), leaseId: id };
 
-const FACTS_REQUEST = closed({
+export const JIRA_FACTS_REQUEST_SHAPE = closed({
   kind: literal("jira-claim.facts"),
   v: literal(1),
   id,
   payload: closed({ ...HELD, leaseIds: listOf(id, 0, MAX_ASKED_LEASES) }),
 });
-const FACTS_REPLY = closed({
+export const JIRA_FACTS_REPLY_SHAPE = closed({
   kind: literal("jira-claim.facts"),
   v: literal(1),
   id,
@@ -69,13 +69,13 @@ const FACTS_REPLY = closed({
     stopped: bool,
   }),
 });
-const STOP_REQUEST = closed({
+export const JIRA_STOP_REQUEST_SHAPE = closed({
   kind: literal("jira-claim.stop"),
   v: literal(1),
   id,
   payload: closed({ ...HELD, evidence: EVIDENCE }),
 });
-const STOP_REPLY = closed({
+export const JIRA_STOP_REPLY_SHAPE = closed({
   kind: literal("jira-claim.stop"),
   v: literal(1),
   id,
@@ -85,16 +85,16 @@ const STOP_REPLY = closed({
   payload: closed({ stopped: bool }),
 });
 
-export type JiraFactsRequest = ReadShape<typeof FACTS_REQUEST>;
-export type JiraFactsReply = ReadShape<typeof FACTS_REPLY>;
-export type JiraStopRequest = ReadShape<typeof STOP_REQUEST>;
-export type JiraStopReply = ReadShape<typeof STOP_REPLY>;
+export type JiraFactsRequest = ReadShape<typeof JIRA_FACTS_REQUEST_SHAPE>;
+export type JiraFactsReply = ReadShape<typeof JIRA_FACTS_REPLY_SHAPE>;
+export type JiraStopRequest = ReadShape<typeof JIRA_STOP_REQUEST_SHAPE>;
+export type JiraStopReply = ReadShape<typeof JIRA_STOP_REPLY_SHAPE>;
 
 export const isJiraFactsRequest = (value: unknown): value is JiraFactsRequest =>
-  FACTS_REQUEST(value, "jira-claim.facts").ok;
+  JIRA_FACTS_REQUEST_SHAPE(value, "jira-claim.facts").ok;
 export const isJiraFactsReply = (value: unknown): value is JiraFactsReply =>
-  FACTS_REPLY(value, "jira-claim.facts").ok;
+  JIRA_FACTS_REPLY_SHAPE(value, "jira-claim.facts").ok;
 export const isJiraStopRequest = (value: unknown): value is JiraStopRequest =>
-  STOP_REQUEST(value, "jira-claim.stop").ok;
+  JIRA_STOP_REQUEST_SHAPE(value, "jira-claim.stop").ok;
 export const isJiraStopReply = (value: unknown): value is JiraStopReply =>
-  STOP_REPLY(value, "jira-claim.stop").ok;
+  JIRA_STOP_REPLY_SHAPE(value, "jira-claim.stop").ok;
