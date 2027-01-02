@@ -37,6 +37,7 @@ import {
   isBeforeReleases,
   programFile,
   readManifest,
+  RELEASE_TEXT_MAX,
   type ReleasedFile,
   type ReleaseManifest,
   type TrustedKey,
@@ -84,12 +85,10 @@ interface Verified {
   readonly key: TrustedKey;
 }
 
-/** How large a release's manifest or key file may be. */
-const RELEASE_FILE_MAX = 4 * 1024 * 1024;
 const RELEASE_PROGRAM_MAX = 512 * 1024 * 1024;
 
 function releaseFile(path: string, what: string): Outcome<Buffer> {
-  const read = readRegularSync(path, what, RELEASE_FILE_MAX, true);
+  const read = readRegularSync(path, what, RELEASE_TEXT_MAX, true);
   return read.ok ? ok(read.bytes) : incompatible(read.problem);
 }
 

@@ -78,7 +78,7 @@ test("tar reads the archive as what it is", () => {
 });
 
 test("the same change of nothing is accepted, so a refusal below is the change's own", () => {
-  expect(filesOf(withHeader(() => {})).ok).toBe(true);
+  expect(filesOf(withHeader(() => undefined)).ok).toBe(true);
 });
 
 test.each<[string, (block: Buffer) => void]>([

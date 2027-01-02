@@ -51,7 +51,7 @@ const FILE = s.object({
   platform: s.optional(
     s.string({ pattern: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.source }),
   ),
-  url: s.optional(s.string({ minLength: 1, maxLength: 2048 })),
+  url: s.optional(s.string({ pattern: /^https:\/\/[!-~]{1,2040}$/.source })),
 });
 const PART = {
   version,
@@ -140,9 +140,9 @@ export interface TrustedKey {
   keyId: string;
 }
 
-/** The Ed25519 public key in its base64 SPKI DER form, or why it is none. */
+/** The Ed25519 public key in its one written form: canonical base64 of its SPKI DER, on one line. */
 export function readKey(text: string): Checked<TrustedKey> {
-  const der = fromBase64(text);
+  const der = fromBase64(text.endsWith("\n") ? text.slice(0, -1) : text);
   if (der === null) return refused("the trusted key is not base64");
   const read = attempt("invalid", "the trusted key", () =>
     createPublicKey({ key: der, format: "der", type: "spki" }),
@@ -152,7 +152,8 @@ export function readKey(text: string): Checked<TrustedKey> {
       "the trusted key cannot be read as a public key",
       read.failure.cause,
     );
-  return read.value.asymmetricKeyType === "ed25519"
+  return read.value.asymmetricKeyType === "ed25519" &&
+    read.value.export({ format: "der", type: "spki" }).equals(der)
     ? ok({
         key: read.value,
         keyId: `sha256:${createHash("sha256").update(der).digest("hex")}`,
@@ -191,15 +192,14 @@ const isDay = (text: string): boolean => {
   return !Number.isNaN(at) && new Date(at).toISOString().startsWith(text);
 };
 
-/** Whether a file may be fetched from `url`: over TLS, or from this machine. */
+/** Whether a file may be fetched from `url`: it is written as a browser would write it, with no name and no fragment. */
 function isAddress(url: string): boolean {
   const at = URL.parse(url);
   return (
-    at !== null &&
-    at.username + at.password + at.hash === "" &&
-    (at.protocol === "https:" ||
-      (at.protocol === "http:" &&
-        /^(?:127(?:\.\d{1,3}){3}|\[::1\])$/.test(at.hostname)))
+    at?.href === url &&
+    at.username === "" &&
+    at.password === "" &&
+    !url.includes("#")
   );
 }
 
@@ -213,7 +213,7 @@ function filesProblem({ parts, date }: ReleaseList): string | null {
     const isWhole =
       name === "jig"
         ? !platforms.includes(undefined) && !hasRepeats(platforms)
-        : platforms.filter((platform) => platform === undefined).length === 1;
+        : platforms.length === 1 && platforms[0] === undefined;
     if (!isWhole) return `it does not name the files of the ${name} once each`;
     if (!isDay(part.firstReleased) || part.firstReleased > date)
       return `it is older than its ${name}`;

@@ -39,6 +39,9 @@ export const MANIFEST_SCHEMA = `${FAMILY}${FORMAT}` as const;
 /** The version of the hosted hub protocol this harness speaks. */
 export const PROTOCOL = 1;
 
+/** How large the list's file may be, and the key's. The launcher reads no more either. */
+export const RELEASE_TEXT_MAX = 1024 * 1024;
+
 /** An operation: a name of the hub's protocol, or `skill.<skill>.<script>`. */
 const OPERATION = /^[a-z][a-z0-9_-]{0,63}(?:\.[a-z0-9][a-z0-9_-]{0,63}){1,3}$/;
 const VERSION =
@@ -66,16 +69,22 @@ const day = that((value): value is string => {
   );
 });
 
-const LOOPBACK = /^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
-/** Where a file is published: over TLS, or on this machine. Its digest decides what it is. */
+/**
+ * Where a file is published: over TLS, in the one spelling that every program
+ * that fetches reads alike. Its digest decides what it is.
+ */
 const address = that((value): value is string => {
-  if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value))
+  if (
+    typeof value !== "string" ||
+    !/^https:[!-~]{1,2042}$/.test(value) ||
+    !URL.canParse(value)
+  )
     return false;
   const url = new URL(value);
   return (
-    url.username + url.password + url.hash === "" &&
-    (url.protocol === "https:" ||
-      (url.protocol === "http:" && LOOPBACK.test(url.hostname)))
+    url.href === value &&
+    url.username + url.password === "" &&
+    !value.includes("#")
   );
 });
 
@@ -168,18 +177,20 @@ export interface TrustedKey {
   readonly key: KeyObject;
 }
 
-/** An Ed25519 public key written as base64 SPKI DER, with or without PEM's first and last lines. */
+/** An Ed25519 public key in its one written form: canonical base64 of its SPKI DER, on one line. */
 export function trustedKey(written: string): Outcome<TrustedKey> {
-  const body = written
-    .replace(/-----(?:BEGIN|END) PUBLIC KEY-----/g, "")
-    .replace(/\s+/g, "");
-  const der = Buffer.from(body, "base64");
+  const line = written.replace(/\n$/, "");
+  const der = Buffer.from(line, "base64");
+  if (der.toString("base64") !== line)
+    return incompatible(
+      "the trusted key is not one line of base64, as a release's own release.pub has it",
+    );
   try {
     const key = createPublicKey({ key: der, format: "der", type: "spki" });
     const exact = key.export({ format: "der", type: "spki" });
     if (key.asymmetricKeyType !== "ed25519" || !exact.equals(der))
       return incompatible("the trusted key is not an Ed25519 public key");
-    return ok({ text: exact.toString("base64"), id: digestOf(exact), key });
+    return ok({ text: line, id: digestOf(exact), key });
   } catch (error) {
     return incompatible(
       `the trusted key is not a public key (${errorName(error)})`,
@@ -207,7 +218,7 @@ function filesProblem(manifest: ReleaseManifest): string | undefined {
       return "the release manifest names a jig program without its platform";
     if (name === "jig" && hasRepeats(platforms as string[]))
       return "the release manifest names a platform twice";
-    if (name !== "jig" && anywhere.length !== 1)
+    if (name !== "jig" && (anywhere.length !== 1 || platforms.length !== 1))
       return `the release manifest does not name one archive of the ${name}`;
     if (part.firstReleased > manifest.date)
       return `the release manifest is older than its ${name}`;
@@ -292,9 +303,23 @@ function otherForm(value: unknown): string | undefined {
 export const installAnew = (recordPath: string): string =>
   `this installation was made before Jig's first published release, so it cannot be upgraded: remove ${recordPath} and install jig anew. The machine stays enrolled with its hub`;
 
+/** The text of `bytes`. A byte order mark stays in it, where it is no JSON. */
+function textOf(bytes: Uint8Array): Outcome<string> {
+  try {
+    return ok(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    );
+  } catch (error) {
+    return incompatible(
+      `the release manifest is not UTF-8 (${errorName(error)})`,
+    );
+  }
+}
+
 /** Whether `bytes` are a list of the format before the first release. Nothing it says is used. */
 export function isBeforeReleases(bytes: Uint8Array): boolean {
-  const parsed = parseJson(Buffer.from(bytes).toString("utf8"), fields, "-");
+  const text = textOf(bytes);
+  const parsed = parseJson(text.ok ? text.value : "", fields, "-");
   return parsed.ok && otherForm(parsed.value) === "1";
 }
 
@@ -333,18 +358,13 @@ export function readManifest(
   bytes: Uint8Array,
   trusted: TrustedKey,
 ): Outcome<ReleaseManifest> {
-  let text: string;
-  try {
-    // A byte order mark stays in the text, where it is no JSON.
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      bytes,
-    );
-  } catch (error) {
+  if (bytes.length > RELEASE_TEXT_MAX)
     return incompatible(
-      `the release manifest is not UTF-8 (${errorName(error)})`,
+      `the release manifest is larger than ${RELEASE_TEXT_MAX} bytes`,
     );
-  }
-  const file = envelopeOf(text);
+  const text = textOf(bytes);
+  if (!text.ok) return text;
+  const file = envelopeOf(text.value);
   if (!file.ok) return file;
   const { manifest: written, signature } = file.value;
   if (signature.keyId !== trusted.id)

@@ -184,7 +184,13 @@ describe("a release manifest", () => {
       trustedKey(Buffer.concat([der, Buffer.from("x")]).toString("base64")).ok,
     ).toBe(false);
     const pem = publicKey.export({ format: "pem", type: "spki" }).toString();
-    expect(trustedKey(pem).ok).toBe(true);
+    expect(trustedKey(pem).ok).toBe(false);
+    const text64 = der.toString("base64");
+    expect(trustedKey(`${text64}\n`)).toMatchObject({
+      value: { text: text64 },
+    });
+    for (const other of [`${text64}\n\n`, ` ${text64}`, `${text64}\r\n`])
+      expect(trustedKey(other).ok).toBe(false);
   });
 
   test("canonical JSON sorts keys at every depth and keeps lists in order", () => {

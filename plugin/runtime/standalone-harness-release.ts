@@ -401,7 +401,7 @@ export function verifyRelease(
   const read = readRelease(
     join(folder, "manifest.json"),
     cwd,
-    keyText.value.text.trim(),
+    keyText.value.text,
   );
   if (!read.ok) return read;
   const { list, digest: manifestDigest } = read.value;

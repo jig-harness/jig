@@ -440,6 +440,12 @@ export class DemoHub {
       workIdentities: [{ source: "github.com", id: viewer }],
       githubPickupLabel: pickupLabel,
     }),
+    // The dashboard never asks: this stand-in was built by no release.
+    "hub.version": () => ({
+      version: null,
+      commit: null,
+      uncommittedChanges: false,
+    }),
     "viewer.snapshot": ({ views, repoFilter, limit }) => {
       const inRepo = ({ repoId }: { readonly repoId: string }) =>
         repoFilter === undefined || repoId === repoFilter;

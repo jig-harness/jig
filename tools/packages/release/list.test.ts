@@ -93,12 +93,6 @@ describe("a release list is believed", () => {
       }),
     ],
     [
-      "with an address on this machine",
-      part("dispatcher", {
-        files: [{ ...file, url: "http://127.0.0.1:8080/jig-dispatcher.tar" }],
-      }),
-    ],
-    [
       "with a part that is older than the release",
       part("jig", { firstReleased: "2026-12-31", version: "0.499.9" }),
     ],
@@ -383,12 +377,16 @@ describe("a release list is refused", () => {
       "http://files.example/x",
       "file:///etc/passwd",
       "https://user:secret@files.example/x",
-      "http://127.0.0.1.example/x",
+      "https://user@files.example/x",
+      "https://:secret@files.example/x",
+      "http://127.0.0.1:8080/x",
+      "https://files.example/x#part",
+      "https://files.example",
       "not an address",
     ].map((url): [string, Edit, RegExp] => [
       `with a file at ${url}`,
       part("dispatcher", { files: [{ ...file, url }] }),
-      /is not valid at|no file is fetched from/,
+      /is not valid at|is not in the form|no file is fetched from/,
     ]),
     [
       "with an action of a release that is not out yet",
@@ -459,4 +457,23 @@ test("the same content has one text, in whatever order it was put together", () 
   const turned = Object.fromEntries(Object.entries(list).reverse());
   const signature = { keyId: digestOf("k"), value: "v" };
   expect(manifestText(turned, signature)).toBe(manifestText(list, signature));
+});
+
+test("both readers take the trusted key in its one written form only", () => {
+  const padded = Buffer.concat([
+    Buffer.from(keyText, "base64"),
+    Buffer.from("x"),
+  ]).toString("base64");
+  const read = (text: string) => [trustedKey(text).ok, readKey(text).ok];
+  expect(read(keyText)).toEqual([true, true]);
+  expect(read(`${keyText}\n`)).toEqual([true, true]);
+  for (const text of [
+    padded,
+    `${keyText}\n\n`,
+    ` ${keyText}`,
+    `${keyText}\r\n`,
+    keyText.replace(/=+$/, ""),
+    "",
+  ])
+    expect(read(text)).toEqual([false, false]);
 });

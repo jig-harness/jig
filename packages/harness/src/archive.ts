@@ -14,10 +14,33 @@ const END = BLOCK * 2;
 /** A folder's files: each path below it, `/` between its names, with the content. */
 export type Files = ReadonlyMap<string, Buffer>;
 
+/** Plain ASCII, so no file system reads two spellings of a letter as one, without `\\` and `:`. */
 const isPath = (path: string): boolean =>
-  path !== "" &&
-  !/[\\\p{Cc}\uFFFD]/u.test(path) &&
+  /^[ -9;-[\]-~]+$/.test(path) &&
   path.split("/").every((name) => !["", ".", ".."].includes(name));
+
+/**
+ * A path that some file system cannot hold beside another one of the archive,
+ * or undefined: it differs from it only in upper and lower case, or the one is
+ * a folder of the other.
+ */
+function clashing(paths: readonly string[]): string | undefined {
+  const files = new Set<string>();
+  const folders = new Map<string, string>();
+  for (const path of paths) {
+    const folded = path.toLowerCase();
+    if (files.has(folded) || folders.has(folded)) return path;
+    files.add(folded);
+    for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) {
+      const folder = path.slice(0, at);
+      const known = folders.get(folder.toLowerCase());
+      if (files.has(folder.toLowerCase()) || (known ?? folder) !== folder)
+        return path;
+      folders.set(folder.toLowerCase(), folder);
+    }
+  }
+  return undefined;
+}
 
 /** `path` in the header's two fields, split at a slash, or undefined when it is too long. */
 function splitPath(path: string): { name: string; prefix: string } | undefined {
@@ -69,6 +92,11 @@ export function archiveOf(files: Files): Outcome<Buffer> {
   const paths = [...files.keys()].sort((a, b) =>
     Buffer.compare(Buffer.from(a), Buffer.from(b)),
   );
+  const clash = clashing(paths);
+  if (clash !== undefined)
+    return incompatible(
+      `${JSON.stringify(clash)} cannot lie beside another path of the archive on every machine`,
+    );
   for (const path of paths) {
     const content = files.get(path) ?? Buffer.alloc(0);
     const head = header(path, content);
