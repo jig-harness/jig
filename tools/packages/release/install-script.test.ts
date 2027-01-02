@@ -427,6 +427,28 @@ describe.skipIf(
       expect(m.leftovers()).toEqual([]);
     });
 
+    test.concurrent.each([
+      ["the home", "home"],
+      ["the folder for the jig command", "home/.local/bin"],
+      ["the folder that JIG_HOME is in", "elsewhere"],
+    ])("%s is read-only: nothing is downloaded", async (_what, name) => {
+      using m = newcomer({ hasBun: false });
+      m.show("stable", { release: m.publish("two", 2) });
+      const folder = m.at(name);
+      mkdirSync(folder, { recursive: true });
+      chmodSync(folder, 0o555);
+      const ran = await m.pipe([], { JIG_HOME: m.at("elsewhere/jig") });
+      chmodSync(folder, 0o755);
+      expectSpawnExit(ran, 1);
+      expect(ran.stderr).toMatch(
+        /^jig: \S+ cannot be written here\. Nothing was installed\n$/,
+      );
+      expect(m.asked).toEqual([]);
+      expect(existsSync(m.at("curled"))).toBe(false);
+      expect(existsSync(m.at("elsewhere/jig"))).toBe(false);
+      expect(m.leftovers()).toEqual([]);
+    });
+
     test.concurrent("a list of another number", async () => {
       using m = newcomer();
       m.show("stable", { release: m.publish("two", 2) });

@@ -53,6 +53,16 @@ platform() {
   esac
 }
 
+# Whether the folder $1 is there or can be made, and written to.
+can_write() {
+  local at=$1
+  while [ ! -e "$at" ]; do
+    at=${at%/*}
+    [ -n "$at" ] || at=/
+  done
+  [ -d "$at" ] && [ -w "$at" ] && [ -x "$at" ]
+}
+
 digest_of() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum <"$1"
@@ -144,6 +154,10 @@ main() {
   if [ -e "$home/harness/installation.json" ]; then
     stop "jig is installed in $home already. jig upgrade brings a newer release" 2
   fi
+  local folder
+  for folder in "$home" "$HOME/.local/bin" "$HOME/.local/state/jig"; do
+    can_write "$folder" || stop "$folder cannot be written here"
+  done
   # These change which code Bun runs. What begins with BUN_INSTALL only says where things go.
   local name
   for name in ${!BUN_@}; do
