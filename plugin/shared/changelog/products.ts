@@ -47,7 +47,6 @@ const PRODUCT_KEYS = [
 export const SINGLE_PRODUCT_ONLY_KEYS = [
   "file",
   "version",
-  "first_version",
   "release_paths",
   "note_paths",
   "placeholders",
@@ -108,10 +107,7 @@ export interface ProductParseHelpers {
 }
 
 /** Validate an optional `first_version` field (plain major.minor.patch). */
-export function parseFirstVersion(
-  field: string,
-  value: unknown,
-): string | null {
+function parseFirstVersion(field: string, value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string" || !PLAIN_VERSION.test(value))
     throw new ChangelogError(

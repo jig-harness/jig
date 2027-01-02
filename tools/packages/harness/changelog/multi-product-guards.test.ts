@@ -8,14 +8,17 @@
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { checkBranch } from "../../../../packages/harness/src/skills/changelog/check.ts";
 import { isMultiTagPlan } from "../../../../packages/harness/src/skills/changelog/multi-tag.ts";
 import { planTags } from "../../../../packages/harness/src/skills/changelog/tag.ts";
+import { parseNote } from "../../../../plugin/shared/changelog/change-notes.ts";
 import {
   loadChangelogConfig,
+  parseChangelogSection,
   resolve as resolveConfig,
 } from "../../../../plugin/shared/changelog/config.ts";
+import { formatOf } from "../../../../plugin/shared/changelog/formats.ts";
 import { workingTree } from "../../../../plugin/shared/changelog/notes-dir.ts";
 import { matchesProductReleasePaths } from "../../../../plugin/shared/changelog/products.ts";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
@@ -574,5 +577,68 @@ describe("multi-product changelog guards (#5883)", () => {
       "changelog-release",
     );
     expect(wrongPr.findings.some((f) => f.includes("0.500.0"))).toBe(true);
+  });
+
+  test("every file bundled into harness/dispatcher and hub/front/integration is covered by Jig's configured release_paths", async () => {
+    const repoRoot = resolve(import.meta.dir, "../../../..");
+    const cfg = loadChangelogConfig(repoRoot, {
+      JIG_HOME: temporary("mp-bundle-"),
+    });
+    const byName = new Map(cfg?.products?.map((p) => [p.name, p]));
+    const checkBundled = async (
+      productName: string,
+      entrypoints: string[],
+    ): Promise<string[]> => {
+      const product = byName.get(productName);
+      if (!product) throw new Error(`missing product ${productName}`);
+      const built = await Bun.build({
+        entrypoints: entrypoints.map((e) => resolve(repoRoot, e)),
+        target: "bun",
+        metafile: true,
+      });
+      expect(built.success).toBe(true);
+      const missed: string[] = [];
+      for (const inp of Object.keys(built.metafile?.inputs ?? {})) {
+        const rel = relative(repoRoot, resolve(repoRoot, inp)).replaceAll(
+          "\\",
+          "/",
+        );
+        if (rel.startsWith("..") || rel.includes("node_modules/")) continue;
+        if (!matchesProductReleasePaths(rel, product)) missed.push(rel);
+      }
+      return missed;
+    };
+    expect(
+      await checkBundled("harness", [
+        "packages/harness/src/main.ts",
+        "packages/dispatcher/src/main.ts",
+      ]),
+    ).toEqual([]);
+    expect(
+      await checkBundled("hub", [
+        "packages/hub/src/main.ts",
+        "packages/front/src/main.ts",
+        "packages/integration/src/main.ts",
+      ]),
+    ).toEqual([]);
+  });
+
+  test("single-product repositories keep exact field-error list and refuse first_version and breaks_older_readers", () => {
+    expect(() =>
+      parseChangelogSection({ file: "CHANGELOG.md", bogus: true }),
+    ).toThrow(
+      "changelog.bogus is not a changelog field (file, format, notes_dir, version, release_paths, note_paths, placeholders, after_version, unreleased, authors, tag_prefix, release.push, release.branch, release.rerun_failed_gates, release.tagged_by, consumer_actions, consumer_actions_record)",
+    );
+    expect(() =>
+      parseChangelogSection({ file: "CHANGELOG.md", first_version: "0.500.0" }),
+    ).toThrow("changelog.first_version is not a changelog field");
+    const parsed = parseNote(
+      "changes/n.md",
+      "---\nrelease: minor\nbreaks_older_readers: true\n---\n\n### Added\n\n- Item.\n",
+      formatOf("keep-a-changelog"),
+    );
+    expect(parsed.errors).toEqual([
+      "changes/n.md: front matter takes only `release`, found `breaks_older_readers: true`",
+    ]);
   });
 });

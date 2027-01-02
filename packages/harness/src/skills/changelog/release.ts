@@ -47,7 +47,6 @@ import {
   nextVersion,
   rebaseLinks,
 } from "../../../../../plugin/shared/changelog/change-notes.ts";
-import { nextVersionWithFirst } from "../../../../../plugin/shared/changelog/products.ts";
 import { isMultiResolved, runMultiRelease } from "./multi-release.ts";
 import {
   AFTER_VERSION_IN_CI,
@@ -201,11 +200,9 @@ function plan(options: ReleaseOptions, withAfterVersion: boolean): Plan {
       written: [],
       afterVersion: null,
     };
-  const version = nextVersionWithFirst(
+  const version = nextVersion(
     previous,
     written.flatMap((n) => (n.release ? [n.release] : [])),
-    options.config.firstVersion ?? null,
-    nextVersion,
   );
   const afterVersion =
     version && withAfterVersion ? options.config.afterVersion : null;
