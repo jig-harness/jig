@@ -1,12 +1,10 @@
 // Scope: direction-aware JSON Schema compatibility comparison for hosted-hub
-// wire messages. Resolves $refs, matches discriminated unions, and compares
-// object, array, and boolean/combinator shapes.
+// wire messages. Resolves $refs, delegates unions to `compare-union.ts`, and
+// compares object, array, allOf, and boolean shapes.
 import { isRecord } from "../../../lib/record.ts";
 import {
   type CompareContext,
   checkFieldDeclared,
-  checkValueDeclared,
-  checkVariantDeclared,
   keepReplyRemedy,
   keepRequestRemedy,
   type SchemaIssue,
@@ -17,50 +15,26 @@ import {
   compareUnknownKeywords,
   type SchemaObject,
 } from "./compare-keywords.ts";
-import type {
-  JsonSchema,
-  PrimitiveValue,
-  VariantDiscriminator,
-} from "./types.ts";
+import {
+  compareUnions,
+  resolveSchema,
+  type UnionInfo,
+  unionInfo,
+} from "./compare-union.ts";
+import type { JsonSchema } from "./types.ts";
 
-const PREFERRED_DISCRIMINATORS = [
-  "kind",
-  "view",
-  "type",
-  "event",
-  "outcome",
-  "state",
-  "status",
-  "act",
-  "mode",
-  "resultKind",
-];
-
-const same = (a: unknown, b: unknown): boolean => Bun.deepEquals(a, b, true);
-
-function isPrimitiveValue(value: unknown): value is PrimitiveValue {
-  return (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  );
-}
-
-function resolveSchema(
-  schema: JsonSchema,
-  defs: Readonly<Record<string, JsonSchema>>,
-  chain: Set<string> = new Set(),
-): { schema: JsonSchema; ref?: string } {
-  if (typeof schema === "boolean") return { schema };
-  const ref = schema.$ref;
-  if (typeof ref !== "string" || chain.has(ref)) return { schema };
-  const target = defs[ref];
-  if (target === undefined) return { schema, ref };
-  chain.add(ref);
-  const resolved = resolveSchema(target, defs, chain);
-  return { schema: resolved.schema, ref: resolved.ref ?? ref };
-}
+const UNION_ONLY_KEYS = new Set([
+  "oneOf",
+  "anyOf",
+  "$schema",
+  "$id",
+  "$defs",
+  "title",
+  "description",
+  "$comment",
+  "default",
+  "examples",
+]);
 
 function objectMap(value: unknown): Record<string, JsonSchema> {
   return isRecord(value) ? (value as Record<string, JsonSchema>) : {};
@@ -69,256 +43,6 @@ function objectMap(value: unknown): Record<string, JsonSchema> {
 function stringSet(value: unknown): Set<string> {
   if (!Array.isArray(value)) return new Set();
   return new Set(value.filter((v): v is string => typeof v === "string"));
-}
-
-function unionBranches(node: SchemaObject): readonly JsonSchema[] | undefined {
-  if (Array.isArray(node.oneOf)) return node.oneOf as JsonSchema[];
-  if (Array.isArray(node.anyOf)) return node.anyOf as JsonSchema[];
-  return undefined;
-}
-
-function constPropertyOf(
-  prop: JsonSchema,
-  defs: Readonly<Record<string, JsonSchema>>,
-): PrimitiveValue | undefined {
-  const resolved = resolveSchema(prop, defs).schema;
-  if (typeof resolved === "boolean" || !Object.hasOwn(resolved, "const")) {
-    return undefined;
-  }
-  return isPrimitiveValue(resolved.const) ? resolved.const : undefined;
-}
-
-function branchDiscriminator(
-  branch: JsonSchema,
-  defs: Readonly<Record<string, JsonSchema>>,
-): VariantDiscriminator | undefined {
-  const { schema } = resolveSchema(branch, defs);
-  if (typeof schema === "boolean") return undefined;
-  const candidates: VariantDiscriminator[] = [];
-  for (const [field, prop] of Object.entries(objectMap(schema.properties))) {
-    const val = constPropertyOf(prop, defs);
-    if (val !== undefined) candidates.push({ field, value: val });
-  }
-  if (candidates.length === 0) return undefined;
-  for (const preferred of PREFERRED_DISCRIMINATORS) {
-    const hit = candidates.find((c) => c.field === preferred);
-    if (hit !== undefined) return hit;
-  }
-  return candidates[0];
-}
-
-function isNullSchema(
-  schema: JsonSchema,
-  defs: Readonly<Record<string, JsonSchema>>,
-): boolean {
-  const { schema: resolved } = resolveSchema(schema, defs);
-  if (typeof resolved === "boolean") return false;
-  return resolved.type === "null" || resolved.const === null;
-}
-
-interface UnionState {
-  readonly beforeBranches: readonly JsonSchema[];
-  readonly afterBranches: readonly JsonSchema[];
-  readonly beforeDiscs: readonly (VariantDiscriminator | undefined)[];
-  readonly afterDiscs: readonly (VariantDiscriminator | undefined)[];
-  readonly matchedBefore: Set<number>;
-  readonly matchedAfter: Set<number>;
-}
-
-function matchDiscriminatedBranches(
-  state: UnionState,
-  path: string,
-  ctx: CompareContext,
-  visited: Set<string>,
-): SchemaIssue[] {
-  const issues: SchemaIssue[] = [];
-  for (let i = 0; i < state.beforeBranches.length; i++) {
-    const bd = state.beforeDiscs[i];
-    const bBranch = state.beforeBranches[i];
-    if (bd === undefined || bBranch === undefined) continue;
-    const j = state.afterDiscs.findIndex(
-      (ad, idx) =>
-        !state.matchedAfter.has(idx) &&
-        ad !== undefined &&
-        ad.field === bd.field &&
-        same(ad.value, bd.value),
-    );
-    const aBranch = j >= 0 ? state.afterBranches[j] : undefined;
-    if (j < 0 || aBranch === undefined) continue;
-    state.matchedBefore.add(i);
-    state.matchedAfter.add(j);
-    const branchPath = `${path}[${bd.field}=${JSON.stringify(bd.value)}]`;
-    issues.push(...compareNode(bBranch, aBranch, branchPath, ctx, visited));
-  }
-  return issues;
-}
-
-function matchCompatibleBranches(
-  state: UnionState,
-  path: string,
-  ctx: CompareContext,
-  visited: Set<string>,
-): void {
-  for (let i = 0; i < state.beforeBranches.length; i++) {
-    const bBranch = state.beforeBranches[i];
-    if (state.matchedBefore.has(i) || bBranch === undefined) continue;
-    const j = state.afterBranches.findIndex(
-      (a, idx) =>
-        !state.matchedAfter.has(idx) &&
-        compareNode(bBranch, a, path, ctx, new Set(visited)).length === 0,
-    );
-    if (j >= 0) {
-      state.matchedBefore.add(i);
-      state.matchedAfter.add(j);
-    }
-  }
-}
-
-function pairSingleUnmatched(
-  state: UnionState,
-  unmatchedBefore: readonly number[],
-  unmatchedAfter: readonly number[],
-  path: string,
-  ctx: CompareContext,
-  visited: Set<string>,
-): SchemaIssue[] | undefined {
-  if (unmatchedBefore.length !== 1 || unmatchedAfter.length !== 1) {
-    return undefined;
-  }
-  const i = unmatchedBefore[0];
-  const j = unmatchedAfter[0];
-  if (i === undefined || j === undefined) return undefined;
-  const b = state.beforeBranches[i];
-  const a = state.afterBranches[j];
-  if (b === undefined || a === undefined) return undefined;
-  state.matchedBefore.add(i);
-  state.matchedAfter.add(j);
-  return compareNode(b, a, path, ctx, visited);
-}
-
-function unmatchedBeforeIssue(
-  disc: VariantDiscriminator | undefined,
-  index: number,
-  path: string,
-  ctx: CompareContext,
-): SchemaIssue {
-  const label = disc
-    ? `${disc.field}=${JSON.stringify(disc.value)}`
-    : `alternative ${index + 1}`;
-  if (ctx.direction === "machine-to-hub") {
-    return {
-      path,
-      problem: `accepted request alternative (${label}) was removed or narrowed`,
-      remedy: keepRequestRemedy(ctx, `keep accepting ${label} at ${path}`),
-    };
-  }
-  return {
-    path,
-    problem: `hub answer alternative (${label}) was removed or changed`,
-    remedy: keepReplyRemedy(ctx, `keep ${label} at ${path}`),
-  };
-}
-
-function reportUnmatchedBefore(
-  state: UnionState,
-  path: string,
-  ctx: CompareContext,
-  visited: Set<string>,
-): SchemaIssue[] {
-  const unmatchedBefore = state.beforeBranches
-    .map((_, idx) => idx)
-    .filter((idx) => !state.matchedBefore.has(idx));
-  const unmatchedAfter = state.afterBranches
-    .map((_, idx) => idx)
-    .filter((idx) => !state.matchedAfter.has(idx));
-  const paired = pairSingleUnmatched(
-    state,
-    unmatchedBefore,
-    unmatchedAfter,
-    path,
-    ctx,
-    visited,
-  );
-  if (paired !== undefined) return paired;
-  return unmatchedBefore.map((i) =>
-    unmatchedBeforeIssue(state.beforeDiscs[i], i, path, ctx),
-  );
-}
-
-function checkOneNewAfterBranch(
-  branch: JsonSchema,
-  disc: VariantDiscriminator | undefined,
-  index: number,
-  path: string,
-  ctx: CompareContext,
-): SchemaIssue | undefined {
-  if (isNullSchema(branch, ctx.afterDefs)) {
-    return checkValueDeclared(
-      ctx,
-      path,
-      null,
-      `undeclared null alternative added to hub answer at ${path}`,
-    );
-  }
-  const resolved = resolveSchema(branch, ctx.afterDefs).schema;
-  if (typeof resolved !== "boolean" && Object.hasOwn(resolved, "const")) {
-    return checkValueDeclared(
-      ctx,
-      path,
-      resolved.const,
-      `undeclared new value ${JSON.stringify(resolved.const)} added to hub answer`,
-    );
-  }
-  const label = disc
-    ? `${disc.field}=${JSON.stringify(disc.value)}`
-    : `alternative ${index + 1}`;
-  return checkVariantDeclared(ctx, path, disc, label);
-}
-
-function reportNewAfterBranches(
-  state: UnionState,
-  path: string,
-  ctx: CompareContext,
-): SchemaIssue[] {
-  if (ctx.direction !== "hub-to-machine") return [];
-  const issues: SchemaIssue[] = [];
-  for (let j = 0; j < state.afterBranches.length; j++) {
-    const branch = state.afterBranches[j];
-    if (state.matchedAfter.has(j) || branch === undefined) continue;
-    const issue = checkOneNewAfterBranch(
-      branch,
-      state.afterDiscs[j],
-      j,
-      path,
-      ctx,
-    );
-    if (issue !== undefined) issues.push(issue);
-  }
-  return issues;
-}
-
-function compareUnions(
-  beforeBranches: readonly JsonSchema[],
-  afterBranches: readonly JsonSchema[],
-  path: string,
-  ctx: CompareContext,
-  visited: Set<string>,
-): SchemaIssue[] {
-  const state: UnionState = {
-    beforeBranches,
-    afterBranches,
-    beforeDiscs: beforeBranches.map((b) =>
-      branchDiscriminator(b, ctx.beforeDefs),
-    ),
-    afterDiscs: afterBranches.map((a) => branchDiscriminator(a, ctx.afterDefs)),
-    matchedBefore: new Set(),
-    matchedAfter: new Set(),
-  };
-  const issues = matchDiscriminatedBranches(state, path, ctx, visited);
-  matchCompatibleBranches(state, path, ctx, visited);
-  issues.push(...reportUnmatchedBefore(state, path, ctx, visited));
-  issues.push(...reportNewAfterBranches(state, path, ctx));
-  return issues;
 }
 
 function removedPropertyIssue(
@@ -538,13 +262,7 @@ function compareBareRequired(
   const issues: SchemaIssue[] = [];
   if (ctx.direction === "machine-to-hub") {
     for (const key of newReq) {
-      if (
-        oldReq.has(key) ||
-        Object.hasOwn(oldProps, key) ||
-        Object.hasOwn(newProps, key)
-      ) {
-        continue;
-      }
+      if (oldReq.has(key) || Object.hasOwn(newProps, key)) continue;
       issues.push({
         path: `${path}.${key}`,
         problem: `required request field "${key}" added`,
@@ -717,19 +435,6 @@ function compareItems(
   );
 }
 
-const UNION_ONLY_KEYS = new Set([
-  "oneOf",
-  "anyOf",
-  "$schema",
-  "$id",
-  "$defs",
-  "title",
-  "description",
-  "$comment",
-  "default",
-  "examples",
-]);
-
 function hasSiblingKeywords(node: SchemaObject): boolean {
   return Object.keys(node).some((key) => !UNION_ONLY_KEYS.has(key));
 }
@@ -751,6 +456,61 @@ function compareNonUnionKeywords(
   ];
 }
 
+function outerContextFor(
+  before: SchemaObject,
+  after: SchemaObject,
+  ctx: CompareContext,
+): { outerRequired: Set<string>; outerIsObject: boolean } {
+  const reader = ctx.direction === "machine-to-hub" ? after : before;
+  return {
+    outerRequired: stringSet(reader.required),
+    outerIsObject: reader.type === "object",
+  };
+}
+
+function compareOneSidedUnion(
+  before: SchemaObject,
+  after: SchemaObject,
+  bInfo: UnionInfo | undefined,
+  aInfo: UnionInfo | undefined,
+  path: string,
+  ctx: CompareContext,
+  visited: Set<string>,
+): SchemaIssue[] {
+  const unionNode = bInfo !== undefined ? before : after;
+  const outer = outerContextFor(before, after, ctx);
+  if (!hasSiblingKeywords(unionNode)) {
+    return compareUnions(
+      {
+        beforeBranches: bInfo?.branches ?? [before],
+        afterBranches: aInfo?.branches ?? [after],
+        ...(bInfo !== undefined ? { beforeKind: bInfo.kind } : {}),
+        ...(aInfo !== undefined ? { afterKind: aInfo.kind } : {}),
+      },
+      path,
+      ctx,
+      visited,
+      compareNode,
+    );
+  }
+  return [
+    ...compareNonUnionKeywords(before, after, path, ctx, visited),
+    ...compareUnions(
+      {
+        beforeBranches: bInfo?.branches ?? [{}],
+        afterBranches: aInfo?.branches ?? [{}],
+        ...(bInfo !== undefined ? { beforeKind: bInfo.kind } : {}),
+        ...(aInfo !== undefined ? { afterKind: aInfo.kind } : {}),
+        ...outer,
+      },
+      path,
+      ctx,
+      visited,
+      compareNode,
+    ),
+  ];
+}
+
 function compareObjectNode(
   before: SchemaObject,
   after: SchemaObject,
@@ -758,31 +518,31 @@ function compareObjectNode(
   ctx: CompareContext,
   visited: Set<string>,
 ): SchemaIssue[] {
-  const bUnion = unionBranches(before);
-  const aUnion = unionBranches(after);
-  if (bUnion === undefined && aUnion === undefined) {
+  const bInfo = unionInfo(before);
+  const aInfo = unionInfo(after);
+  if (bInfo === undefined && aInfo === undefined) {
     return compareNonUnionKeywords(before, after, path, ctx, visited);
   }
-  if (bUnion !== undefined && aUnion !== undefined) {
+  if (bInfo !== undefined && aInfo !== undefined) {
+    const outer = outerContextFor(before, after, ctx);
     return [
       ...compareNonUnionKeywords(before, after, path, ctx, visited),
-      ...compareUnions(bUnion, aUnion, path, ctx, visited),
+      ...compareUnions(
+        {
+          beforeBranches: bInfo.branches,
+          afterBranches: aInfo.branches,
+          beforeKind: bInfo.kind,
+          afterKind: aInfo.kind,
+          ...outer,
+        },
+        path,
+        ctx,
+        visited,
+        compareNode,
+      ),
     ];
   }
-  const unionNode = bUnion !== undefined ? before : after;
-  if (!hasSiblingKeywords(unionNode)) {
-    return compareUnions(
-      bUnion ?? [before],
-      aUnion ?? [after],
-      path,
-      ctx,
-      visited,
-    );
-  }
-  return [
-    ...compareNonUnionKeywords(before, after, path, ctx, visited),
-    ...compareUnions(bUnion ?? [{}], aUnion ?? [{}], path, ctx, visited),
-  ];
+  return compareOneSidedUnion(before, after, bInfo, aInfo, path, ctx, visited);
 }
 
 function compareNode(
