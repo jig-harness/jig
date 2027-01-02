@@ -421,7 +421,7 @@ function keptProblem(
   return list.ok && isBeforeReleases(list.value)
     ? undefined
     : incompatible(
-        `release ${before.sequence} is not as it was installed, so it could not return if the next one failed: ${problem.reason.slice(0, 200)}. Make it whole with \`jig upgrade --release <the folder of release ${before.sequence}>\`, then run this again`,
+        `release ${before.sequence} is not as it was installed, so it could not return if the next one failed: ${problem.reason.slice(0, 200)}. Make it whole with \`jig upgrade ${before.keyChanges === undefined ? `--release <the folder of release ${before.sequence}>` : before.sequence}\`, then run this again`,
       );
 }
 
