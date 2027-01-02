@@ -115,15 +115,31 @@ function checkPublished({ sequence, products, parts }: ReleaseManifest): void {
     );
 }
 
-/** What changed in a part; one that no earlier release holds is new as a whole. */
-const differencesOf = (
+/** What changed in `product` since the earlier release, and which of its parts are built: all of them when it is given a version though nothing changed. */
+function planProduct(
   repo: string,
-  part: Part | undefined,
-  name: PartName,
+  product: ProductName,
   now: Tree,
+  previous: ReleaseManifest | undefined,
   bun: Bun,
-): readonly string[] =>
-  part === undefined ? [name] : changedSince(repo, part, name, now, bun);
+  isGiven: boolean,
+) {
+  const parts = PRODUCTS[product].map((name: PartName) => {
+    const part = previous?.parts[name];
+    const differs =
+      part === undefined ? [name] : changedSince(repo, part, name, now, bun);
+    return { name, part, differs };
+  });
+  const changed = parts.flatMap(({ differs }) => differs);
+  const isWhole = changed.length === 0 && isGiven;
+  const built: PartName[] = [];
+  const kept: Record<string, Part> = {};
+  for (const { name, part, differs } of parts)
+    if (part !== undefined && differs.length === 0 && !isWhole)
+      kept[name] = part;
+    else built.push(name);
+  return { changed, built, kept };
+}
 
 /** The version a product is given; a build without numbers gives one only to what changed. */
 const givenVersion = (
@@ -157,21 +173,21 @@ export function planRelease(
     // A release has no hub until the hub's first version.
     const fallback = given[product] ?? development;
     if (product === "hub" && (before ?? fallback) === undefined) continue;
-    const parts = PRODUCTS[product].map((name: PartName) => {
-      const part = previous?.parts[name];
-      return { name, part, differs: differencesOf(repo, part, name, now, bun) };
-    });
-    const changed = parts.flatMap(({ differs }) => differs);
-    const isWhole = changed.length === 0 && given[product] !== undefined;
-    for (const { name, part, differs } of parts)
-      if (part !== undefined && differs.length === 0 && !isWhole)
-        kept[name] = part;
-      else built.push(name);
+    const plan = planProduct(
+      repo,
+      product,
+      now,
+      previous,
+      bun,
+      given[product] !== undefined,
+    );
+    built.push(...plan.built);
+    Object.assign(kept, plan.kept);
     versions[product] = versionOfProduct(
       product,
-      givenVersion(given[product], changed, development),
+      givenVersion(given[product], plan.changed, development),
       before,
-      changed,
+      plan.changed,
     );
   }
   return { built, kept, versions };
