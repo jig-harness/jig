@@ -33,8 +33,8 @@ design belongs to
 | A repository of an organization or of somebody else, or a fork | Refused, unless the owner's registry says `unmanaged` | Works |
 | A Linear team their credential can see | Refused, and it also stops every GitHub write from that checkout | Works |
 | Reflections in Notion or through the repository's own store command | Refused | Works (**Default**) |
-| A Jira project | Refused, as Linear is | Refused, until [its own step](#build-order). GitHub writes from that checkout work |
-| A GitHub project board | Refused, as Linear is | Refused, until later (**Default**). GitHub writes from that checkout work |
+| A Jira project | Refused, as Linear is | Refused, until [its own step](#build-order). GitHub writes from that checkout work, in every skill that does not need the tracker |
+| A GitHub project board | Refused, as Linear is | Refused, until later (**Default**). GitHub writes as with Jira |
 | GitHub Enterprise and every other host | Refused | Refused |
 | A repository or team where a hub shows itself | Refused, except for filing issues on GitHub | The same |
 
@@ -87,8 +87,12 @@ be one that this credential cannot see. An owner with such a registry sets the
 property, which everybody who can read the repository sees, and the sign shows the
 hub as well.
 
-`jig run` checks every target it can name before it starts, the tracker included,
-and each write again. A hub's own agents publish nothing by themselves, as today.
+`jig run` checks the repositories it can name before it starts, and each write
+again. Where the configuration names a tracker or board that `jig` cannot write to
+yet, a skill that writes to the tracker, such as `do-item`, refuses at the start and
+says why, because it would stop halfway. Every other skill starts, and only a write
+to that tracker is refused. A Linear team in the configuration is checked at the start
+by the skills that write to it. A hub's own agents publish nothing by themselves, as today.
 
 ### Filing issues beside a hub
 
@@ -195,7 +199,7 @@ happen.
 
 | What | How likely, and what it costs |
 | --- | --- |
-| **A hub shows no sign** | Possible for a hub built from `main` whose operator left out the label, for the hub and the dispatcher inside `v0.442.6`, and after somebody deleted the label. It costs a second branch and pull request, or a doubled comment. The [claim](../plugin/skills/do-item/references/claim-and-delegation.md) on an issue often stops the second session earlier |
+| **A hub shows no sign** | Possible for a hub built from `main` whose operator left out the label, also when binding a further source, for the hub and the dispatcher inside `v0.442.6`, and after somebody deleted the label. It costs a second branch and pull request, or a doubled comment. The [claim](../plugin/skills/do-item/references/claim-and-delegation.md) on an issue often stops the second session earlier |
 | **The sign appears between the check and the write** | Seconds. One write goes through, and the next one is refused |
 | **A registry that is hidden from this person,** with no property and no sign | Rare, and then the hub is not found |
 | **A hostile checkout** | Its remotes can lead a write without an explicit repository to any place the person may write to, and its configuration can name a Notion page or a command as its store. New for organizations and trackers. The write shows in the person's name |
@@ -215,7 +219,10 @@ happen.
    list from `bind-source … list`, make the label in each repository and team,
    and read each one back with a credential that is not the hub's. Done when no
    source on the list is without it. Step 3 merges only after this, because the
-   maintainers also run builds from `main`.
+   maintainers also run builds from `main`. From then until step 5 the operator makes
+   the label before they bind a further source, since the hub does not check it yet.
+   `packages/hub/README.md` says so from step 3 on, and the whole list is read again
+   in step 4 and right before the daily run is turned on.
 3. **The check** (two pull requests: GitHub, then Linear with Notion and the store
    command). One shared name for the label, `jig doctor`'s line, and each read's
    cost. They correct `packages/README.md`, the skills' texts and the waiting change
