@@ -804,3 +804,121 @@ function lineCount(element: unknown): number {
     Array.from(range.getClientRects(), ({ top }) => Math.round(top)),
   ).size;
 }
+
+test("a reconnect takes no key from the Work choices and hides the work meanwhile", async () => {
+  using scratch = enrollmentScratch({ realTime: true });
+  const dir = join(scratch.directory, "relay");
+  const { digest } = await buildPackage(
+    join(import.meta.dirname, "../.."),
+    "packages/app",
+    dir,
+  );
+  await using hub = await openWork(scratch, { relay: loadRelay(dir, digest) });
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  const workId = `issue:${FORGE}:1001:90`;
+  await keepIssue(hub, workId, scratch.clock.now(), {
+    title: "Write the import summary",
+    assignee: "alice",
+    workflowState: "in-progress",
+  });
+  storeRunningAttempts(hub, [workId], scratch.clock.now());
+  await using browser = await chromium.launch(launchOptions());
+  const page = await phone(browser, "light");
+  await routeAsAlice(page, hub);
+
+  let asked = Promise.withResolvers<() => void>();
+  let isCut = false;
+  await page.route(`${ORIGIN}/feed/**`, async (route) => {
+    if (!isCut) return route.fallback();
+    if (new URL(route.request().url()).pathname === "/feed/hello") {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      asked.resolve(resolve);
+      await promise;
+    }
+    await route.abort("internetdisconnected");
+  });
+  /** The next try to reconnect is under way, and the page has drawn it. */
+  async function trying(): Promise<() => Promise<void>> {
+    asked = Promise.withResolvers();
+    const fail = await asked.promise;
+    await page.evaluate(() => {
+      const view = globalThis as unknown as Window;
+      return new Promise<void>((drawn) =>
+        view.requestAnimationFrame(() =>
+          view.requestAnimationFrame(() => drawn()),
+        ),
+      );
+    });
+    return async () => {
+      fail();
+      await page.locator(".view-grid:not([data-covered])").waitFor({ timeout });
+    };
+  }
+
+  await page.goto(`${ORIGIN}/#work`);
+  const active = radio(page, "Being worked on");
+  const queue = radio(page, "Queue");
+  await radio(page, "Being worked on 1").waitFor({ timeout });
+  await page.getByText("Live", { exact: true }).waitFor({ timeout });
+  isCut = true;
+
+  // The try begins and fails while the key is down.
+  await queue.focus();
+  await page.keyboard.down("Space");
+  await (await trying())();
+  await page.keyboard.up("Space");
+  expect(await queue.isChecked()).toBe(true);
+
+  // It begins before the focus moves, and fails before the key.
+  let fail = await trying();
+  await active.focus();
+  await fail();
+  await page.keyboard.press("Space");
+  expect(await active.isChecked()).toBe(true);
+
+  // Letters stay in the search. On the page itself "g", "i" opens the Inbox.
+  // It hides once a try lasts, and only the test moves the clock of that.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.enable");
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+  const search = page.locator(".query-find input");
+  await search.focus();
+  await page.keyboard.type("bi");
+  fail = await trying();
+  await page.keyboard.type("gi");
+
+  // What is typed shows for 0.4 seconds of a try, and no longer.
+  expect(
+    await search.evaluate(
+      (field) =>
+        (globalThis as unknown as Window).getComputedStyle(field)
+          .transitionDelay,
+    ),
+  ).toBe("0.4s");
+
+  // All that is of the work is hidden meanwhile, the numbers as well.
+  expect(await page.getByText("Write the import summary").isVisible()).toBe(
+    false,
+  );
+  expect(await page.locator(".results-panel").isVisible()).toBe(false);
+  for (const count of await page.locator(".work-group-count").all())
+    expect(await count.isVisible()).toBe(false);
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+  await search.waitFor({ state: "hidden", timeout });
+  await fail();
+  expect(await search.inputValue()).toBe("bigi");
+
+  // Only Work keeps what is typed. Merge hides its search at once.
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+  await page.goto(`${ORIGIN}/#merge`);
+  await page.locator('[data-section="merge"]').waitFor({ timeout });
+  await search.focus();
+  await page.keyboard.type("bi");
+  expect(await search.inputValue()).toBe("bi");
+  fail = await trying();
+  expect(await search.isVisible()).toBe(false);
+  await fail();
+}, 60_000);
