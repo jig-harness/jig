@@ -182,11 +182,12 @@ hub's upgrade no longer waits for its machines. Their agents work on while the
 hub is away, for at most 2 minutes. Machines are replaced one at a time, and the
 others take the work meanwhile.
 
-**The way back needs no backup.** Each signed list names the oldest hub release
-that reads everything the new one may write, and an older hub takes that one
-first. A break that cannot wait is the exception, and a person starts it. When
-the hub goes back, a machine returns to the set it kept, and never downloads a
-lower release.
+**The way back will need no backup.** This is not built yet, and on PostgreSQL
+every way back over a change of the database's form is still a backup. Each
+signed list will name the oldest hub release that reads everything the new one
+may write, and an older hub will take that one first. A break that cannot wait
+is the exception, and a person starts it. When the hub goes back, a machine will
+return to the set it kept, and never download a lower release.
 
 Evergreen raises the price of a stolen signing key: a forged release would no
 longer wait for a person. [The design](../../design/releases.md#evergreen) says

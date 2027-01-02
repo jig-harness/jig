@@ -671,7 +671,8 @@ long the others have left. Today it says `compatible` for every machine.
 ### How a machine catches up
 
 The hub names the release its machines should run, which is never newer than the
-hub. Its operator chooses it, or [evergreen](#evergreen) does.
+hub. Its operator chooses it, or [evergreen](#evergreen) does. **Default:** after
+an upgrade the hub names a new release only once it has run well for an hour.
 
 **A person runs the command on the machine.** The dashboard, `jig doctor` and
 every refusal show the release and the command. The dispatcher takes no new work,
@@ -683,7 +684,8 @@ all in turn:
 
 - **Each machine allows this once.** Joining a hub asks for it, and the question
   says that a person at the hub or evergreen may start an update. Without an
-  explicit yes it is off. A command on the machine changes the answer later.
+  explicit yes it is off. A command on the machine changes the answer later. The
+  yes also covers the return to the kept set, which only undoes such an update.
 - **Only an administrator of the hub starts it,** signed in as a person. A token
   cannot.
 - **The machine fetches the request** with the events it asks the hub for anyway.
@@ -724,7 +726,8 @@ machines can follow over days, each at a good moment.
 **When a hub goes back, its machines follow.** A machine that is newer than its
 hub is refused. So when the hub names exactly the release that a machine kept,
 in a request or in a refusal, the updater returns to that set. It downloads
-nothing, and never returns to a withdrawn one. A planned return goes the other
+nothing, and never returns to a withdrawn one. On a machine that did not allow
+updates from the hub, a person runs the command. A planned return goes the other
 way round than an upgrade: first the machines, one at a time, and the hub last.
 
 Two dispatchers side by side, the old one finishing its work while the new one
@@ -838,7 +841,6 @@ first public hub release.
 
 - **A release waits for a day** after the hub first saw it, by the hub's own
   clock. Somebody can then still notice a bad one. A person may start it earlier.
-- **The hub runs well** once it has done so for an hour.
 - **It asks a person before it shuts a machine out.** When a release would put a
   machine that signed in within the last 30 days beyond the 8 weeks, because it
   declined, was away or was passed over, evergreen names the machine and waits.
@@ -898,8 +900,8 @@ A restored hub first waits out a
 six minutes before it gives out work.
 
 A hub that goes back because its own check failed has named no release yet, so no
-machine has followed it. The hour that it has to run well before it names one is
-there for that, also when a person upgrades. When somebody takes a hub back
+machine has followed it. The [hour](#how-a-machine-catches-up) before it names one
+is there for that. When somebody takes a hub back
 later, [the machines go first](#how-a-machine-catches-up).
 
 ### Container
