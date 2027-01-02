@@ -688,12 +688,28 @@ describe("beside a tracker that nothing can prove yet", () => {
     "pr create -p Board",
     "pr create -dpBoard",
     "issue create -p Board",
+    // Here gh reads "--body" and "--title" as values, and then the option.
+    "pr edit 3 --milestone --body --add-project Board",
+    "pr edit 3 --title --body --add-project Board",
   ])("a board's change is refused everywhere: gh %s", async (command) => {
     install();
     expect(await runs(["gh", ...command.split(" ")])).toContain(
       "nothing can prove a board unmanaged yet",
     );
   });
+
+  test.each([
+    "pr comment 3 --body -please",
+    "pr comment 3 -b --project",
+    "pr edit 3 --title -p --body -p",
+    "pr create --draft=true --title One --body --add-project",
+  ])(
+    "a text that looks like a board's option is sent: gh %s",
+    async (command) => {
+      install();
+      expect(await runs(["gh", ...command.split(" ")])).toBe("sent");
+    },
+  );
 
   test("a board can still be read", async () => {
     install();

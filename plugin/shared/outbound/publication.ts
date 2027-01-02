@@ -251,6 +251,30 @@ const addressed = (args: readonly string[]): string[] =>
 /** An option of `gh pr` and `gh issue` that puts the item on a board or takes it off; `-p` may follow the short options that take no value. */
 const BOARD_OPTION = /^(?:--(?:add-|remove-)?project(?:=|$)|-[defw]*p)/;
 
+/** The options of `gh pr` and `gh issue` whose next argument is free text. */
+const TEXT_OPTIONS: ReadonlySet<string> = new Set([
+  "-b",
+  "--body",
+  "-t",
+  "--title",
+  "--subject",
+]);
+
+/** Whether an argument puts the item on a board or takes it off. A text may look like such an option, so it is passed over; but only where its own option cannot be the value of the one before it, which would leave the next argument an option. */
+function namesBoard(args: readonly string[]): boolean {
+  let startsOption = true;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] ?? "";
+    if (startsOption && TEXT_OPTIONS.has(arg)) {
+      at += 1;
+      continue;
+    }
+    if (BOARD_OPTION.test(arg)) return true;
+    startsOption = !arg.startsWith("-") || arg.includes("=");
+  }
+  return false;
+}
+
 /** What a `gh` subcommand publishes, or `null` for one that only reads. */
 function ghSubcommand(
   [command, sub]: readonly [string, string],
@@ -261,8 +285,7 @@ function ghSubcommand(
   const named = /^[a-z-]+$/.test(sub) ? `${command} ${sub}` : command;
   const changesBoard =
     command === "project" ||
-    (["pr", "issue"].includes(command) &&
-      args.some((arg) => BOARD_OPTION.test(arg)));
+    (["pr", "issue"].includes(command) && namesBoard(args));
   return {
     system: "github",
     act: `gh ${named}`,
