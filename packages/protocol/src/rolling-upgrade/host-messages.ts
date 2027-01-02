@@ -28,11 +28,11 @@ const id = text(IDENTIFIER_PATTERN);
 const step = text(/^[a-z][a-z0-9-]{0,63}$/);
 
 /** What the host measured of its own installation when it started. */
-const INSTALLED = closed(
+export const HELLO_V2_INSTALLED_SHAPE = closed(
   { platform: text(/^[a-z][a-z0-9-]{1,31}$/), ...HOST_PACKAGES },
   HOST_OPTIONS,
 );
-export type InstalledPackages = ReadShape<typeof INSTALLED>;
+export type InstalledPackages = ReadShape<typeof HELLO_V2_INSTALLED_SHAPE>;
 
 const reserved = {
   reservationId: id,
@@ -42,7 +42,7 @@ const reserved = {
 };
 
 /** Where this host stands. `step` is null while no transition is under way. */
-const STANDING = closed({
+export const HELLO_V2_ROLLOUT_SHAPE = closed({
   generation: safeInt(0),
   step: nullable(step),
   /** The packages that the Hub checked against its approved transition, for the
@@ -58,7 +58,7 @@ const STANDING = closed({
   ),
   reservation: nullable(closed(reserved)),
 });
-export type HostStanding = ReadShape<typeof STANDING>;
+export type HostStanding = ReadShape<typeof HELLO_V2_ROLLOUT_SHAPE>;
 
 type Payload<T extends { payload: unknown }> = T["payload"];
 export interface HelloV2Request extends Omit<HostHelloRequest, "v"> {
@@ -92,21 +92,26 @@ function extendsHello<Extra>(
 }
 
 export const isHelloV2Request = (value: unknown): value is HelloV2Request =>
-  extendsHello(value, isHostHelloRequest, "installed", INSTALLED);
+  extendsHello(
+    value,
+    isHostHelloRequest,
+    "installed",
+    HELLO_V2_INSTALLED_SHAPE,
+  );
 
 export const isHelloV2Reply = (value: unknown): value is HelloV2Reply =>
-  extendsHello(value, isHostHelloReply, "rollout", STANDING);
+  extendsHello(value, isHostHelloReply, "rollout", HELLO_V2_ROLLOUT_SHAPE);
 
-const SWITCH_REQUEST = closed({
+export const SWITCH_REQUEST_SHAPE = closed({
   kind: literal("rollout.switch"),
   v: literal(1),
   id,
   payload: closed({ reservationId: id, generation: safeInt(1) }),
 });
-export type SwitchRequest = ReadShape<typeof SWITCH_REQUEST>;
+export type SwitchRequest = ReadShape<typeof SWITCH_REQUEST_SHAPE>;
 
 /** One permission for one switch: exactly these packages, until it ends. */
-const SWITCH_REPLY = closed({
+export const SWITCH_REPLY_SHAPE = closed({
   kind: literal("rollout.switch"),
   v: literal(1),
   id,
@@ -120,10 +125,10 @@ const SWITCH_REPLY = closed({
     serverTimeMs: safeInt(1),
   }),
 });
-export type SwitchReply = ReadShape<typeof SWITCH_REPLY>;
+export type SwitchReply = ReadShape<typeof SWITCH_REPLY_SHAPE>;
 
 export const isSwitchRequest = (value: unknown): value is SwitchRequest =>
-  SWITCH_REQUEST(value, "rollout.switch").ok;
+  SWITCH_REQUEST_SHAPE(value, "rollout.switch").ok;
 
 export const isSwitchReply = (value: unknown): value is SwitchReply =>
-  SWITCH_REPLY(value, "rollout.switch").ok;
+  SWITCH_REPLY_SHAPE(value, "rollout.switch").ok;
