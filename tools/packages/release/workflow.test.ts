@@ -20,7 +20,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { resolveImport } from "../../../scripts/import-graph.ts";
-import { pullRequestPaths, root, runJob } from "./workflow-fixture.ts";
+import {
+  pullRequestPaths,
+  root,
+  runJob,
+  testScript,
+} from "./workflow-fixture.ts";
 
 const SCHEMA = "jig-release-manifest/v2";
 
@@ -72,14 +77,14 @@ function copies() {
   return { temp, list };
 }
 
-test("two equal copies hand on the digest of their list", () => {
+testScript("two equal copies hand on the digest of their list", () => {
   const { temp, list } = copies();
   const { run, output } = runJob("compare", temp);
   expectSpawnExit(run, 0);
   expect(output).toBe(`list=${sha256(list)}\n`);
 });
 
-test.each<[string, (second: string) => void, string]>([
+testScript.each<[string, (second: string) => void, string]>([
   [
     "a changed file",
     (second) => appendFileSync(join(second, "files/jig-linux-x64"), "x"),
@@ -110,7 +115,7 @@ test.each<[string, (second: string) => void, string]>([
   expect(output).toBe("");
 });
 
-test("two copies without a list are no match", () => {
+testScript("two copies without a list are no match", () => {
   const { temp } = copies();
   for (const copy of ["first", "second"]) rmSync(join(temp, copy, "list"));
   const { run, output } = runJob("compare", temp);
@@ -125,44 +130,49 @@ function received() {
   return { temp, list, env: { LIST: sha256(list) } };
 }
 
-test("the signature covers the compared list, by a key that only its public half outlives", () => {
-  const { temp, list, env } = received();
-  const { run, said, output } = runJob("sign", temp, env);
-  expectSpawnExit(run, 0);
+testScript(
+  "the signature covers the compared list, by a key that only its public half outlives",
+  () => {
+    const { temp, list, env } = received();
+    const { run, said, output } = runJob("sign", temp, env);
+    expectSpawnExit(run, 0);
 
-  const files = join(temp, "build/files");
-  const text = readFileSync(join(files, "manifest.json"), "utf8");
-  const der = Buffer.from(
-    readFileSync(join(files, "release.pub"), "utf8").trim(),
-    "base64",
-  );
-  const signature = (
-    JSON.parse(text) as { signature: { keyId: string; value: string } }
-  ).signature;
-  // Canonical: the keys in order, no space, one line.
-  expect(text).toBe(
-    `{"manifest":${list},"schema":"${SCHEMA}","signature":{"algorithm":"ed25519","keyId":"sha256:${sha256(der)}","value":"${signature.value}"}}\n`,
-  );
-  const key = createPublicKey({ key: der, format: "der", type: "spki" });
-  const isSigned = (bytes: string) =>
-    verify(
-      null,
-      Buffer.from(bytes),
-      key,
-      Buffer.from(signature.value, "base64"),
+    const files = join(temp, "build/files");
+    const text = readFileSync(join(files, "manifest.json"), "utf8");
+    const der = Buffer.from(
+      readFileSync(join(files, "release.pub"), "utf8").trim(),
+      "base64",
     );
-  expect(isSigned(`${SCHEMA}\n${list}`)).toBe(true);
-  expect(isSigned(`${SCHEMA}\n${list} `)).toBe(false);
+    const signature = (
+      JSON.parse(text) as { signature: { keyId: string; value: string } }
+    ).signature;
+    // Canonical: the keys in order, no space, one line.
+    expect(text).toBe(
+      `{"manifest":${list},"schema":"${SCHEMA}","signature":{"algorithm":"ed25519","keyId":"sha256:${sha256(der)}","value":"${signature.value}"}}\n`,
+    );
+    const key = createPublicKey({ key: der, format: "der", type: "spki" });
+    const isSigned = (bytes: string) =>
+      verify(
+        null,
+        Buffer.from(bytes),
+        key,
+        Buffer.from(signature.value, "base64"),
+      );
+    expect(isSigned(`${SCHEMA}\n${list}`)).toBe(true);
+    expect(isSigned(`${SCHEMA}\n${list} `)).toBe(false);
 
-  // An Ed25519 private key in PEM begins with these letters after its first line.
-  const left = readdirSync(temp, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => readFileSync(join(entry.parentPath, entry.name), "latin1"));
-  for (const each of [said, output, ...left])
-    expect(each).not.toMatch(/PRIVATE KEY|MC4CAQAwBQYDK2Vw/);
-});
+    // An Ed25519 private key in PEM begins with these letters after its first line.
+    const left = readdirSync(temp, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) =>
+        readFileSync(join(entry.parentPath, entry.name), "latin1"),
+      );
+    for (const each of [said, output, ...left])
+      expect(each).not.toMatch(/PRIVATE KEY|MC4CAQAwBQYDK2Vw/);
+  },
+);
 
-test("each run makes its own key", () => {
+testScript("each run makes its own key", () => {
   const keys = [1, 2].map(() => {
     const { temp, env } = received();
     expectSpawnExit(runJob("sign", temp, env).run, 0);
@@ -171,7 +181,7 @@ test("each run makes its own key", () => {
   expect(new Set(keys).size).toBe(2);
 });
 
-test.each<[string, (dir: string) => void]>([
+testScript.each<[string, (dir: string) => void]>([
   [
     "a list that was not compared",
     (dir) => appendFileSync(join(dir, "list"), " "),
@@ -191,7 +201,7 @@ test.each<[string, (dir: string) => void]>([
   expect(readdirSync(temp)).not.toContain("public");
 });
 
-test.each(["manifest.json", "release.pub"])(
+testScript.each(["manifest.json", "release.pub"])(
   "nothing is signed when a file of the release is called %s",
   (name) => {
     const { temp, list } = received();
@@ -207,7 +217,7 @@ test.each(["manifest.json", "release.pub"])(
   },
 );
 
-test.each<[string, (list: string) => string, string]>([
+testScript.each<[string, (list: string) => string, string]>([
   ["two documents", (list) => list + list, "one written form"],
   ["a space too many", (list) => `${list} `, "one written form"],
   [
@@ -339,7 +349,7 @@ function askFor(previous: string, answer: object, branch = "work") {
   });
 }
 
-test.each<[string, string, object]>([
+testScript.each<[string, string, object]>([
   ["none", "", {}],
   ["one of main", "12", RUN],
   ["one of the same branch", "12", { ...RUN, head_branch: "work" }],
@@ -349,7 +359,7 @@ test.each<[string, string, object]>([
   expect(output).toMatch(/^date=\d{4}-\d\d-\d\d\n$/);
 });
 
-test.each<[string, string, object, string]>([
+testScript.each<[string, string, object, string]>([
   ["no number", "1/../2", RUN, "not the number of a run"],
   [
     "a run of another workflow",

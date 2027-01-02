@@ -1,5 +1,6 @@
 // Scope: running a job's script of .github/workflows/release-build.yml as a
 // runner does, so a test holds to what the workflow itself says.
+import { test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { load } from "js-yaml";
@@ -17,6 +18,11 @@ const workflow = load(
 /** The paths whose change starts the workflow on a pull request. */
 export const pullRequestPaths = (): readonly string[] =>
   workflow.on.pull_request.paths;
+
+/** Whether this machine has the programs of the workflow's runners, such as `sha256sum` and `stat -c`. */
+export const isRunner = process.platform === "linux";
+/** A test that runs a script of the workflow, which only its runners' system can. */
+export const testScript = test.skipIf(!isRunner);
 
 /** The one script of `job`. */
 function scriptOf(job: string): string {
