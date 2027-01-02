@@ -6,14 +6,9 @@ import type { Installed } from "../installed.ts";
 import type { Refusal } from "../refusal.ts";
 import { now } from "../time.ts";
 import type { Caller } from "../trusted-file.ts";
-import { keyIdOf } from "./believe.ts";
+import { uncounted } from "./believe.ts";
 import { checkWithdrawals } from "./check.ts";
-import {
-  contactWarning,
-  countsProblem,
-  type Known,
-  readKnown,
-} from "./seen.ts";
+import { contactWarning, type Known, readKnown } from "./seen.ts";
 
 const COUNTS = "trust:release";
 const CONTACT = "trust:channel";
@@ -23,14 +18,7 @@ function countsCheck(
   { record, manifest }: Installed,
   known: Known,
 ): DoctorCheck {
-  const keyId = keyIdOf(record.trustedKey);
-  const problem = keyId.ok
-    ? countsProblem(known, {
-        sequence: manifest.sequence,
-        digest: record.manifest.digest,
-        keyId: keyId.value,
-      })
-    : keyId;
+  const problem = uncounted(known, record, record.trustedKey);
   return problem === undefined
     ? {
         id: COUNTS,

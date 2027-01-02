@@ -21,31 +21,23 @@ import {
 } from "./switch/change.ts";
 import { setProblem } from "./switch/stage.ts";
 import { type Report, reported } from "./switch/report.ts";
-import { keyIdOf } from "./trust/believe.ts";
-import { countsProblem, readKnown } from "./trust/seen.ts";
+import { uncounted } from "./trust/believe.ts";
+import { readKnown } from "./trust/seen.ts";
 
 export interface RollbackArguments {
   readonly json: boolean;
 }
 
 /** Why the kept set may not come back by what this machine knows of withdrawn keys and releases. */
-function uncounted(
+function keptUncounted(
   before: InstallationRecord,
-  { sequence, manifest: { digest } }: InstalledSet,
+  kept: InstalledSet,
   key: string,
   { home, caller }: InstallPlace,
 ): Refusal | undefined {
   const known = readKnown(home, caller, before);
   if (!known.ok) return known;
-  const signer = keyIdOf(key);
-  if (!signer.ok) return signer;
-  return known.value === undefined
-    ? undefined
-    : countsProblem(known.value, {
-        sequence,
-        digest,
-        keyId: signer.value,
-      });
+  return known.value && uncounted(known.value, kept, key);
 }
 
 /** Switches to the kept set when it is whole. */
@@ -76,7 +68,7 @@ function goBack(
       setProblem(kept, key, {
         caller: place.caller,
         platform: place.running.platform,
-      }) ?? uncounted(before, kept, key, place);
+      }) ?? keptUncounted(before, kept, key, place);
     if (problem !== undefined)
       // The release in force has nothing to do with it.
       return declined(

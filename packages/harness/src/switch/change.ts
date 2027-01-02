@@ -385,6 +385,8 @@ export interface Change {
   readonly action: Pending["action"];
   /** The record of the set that was in force and checked last, which is kept. */
   readonly before: InstallationRecord;
+  /** Whether `before` was withdrawn or its key was, so that no way back may return to it. */
+  readonly isGone?: boolean;
   /** The text of the record in force: of `before`, unless an earlier change is ended. */
   readonly beforeText: string;
   /** The earlier change that this one ends, because neither of its sets can be in force. */
@@ -408,12 +410,12 @@ const nothingWaits = (
     ? Promise.resolve(ok({ release: () => Promise.resolve() }))
     : ports.holdWhenNothingWaits(at.home, before, at.caller);
 
-/** Why an upgrade would leave nothing to return to, or `undefined`. A way back leads away from a damaged set, so it does not ask. */
+/** Why an upgrade would leave nothing to return to, or `undefined`. A way back leads away from a damaged set, so it does not ask. Nor is a set asked for that may not return: the release that would repair it is refused. */
 function keptProblem(
   at: ChangePlace,
-  { action, before, ends }: Change,
+  { action, before, isGone, ends }: Change,
 ): Refusal | undefined {
-  if (action === "back" || ends !== undefined) return undefined;
+  if (action === "back" || isGone || ends !== undefined) return undefined;
   const problem = problemOf(at, before);
   if (problem === undefined) return undefined;
   // A set from before the first release never returns, and has no folder that would repair it.

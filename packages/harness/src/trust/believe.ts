@@ -13,7 +13,11 @@ import {
   type TrustedKey,
   trustedKey,
 } from "../manifest.ts";
-import { type InstallationRecord, recordPath } from "../record.ts";
+import {
+  type InstallationRecord,
+  type InstalledSet,
+  recordPath,
+} from "../record.ts";
 import { declined, ok, type Outcome, type Refusal } from "../refusal.ts";
 import type { Caller } from "../trusted-file.ts";
 import { publishedIn } from "./channel.ts";
@@ -21,7 +25,14 @@ import { type NamedRelease, signerOf, withdrawnProblem } from "./keys.ts";
 import { readKey } from "./key-file.ts";
 import { keep, remember } from "./remember.ts";
 import { now } from "../time.ts";
-import { checked, firstDay, type Known, learn, readKnown } from "./seen.ts";
+import {
+  checked,
+  countsProblem,
+  firstDay,
+  type Known,
+  learn,
+  readKnown,
+} from "./seen.ts";
 
 interface Here {
   readonly home: string;
@@ -196,6 +207,21 @@ export async function learnBeside(
 export function keyIdOf(text: string): Outcome<string> {
   const key = trustedKey(text);
   return key.ok ? ok(key.value.id) : key;
+}
+
+/** Why an installed set does not count any more: its key or the release itself was withdrawn. */
+export function uncounted(
+  known: Known,
+  {
+    sequence,
+    manifest: { digest },
+  }: Pick<InstalledSet, "sequence" | "manifest">,
+  key: string,
+): Refusal | undefined {
+  const signer = keyIdOf(key);
+  return signer.ok
+    ? countsProblem(known, { sequence, digest, keyId: signer.value })
+    : signer;
 }
 
 /**

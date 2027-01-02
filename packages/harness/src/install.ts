@@ -80,6 +80,7 @@ import {
   learnBeside,
   notNewer,
   nowKnown,
+  uncounted,
 } from "./trust/believe.ts";
 import { readKey } from "./trust/key-file.ts";
 import { type Known, writeSeen } from "./trust/seen.ts";
@@ -389,6 +390,9 @@ async function replaceInstalled(
   return makeChange(at, {
     action: "upgrade",
     before: last,
+    isGone:
+      known.value !== undefined &&
+      uncounted(known.value, last, last.trustedKey) !== undefined,
     beforeText,
     ends,
     next: record.value,

@@ -1,7 +1,7 @@
 // Scope: who repairs an upgrade that was killed right after the switch, and
 // what they decide: the deadline by the clock, two repairs at the same moment,
 // a live change that is waited for, a record from a later release, and a disk
-// that is full.
+// that is full. Also a damaged release in force that may not return.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -30,6 +30,12 @@ import {
 } from "./interrupted-fixture.ts";
 import { holdElsewhere, type SwitchMachine } from "./switch-fixture.ts";
 import type { Cut } from "./switch-program.ts";
+import {
+  keyChange,
+  makeKeys,
+  trustMachine,
+  withdrawal,
+} from "./trust-fixture.ts";
 
 const START_MS = Temporal.Instant.from(
   "2027-01-15T12:00:00Z",
@@ -529,4 +535,40 @@ describe.skipIf(
     });
     expect(m.contents()).toEqual(before);
   });
+});
+
+describe("a damaged release that may not return", () => {
+  test.concurrent.each(["withdrawn", "signed with a withdrawn key"] as const)(
+    "%s: nobody is sent to repair it, and the next one is installed",
+    async (why) => {
+      using m = trustMachine();
+      const two = m.publish("two", 2);
+      m.show("stable", { release: two });
+      expectSpawnExit(
+        await m.follow(two, "stable", ["--bun", process.execPath]),
+        0,
+      );
+      const next = { main: makeKeys(), spare: makeKeys() };
+      m.show(
+        "stable",
+        why === "withdrawn"
+          ? {
+              release: m.publish("three", 3),
+              withdrawals: [withdrawal([m.named(two)], m.main)],
+            }
+          : {
+              release: m.publish("three", 3, { key: next.main.privateKey }),
+              keyChanges: [keyChange(1, m.main, next, m.spare, [])],
+            },
+      );
+      const file = join(m.record().dispatcher.path, "main.js");
+      chmodSync(file, 0o644);
+      writeFileSync(file, "changed\n");
+      expectSpawnExit(await m.jig(["upgrade", "--no-tool-update"]), 0);
+      expect(m.record().sequence).toBe(3);
+      expectSpawnExit(await m.command(["verify"]), 0);
+      expectSpawnExitNot(await m.jig(["rollback"]), 0);
+      expect(m.record().sequence).toBe(3);
+    },
+  );
 });
