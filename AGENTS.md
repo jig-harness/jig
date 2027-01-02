@@ -140,7 +140,9 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   and [ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
   (dispatch, requests and hub authority),
   [ADR-0035](docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)
-  (a hub's source bindings), and
+  (a hub's source bindings),
+  [ADR-0040](docs/adr/ADR-0040-a-hub-works-with-older-machines.md)
+  (older machines), and
   [ADR-0032](docs/adr/ADR-0032-procedure-permissions.md) (procedure permissions).
 - **HITL (human-in-the-loop) decisions**: publishing/visibility, licence,
   deleting seed material, and anything touching the origin-reference boundary —

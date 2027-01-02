@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.23"
-last_updated: 2026-12-29
+version: "1.25"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -456,6 +456,53 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2027-01-02 · A hub may start an update on a machine that allowed it (v1.25)
+
+Touches the Decision's "A person's act is made with that person's credential,
+from the person's own machine, never through the hub", and adds a second
+exception to it. An administrator of the hub may ask a machine to update to the
+release the hub names. The person whose machine it is allowed this once, on that
+machine, when it joined or later. Without an explicit yes it is off.
+
+The hub sends only the number of a release. The machine fetches the request,
+checks the signature, the number and the withdrawals itself, and waits until its
+running agents have finished. A service on the machine makes the switch. So the
+hub still calls no host, installs nothing and ends no session.
+
+With a setting called evergreen the hub may start such updates by itself, and its
+own too. It is off unless chosen, and for a machine it needs the same yes. A
+service outside the hub replaces the hub's programs or its container. The hub
+gets no right over the container service or the machine.
+
+None of this is built yet. The design is in
+[design/releases.md](../../design/releases.md#how-a-machine-catches-up).
+
+### 2027-01-02 · A hub works with machines up to 8 weeks older (v1.24)
+
+Touches the 2026-12-16 amendment (v1.11): "Support only the tested set",
+"Supporting mixed releases would require a separate decision" and "One hub
+version covers the server, app, dispatcher and private integration runtime".
+[ADR-0040](ADR-0040-a-hub-works-with-older-machines.md)
+is that decision. A hub accepts work from every machine whose release is at
+most 8 weeks older than its own. The exact set holds on one machine, for the
+parts that do the hub's work: `jig`, the plugin copy it keeps and the dispatcher.
+It no longer holds across the network. The hub upgrades first, as this record's
+Costs already say.
+
+The dispatcher takes the version of `jig`, which it has to match, and no longer
+the hub's
+([ADR-0004 § v1.8](ADR-0004-change-notes-released-after-the-merge.md#2027-01-02--one-early-release-a-day-in-three-lines-from-the-channels-v18)).
+
+Unchanged from that amendment: message versions and capabilities are checked
+before work is accepted, a machine the hub cannot work with gets none, its work
+stays pending, and the answer says what to install. Enrollment and grants are
+unchanged too, except that a host is to replace its key after 30 days, so that it
+outlives the 8 weeks. Today such a change ends the host's open work. Before keys
+are replaced automatically, a change of the key alone must let it go on. The
+promise starts with the first public hub release. Until it is built, the hub goes
+on accepting the builds its configuration names. The first activation of a hub
+still installs one tested set together.
 
 ### 2026-12-29 · Topic membership gives access, and the hub takes a topic's ordinary answers (v1.23)
 

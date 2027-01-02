@@ -30,6 +30,9 @@ describes the complete installations.
 | `front` | The [trusted front](front/README.md) that lets a person on a Tailscale network open the dashboard. | `hub-v` |
 | `integration` | The [private reporting poller](#private-reporting). | `hub-v` |
 
+The dispatcher moves to `harness-v` when the changelog tool can release several
+products ([releases](../design/releases.md#three-version-lines)).
+
 The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 `plugin/` refers to these packages, and the plugin's artifact is built without
 `packages/` (tested in `tools/packages/plugin-independent.test.ts`).
@@ -1140,8 +1143,8 @@ bundles the harness in a temporary folder of its own. It generates the
 protocol's code first, so it also works in a fresh checkout. It compiles the
 harness for this platform, reads no `.env` or `bunfig.toml`
 at run time, writes the signed manifest and the public key, and publishes
-nothing. Where the release key is kept and how a release is published are not
-decided here.
+nothing. [Releases](../design/releases.md) says where the release key will be
+kept and how a release will be published.
 
 ### Its tests
 

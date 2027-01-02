@@ -58,7 +58,10 @@ viewer or CLI request and integration registration to check the
 [approved package set](hosted-hub.md#what-each-installation-includes),
 message versions and capabilities required for each operation. Check
 the selected agent plugin, dispatcher and harness together for work
-orders and results. These checks grant no authority.
+orders and results. These checks grant no authority. Today the hub's
+configuration names the packages that pass. Released machines up to 8
+weeks older than the hub will pass by their signature
+([how the hub will decide](releases.md#what-the-hub-checks-at-sign-in)).
 
 Reject unexpected versions or missing capabilities with a coded
 error and reinstall guidance. Keep affected work pending. Never
@@ -417,7 +420,7 @@ observations without a reliable order before relying on them.
   Its named identity exception applies only to the bridge.
 - **Mobile Web Push.** Browser subscriptions, per-hub VAPID keys and governed
   Web Push delivery for the Hub-served PWA are specified in
-  [hub-mobile.md](hub-mobile.md#web-push-notifications-in-hub-10-not-built--design-only).
+  [hub-mobile.md](hub-mobile.md#web-push-notifications-in-hub-10-built).
 
 ## Triggering a workflow elsewhere
 

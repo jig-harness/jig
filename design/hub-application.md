@@ -98,7 +98,8 @@ from its tested app build, including the installable
 ## Deployment and recovery
 
 Keep the [installation split](hosted-hub.md#what-each-installation-includes).
-Ship the app, hub, dispatcher and integrations on the hub release line.
+Ship the app, hub and integrations on the hub release line, and the
+dispatcher with the harness ([releases](releases.md#three-version-lines)).
 Keep the harness and plugin independently installable. An attached
 dispatcher still has a separate account, supervisor and credentials.
 At activation verify the package set, storage migrations and recovery

@@ -620,17 +620,23 @@ scope:
    subkeys, prompts, code diffs, comment bodies and private local filesystem
    paths are never emitted in logs, metrics, traces, coded error `reason`
    strings or unauthorized viewer tiers.
-9. **Incompatible versions and tested package sets.** Handshakes (`host.hello`,
-   `viewer.hello`, `harness.handshake`) verify the signed release manifest's
-   exact package digests, supported message versions (`v`) and required
-   capabilities. Any mismatch fails closed with `426 version-incompatible` (or
+9. **Incompatible versions and tested package sets.** `harness.handshake`
+   verifies the signed release manifest's exact package digests on one
+   machine. `host.hello` and `viewer.hello` verify that the caller's package
+   is one the hub works with, and all of them verify supported message
+   versions (`v`) and required capabilities. Today the hub's configuration
+   names those packages. [Releases up to 8 weeks older](../releases.md#a-hub-and-its-machines)
+   will be accepted by their signature. Any mismatch fails closed with
+   `426 version-incompatible` (or
    local exit `4`) carrying reinstall instructions and the expected manifest
    digest; affected work stays pending, no message is acknowledged and no silent
    downgrade occurs. The [capture boundaries](../hub-storage/evidence.md#capture-boundaries)
    form part of the unreleased cutover version 1. The registry still
    names the same requests, replies and retry classes. Generate both
-   peers from the same definitions. After release, adding even an
-   optional field to a closed message requires version negotiation.
+   peers from the same definitions. After release, a hub may accept a new
+   optional field in a request. Adding even an optional field to what the hub
+   sends requires version negotiation
+   ([what may change](../releases.md#how-the-protocol-stays-compatible)).
 10. **Exclusive authority at cutover.** Provision a fresh instance without
     importing previous hub or host stores. Verify the protected mode
     binding. Where earlier automation exists, fence previous writers and
@@ -689,7 +695,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `budget-exhausted` | `409` | Human approval / wait for window | No | Retry budget or spend cap for the work item or stage is exhausted (`feed`, `host`, `effect.*`) |
 | `cursor-expired` | `410` | Reload snapshot / `host.resync` | No | Feed cursor is older than retention or invalidated by restore/grant change (`feed`, `auth`, `host`) |
 | `payload-too-large` | `413` | No | No | Request body exceeded listener or operation byte limit (all boundaries) |
-| `version-incompatible` | `426` | Upgrade/reinstall tested set | No | Package digest, message `v` or required capability is outside the hub's tested release manifest (`host`, `feed`, `auth`, local harness) |
+| `version-incompatible` | `426` | Install a release this hub works with | No | Package, message `v` or required capability is outside what the hub works with (`host`, `feed`, `auth`, local harness) |
 | `rate-limited` | `429` | Yes, after `retryMs` | Yes | Per-caller, per-source or outbound quota exceeded (all listeners) |
 | `internal-defect` | `500` | No (alert operator) | No | Unexpected defect caught at unit defect boundary; carries `traceId`, never stack or internal detail (all listeners) |
 | `quarantine-active` | `503` | Yes, after `retryMs` | Yes | Hub is in post-restore or startup quarantine (minimum 6 minutes); accepts epoch, hello, status, held-state, feed/resync, work.result, lease.release, effect.status/abandon/reconcile/escalate, and admits no new grants or effects (`host`) |

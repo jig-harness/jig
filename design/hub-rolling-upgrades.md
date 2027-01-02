@@ -7,6 +7,10 @@ result, repeat a write or accept an obsolete permission.
 
 This proposal extends [the hub](control-plane.md) (retired plan item 49) under
 [ADR-0034](../docs/adr/ADR-0034-rolling-upgrades-after-hub-activation.md).
+It is for a change that reaches machines less than 8 weeks older than their
+hub and would break them. Ordinary upgrades will need no signed transition:
+[releases](releases.md#a-hub-and-its-machines) designs them, under
+[ADR-0040](../docs/adr/ADR-0040-a-hub-works-with-older-machines.md).
 Keep [O3 through O5](post-hub-operations.md#preserve-first-activation)
 on one signed set. Preserve the registry and PostgreSQL priorities.
 Until every participant can enforce this design, install support through
@@ -26,9 +30,9 @@ Record each component separately even when several share a tag.
 | Dashboard app | `hub-v` | Service operator serves immutable assets; the server enforces exchange versions and permissions |
 | Trusted front (`feed` and `auth` listeners of the Hub, where deployed) | `hub-v` | Access operator checks viewer identity and forwarding to the Hub |
 | Integration runtime | `hub-v` | Source operator checks observation formats, credentials and durable cursors |
-| Dispatcher and publisher | `hub-v` | Host supervisor checks enrollment, claims and publication receipts |
+| Dispatcher and publisher | `harness-v` | Host supervisor checks enrollment, claims and publication receipts |
 | Local harness, worker and direct Hub client | `harness-v` | Host installer verifies the executable and handshake for all callers |
-| Agent plugin per tool | `v` | Enrollment installer verifies the pinned artifact, receipt and matching harness |
+| Agent plugin per tool | `v` | `jig` verifies the [copy it keeps for hub work](releases.md#two-copies-of-the-plugin) against the signed release; the agent tool installs its own from a channel |
 
 The trusted front is part of the Hub package's own listeners, not a
 separate Jig package. An operator-managed reverse proxy or private-network
@@ -87,7 +91,9 @@ to rejoin.
 
 ### Authorize a path
 
-Publish one signed manifest per tested set. A separate signed transition
+Publish one signed manifest per tested set: the
+[signed list](releases.md#one-signed-list) of its release, which replaces the
+format that the transition code reads today. A separate signed transition
 binds the source and destination manifest digests, allowed intermediate
 states and steps, operations, storage formats, platforms, test evidence,
 expiry and permitted recovery paths. Verify against pinned trust roots.
@@ -122,9 +128,9 @@ cannot spend the same capacity or authorize another path.
 
 A scheduled installer checks for signed successors through the
 [governed transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md).
-Stage immutable files alongside the active copy. Follow the enrollment
-sequence only after acknowledgment. Keep global channels and scheduled
-full-plugin updates disabled for enrolled tools. Never fetch on invocation.
+Stage immutable files alongside the active copy. While a transition is under
+way, hold the scheduled upgrades of its machines, so that none moves past the
+approved step. Never fetch on invocation.
 Verify files again at launch. Switch a tool's local record atomically,
 retaining the verified predecessor. A shared harness must serve every
 enrolled tool still using it. Hold the switch if any pairing is untested.
@@ -132,11 +138,14 @@ A Hub update leaves the repository's `jig.reconciled` unchanged.
 
 Default to operator approval. An operator may preauthorize compatible
 steps by installation, scope, maintenance window, maximum unavailable
-hosts and expiry. Discovery alone grants no permission. Rehearse the same
-digests in isolated staging under load, then update one eligible production
-host first where capacity permits. Check the results before each further
-batch. With one host, announce the local pause if work cannot move.
-The singleton Hub rehearses in staging and switches once in production.
+hosts and expiry. Discovery alone grants no permission.
+[Evergreen](releases.md#evergreen) is no such permission: it covers only
+upgrades that need no signed transition, and pauses while one is under
+way. Rehearse the same digests in isolated staging under load, then update
+one eligible production host first where capacity permits. Check the
+results before each further batch. With one host, announce the local pause
+if work cannot move. The singleton Hub rehearses in staging and switches
+once in production.
 
 A signed emergency revocation overrides every pin and rollout permission.
 Stop affected starts and writes, withdraw grants at the sources, isolate
@@ -235,10 +244,11 @@ not run the ordinary startup and restore
 [quarantine](hub-protocol/ordering-and-recovery.md#expiry-quarantine-outage-and-stop-propagation):
 the successor proves exclusion of the previous writer, exclusive storage
 and log ownership, verified schema and pending records, and continuous
-verified authority. The ordinary six-minute quarantine still applies at
-every unplanned restart, restore, lost reply or handover that does not
-prove that continuity, and refuses new claims and lease extensions
-during it.
+verified authority. The ordinary six-minute quarantine still applies to a
+Hub's first start, to a restore, and to the successor of a prepared
+handover that does not prove that continuity, because the stop was not
+clean or the handover ran out. It refuses new claims and lease extensions.
+Any other restart on the same database and log has no quarantine.
 
 Keep active attempts on their original binaries and work identities.
 The trusted local installation record selects the harness for each new
@@ -333,5 +343,6 @@ effects or permission expansion.
 
 ## Left out
 
-First activation, switching database engines, public channel changes and
+First activation, switching database engines, ordinary upgrades
+([releases](releases.md)) and
 active-active Hub deployment stay outside this mechanism.

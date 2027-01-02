@@ -3190,6 +3190,38 @@ make, use the entry's term instead.
   its updates, where a pinned version receives none. npm's dist-tags
   (`latest`, `next`) are channels; Jig's plugin has `latest` and `stable`
   ([plugin/README.md](plugin/README.md#release-channels)).
+- <a id="early-release"></a>**Early release** — a release that CI makes by
+  itself, at most once a day, and that the `latest` *release channel* carries.
+  A person later promotes one of them, unchanged, to `stable`. Jig plans its
+  releases this way ([design](design/releases.md)).
+- <a id="compatibility-period"></a>**Compatibility period** (planned) — how much older
+  than its *hub* a machine's release may be and still get work: 8 weeks,
+  counted between the dates of the two releases
+  ([ADR-0040](docs/adr/ADR-0040-a-hub-works-with-older-machines.md)).
+- <a id="spare-signing-key"></a>**Spare signing key** (planned) — a
+  second key that every installation trusts from its first day and that signs
+  nothing in normal times. Kept offline, it can withdraw and replace the main key
+  if that one leaks.
+- <a id="key-change"></a>**Key change** (planned) — a numbered, published file,
+  signed with the *spare signing key*, that replaces the keys Jig's releases are
+  signed with and names the earlier releases that still count
+  ([design](design/releases.md#two-keys)).
+- <a id="withdrawal-notice"></a>**Withdrawal notice** (planned) — a small signed
+  file that names releases nobody should install or run any more, and why. It
+  reaches every *release channel* at once
+  ([design](design/releases.md#withdrawing-a-release)).
+- <a id="evergreen"></a>**Evergreen** (planned) — a setting of a *hub* that
+  keeps the hub and the machines that allow it on the newest release of one
+  *release channel*, without anybody starting the updates
+  ([design](design/releases.md#evergreen)).
+- <a id="updater"></a>**Updater** (planned) — a small service beside the
+  *dispatcher* or the *hub* that replaces its programs with a signed release and
+  returns to the previous ones when the new ones fail
+  ([design](design/releases.md#how-a-machine-catches-up)).
+- <a id="build-record"></a>**Build record** — a signed statement that GitHub
+  keeps about a file, naming the workflow and the commit that built it. GitHub
+  calls it an artifact attestation. It is *provenance* for a file that no
+  package registry holds.
 - **Git tree id** — the hash git gives what it records of a folder: each
   file's path, git mode (a plain file, an executable one by its owner's
   execute bit, or a symbolic link) and bytes, so changing any of those changes

@@ -100,7 +100,7 @@ export async function retainHeldPass(
   reason: string,
 ): Promise<"recorded" | "gone"> {
   const windows = process.platform === "win32";
-  const recorded = rememberPendingPass(locks, pass, reason);
+  const recorded = rememberPendingPass(locks, pass, reason) !== "failed";
   if (recorded && !windows) return "recorded";
   console.error(
     windows
@@ -116,9 +116,10 @@ export async function retainHeldPass(
         // The shutdown coordinator owns process exit.
       });
     if (gone) {
-      if (recorded) forgetPendingPass(locks);
+      forgetPendingPass(locks);
       return "gone";
     }
-    if (!windows && rememberPendingPass(locks, pass, reason)) return "recorded";
+    if (!windows && rememberPendingPass(locks, pass, reason) !== "failed")
+      return "recorded";
   }
 }
