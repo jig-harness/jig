@@ -45,7 +45,7 @@ export interface InstallRequest {
 }
 
 const USAGE =
-  "usage: jig install --release <directory> (--trust-key <file> | --channel <stable|latest> [--trust-key <file> --spare-key <file>] [--downloaded]) --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]... [--bun <absolute path>]";
+  "usage: jig install --release <directory> (--trust-key <file> | --channel <stable|latest> [--trust-key <file> --spare-key <file>]) --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]... [--bun <absolute path>]";
 
 const malformed = (problem: string) =>
   refuse("invalid-request", `${problem}; ${USAGE}`);
@@ -102,7 +102,6 @@ function optionsOf(args: readonly string[]) {
       "trust-key": { type: "string" },
       "spare-key": { type: "string" },
       channel: { type: "string" },
-      downloaded: { type: "boolean" },
       git: { type: "string" },
       gh: { type: "string" },
       tool: { type: "string", multiple: true },
@@ -128,13 +127,12 @@ function keysFrom({
   "trust-key": main,
   "spare-key": spare,
   channel,
-  downloaded,
 }: ReturnType<typeof optionsOf>): Outcome<
   Pick<InstallRequest, "key" | "follow">
 > {
   if (channel === undefined) {
-    if (spare !== undefined || downloaded)
-      return malformed("--spare-key and --downloaded go with a --channel");
+    if (spare !== undefined)
+      return malformed("--spare-key goes with a --channel");
     return main
       ? ok({ key: { file: main } })
       : malformed("a release and its key are needed");
@@ -146,7 +144,8 @@ function keysFrom({
     return malformed(
       "--trust-key and --spare-key go together when a channel is followed",
     );
-  const follow = { channel: followed, isFresh: downloaded === true };
+  // Nothing here asked the channel, so a folder never counts as a check.
+  const follow = { channel: followed, isFresh: false };
   if (main !== undefined && spare !== undefined)
     return ok({
       key: { file: main },

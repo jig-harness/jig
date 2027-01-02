@@ -3216,8 +3216,8 @@ make, use the entry's term instead.
   counted between the dates of the two releases
   ([ADR-0040](docs/adr/ADR-0040-a-hub-works-with-older-machines.md)).
 - <a id="spare-signing-key"></a>**Spare signing key** — a
-  second key that every installation trusts from its first day and that signs
-  nothing in normal times. Kept offline, it can withdraw and replace the main key
+  second key that an installation which follows a *release channel* trusts from
+  its first day, and that signs nothing in normal times. Kept offline, it can withdraw and replace the main key
   if that one leaks.
 - <a id="key-change"></a>**Key change** — a numbered, published file,
   signed with the *spare signing key*, that replaces the keys Jig's releases are

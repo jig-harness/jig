@@ -24,6 +24,7 @@ import {
 } from "../../../packages/harness/src/trust/seen.ts";
 import { linesOf } from "../../../packages/harness/src/trust/signed-line.ts";
 import type { Outcome } from "../../../packages/harness/src/refusal.ts";
+import { releaseNumber } from "../../../packages/harness/src/verb-values.ts";
 import {
   keyChange,
   type Keys,
@@ -301,4 +302,15 @@ test("the two forms cannot be taken for each other", () => {
   expect(withdrawalsIn(trust, [signLine(KEY_CHANGE, body, main)]).ok).toBe(
     false,
   );
+});
+
+test("a release number is any number that a signed list may have", () => {
+  const read = (written: string) => {
+    const parsed = releaseNumber.parse(written);
+    return parsed.success ? parsed.value : undefined;
+  };
+  for (const most of [1, 999_999_999_999_999, Number.MAX_SAFE_INTEGER])
+    expect(read(String(most))).toBe(most);
+  for (const none of ["0", "-1", "01", "1.5", "1e3", "9007199254740992", ""])
+    expect(read(none)).toBeUndefined();
 });

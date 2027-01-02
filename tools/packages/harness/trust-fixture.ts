@@ -30,6 +30,7 @@ import {
   lineOf,
   signedBytesOf,
 } from "../../../packages/harness/src/trust/signed-line.ts";
+import { currentMs } from "../../../plugin/shared/time.ts";
 import {
   type ReleaseEdit,
   type SwitchMachine,
@@ -243,6 +244,7 @@ export function trustMachine() {
     show(channel, { keyChanges: [], withdrawals: [] });
 
   const trustFile = join(m.harness, "trust.json");
+  const seen = (): Seen => JSON.parse(readFileSync(trustFile, "utf8"));
   return {
     ...m,
     main,
@@ -266,21 +268,28 @@ export function trustMachine() {
       return () => cpSync(copy, join(web, RAW), { recursive: true });
     },
     /** The first install from a folder, by the two keys, on `channel`. */
-    follow: (
+    async follow(
       release: string,
       channel: Channel = "stable",
       more: readonly string[] = [],
-    ) =>
-      m.install(release, [
+    ) {
+      const ran = await m.install(release, [
         ...more,
         "--spare-key",
         spareFile,
         "--channel",
         channel,
-        "--downloaded",
-      ]),
+      ]);
+      if (ran.exitCode !== 0) return ran;
+      // The install script asked the channel; an install from a folder did not.
+      writeFileSync(
+        trustFile,
+        JSON.stringify({ ...seen(), checkedAtMs: currentMs() }),
+      );
+      return ran;
+    },
     trustFile,
-    seen: (): Seen => JSON.parse(readFileSync(trustFile, "utf8")),
+    seen,
     /** What is installed: every file of the home but what the machine remembers of the channel. */
     installed: () =>
       Object.fromEntries(

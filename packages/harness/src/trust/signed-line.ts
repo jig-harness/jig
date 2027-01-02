@@ -30,10 +30,9 @@ export interface Form<T> {
 /** The number of both forms. A line that every reader must understand gets another one. */
 const FORMAT = 1;
 /** No line is longer: a key change names 4,096 releases at most. */
-export const LINE_MAX = 1024 * 1024;
+const LINE_MAX = 1024 * 1024;
 
-export const schemaOf = ({ family }: Form<unknown>): string =>
-  `${family}${FORMAT}`;
+const schemaOf = ({ family }: Form<unknown>): string => `${family}${FORMAT}`;
 
 /** What the signature covers: the form's name, a newline and the canonical body. */
 export const signedBytesOf = (form: Form<unknown>, body: unknown): Buffer =>

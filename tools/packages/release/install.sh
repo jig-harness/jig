@@ -3,7 +3,8 @@
 #
 #   --channel stable|latest   the channel to follow; stable when left out
 #   --release NUMBER          that release, not the newest one
-#   --from FOLDER             a release that somebody carried here; no download
+#   --from FOLDER             a release that somebody carried here; only Bun is
+#                             downloaded, when none here is new enough
 #   --yes                     agree to change what is here already
 #
 # It downloads the release, checks its signed list by the two keys below and
@@ -91,7 +92,8 @@ bring_bun() {
   target=${1/arm64/aarch64}
   command -v curl >/dev/null 2>&1 || stop "curl is needed to download Bun"
   printf 'jig: downloading Bun %s\n' "$PINNED_BUN" >&2
-  curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+  # Without --location: no answer may send this to another host.
+  curl --proto '=https' --fail --silent --show-error \
     --connect-timeout 30 --max-time 1200 --output "$file" \
     "https://registry.npmjs.org/@oven/bun-$target/-/bun-$target-$PINNED_BUN.tgz" ||
     stop "Bun could not be downloaded"

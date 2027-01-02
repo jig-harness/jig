@@ -12,7 +12,7 @@ import {
   recordPath,
   recordText,
 } from "./record.ts";
-import { incompatible, type Outcome, type Refusal, refuse } from "./refusal.ts";
+import { declined, type Outcome, type Refusal, refuse } from "./refusal.ts";
 import {
   type Changed,
   makeChange,
@@ -78,7 +78,8 @@ function goBack(
         platform: place.running.platform,
       }) ?? uncounted(before, kept, key, place);
     if (problem !== undefined)
-      return incompatible(
+      // The release in force has nothing to do with it.
+      return declined(
         `the kept release ${kept.sequence} cannot return: ${problem.reason}`,
       );
     const next = parseRecord(

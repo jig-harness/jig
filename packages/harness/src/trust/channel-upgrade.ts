@@ -1,10 +1,13 @@
 // Scope: `jig upgrade` without a folder: which release comes next on this
 // machine, and its files in a folder beside the running set. Everything is
 // read and checked before the switch begins (switch/change.ts).
+import { dirname } from "node:path";
 import type { InstallPlace } from "../install.ts";
 import type { InstallationRecord } from "../record.ts";
 import { declined, ok, type Outcome } from "../refusal.ts";
 import type { Changed } from "../switch/change.ts";
+import { setProblem } from "../switch/stage.ts";
+import { notNewer } from "./believe.ts";
 import { wantedList } from "./check.ts";
 import { clearDownloads, withDownloaded } from "./fetch-release.ts";
 import { remember } from "./remember.ts";
@@ -17,10 +20,14 @@ export interface ChannelRequest {
   readonly channel?: Channel | undefined;
 }
 
-/** What came of it: a switch, or nothing, with the reason why there is nothing to do. */
+/** What came of it: a switch, or the same release as before, with the reason. */
 export type Upgraded =
   | { readonly did: "switched"; readonly changed: Changed }
-  | { readonly did: "nothing"; readonly why: string };
+  | {
+      readonly did: "stayed";
+      readonly why: string;
+      readonly changed: Changed;
+    };
 
 function followed(
   place: InstallPlace,
@@ -35,8 +42,8 @@ function followed(
     : ok(known.value);
 }
 
-/** Why no download is needed, or undefined. A release that a way back left comes again only by its number. */
-function nothingToDo(
+/** Why the release in force stays, or undefined. A release that a way back left comes again only by its number. */
+function staysFor(
   before: InstallationRecord,
   { sequence, digest }: { readonly sequence: number; readonly digest: string },
   channel: Channel,
@@ -49,7 +56,7 @@ function nothingToDo(
     : undefined;
 }
 
-/** Downloads the release that `request` asks for and has `install` switch to it. */
+/** Downloads the release that `request` asks for and has `install` switch to it. The one in force goes through `install` as well, which repairs what is beside it and takes what was asked for it. */
 export async function upgradeFromChannel(
   request: ChannelRequest,
   before: InstallationRecord,
@@ -64,7 +71,7 @@ export async function upgradeFromChannel(
   const list = await wantedList({ channel, sequence: request.sequence }, at);
   if (!list.ok) return list;
   const { release, manifest, bytes } = list.value;
-  const why = nothingToDo(
+  const why = staysFor(
     before,
     release,
     channel,
@@ -77,20 +84,40 @@ export async function upgradeFromChannel(
       : remember(at, (each) =>
           ok({ ...each, seen: { ...each.seen, channel } }),
         );
+  const downloaded = () =>
+    withDownloaded(
+      { home, platform: running.platform, installed: before.harness },
+      { bytes, manifest },
+      install,
+    );
   if (why !== undefined) {
     await clearDownloads(home);
+    const isWhole =
+      setProblem(before, before.trustedKey, {
+        caller,
+        platform: running.platform,
+      }) === undefined;
+    const isInForce = release.digest === before.manifest.digest;
+    const again = await (isWhole || !isInForce
+      ? install(dirname(before.manifest.path))
+      : downloaded());
+    if (!again.ok)
+      return isInForce
+        ? again
+        : { ...again, reason: `${why}. Until then: ${again.reason}` };
     const moved = await follow();
-    return moved?.ok === false ? moved : ok({ did: "nothing", why });
+    return moved?.ok === false
+      ? moved
+      : ok({ did: "stayed", why, changed: again.value });
   }
-  if (release.sequence <= before.sequence)
-    return declined(
-      `release ${release.sequence} is not newer than the installed release ${before.sequence}. Only jig rollback returns to an earlier one`,
-    );
-  const changed = await withDownloaded(
-    { home, platform: running.platform, installed: before.harness },
-    { bytes, manifest },
-    install,
-  );
+  if (release.sequence <= before.sequence) {
+    // Read again: a key change may have come with this list.
+    const learnt = followed(place, before);
+    return learnt.ok
+      ? notNewer(release.sequence, before, learnt.value)
+      : learnt;
+  }
+  const changed = await downloaded();
   if (!changed.ok) return changed;
   const moved = await follow();
   if (moved?.ok === false)

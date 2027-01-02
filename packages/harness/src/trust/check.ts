@@ -49,8 +49,8 @@ export async function wantedList(
   const bytes = await (sequence === undefined
     ? newestList(channel)
     : numberedList(sequence));
-  if (!bytes.ok && sequence === undefined) return bytes;
-  // Read after the list, so that a key change which came with it is seen.
+  // Read after the list, so that a key change which came with it is seen, and
+  // also without one: a notice counts whether or not a release can be had.
   const known = await learnFrom(channel, at);
   if (!known.ok) return known;
   if (!bytes.ok) return bytes;

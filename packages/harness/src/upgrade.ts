@@ -88,7 +88,8 @@ export async function upgradeMain(
     );
   const upgraded = await upgrade(args, before, place, from);
   if (!upgraded.ok) return reported(known, upgraded);
-  return upgraded.value.did === "nothing"
-    ? unchanged(known, upgraded.value.why)
-    : reported(known, ok(upgraded.value.changed));
+  const { changed, did } = upgraded.value;
+  return did === "stayed"
+    ? unchanged(known, upgraded.value.why, changed)
+    : reported(known, ok(changed));
 }

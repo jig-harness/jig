@@ -77,7 +77,7 @@ export const trustPath = (home: string): string =>
   join(harnessDir(home), "trust.json");
 
 /** What `seen` comes to, from the first two keys on. */
-export function knownFrom(seen: Seen): Outcome<Known> {
+function knownFrom(seen: Seen): Outcome<Known> {
   const trust = trustFrom(seen.first, seen.keyChanges);
   if (!trust.ok) return trust;
   const withdrawals = withdrawalsIn(trust.value, seen.withdrawals);

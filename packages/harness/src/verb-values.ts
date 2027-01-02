@@ -28,7 +28,7 @@ export const releaseNumber: ValueParser<"sync", number> = {
   metavar: "RELEASE",
   placeholder: 1,
   parse: (input) =>
-    /^[1-9]\d{0,14}$/.test(input)
+    /^[1-9]\d*$/.test(input) && Number.isSafeInteger(Number(input))
       ? { success: true, value: Number(input) }
       : {
           success: false,

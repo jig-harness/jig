@@ -6,6 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { pairIn } from "../../../packages/harness/src/trust/release-keys.ts";
 import { repoRoot } from "./site.ts";
 
 /** Turned on with the first publication, never before. */
@@ -15,9 +16,6 @@ export const INSTALL_ADDRESS =
   "https://raw.githubusercontent.com/jig-harness/jig/stable/release/install.sh";
 export const INSTALL_COMMAND = `curl -fsSL ${INSTALL_ADDRESS} | bash`;
 
-/** A public key as the file holds it: the base64 of 44 bytes. */
-const KEY = /^[A-Za-z0-9+/]{59}=$/;
-
 interface ReleaseKeys {
   readonly main: string;
   readonly spare: string;
@@ -25,14 +23,11 @@ interface ReleaseKeys {
 
 class MissingKeysError extends Error {}
 
-const isKey = (value: unknown): value is string =>
-  typeof value === "string" && KEY.test(value);
-
-/** The keys in `text`, or an error while either place holds none. */
+/** The keys in `text` when `jig` itself would trust them, or an error while either place holds none. */
 export function keysFrom(text: string): ReleaseKeys {
   const written: unknown = JSON.parse(text);
   const { main, spare } = Object(written);
-  if (!isKey(main) || !isKey(spare) || main === spare)
+  if (!pairIn({ main: String(main), spare: String(spare) }).ok)
     throw new MissingKeysError(
       "packages/harness/release-keys.json does not hold both public keys, so the install page cannot be published",
     );

@@ -72,16 +72,20 @@ not ruled on by itself; it holds until somebody changes it here.
   published with it. An installation that was made from a clone trusts one key and
   accepts a list signed with no other. One that follows a channel trusts the
   main key and the spare, and follows [key changes](#two-keys).
-- **Hub work runs from the plugin folder that the installation records.** `jig`
-  compares that folder with the signed list each time it takes such work. The
-  folder is the agent tool's own copy. When a marketplace changes it, work from
-  the hub stops, and `jig upgrade` is refused too, so only a new installation
-  repairs it. The copy that an agent tool loads in a person's own session is
-  compared by `jig doctor` alone.
+- **Hub work runs from the release's own copy of the plugin.** `jig` installs
+  it beside itself and compares it with the signed list each time it takes such
+  work. An agent tool's own copy serves a person's sessions. A marketplace may
+  change it, which stops neither work from the hub nor `jig upgrade`, and
+  `jig doctor` says whether its skills fit. An agent tool whose program changed
+  takes no work from the hub until an upgrade records it again. On a machine
+  that follows a channel `jig upgrade` does that; one with a key of its own is
+  installed again.
 - **`jig` can install and upgrade itself from a channel, and no channel has a
   release yet.** One script installs it, and `jig upgrade` downloads the next
-  release ([how](../packages/README.md#a-release-from-a-channel)). Both refuse
-  until the two public keys are in `packages/harness/release-keys.json`. The
+  release ([how](../packages/README.md#a-release-from-a-channel)). The script,
+  and a first install that names no keys, take the two public keys from
+  `packages/harness/release-keys.json` and refuse until they are there. A
+  machine that follows a channel already goes on with the keys it knows. The
   [hub's installer](hub-install.md) builds from a clone, signs with a key made
   on that machine, and refuses to install over another commit.
 - **The hub checks a dispatcher's build at sign-in.** Every message carries
@@ -312,7 +316,8 @@ enough, since a thief can sign a forged list with a low one.
 
 Key changes are numbered without gaps and stay published for good, each as
 `key-change-<number>` and all of them in both channels. `jig` and a hub read
-every key change they have not seen, in order, before they read the newest list.
+every key change they have not seen, in order, before they believe the newest
+list.
 A machine that missed several therefore still arrives at the right keys. Only
 the spare can make a key change, so a thief of the main key cannot.
 

@@ -25,13 +25,20 @@ async function beforeTheChange() {
     await m.follow(two, "stable", ["--bun", process.execPath]),
     0,
   );
+  const line = keyChange(1, m.main, next, m.spare, [m.named(two)]);
   m.show("stable", {
     release: m.publish("three", 3, { key: next.main.privateKey }),
-    keyChanges: [keyChange(1, m.main, next, m.spare, [m.named(two)])],
+    keyChanges: [line],
   });
   m.save("before");
-  return { ...m, next };
+  return { ...m, next, line };
 }
+
+/** Which change makes the learnt key change last: the first rename onto the file that keeps it. */
+const learns = (steps: readonly string[]): number =>
+  steps.findIndex(
+    (step) => step.startsWith("renameSync") && step.endsWith("/trust.json"),
+  );
 
 const upgrade = (m: TrustMachine) => m.jig(["upgrade", "--no-tool-update"]);
 
@@ -46,6 +53,9 @@ describe.skipIf(
       expectSpawnExit(await upgrade(m), 0, "nobody interrupts it");
       const steps = m.steps();
       const activates = activation(steps);
+      const learnt = learns(steps);
+      expect(learnt).toBeGreaterThan(-1);
+      expect(learnt).toBeLessThan(activates);
       const points: readonly Point[] = cuts(steps).filter(
         (_, at) => at % PARTS === part,
       );
@@ -64,9 +74,7 @@ describe.skipIf(
           trustedKey: (sequence === 3 ? m.next.main : m.main).text,
         });
         expect(m.pending(), where).toBeUndefined();
-        expect(m.seen().keyChanges.length, where).toBeGreaterThanOrEqual(
-          m.record().keyChanges ?? 99,
-        );
+        expect(m.seen().keyChanges, where).toEqual(at > learnt ? [m.line] : []);
         expectSpawnExit(await upgrade(m), 0, `${where}: once more`);
         expect(m.record(), where).toMatchObject({ sequence: 3, keyChanges: 1 });
         expect(m.downloads(), where).toEqual([]);

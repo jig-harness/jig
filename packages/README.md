@@ -362,33 +362,55 @@ what it will do, and asks before it changes anything that was there: a `jig`
 command of an earlier install, or a plugin that an agent tool already has.
 Claude Code and Codex add the plugin from the same channel. At the end the skill
 `code-stats` runs once through the new command. No scheduled job is installed
-and no shell profile changes. A refusal leaves nothing behind.
+and no shell profile changes.
+
+When the script, a key, the list or the program of the release is refused, or the
+person says no, nothing is left behind and nothing was changed. Two things can
+still go wrong after that. The installation itself can be refused: then no
+`jig` is installed, and a plugin that an agent tool added or updated stays. Or
+`code-stats` or a plugin fails: then `jig` stays installed, the script says what
+is missing, and it ends with an error.
 
 | Option | What it does |
 | --- | --- |
 | `--channel stable` or `latest` | The channel to follow. `stable` when left out. |
 | `--release <number>` | That release, not the newest. |
-| `--from <folder>` | A release that somebody carried here. Nothing is asked of the channel, and no agent tool gets the plugin. |
+| `--from <folder>` | A release that somebody carried here. Nothing is asked of the channel, and no agent tool gets the plugin. Bun is still downloaded when the machine has none that is new enough, so install that first on a machine without a network. |
 | `--yes` | Agrees to what it would ask. |
 
 The script is not published yet, and until both keys are in
 `packages/harness/release-keys.json` it refuses to run.
 
-**What counts.** `jig upgrade` first reads the channel's
-[key changes and withdrawals](../plugin/RECORDS.md#key-changes-and-withdrawals),
-then the list. It turns a release down, with the reason, when
+**What counts.** `jig upgrade` fetches the release's list, then the channel's
+[withdrawals and key changes](../plugin/RECORDS.md#key-changes-and-withdrawals).
+In this order it also sees a key change that was published with the list. It
+believes the list only after it has followed every key change and read every
+withdrawal. Withdrawals are kept even when the list cannot be had. It turns a
+release down, with the reason, when
 
 - a file was changed, or the download stopped halfway;
 - its list is signed with a key this machine never trusted, with the
   [spare key](../GLOSSARY.md#spare-signing-key), or with a withdrawn key whose
   [key change](../GLOSSARY.md#key-change) does not name this list;
 - a [withdrawal notice](../GLOSSARY.md#withdrawal-notice) names its number;
-- the channel shows an older list, fewer key changes or fewer withdrawals than
-  this machine has seen, so that it is an old copy;
+- the channel is an old copy: it shows an older list or fewer key changes than
+  this machine has seen, or leaves out a withdrawal that this machine has seen
+  and that still counts. One that a key signed which was withdrawn since may be
+  left out;
 - a key change is missing, or was signed with the main key.
 
 What is installed stays as it was. What was learnt from signed lines is kept,
 so a withdrawn release is refused from a folder too.
+
+**When there is no other release,** nothing is downloaded. `jig upgrade` still
+takes `--bun` and `--tool`, writes the machine files again and asks each agent
+tool to update its plugin, so an upgrade that failed at one of these is repaired
+by the same command.
+
+**A release that was forged with a stolen key** and is installed cannot be
+repaired by `jig upgrade`, since the forged program would do it. After the key
+change `jig upgrade` refuses a lower number and says so. Set the machine up
+anew.
 
 **A withdrawn release that is installed** keeps working. `jig doctor` fails
 with the reason and names `jig upgrade`, and `jig rollback` does not return to

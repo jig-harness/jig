@@ -3,7 +3,13 @@
 // installed set as it was. The channel is served on this machine, and every
 // key is the test's own (trust-fixture.ts).
 import { describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   expectSpawnExit,
@@ -106,16 +112,59 @@ describe.skipIf(
       );
     });
 
-    test.concurrent("nothing is done when the newest is installed", async () => {
+    test.concurrent("nothing is downloaded when the newest is installed", async () => {
       using m = await onTwo();
       const before = m.installed();
+      m.asked.length = 0;
       const ran = await upgrade(m, "--json");
       expectSpawnExit(ran, 0);
+      expect(m.asked.filter((path) => path.includes("/vtwo/"))).toEqual([]);
       expect(JSON.parse(ran.stdout)).toMatchObject({
         outcome: "unchanged",
         harness: { after: { sequence: 2 } },
       });
       expect(m.installed()).toEqual(before);
+    });
+
+    test.concurrent("an upgrade to the release in force takes its options and repairs what is beside it", async () => {
+      using m = await onTwo();
+      // The agent tool updated itself.
+      const pinned = m.record().tools[0]?.programDigest;
+      appendFileSync(m.agent, "# newer\n");
+      expectSpawnExit(await upgrade(m, "--bun", process.execPath), 0);
+      const command = join(m.home, ".local/bin/jig");
+      expect(existsSync(command)).toBe(true);
+      expect(m.record().sequence).toBe(2);
+      expect(m.record().tools[0]?.programDigest).not.toBe(pinned);
+      rmSync(command);
+      // Also by its number, and each tool is asked to update its copy.
+      const ran = await m.jig([
+        ...["upgrade", "2", "--json"],
+        ...["--bun", process.execPath],
+      ]);
+      expect(JSON.parse(ran.stdout)).toMatchObject({
+        outcome: "unchanged",
+        toolUpdates: [{}],
+      });
+      expect(existsSync(command)).toBe(true);
+    });
+
+    test.concurrent("a release with work that the installed jig does not know", async () => {
+      using m = await onTwo();
+      const three = m.publish("three", 3, {
+        list: (list) => ({
+          ...list,
+          operations: [...list.operations, "skill.of-tomorrow"].sort(),
+        }),
+      });
+      m.show("stable", { release: three });
+      const ran = await upgrade(m);
+      // This jig stands in for release 3 too, so the set holds itself to its
+      // list after the switch and the one before returns.
+      expectSpawnExitNot(ran, 0);
+      expect(ran.stderr).toMatch(
+        /failed its check after the switch, so release 2 is in force again.*promises skill\.of-tomorrow/,
+      );
     });
 
     test.concurrent("a release that a way back left comes again only by its number", async () => {
@@ -382,7 +431,11 @@ describe.skipIf(
           },
         ]);
         await expectRefused(m, "dependency-unavailable");
-        expect(m.seen()).toMatchObject({ withdrawals: [], keyChanges: [] });
+        expect(m.seen().keyChanges).toEqual([]);
+        // A whole file of withdrawals counts also when no list came with it.
+        expect(m.seen().withdrawals).toHaveLength(
+          name === "manifest.json" ? 2 : 0,
+        );
       },
     );
 
@@ -518,9 +571,38 @@ describe.skipIf(
       });
       await expectUpgraded(m, 3);
     });
+
+    test.concurrent("a forged release in force is not repaired from here: a person is told to set the machine up anew", async () => {
+      using m = await onTwo();
+      m.show("stable", { release: m.publish("forged", 1_000_000) });
+      await expectUpgraded(m, 1_000_000);
+      const next = changeFrom(1, m.main, m.spare);
+      const three = m.publish("three", 3, { key: next.main.privateKey });
+      m.show("stable", { release: three, keyChanges: [next.line] });
+      const anew =
+        "release 3 is not newer than the installed release 1000000, which is signed with a withdrawn key and may be forged.*Set the machine up anew";
+      await expectRefused(m, anew);
+      await expectRefused(m, anew, "--release", three);
+      // Set up anew it follows the same channel.
+      expectSpawnExit(await m.jig(["uninstall", "--machine", "--yes"]), 0);
+      writeFileSync(join(three, "key-changes.jsonl"), next.line);
+      expectSpawnExit(await m.follow(three), 0);
+      expect(m.record().sequence).toBe(3);
+    });
   });
 
   describe("what was seen is never forgotten", () => {
+    test.concurrent("a withdrawal is learnt also when the channel shows no list", async () => {
+      using m = await onTwo();
+      const notice = withdrawal([m.named(m.two)], m.spare);
+      m.show("stable", { withdrawals: [notice] });
+      m.setFaults([{ path: "stable/release/manifest.json", status: 503 }]);
+      const { checkedAtMs } = m.seen();
+      await expectRefused(m, "HTTP 503");
+      expect(m.seen().withdrawals).toEqual([notice]);
+      expect(m.seen().checkedAtMs).toBe(checkedAtMs);
+    });
+
     test.concurrent("a channel that shows fewer key changes is an old copy", async () => {
       using m = await onTwo();
       const old = m.copyOfChannels();
@@ -669,6 +751,8 @@ describe.skipIf(
       const ran = await m.jig(["rollback"]);
       expectSpawnExit(ran, 4);
       expect(ran.stderr).toContain("release 2 was withdrawn");
+      // Release 3 is whole, so nothing has to be installed again.
+      expect(ran.stderr).not.toContain("install the tested set again");
       expect(m.installed()).toEqual(before);
     });
 
@@ -695,6 +779,15 @@ describe.skipIf(
   });
 
   describe("no contact for a while", () => {
+    test.concurrent("an install from a folder is no check, and nobody can say that it is", async () => {
+      using m = trustMachine();
+      const two = m.publish("two", 2);
+      const given = ["--spare-key", m.spareFile, "--channel", "stable"];
+      expectSpawnExit(await m.install(two, [...given, "--downloaded"]), 2);
+      expectSpawnExit(await m.install(two, given), 0);
+      expect(m.seen().checkedAtMs).toBeUndefined();
+    });
+
     const at = (m: TrustMachine, days: number) =>
       (m.seen().checkedAtMs ?? 0) + days * DAY_MS;
     const WARNING = /the last successful check .* was 14 days ago/;

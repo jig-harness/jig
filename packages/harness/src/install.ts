@@ -47,7 +47,6 @@ import {
   type RequestedTool,
 } from "./record.ts";
 import {
-  declined,
   errorName,
   incompatible,
   ok,
@@ -79,6 +78,7 @@ import {
   believedList,
   knownFor,
   learnBeside,
+  notNewer,
   nowKnown,
 } from "./trust/believe.ts";
 import { readKey } from "./trust/key-file.ts";
@@ -115,7 +115,10 @@ function verifiedRelease(
   const believed = believedList(bytes.value, given.value, known.value);
   if (!believed.ok) return believed;
   const { key, manifest } = believed.value;
-  const problem = fitProblem(manifest);
+  // A successor may have work that this jig does not know. It holds itself to
+  // its own list when it checks the set after the switch.
+  const problem =
+    request.expectedRecord === undefined ? fitProblem(manifest) : undefined;
   if (problem !== undefined) return problem;
   const build = programFile(manifest, at.running.platform);
   if (!build.ok) return build;
@@ -197,9 +200,7 @@ function successionProblem(
   const isReturn = release.digest === ends?.kept.manifest;
   return sequence > before.sequence || isRepair || isReturn
     ? undefined
-    : declined(
-        `release ${sequence} is not newer than the installed release ${before.sequence}. Only jig rollback returns to an earlier one`,
-      );
+    : notNewer(sequence, before, known);
 }
 
 /** Whether `path` names anything, a link that leads nowhere included. */

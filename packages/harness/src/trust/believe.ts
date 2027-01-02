@@ -14,7 +14,7 @@ import {
   trustedKey,
 } from "../manifest.ts";
 import { type InstallationRecord, recordPath } from "../record.ts";
-import { declined, ok, type Outcome } from "../refusal.ts";
+import { declined, ok, type Outcome, type Refusal } from "../refusal.ts";
 import type { Caller } from "../trusted-file.ts";
 import { publishedIn } from "./channel.ts";
 import { type NamedRelease, signerOf, withdrawnProblem } from "./keys.ts";
@@ -187,4 +187,32 @@ export async function learnBeside(
 export function keyIdOf(text: string): Outcome<string> {
   const key = trustedKey(text);
   return key.ok ? ok(key.value.id) : key;
+}
+
+/**
+ * Why release `sequence` does not follow the one in force. Whoever stole a key
+ * may have signed the one in force with a number that no true release reaches.
+ * The forged program would be the one to judge its successor, so such a machine
+ * is not repaired from here: it is set up anew (design/releases.md, "Two keys").
+ */
+export function notNewer(
+  sequence: number,
+  before: InstallationRecord,
+  known: Known | undefined,
+): Refusal {
+  const not = `release ${sequence} is not newer than the installed release ${before.sequence}`;
+  const keyId = keyIdOf(before.trustedKey);
+  const signer =
+    known === undefined || !keyId.ok
+      ? undefined
+      : signerOf(known.trust, {
+          sequence: before.sequence,
+          digest: before.manifest.digest,
+          keyId: keyId.value,
+        });
+  return declined(
+    signer === undefined || signer.ok
+      ? `${not}. Only jig rollback returns to an earlier one`
+      : `${not}, which is signed with a withdrawn key and may be forged. Trust nothing on this machine that it could reach. Set the machine up anew with the install command`,
+  );
 }

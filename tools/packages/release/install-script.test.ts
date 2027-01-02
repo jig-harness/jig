@@ -262,6 +262,10 @@ describe.skipIf(
         `https://registry\\.npmjs\\.org/@oven/bun-(?:linux|darwin)-(?:x64|aarch64)/-/bun-\\S+-${pin.version}\\.tgz`,
       ),
     );
+    // No answer may send the request on to another host.
+    expect(readFileSync(m.at("curled"), "utf8")).not.toMatch(
+      /--location|(?:^| )-\w*L/m,
+    );
     expect(readFileSync(join(m.home, ".local/bin/jig"), "utf8")).toContain(bun);
     const gone = await m.command(["uninstall", "--machine", "--yes"]);
     expectSpawnExit(gone, 0);

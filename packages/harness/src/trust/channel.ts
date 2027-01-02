@@ -28,10 +28,10 @@ const TEXT_MS = 60_000;
 const FILE_MS = 20 * 60_000;
 
 /** The folder of a channel's branch that holds the list, the key changes and the withdrawals. */
-export const channelAddress = (channel: Channel, file: string): string =>
+const channelAddress = (channel: Channel, file: string): string =>
   `https://${CHANNEL_HOST}/${REPOSITORY}/${channel}/release/${file}`;
 
-export const releaseAddress = (sequence: number): string =>
+const releaseAddress = (sequence: number): string =>
   `https://github.com/${REPOSITORY}/releases/download/release-${sequence}/manifest.json`;
 
 const text = (
