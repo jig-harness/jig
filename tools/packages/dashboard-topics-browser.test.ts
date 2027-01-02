@@ -490,6 +490,41 @@ test("an archived topic asks nothing until its owner takes it back", async () =>
   await page.locator(".inbox-row").first().waitFor(WAIT);
 }, 60_000);
 
+test("an entry from a newer Hub is said on the page, and nobody can answer", async () => {
+  const { hub } = opened;
+  const topic = await newTopic(hub, alice.agent, { title: "After going back" });
+  const { topicId } = topic;
+  const more = await asked(hub, alice.agent, topic, [question("Held")]);
+  const revision = more.revision + 1;
+  await opened.changeNow(
+    `INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+      VALUES ('work','topic-event','${topicId}',${revision},'${topicId}',0,'{"open":"stored","what":"question-held","version":1}')`,
+  );
+  await opened.changeNow(
+    `UPDATE topic SET seq=${revision} WHERE topic_id='${topicId}'`,
+  );
+  await using visited = await visit(PHONE, at(topicId));
+  const { page } = visited;
+  const notice = panel(page).getByText("Something was left out here.");
+  await notice.filter({ hasText: "you can answer as usual" }).waitFor(WAIT);
+  // The same entry without its mark.
+  await opened.changeNow(
+    `UPDATE event_record SET body='{"what":"question-held","version":1}'
+      WHERE family='topic-event' AND entity='${topicId}' AND revision=${revision}`,
+  );
+  await page.reload();
+  await notice.filter({ hasText: "takes no answer" }).waitFor(WAIT);
+  await panel(page)
+    .getByRole("link", { name: "Which way for Held?" })
+    .click(WAIT);
+  const status = panel(page).locator(".decision-status");
+  await status.filter({ hasText: "takes no answer here until" }).waitFor(WAIT);
+  expect(await panel(page).getByRole("radio").count()).toBe(0);
+  expect(await page.locator("html").evaluate((node) => node.scrollWidth)).toBe(
+    PHONE.viewport.width,
+  );
+}, 60_000);
+
 test("a word without a break makes no page wider than the phone", async () => {
   const { hub } = opened;
   const title = "Unbroken".repeat(13);

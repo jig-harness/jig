@@ -103,6 +103,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-topic-access.test.ts": 15.04,
   "tools/packages/hub-topic-between.test.ts": 35.33,
   "tools/packages/hub-topic-cli.test.ts": 23.38,
+  "tools/packages/hub-topic-newer.test.ts": 16,
   "tools/packages/hub-topic-notices.test.ts": 35,
   "tools/packages/hub-topic-own.test.ts": 13.39,
   "tools/packages/hub-topic-page-reads.test.ts": 1,

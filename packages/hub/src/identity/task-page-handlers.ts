@@ -20,6 +20,7 @@ import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { ConfiguredRepository, Decision } from "../storage/connection.ts";
 import type { AnsweringPerson } from "../storage/topic-answers.ts";
 import { markAfterAsk } from "../storage/topic-asks.ts";
+import { NEWER_STOPS } from "../storage/topic-newer.ts";
 import type { StoredTask } from "../storage/topic-task-reads.ts";
 import type { IdentityContext } from "./context.ts";
 import { decidesInRepositories } from "./decides-in.ts";
@@ -49,6 +50,7 @@ const REFUSED = {
     "exclusivity-held",
     "The task waits for something else first.",
   ],
+  "newer-entry": ["work-stopped", NEWER_STOPS],
   "evidence-purged": ["attempt-closed", "The words of this task were erased."],
   "key-reused": ["key-reused", "This key was used for another request before."],
 } as const;
@@ -71,9 +73,10 @@ function refusalOf({ code }: Extract<Decision, { ok: false }>) {
   return told(as, notRecorded(why));
 }
 
-function closedBy(task: StoredTask): TaskCard["closedBy"] {
+function closedBy(task: StoredTask, knowsNewer = false): TaskCard["closedBy"] {
   if (task.state !== "open") return "settled";
   if (!task.words) return "erased";
+  if (task.newer && knowsNewer) return "newer";
   return task.waits ? "waits" : null;
 }
 
@@ -135,7 +138,7 @@ export function taskPageHandlers(
 
   async function shown(
     person: string,
-    { waits: _waits, asker, done: given, ...card }: StoredTask,
+    { waits: _waits, newer: _newer, asker, done: given, ...card }: StoredTask,
     closed: TaskCard["closedBy"],
   ): Promise<TaskCard> {
     let word: TaskCard["done"] = null;
@@ -211,7 +214,11 @@ export function taskPageHandlers(
     const fitting = async (tasks: readonly StoredTask[]) => {
       const fit: TaskCard[] = [];
       for (const task of tasks) {
-        const card = await shown(person, task, closedBy(task));
+        const card = await shown(
+          person,
+          task,
+          closedBy(task, request.newerEntries),
+        );
         room -= Buffer.byteLength(JSON.stringify(card)) + 1;
         if (room < 0) break;
         fit.push(card);

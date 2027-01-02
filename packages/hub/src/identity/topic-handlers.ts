@@ -37,6 +37,7 @@ import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { ConfiguredRepository, Decision } from "../storage/connection.ts";
 import { canonicalJson } from "../storage/records.ts";
+import { NEWER_STOPS } from "../storage/topic-newer.ts";
 import type { TokenReaches } from "../storage/topic-rows.ts";
 import { randomHex } from "../storage/topic-texts.ts";
 import type { WaitRead } from "../storage/topic-wait-reads.ts";
@@ -80,6 +81,8 @@ function topicRefusal({ code }: Extract<Decision, { ok: false }>) {
         `Nothing was written. A topic takes ${MAX_QUESTIONS_PER_HOUR} questions, ${MAX_TASKS_PER_HOUR} tasks and ${MAX_TOPIC_WRITES_PER_HOUR} writes an hour, and holds ${MAX_OPEN_QUESTIONS} open questions and ${MAX_OPEN_TASKS} open tasks. A person's agents create ${MAX_TOPICS_PER_HOUR} topics an hour.`,
         60_000,
       );
+    case "newer-entry":
+      return told("attempt-closed", `Nothing was recorded. ${NEWER_STOPS}`);
     case "busy":
       return new RequestRefusal("hub-busy", 1_000);
     default:
@@ -512,6 +515,7 @@ export function topicHandlers(
             asked.after ?? 0,
             asked.limit ?? 20,
             request.tasks,
+            request.newerEntries,
           );
         case "task":
           return hub.readTopicTask(reader, asked.topicId, asked.number);

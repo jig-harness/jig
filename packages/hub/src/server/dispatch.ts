@@ -23,7 +23,7 @@ import {
   OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
 } from "@jig/protocol/work-rounds";
-import { TASKS_HEADER } from "@jig/protocol/topic-calls";
+import { NEWER_ENTRIES_HEADER, TASKS_HEADER } from "@jig/protocol/topic-calls";
 import { QUESTION_NOTICES_HEADER } from "@jig/protocol/web-push";
 import type { IncomingMessage } from "node:http";
 import {
@@ -549,6 +549,7 @@ async function authenticateRequest(
     questionNotices: headers.get(QUESTION_NOTICES_HEADER) === "1",
     reportedAnswers: headers.get(REPORTED_ANSWERS_HEADER) === "1",
     tasks: headers.get(TASKS_HEADER) === "1",
+    newerEntries: headers.get(NEWER_ENTRIES_HEADER) === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
     reviewerHealth: headers.get("x-jig-reviewer-health") === "1",

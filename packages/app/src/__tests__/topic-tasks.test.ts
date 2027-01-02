@@ -3,6 +3,7 @@
 // opened again under the person's eyes, the ticks, and steps that are only text.
 import { afterEach, expect, jest, test } from "bun:test";
 import type { TaskCard, TasksListed } from "@jig/protocol/task-calls";
+import { NEWER } from "../decision-words.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
 import { TaskPanel, taskRow, taskRows } from "../task-panel.ts";
@@ -460,6 +461,7 @@ for (const [name, card, says] of [
     { ...task, closedBy: "waits" },
     "This task waits for something else first.",
   ],
+  ["of a newer Jig’s topic", { ...task, closedBy: "newer" }, NEWER],
 ] as const)
   test(`a task that is ${name} takes no Done`, async () => {
     const page = await opened(undefined, card);

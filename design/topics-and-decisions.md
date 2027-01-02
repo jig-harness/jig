@@ -543,6 +543,9 @@ like the one in the menu, so it does not read as part of the name.
 | Empty topic | "Nothing stands here yet. The brief and the questions follow once an agent writes them." |
 | Nobody leads | "No agent leads this topic." |
 | Archived topic | "This topic is archived. It stays readable, and takes no question and no answer until its owner takes it back." |
+| Topic with an entry from a newer Jig, after going back a release | "Something was left out here. A newer Jig wrote an entry in this topic that this one does not know, so Jig takes no answer here until the newer one is back." |
+| The same, where the newer Jig marked it | "Something was left out here. A newer Jig wrote an entry in this topic that this one does not know. It changes nothing in what you see as open, so you can answer as usual." |
+| Question or task of such a topic | "A newer Jig wrote an entry in this topic that this one does not know. It may change what is open, so Jig takes no answer here until the newer one is back." What came of a press, and an answer that is recorded, stand before it. |
 | Machine off | "pine has not reported since 14:10. Your answer is recorded, and the agent there has not received it yet." |
 
 ### For agents and programs

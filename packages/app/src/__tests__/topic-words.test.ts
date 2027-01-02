@@ -5,11 +5,14 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { DecisionCard } from "@jig/protocol/decision-calls";
 import type { WaitingLine } from "@jig/protocol/topic-page";
 import { questionRow } from "../decision-parts.ts";
+import { NEWER } from "../decision-words.ts";
 import { relayRoute, topicsHref } from "../routes.ts";
 import { topicText } from "../topic-text.ts";
 import {
   ARCHIVED,
   EMPTY,
+  LEFT_OUT,
+  LEFT_OUT_OPEN,
   NOBODY_LEADS,
   recordWords,
   settledWords,
@@ -32,6 +35,13 @@ test("the page says each state in the words of the design", () => {
   expect(EMPTY).toBe(wordsOf("Empty topic") ?? "");
   expect(NOBODY_LEADS).toBe(wordsOf("Nobody leads") ?? "");
   expect(ARCHIVED).toBe(wordsOf("Archived topic") ?? "");
+  const wentBack =
+    "Topic with an entry from a newer Jig, after going back a release";
+  expect(LEFT_OUT).toBe(wordsOf(wentBack) ?? "");
+  expect(LEFT_OUT_OPEN).toBe(
+    wordsOf("The same, where the newer Jig marked it") ?? "",
+  );
+  expect(NEWER).toBe(wordsOf("Question or task of such a topic") ?? "");
 });
 
 test("somebody else's answer names the day, and one's own the time", () => {

@@ -520,6 +520,7 @@ export const unnamedShardOverrides: Readonly<Record<string, string>> = {
   "tools/packages/hub-task-cli.test.ts": "hub-postgres",
   "tools/packages/hub-tasks.test.ts": "program",
   "tools/packages/hub-topic-between.test.ts": "program",
+  "tools/packages/hub-topic-newer.test.ts": "hub-outages",
   "tools/packages/hub-topic-notices.test.ts": "hub-storage",
   "tools/packages/hub-topic-page-reads.test.ts": "hub-topics",
   "tools/packages/hub-topic-page.test.ts": "hub-outages",

@@ -22,6 +22,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { decidingRevision } from "./source-events.ts";
 import { type AnsweringPerson, sayToLead, tooMany } from "./topic-answers.ts";
 import { aboutPartitions, type PersonAsk, personAsk } from "./topic-asks.ts";
+import { stopsAnswers } from "./topic-newer.ts";
 import type { TopicRow } from "./topic-rows.ts";
 import {
   entryTextObject,
@@ -407,6 +408,7 @@ export function topicTaskOperations(
           if (task.state === "done") return refuse("already-consumed");
           // It was done and opened again since the page read it.
           if (task.answerNo !== doneSeen) return refuse("stale-revision");
+          if (stopsAnswers(tx, task.topicId)) return refuse("newer-entry");
           if (task.waits) return refuse("exclusive-target-conflict");
           if (tooMany(tx, by.person, nowMs)) return refuse("rate-limited");
           const doneNo = doneSeen + 1;

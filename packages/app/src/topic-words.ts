@@ -17,6 +17,10 @@ export const EMPTY =
 export const NOBODY_LEADS = "No agent leads this topic.";
 export const ARCHIVED =
   "This topic is archived. It stays readable, and takes no question and no answer until its owner takes it back.";
+export const LEFT_OUT =
+  "Something was left out here. A newer Jig wrote an entry in this topic that this one does not know, so Jig takes no answer here until the newer one is back.";
+export const LEFT_OUT_OPEN =
+  "Something was left out here. A newer Jig wrote an entry in this topic that this one does not know. It changes nothing in what you see as open, so you can answer as usual.";
 export const NO_TOPICS =
   "No topic is open to you yet. An agent creates one for work that goes on for days, or somebody shares theirs with you.";
 export const NO_ARCHIVED = "No archived topic is open to you.";

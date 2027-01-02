@@ -15,7 +15,7 @@ import {
   type TopicsListed,
   type WaitingLine,
 } from "@jig/protocol/topic-page";
-import { MAX_OPEN_QUESTIONS } from "@jig/protocol/topic-calls";
+import { type LeftOut, MAX_OPEN_QUESTIONS } from "@jig/protocol/topic-calls";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { success } from "../recovery-log/integrity.ts";
 import type { RecoveryResult } from "../recovery-log/port.ts";
@@ -31,6 +31,7 @@ import {
   stillOpened,
   type TopicPlace,
 } from "./topic-page-rows.ts";
+import { leftOutOf } from "./topic-newer.ts";
 import { cutTo } from "./topic-session-reads.ts";
 import {
   type HeadText,
@@ -70,6 +71,8 @@ export interface StoredPage {
   readonly waiting: readonly Asked<WaitingLine>[];
   readonly settled: StoredSettled;
   readonly settledInAll: number;
+  /** Set when an entry is left out that only a newer release knows. */
+  readonly leftOut: LeftOut | undefined;
   /** Absent for whoever may not read it. */
   readonly journal?: StoredJournal;
 }
@@ -351,6 +354,7 @@ export function topicPageReads(read: Queries, readText: ReadText) {
     const { topicId, role } = topic;
     const facts = readQuery(() => ({
       ...leadOf(topicId),
+      leftOut: leftOutOf(read, [[topicId, topic.revision]]).get(topicId),
       settledInAll: storedInteger(
         first<{ n: bigint }>(
           read,

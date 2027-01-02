@@ -10,7 +10,7 @@ import {
   TOKEN_AGENT_HEADER,
   WORK_PARENT_REF_HEADER,
 } from "@jig/protocol/contract";
-import { TASKS_HEADER } from "@jig/protocol/topic-calls";
+import { NEWER_ENTRIES_HEADER, TASKS_HEADER } from "@jig/protocol/topic-calls";
 import { QUESTION_NOTICES_HEADER } from "@jig/protocol/web-push";
 import {
   createServer,
@@ -132,6 +132,7 @@ const PASSED = [
   WRITE_TEXT_HEADER,
   REPORTED_ANSWERS_HEADER,
   TASKS_HEADER,
+  NEWER_ENTRIES_HEADER,
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 /** Read for the front's own answer and never passed on. */

@@ -212,7 +212,7 @@ export class DecisionPanel {
       state === "open" && this.#later,
       closedBy !== "repository" && this.#explain,
     );
-    return closedBy === null || closedBy === "waits"
+    return closedBy === null || closedBy === "waits" || closedBy === "newer"
       ? [row, this.#ownWords(askId)]
       : [row];
   }
@@ -268,6 +268,7 @@ export class DecisionPanel {
       !outdated &&
       (latest.closedBy === null ||
         latest.closedBy === "waits" ||
+        latest.closedBy === "newer" ||
         latest.closedBy === "protected");
     allow(this.#explain, tells);
     if (this.#words.value !== draft.words) this.#words.value = draft.words;

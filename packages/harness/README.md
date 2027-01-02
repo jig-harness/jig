@@ -128,6 +128,11 @@ jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
   refusal names each question that is wrong.
 - **Reading is short.** *Resume* gives the next act, the counts and the first
   three questions. *Brief*, *history* and *question* are reads of their own.
+  After going back to an older Hub, a topic can hold an entry that only the newer
+  one knows. The history leaves it out and says so in `leftOut`. With `no-answers`
+  the topic takes no answer until the newer Hub is back. With `nothing-open` all
+  that the entry changed of what is open already shows here, for example a question
+  that was withdrawn, and answers go on.
   *Find* gives up to 20 topics and reads up to 100 titles. If it says `more`,
   run it again with `--after` and the mark in `next`, also when it found none.
 - **Answers come back in order.** `jig topic read answers --lead <name>` prints

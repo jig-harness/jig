@@ -83,6 +83,10 @@ export const CAN_BE_UNDONE =
 
 export const sentName = (name: string) => `Send “${name}”`;
 
+/** Why a topic takes no answer and no "done" after a way back. */
+export const NEWER =
+  "A newer Jig wrote an entry in this topic that this one does not know. It may change what is open, so Jig takes no answer here until the newer one is back.";
+
 const REFUSED: Readonly<Record<string, string>> = {
   offline: "No connection to Jig.",
   "csrf-failed": "Your sign-in ended.",
@@ -93,6 +97,7 @@ const REFUSED: Readonly<Record<string, string>> = {
   "already-consumed": "Another answer came first.",
   "stale-revision": "This question has changed.",
   "attempt-closed": "This question is closed.",
+  "work-stopped": NEWER,
   "exclusivity-held": "This question waits for another question or a task.",
   "rate-limited": "You sent very much in the last hour. Try again later.",
   "hub-busy": "Jig is busy. Send it again in a moment.",
@@ -114,6 +119,16 @@ const SENT: Readonly<Record<Pressed, readonly [what: string, begins: string]>> =
 const earlierWords = (acts: readonly Pressed[]) =>
   `Your earlier ${acts.map((act) => SENT[act][0]).join(" and ")} may be recorded or not.`;
 
+/** Why the Hub refused a press, with a space after it. */
+function reasonWords(code: string, takesIt: boolean, retryMs = 0): string {
+  if (!takesIt && ["work-stopped", "hub-busy", "rate-limited"].includes(code))
+    return ""; // The card says why, and no other moment would be better.
+  const seconds = Math.ceil(retryMs / 1_000);
+  return seconds && code === "hub-busy"
+    ? `Jig is busy. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}. `
+    : `${REFUSED[code] ?? `Jig refused this (${code}).`} `;
+}
+
 /** Why a press was refused, and that nothing came of it. It never says so
  * while the reply to an earlier press of the same kind is still missing. */
 export function refusedWords(
@@ -121,23 +136,22 @@ export function refusedWords(
   act: Pressed,
   unsure: readonly Pressed[] = [],
   retryMs?: number,
+  takesIt = true,
 ): string {
-  const seconds = Math.ceil((retryMs ?? 0) / 1_000);
-  const why =
-    seconds && code === "hub-busy"
-      ? `Jig is busy. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`
-      : (REFUSED[code] ?? `Jig refused this (${code}).`);
+  const why = reasonWords(code, takesIt, retryMs);
   if (unsure.includes(act))
     return code === "already-consumed"
       ? `An answer is already recorded. ${earlierWords(unsure)}`
-      : `${why} ${earlierWords(unsure)} Sending it again is safe.`;
+      : `${why}${earlierWords(unsure)}${takesIt && code !== "work-stopped" ? AGAIN : ""}`;
   const sent = code === "offline" || code === "csrf-failed";
-  const nothing = `${why} ${SENT[act][1]} ${sent ? "not sent" : "not recorded"}.`;
+  const nothing = `${why}${SENT[act][1]} ${sent ? "not sent" : "not recorded"}.`;
   return unsure.length ? `${nothing} ${earlierWords(unsure)}` : nothing;
 }
 
-export const unknownWords = (act: Pressed) =>
-  `Jig’s reply did not arrive, so your ${SENT[act][0]} may be recorded or not. Sending it again is safe.`;
+const AGAIN = " Sending it again is safe.";
+/** `takesIt`: whether Jig would take the same press now. */
+export const unknownWords = (act: Pressed, takesIt = true) =>
+  `Jig’s reply did not arrive, so your ${SENT[act][0]} may be recorded or not.${takesIt ? AGAIN : ""}`;
 
 const ENDED: Readonly<Record<string, string>> = {
   withdrawn: "The agent withdrew this question.",
@@ -146,7 +160,7 @@ const ENDED: Readonly<Record<string, string>> = {
 };
 
 const CLOSED: Readonly<
-  Record<Exclude<DecisionCard["closedBy"], null | "settled">, string>
+  Record<Exclude<DecisionCard["closedBy"], null | "settled" | "newer">, string>
 > = {
   protected:
     "Jig takes no answer here: it cannot be undone, or needs rights that no answer gives.",
@@ -235,7 +249,9 @@ function otherAnswerWords(draft: Draft, now: number): string | undefined {
     const reported = reportedWords(latest.answer, now, answerName(latest));
     if (!late) return reported;
     const again =
-      latest.answer.you && pick !== latest.answer.option
+      latest.closedBy !== "newer" &&
+      latest.answer.you &&
+      pick !== latest.answer.option
         ? " Press again to change it."
         : "";
     return `${reported} ${NOT_RECORDED}${again}`;
@@ -334,18 +350,19 @@ function saidWords(
   { act, came }: NonNullable<Draft["said"]>,
 ): string {
   const unsure = [...new Set(draft.lost.map((press) => press.act))];
+  const takesIt = act !== "answer" || draft.latest?.closedBy !== "newer";
   if (came === "unknown") {
     const others = unsure.filter((one) => one !== act);
-    const words = unknownWords(act);
+    const words = unknownWords(act, takesIt);
     return others.length ? `${words} ${earlierWords(others)}` : words;
   }
   if (came !== "recorded") {
     if (came.code === "press-storage-unavailable")
       return withEarlier(
-        "This browser can’t keep this press. Allow site storage and try again.",
+        `This browser can’t keep this press.${takesIt ? " Allow site storage and try again." : ""}`,
         draft,
       );
-    return refusedWords(came.code, act, unsure, came.retryMs);
+    return refusedWords(came.code, act, unsure, came.retryMs, takesIt);
   }
   const recorded =
     act === "explain"
@@ -361,6 +378,30 @@ function saidWords(
   return `${recorded} ${latest?.answer ? "The answer stands." : "The question stays open."}`;
 }
 
+/** A card that takes no answer because of a newer release: what came of a press,
+ * the answer that counts, and why nobody can answer or change it now. */
+function newerWords(
+  draft: Draft,
+  latest: DecisionCard,
+  now: number,
+  aside: string | undefined,
+): string {
+  const { answer } = latest;
+  const name = answerName(latest);
+  const isNews = newsWords(draft, now) !== undefined;
+  const counts = answer?.reported
+    ? reportedWords(answer, now, name)
+    : answeredWords(latest, now);
+  return [
+    recentWords(draft, now, aside) ?? withEarlier(aside ?? "", draft),
+    !answer?.reported && name && `The answer is “${name}”.`,
+    !isNews && counts,
+    NEWER,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** The one status line of a card. */
 export function statusWords(draft: Draft, now: number): string {
   const { read, latest, sending } = draft;
@@ -371,6 +412,7 @@ export function statusWords(draft: Draft, now: number): string {
   if (closedBy === "settled")
     return withEarlier(ENDED[state] ?? "This question is closed.", draft);
   const aside = asideWords(latest, now);
+  if (closedBy === "newer") return newerWords(draft, latest, now, aside);
   const recent = recentWords(draft, now, aside);
   if (recent !== undefined) return recent;
   if (closedBy === "protected")

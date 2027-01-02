@@ -18,6 +18,7 @@ import {
   waitingAsks,
 } from "./topic-asks.ts";
 import { topicLook, type TopicReader } from "./topic-look.ts";
+import { leftOutOf } from "./topic-newer.ts";
 import { waitingFor } from "./topic-tasks.ts";
 import type {
   HeadText,
@@ -35,6 +36,8 @@ export interface StoredTask extends Omit<TaskCard, "done" | "closedBy"> {
     | (Omit<ShownDone, "you" | "name"> & { readonly actor: string })
     | null;
   readonly waits: boolean;
+  /** Whether an entry of a newer release stops the answers in its topic. */
+  readonly newer: boolean;
   /** Who led the topic when the task was added. */
   readonly asker: string;
 }
@@ -140,7 +143,10 @@ export function topicTaskReads(
     return text.ok ? success(text.value?.task ?? null) : text;
   };
 
-  async function cardOf(task: PersonAsk): Promise<RecoveryResult<StoredTask>> {
+  async function cardOf(
+    task: PersonAsk,
+    newer = false,
+  ): Promise<RecoveryResult<StoredTask>> {
     const done = await doneOf(task);
     if (!done.ok) return done;
     const [head, words] = await Promise.all([
@@ -165,6 +171,7 @@ export function topicTaskReads(
       asker,
       device,
       waits,
+      newer,
       doneNo: task.answerNo,
       done: done.value && shownDone(done.value, seen),
       blocks: readQuery(() => waitingFor(read, askId)),
@@ -174,7 +181,17 @@ export function topicTaskReads(
 
   async function cardsOf(tasks: readonly PersonAsk[]) {
     const cards: StoredTask[] = [];
-    for (const card of await Promise.all(tasks.map(cardOf))) {
+    const newer = readQuery(() =>
+      leftOutOf(
+        read,
+        tasks.map(({ topicId, topicRevision }) => [topicId, topicRevision]),
+      ),
+    );
+    for (const card of await Promise.all(
+      tasks.map((task) =>
+        cardOf(task, newer.get(task.topicId) === "no-answers"),
+      ),
+    )) {
       if (!card.ok) return card;
       cards.push(card.value);
     }

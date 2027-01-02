@@ -99,6 +99,8 @@ export type StorageRefusal =
   | "revision-conflict"
   | "stale-revision"
   | "exclusive-target-conflict"
+  /** The topic holds an entry that only a newer release knows. */
+  | "newer-entry"
   /** A metered account has no room left for one more run. */
   | "spend-cap"
   | "stale-evidence"

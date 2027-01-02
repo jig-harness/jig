@@ -14,6 +14,7 @@ import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { decidingRevision } from "./source-events.ts";
 import { aboutPartitions, type PersonAsk, personAsk } from "./topic-asks.ts";
+import { stopsAnswers } from "./topic-newer.ts";
 import { reachedTopic } from "./topic-rows.ts";
 import {
   entryTextObject,
@@ -151,6 +152,7 @@ export function topicReportOperations(
                 AND principal=${person}`,
           )?.session_id;
           if (session === undefined) return refuse("lease-lost");
+          if (stopsAnswers(tx, topicId)) return refuse("newer-entry");
           const counted: { ask: PersonAsk; option: string }[] = [];
           for (const answer of answers) {
             const { number, option } = answer;

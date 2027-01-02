@@ -31,6 +31,7 @@ import {
   newlyWaiting,
 } from "./topic-asks.ts";
 import { topicLook, type TopicReader } from "./topic-look.ts";
+import { leftOutOf } from "./topic-newer.ts";
 import type { TopicRow } from "./topic-rows.ts";
 import {
   type HeadText,
@@ -108,6 +109,8 @@ export interface StoredCard
     | null;
   /** Whether it waits for another question. */
   readonly waits: boolean;
+  /** Whether an entry of a newer release stops the answers in its topic. */
+  readonly newer: boolean;
   /** Who led the topic when it was asked. */
   readonly asker: string;
   /** The partitions in which its answerer needs the right to decide. */
@@ -239,6 +242,7 @@ export function topicAnswerReads(
   async function cardOf(
     person: string,
     ask: PersonAsk,
+    newer: boolean,
   ): Promise<RecoveryResult<StoredCard>> {
     const answer = ask.answerNo ? await answerOf(person, ask) : success(null);
     if (!answer.ok) return answer;
@@ -276,14 +280,23 @@ export function topicAnswerReads(
       device,
       answerNo,
       waits,
+      newer,
       words: text.value ? shownWords(text.value) : null,
     });
   }
 
   async function cardsOf(person: string, asks: readonly PersonAsk[]) {
     const cards: StoredCard[] = [];
+    const newer = readQuery(() =>
+      leftOutOf(
+        read,
+        asks.map(({ topicId, topicRevision }) => [topicId, topicRevision]),
+      ),
+    );
     for (const card of await Promise.all(
-      asks.map((ask) => cardOf(person, ask)),
+      asks.map((ask) =>
+        cardOf(person, ask, newer.get(ask.topicId) === "no-answers"),
+      ),
     )) {
       if (!card.ok) return card;
       cards.push(card.value);

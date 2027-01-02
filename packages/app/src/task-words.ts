@@ -5,6 +5,7 @@ import {
   ABSENT,
   dayWords,
   momentWords,
+  NEWER,
   UNREAD,
   WAITING,
 } from "./decision-words.ts";
@@ -35,6 +36,7 @@ const REFUSED: Readonly<Record<string, string>> = {
   // Withdrawn, or its words were erased: the card says which.
   "attempt-closed": "This task takes nothing more.",
   "exclusivity-held": "This task waits for something else first.",
+  "work-stopped": NEWER,
   "invalid-request":
     "Jig does not take these words. They look like a secret, or hold a character that cannot be shown. Never paste a secret here: put it where the step says.",
   "rate-limited": "You sent very much in the last hour. Try again later.",
@@ -87,6 +89,7 @@ function standsWords(card: TaskCard, now: number): string {
   if (closedBy === "settled") return ENDED[state] ?? "This task is closed.";
   if (closedBy === "erased")
     return "The words of this task are not shown any more.";
+  if (closedBy === "newer") return NEWER;
   if (closedBy === "waits") return "This task waits for something else first.";
   return openWords(card, now);
 }

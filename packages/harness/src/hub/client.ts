@@ -18,7 +18,7 @@ import {
   TOKEN_AGENT_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
-import { TASKS_HEADER } from "@jig/protocol/topic-calls";
+import { NEWER_ENTRIES_HEADER, TASKS_HEADER } from "@jig/protocol/topic-calls";
 import { cliRequest, requestProblem, type Route } from "./arguments.ts";
 
 type Reply<R extends Route> = Exclude<TokenCalls[R]["reply"], ErrorEnvelope>;
@@ -239,6 +239,7 @@ export function connectHub(
           "x-jig-work-run-facts": "1",
           [TOKEN_AGENT_HEADER]: "1",
           [TASKS_HEADER]: "1",
+          [NEWER_ENTRIES_HEADER]: "1",
           authorization: `Bearer ${token}`,
           ...extraHeaders,
           ...(body ? { "content-type": "application/json" } : {}),

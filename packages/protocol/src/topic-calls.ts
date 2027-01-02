@@ -39,6 +39,9 @@ export const TASK_WRITE_PATH = "/feed/tasks/write";
 /** A command that knows tasks says so. To any other, the Hub tells what the
  * person did with a task in words, and leaves tasks out of the history. */
 export const TASKS_HEADER = "x-jig-tasks";
+/** A page or a command that can say that the Hub left out an entry of a topic,
+ * because a newer Hub wrote it and this one does not know its kind. */
+export const NEWER_ENTRIES_HEADER = "x-jig-newer-entries";
 /** The whole request, as the listener takes it. */
 export const MAX_TOPIC_WRITE_BYTES = 32 * 1024;
 export const MAX_ASK_BYTES = 64 * 1024;
@@ -527,33 +530,49 @@ export const TASK_EVENTS = [
   "task-done",
   "task-words",
 ] as const;
+/** Every kind of change. The Hub gives it, and no sender names one. An agent
+ * hears of an archived topic in words instead, so a command that is older than
+ * the last two kinds goes on reading. The rule for a new kind is in the schema
+ * chapter of the design, under "A new kind of entry". */
+export const TOPIC_EVENT_KINDS = [
+  ...WHAT,
+  ...TASK_EVENTS,
+  "archived",
+  "taken-back",
+] as const;
+export type TopicEventKind = (typeof TOPIC_EVENT_KINDS)[number];
 /** What an agent reads in the history. */
 export type TopicHistoryKind =
   | (typeof WHAT)[number]
   | (typeof TASK_EVENTS)[number];
-/** Every kind of change. The Hub gives it, and no sender names one. An agent
- * hears of an archived topic in words instead, so a command that is older than
- * the last two kinds goes on reading. */
-export type TopicEventKind = TopicHistoryKind | "archived" | "taken-back";
-const HISTORY = closed({
-  view: literal("history"),
-  topicId,
-  revision: positive,
-  entries: listOf(
-    closed(
-      {
-        revision: positive,
-        atMs: epochMs,
-        what: oneOf([...WHAT, ...TASK_EVENTS]),
-        term: positive,
-      },
-      { text: kept, numbers: listOf(positive, 1, MAX_ASK_BATCH) },
+/** What a topic says when entries of a newer Hub, whose kind this one does not
+ * know, were left out: that it takes no answer until that Hub is back, or that
+ * all they changed of what is open already shows here. */
+export const LEFT_OUT = ["no-answers", "nothing-open"] as const;
+export type LeftOut = (typeof LEFT_OUT)[number];
+const HISTORY = closed(
+  {
+    view: literal("history"),
+    topicId,
+    revision: positive,
+    entries: listOf(
+      closed(
+        {
+          revision: positive,
+          atMs: epochMs,
+          what: oneOf([...WHAT, ...TASK_EVENTS]),
+          term: positive,
+        },
+        { text: kept, numbers: listOf(positive, 1, MAX_ASK_BATCH) },
+      ),
+      0,
+      MAX_HISTORY,
     ),
-    0,
-    MAX_HISTORY,
-  ),
-  more: bool,
-});
+    more: bool,
+  },
+  /** Of the whole topic, for a command that asks with `NEWER_ENTRIES_HEADER`. */
+  { leftOut: oneOf(LEFT_OUT) },
+);
 export type TopicHistory = ReadShape<typeof HISTORY>;
 /** The words of a question with the options in the order in which a person sees
  * them, and the Hub's key for each option. Null once they were erased. */
