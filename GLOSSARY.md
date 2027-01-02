@@ -3527,12 +3527,14 @@ make, use the entry's term instead.
 
 <a id="release-manifest"></a>
 
-- **Release manifest** — the signed file that says what one tested release
-  consists of: the *digest* of the *standalone harness* for each platform, the
-  operations it offers, and the one *plugin* version each agent tool was tested
-  with. The signature proves who released it and that nothing in it changed
-  since. Unrelated to a *workspace manifest* or a plugin's own manifest
-  ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
+- **Release manifest** — the signed file, also called the release list, that
+  names every part of one tested release: the *plugin*, the *standalone
+  harness* for each platform, the *dispatcher*, and the hub's parts when the
+  release has a *hub*, each with its version, source commit and *digest*. It
+  also lists the operations the harness offers. The signature proves who
+  released it and that nothing in it changed since. Unrelated to a *workspace
+  manifest* or a plugin's own manifest
+  ([its form](plugin/RECORDS.md#the-release-list)).
 
 <a id="installation-record"></a>
 
@@ -3575,7 +3577,7 @@ make, use the entry's term instead.
   the standard binary form of a public key: its algorithm, then the key. The
   *installation record* keeps the release key in it, written as base64. A PEM
   file (`-----BEGIN PUBLIC KEY-----`) holds the same bytes between its first
-  and last lines.
+  and last lines; `jig install` takes the base64 alone.
 - **Spend cap** — the amount of money per day against which the
   *dispatcher* admits a *provider account*'s launches, with an optional
   ceiling for one run. A launch the day's remaining amount does not cover

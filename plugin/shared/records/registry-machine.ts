@@ -543,9 +543,9 @@ export const MACHINE: RecordKind[] = [
     owner: "runtime/standalone-harness-release.ts",
     foreign: HARNESS_INSTALLER,
     at: "~/.jig/harness/<digest>/manifest.json",
-    version: 1,
+    version: 2,
     meaning:
-      "The signed description of one tested release: the standalone harness's program for each platform, the operations it offers, and the plugin each agent tool is pinned to.",
+      "The signed list of one tested release: the version, source commit and files of each part (the plugin, the standalone harness for each platform, the dispatcher, and the hub's parts when it has them), and the operations the harness offers.",
   },
   {
     name: "path-command",

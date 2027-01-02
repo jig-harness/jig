@@ -285,7 +285,7 @@ directory.
 | `reflection-notion-cache`                                                                                                                                                                                                                                                                                                                                                                                                                                | `~/.jig/cache/notion/<database>.json`                                                                                                                                                                                                                                                                                              | JSON                                                                                                                                                                                                                                                                                                        | `harness:skills/reflect/lib/notion/store.ts`                                                                                                                                                                                                                                      | renamed into place                                                                                                                                                                                                                                                                                                                                   |
 | `fleet-health-snapshot`                                                                                                                                                                                                                                                                                                                                                                                                                                  | `<fleet_health.snapshot_dir>/fleet-health.json`                                                                                                                                                                                                                                                                                    | JSON, `version: 1`                                                                                                                                                                                                                                                                                          | outside Jig: the repository's own dashboard; read by `harness:skills/drive-pr/lib/fleet-health-advisory.ts`                                                                                                                                                                       | none on Jig's side                                                                                                                                                                                                                                                                                                                                   |
 | `harness-installation` | `~/.jig/harness/installation.json` (`JIG_HOME` moves `~/.jig`) | JSON, `jig-harness-installation/v1` ([its form](#the-standalone-harness-installation)) | outside the plugin: the standalone harness's installer (`jig install`); read by `runtime/standalone-harness-release.ts` | the installer stages it and renames it into place; a reader refuses one that another user could have written or a checkout could hold |
-| `harness-release-manifest` | `~/.jig/harness/<digest>/manifest.json` | JSON, `jig-release-manifest/v1` ([its form](#the-standalone-harness-installation)) | outside the plugin: the standalone harness's installer (`jig install`), as the release signed it; read by `runtime/standalone-harness-release.ts` | the installer renames a release's whole folder into place and never edits it; the record holds the manifest's digest, and the signature is checked again before every start |
+| `harness-release-manifest` | `~/.jig/harness/<digest>/manifest.json` | JSON, `jig-release-manifest/v2` ([its form](#the-release-list)) | outside the plugin: the standalone harness's installer (`jig install`), as the release signed it; read by `runtime/standalone-harness-release.ts` | the installer renames a release's whole folder into place and never edits it; the record holds the manifest's digest, and the signature is checked again before every start |
 | `path-command` | `~/.local/bin/jig`, and its launcher copy under `~/.jig/harness/launcher/` | a script carrying the line `jig: written by jig install` | outside the plugin: the standalone harness's installer (`jig install`, `jig upgrade`); the script runs `runtime/standalone-harness.ts` | a file without that line is never replaced |
 
 ### The standalone harness installation
@@ -343,49 +343,10 @@ install never replaces a record that is itself refused, because that would
 forget the trusted key: a person who knows what happened to it removes
 `installation.json` first.
 
-**The release manifest** (`jig-release-manifest/v1`):
-
-```json
-{
-  "schema": "jig-release-manifest/v1",
-  "manifest": {
-    "sequence": 3,
-    "protocolVersion": 1,
-    "harness": {
-      "version": "0.1.0",
-      "operations": ["harness.handshake", "pickup.execute", "conflict.resolve"],
-      "builds": [{ "platform": "linux-x64", "digest": "sha256:…" }]
-    },
-    "tools": [
-      {
-        "id": "claude-code",
-        "pluginVersion": "0.1.0",
-        "pluginDigest": "sha256:…",
-        "requires": ["harness.handshake"]
-      }
-    ]
-  },
-  "signature": { "algorithm": "ed25519", "keyId": "sha256:…", "value": "…" }
-}
-```
-
-| Field | What it says |
-| --- | --- |
-| `sequence` | The release's number, from 1 up. An install takes a higher number than the one in force, or the same release again to repair it, so an older release, though signed, cannot replace a newer one |
-| `protocolVersion` | The version of the messages the harness and its callers exchange |
-| `harness.operations` | The [protocol operations](https://github.com/jig-harness/jig/blob/main/design/hub-protocol/catalog-host-and-worker.md) this harness offers |
-| `harness.builds` | The digest of the program for each platform (`linux-x64`: Bun's names for the operating system and the processor) |
-| `tools` | For each agent tool (`claude-code`, `codex` and any other the harness starts), the one plugin it was tested with, by version and digest, and the operations that plugin needs |
-| `signature` | A signature made with Ed25519, a standard public-key signature scheme, in base64 (`value`), and the digest of the public key that checks it (`keyId`) |
-
-The signature covers the line `jig-release-manifest/v1`, a newline, and
-`manifest` as JSON with every object's keys sorted and no whitespace, in
-UTF-8. A plugin's digest is the SHA-256 of one line for each of its files,
-sorted by path: the path, a zero byte, the SHA-256 of the file in
-hexadecimal and a newline. A plugin that holds a symbolic link, or anything
-else that is neither a file nor a folder, has no digest and never matches.
-The two entries Claude Code writes at the top of a plugin it uses, `.in_use`
-and `.orphaned_at`, are left out.
+The form of the release manifest is under [the release list](#the-release-list).
+An installation whose manifest has the format from before the first release is
+not upgraded: `jig` and the launcher say which file to remove and to install
+anew. The machine stays enrolled with its hub.
 
 **The installation record** (`jig-harness-installation/v1`):
 
@@ -412,10 +373,10 @@ and `.orphaned_at`, are left out.
 | `forges` | Each code host the harness may read, with the address of its API: `https`, or `http` on the machine's own loopback address |
 | `dependencyDirs` | Optional. Plain directory names (`^[A-Za-z0-9._-]{1,64}$`, each once, never `.`, `..` or `.git` in any letter case) whose installed contents a prepared worktree may hold when git ignores them ([rule](https://github.com/jig-harness/jig/blob/main/packages/README.md#installed-dependencies)). Left out, no directory is accepted. Each `jig install` states it anew with `--dependencies <directory name>` |
 
-Every object in both is closed: a field this page does not name, or a value of
-another type, is refused. The launcher knows the tools `claude-code` and
-`codex`. In both files it passes over an entry under another name, so a release
-that lists more tools still runs. The name must be lower-case letters and
+Every object in the record is closed: a field this page does not name, or a
+value of another type, is refused. The launcher knows the tools `claude-code`
+and `codex`. In the record and in the release list it passes over another name,
+so a release that was tested with more tools still runs. The name must be lower-case letters and
 digits in words joined by single hyphens, begin with a letter and have at most
 64 characters, and the rest of the entry must have the form above; the launcher
 then uses nothing of it. When the record names tools and none the launcher
@@ -444,6 +405,105 @@ and the folders above it are checked again right before the launcher starts
 it. The installer keeps the harness's own folder, `~/.jig/harness/`, private
 to the user; a folder above it that its group or everyone can write to
 refuses the start until the person closes it.
+
+### The release list
+
+A release is a folder with the files of its parts and `manifest.json`, the
+release list: one signed file that names every part that was tested together.
+Its format is `jig-release-manifest/v2`; no reader takes the format before it.
+
+```json
+{
+  "schema": "jig-release-manifest/v2",
+  "manifest": {
+    "sequence": 7,
+    "date": "2027-01-15",
+    "protocolVersion": 1,
+    "operations": ["harness.handshake", "pickup.execute", "skill.do-item.tracker"],
+    "products": {
+      "plugin": { "version": "0.500.0" },
+      "harness": { "version": "0.500.1", "actionRelease": 6 }
+    },
+    "parts": {
+      "plugin": {
+        "version": "0.500.0",
+        "commit": "…",
+        "bun": { "version": "1.5.0", "revision": "…" },
+        "firstReleased": "2027-01-15",
+        "tree": "sha256:…",
+        "files": [{ "name": "jig-plugin.tar", "digest": "sha256:…", "size": 10240 }],
+        "tools": ["claude-code", "codex"],
+        "requires": ["harness.handshake", "skill.do-item.tracker"]
+      },
+      "jig": {
+        "version": "0.500.0",
+        "commit": "…",
+        "bun": { "version": "1.5.0", "revision": "…" },
+        "firstReleased": "2027-01-15",
+        "files": [{ "name": "jig-linux-x64", "platform": "linux-x64", "digest": "sha256:…", "size": 98304 }]
+      },
+      "dispatcher": {
+        "version": "0.500.1",
+        "commit": "…",
+        "bun": { "version": "1.5.0", "revision": "…" },
+        "firstReleased": "2027-01-20",
+        "tree": "sha256:…",
+        "files": [{ "name": "jig-dispatcher.tar", "digest": "sha256:…", "size": 10240 }]
+      }
+    }
+  },
+  "signature": { "algorithm": "ed25519", "keyId": "sha256:…", "value": "…" }
+}
+```
+
+| Field | What it says |
+| --- | --- |
+| `sequence` | The release's number, from 1 up. An install takes a higher number than the one in force, or the same release again to repair it, so an older release, though signed, cannot replace a newer one |
+| `date` | The day of the release (UTC) |
+| `protocolVersion` | The version of the messages the harness and its callers exchange |
+| `operations` | The [protocol operations](https://github.com/jig-harness/jig/blob/main/design/hub-protocol/catalog-host-and-worker.md) this release's harness offers, and each script of a skill it runs, as `skill.<skill>.<script>` |
+| `products` | The version of each product: `plugin`, `harness`, and `hub` when the release has a hub. `actionRelease` is the number of the newest release that asked its users to act, this one included; left out when none did |
+| `parts` | What the release consists of: `plugin`, `jig` and `dispatcher` always; `hub`, `dashboard`, `front` and `integration` all four or none |
+| A part's `version`, `commit`, `bun`, `firstReleased` | The version and the source commit it was built under, the Bun that built it (two builds of one version can differ, so its revision too), and the day it first shipped. A part that did not change is named again exactly as before, so its version can be lower than its product's |
+| A part's `files` | Each file's `name` in the release folder, `digest` and `size` in bytes. `jig` has one file for each `platform` (`linux-x64`: Bun's names for the operating system and the processor). Every other part is a folder, in one archive without a platform. `url` is where the file can be fetched, when it is published: `https`, written as a browser writes it, in plain ASCII |
+| `tree` | The digest of the folder the archive holds: of a plugin as described below, of the dispatcher the digest it reports to a hub |
+| `tools`, `requires` of the plugin | The agent tools it was tested with, and the operations its scripts need. A list whose harness lacks one of them is refused |
+| `hub` | With the hub's parts only, and always with them: `databaseForm`, the form its database has, and `oldestRelease`, the number of the oldest release whose hub can read that form |
+| `signature` | A signature made with Ed25519, a standard public-key signature scheme, in base64 (`value`), and the digest of the public key that checks it (`keyId`) |
+
+**What is signed.** The signature covers the line `jig-release-manifest/v2`, a
+newline, and `manifest` as JSON with every object's keys sorted and no
+whitespace, in UTF-8. The file itself is that same form of the whole object and
+one newline: a space more, a key written twice or another spelling of a number
+is refused, so one release has one digest. It is at most 1 MiB, and every
+number in it is whole.
+
+**What a reader does with a field it does not know.** Inside `manifest` it
+passes over it, since the signature covers it. Around `manifest` it refuses it,
+since nothing does. A list in another format is refused with a message that
+names both formats.
+
+**Versions.** A build from a checkout has the version
+`0.0.0-dev.g<commit>`, with `.changed` behind it when the checkout held
+uncommitted changes. It never has a release's number.
+
+**The archives** are plain tar files whose bytes depend on the folder's files
+alone: fixed times, owners and order, and mode 755 for a file that begins with
+`#!`, else 644. An archive that is not exactly what its files give is refused,
+so it can hold no link and no path that leads outside. Paths are plain ASCII
+without `\` and `:`, and no two of them may fall together where upper and lower
+case are one.
+
+**A plugin's digest** is the SHA-256 of one line for each of its files,
+sorted by path: the path, a zero byte, the SHA-256 of the file in
+hexadecimal and a newline. A plugin that holds a symbolic link, or anything
+else that is neither a file nor a folder, has no digest and never matches.
+The two entries Claude Code writes at the top of a plugin it uses, `.in_use`
+and `.orphaned_at`, are left out.
+
+**The trusted key** is an Ed25519 public key as one line of base64, the SPKI
+DER form without PEM's first and last lines. A release folder's `release.pub`
+is written that way.
 
 ## In the working tree
 
