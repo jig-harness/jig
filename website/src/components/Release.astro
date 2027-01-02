@@ -12,6 +12,7 @@ const { release } = Astro.props;
 <article class="release" id={release.id}>
   <header>
     <h3>{release.title}</h3>
+    {release.product && <span class="product">{release.product}</span>}
     {
       release.date ? (
         <>

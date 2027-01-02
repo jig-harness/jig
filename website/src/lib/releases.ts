@@ -10,6 +10,8 @@ const LATEST = 10;
 export interface ReleaseNotes {
   id: string;
   title: string;
+  /** Product label when multiple products are listed (e.g. Plugin, jig, Hub). */
+  product?: string;
   /** "13 Oct 2026"; empty for changes no release holds yet. */
   date: string;
   leadHtml: string;
@@ -33,16 +35,26 @@ export const latestReleases = (): ChangelogRelease[] =>
 export const earlierReleases = (): ChangelogRelease[] =>
   released().slice(LATEST);
 
+export const releaseTag = (r: ChangelogRelease): string =>
+  `${r.tagPrefix ?? "v"}${r.version}`;
+
 export async function rendered(r: ChangelogRelease): Promise<ReleaseNotes> {
+  const from = r.sourceFile ?? FROM;
+  const tag = releaseTag(r);
+  const unreleasedId =
+    r.product && r.product !== "plugin"
+      ? `unreleased-${r.product}`
+      : "unreleased";
   return {
-    id: r.unreleased ? "unreleased" : `v${r.version}`,
-    title: r.unreleased ? "Not released yet" : `v${r.version}`,
+    id: r.unreleased ? unreleasedId : tag,
+    title: r.unreleased ? "Not released yet" : tag,
+    ...(r.productLabel ? { product: r.productLabel } : {}),
     date: dateLabel(r.date),
-    leadHtml: r.lead ? await mdInline(r.lead, FROM) : "",
+    leadHtml: r.lead ? await mdInline(r.lead, from) : "",
     parts: await Promise.all(
       r.parts.map(async (p) => ({
         title: p.title,
-        html: await md(p.body, FROM),
+        html: await md(p.body, from),
       })),
     ),
   };
