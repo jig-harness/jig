@@ -466,27 +466,25 @@ test("answers stage privately, keep terminal prompter for partial flags and clea
       path: callerFile,
       staged: false,
     });
+    const stagedPaths: string[] = [];
     for (const source of [
       collected.job.tokens.dispatcherRead,
       collected.job.tokens.publish,
       collected.job.agentSignIn,
     ]) {
-      if (source === undefined) throw new Error("missing staged source");
+      if (source === undefined || source === "saved")
+        throw new Error("missing staged source");
+      stagedPaths.push(source.path);
       expect(source.staged).toBe(true);
       const stat = lstatSync(source.path);
       expect(stat.mode & 0o777).toBe(0o600);
       expect(stat.uid).toBe(process.getuid?.() ?? 0);
     }
     expect(lstatSync(collected.jobPath).mode & 0o777).toBe(0o600);
-    const staged = [
-      collected.job.tokens.dispatcherRead.path,
-      collected.job.tokens.publish.path,
-      collected.job.agentSignIn?.path ?? "",
-    ];
     cleanupStagedAgents(stageDir);
     expect(lstatSync(callerFile).isFile()).toBe(true);
     expect(readFileSync(callerFile, "utf8")).toBe("caller-secret\n");
-    for (const path of staged)
+    for (const path of stagedPaths)
       expect(lstatSync(path, { throwIfNoEntry: false })).toBeUndefined();
     expect(
       lstatSync(collected.jobPath, { throwIfNoEntry: false }),

@@ -13,16 +13,23 @@ import { CODEX_NAME } from "../../plugin/shared/agent-harness/codex.ts";
 import { removeStagingFiles } from "./commands.ts";
 import {
   type AgentsJob,
+  type GithubRepositoryIdentity,
+  type GithubTokens,
+  type JobSecret,
   checkGithubToken,
   defaultStageDirectory,
   ensureStageDirectory,
   parseRepositorySlug,
   readGithubTokenFile,
   type SecretSource,
+  TOKEN_ROLES,
+  TOKEN_WHAT,
+  type TokenRole,
   validateGithubTokens,
   writePrivateStageFile,
   writeStageFile,
 } from "./credentials.ts";
+import type { SavedReport } from "./saved.ts";
 import { HubInstallError } from "./staging.ts";
 
 export interface Prompter {
@@ -44,15 +51,43 @@ export interface CollectAgentsOptions {
   readonly agent?: string;
   readonly availableAgents?: readonly string[];
   readonly agentSignIn?: TokenInput;
+  /** What the root step found of an earlier run. */
+  readonly saved?: SavedReport;
   readonly stageDir?: string;
   readonly fetch?: typeof fetch;
   readonly prompter?: Prompter;
+}
+
+/** Throw away what was typed before now. An answer counts only for a question
+ * that the person has seen, and the build before it takes long enough to type
+ * in. Lines already entered wait in the terminal, which hands them over at
+ * once. Call it only right before a question: a run in the background that
+ * touches the terminal stands still. */
+async function forgetTypedAhead(stdin = process.stdin): Promise<void> {
+  if (!stdin.isTTY) return;
+  let isCancelled = false;
+  const drop = (typed: Buffer) => {
+    // Ctrl-C, which is a character like any other while the terminal is raw.
+    isCancelled ||= typed.includes(3);
+  };
+  stdin.setRawMode(true);
+  stdin.on("data", drop);
+  stdin.resume();
+  try {
+    await Bun.sleep(100);
+  } finally {
+    stdin.off("data", drop);
+    stdin.pause();
+    stdin.setRawMode(false);
+  }
+  if (isCancelled) throw new HubInstallError("Cancelled");
 }
 
 function terminalPrompter(): Prompter {
   const stdin = process.stdin;
   const stdout = process.stdout;
   const ask = async (question: string): Promise<string> => {
+    await forgetTypedAhead();
     const rl = createInterface({ input: stdin, output: stdout });
     try {
       return (await rl.question(question)).trim();
@@ -61,6 +96,7 @@ function terminalPrompter(): Prompter {
     }
   };
   const secret = async (question: string): Promise<string> => {
+    await forgetTypedAhead();
     stdout.write(question);
     if (stdin.isTTY && typeof stdin.setRawMode === "function") {
       stdin.setRawMode(true);
@@ -158,16 +194,19 @@ function secretsDirectory(stageDir: string): string {
   return dir;
 }
 
+interface ChosenToken {
+  readonly token: string;
+  readonly source: SecretSource;
+}
+
 async function chooseToken(
   input: TokenInput | undefined,
   what: string,
   question: string,
   stageDir: string,
   prompter: Prompter | undefined,
-  allowEmpty = false,
-): Promise<
-  { readonly token: string; readonly source: SecretSource } | undefined
-> {
+  option: string,
+): Promise<ChosenToken> {
   if (input?.file !== undefined) {
     return {
       token: readGithubTokenFile(input.file, what),
@@ -181,12 +220,11 @@ async function chooseToken(
     });
     return { token, source: { path, staged: true } };
   }
-  if (prompter === undefined) {
-    if (allowEmpty) return undefined;
-    throw new HubInstallError(`${what} is needed: pass its secret file`);
-  }
+  if (prompter === undefined)
+    throw new HubInstallError(
+      `${what} is needed, and there is no terminal to ask for it: pass its secret file with ${option}`,
+    );
   const answer = await prompter.secret(question);
-  if (answer.trim() === "" && allowEmpty) return undefined;
   const token = checkGithubToken(answer, what);
   const path = writeStageFile(secretsDirectory(stageDir), `${token}\n`, {
     mode: 0o600,
@@ -213,65 +251,106 @@ export function prompterFor(
   return options.prompter ?? (isTTY ? terminalPrompter() : undefined);
 }
 
-async function readRepositoryAnswer(
-  repository: string | undefined,
+/** The repository, as owner/name: the one named, the one this Hub works on
+ * already, or the answer. */
+export async function chooseRepository(
+  named: string | undefined,
+  ofHub: string | undefined,
   prompter: Prompter | undefined,
-) {
-  let text = repository?.trim();
+): Promise<string> {
+  let text = named?.trim() || ofHub;
   if (!text) {
     if (prompter === undefined)
-      throw new HubInstallError("The repository is needed: pass owner/name");
+      throw new HubInstallError(
+        "The repository is needed, and there is no terminal to ask for it: pass owner/name with --repository",
+      );
     text = await prompter.ask("Repository to work on (owner/name): ");
   }
-  return parseRepositorySlug(text);
+  const { owner, name } = parseRepositorySlug(text);
+  return `${owner}/${name}`;
 }
 
+const TOKEN_INPUTS = {
+  hubRead: { question: "Hub read token", option: "--hub-token-file" },
+  dispatcherRead: {
+    question: "Dispatcher read token",
+    option: "--dispatcher-token-file",
+  },
+  publish: { question: "Publishing token", option: "--publish-token-file" },
+} as const satisfies Record<TokenRole, object>;
+
+/** The tokens of the job: a saved one that GitHub takes stays and is not asked
+ * for, and the others are asked for and checked. */
 async function collectGithubTokens(
   options: CollectAgentsOptions,
-  repository: { readonly owner: string; readonly name: string },
+  slug: { readonly owner: string; readonly name: string },
   stageDir: string,
   prompter: Prompter | undefined,
-) {
-  const hub = await chooseToken(
-    options.hubRead,
-    "The hub read token",
-    "Hub read token (hidden): ",
-    stageDir,
-    prompter,
-  );
-  const dispatcher = await chooseToken(
-    options.dispatcherRead,
-    "The dispatcher read token",
-    "Dispatcher read token (hidden): ",
-    stageDir,
-    prompter,
-  );
-  const publish = await chooseToken(
-    options.publish,
-    "The publishing token",
-    "Publishing token (hidden): ",
-    stageDir,
-    prompter,
-  );
-  if (!hub || !dispatcher || !publish)
-    throw new HubInstallError("The three GitHub tokens are needed");
-  const validated = await validateGithubTokens(
-    `${repository.owner}/${repository.name}`,
-    {
-      hubRead: hub.token,
-      dispatcherRead: dispatcher.token,
-      publish: publish.token,
-    },
-    options.fetch === undefined ? {} : { fetch: options.fetch },
-  );
-  return {
-    repository: validated.repository,
-    sources: {
-      hubRead: hub.source,
-      dispatcherRead: dispatcher.source,
-      publish: publish.source,
-    },
+): Promise<{
+  readonly repository: GithubRepositoryIdentity;
+  readonly sources: AgentsJob["tokens"];
+}> {
+  const { saved } = options;
+  const chosen: Partial<Record<TokenRole, ChosenToken>> = {};
+  const source = async (role: TokenRole): Promise<JobSecret> => {
+    const given = options[role];
+    const state = saved?.tokens[role].state;
+    if (given === undefined && state === "ok") return "saved";
+    const { question, option } = TOKEN_INPUTS[role];
+    const token = await chooseToken(
+      given,
+      `The ${TOKEN_WHAT[role]}`,
+      `${state === "refused" ? `New ${TOKEN_WHAT[role]}` : question} (hidden): `,
+      stageDir,
+      prompter,
+      option,
+    );
+    chosen[role] = token;
+    return token.source;
   };
+  const sources = {
+    hubRead: await source("hubRead"),
+    dispatcherRead: await source("dispatcherRead"),
+    publish: await source("publish"),
+  };
+  const given = Object.fromEntries(
+    TOKEN_ROLES.flatMap((role) => {
+      const token = chosen[role]?.token;
+      return token === undefined ? [] : [[role, token]];
+    }),
+  ) as Partial<GithubTokens>;
+  const { repository } = await validateGithubTokens(
+    `${slug.owner}/${slug.name}`,
+    given,
+    options.fetch === undefined ? {} : { fetch: options.fetch },
+    saved?.repository,
+  );
+  return { repository, sources };
+}
+
+/** The agent tool: the one named, the one of an earlier run, or the answer. */
+async function chooseAgent(
+  { agent, saved }: CollectAgentsOptions,
+  choices: readonly ReturnType<typeof agentChoices>[number][],
+  first: ReturnType<typeof agentChoices>[number],
+  prompter: Prompter | undefined,
+) {
+  const given = agent?.trim();
+  if (given) {
+    const chosen = chosenHarness(given, choices);
+    if (saved?.isAgentFixed && saved.agent !== chosen.name)
+      throw new HubInstallError(
+        `The agents of this machine use another tool than ${chosen.label} already, and this installer does not change that. Nothing was changed.`,
+      );
+    return chosen;
+  }
+  if (saved?.agent !== undefined) return chosenHarness(saved.agent, choices);
+  const answer = prompter
+    ? await prompter.ask(
+        `Agent tool (${choices.map((one) => one.label).join(" or ")}) [${first.label}]: `,
+      )
+    : "";
+  return answer.trim() === "" ? first : chosenHarness(answer, choices);
 }
 
 async function collectAgentAnswer(
@@ -286,27 +365,23 @@ async function collectAgentAnswer(
   const first = choices[0];
   if (first === undefined)
     throw new HubInstallError("No agent CLI passed preflight");
-  let agentText = options.agent?.trim();
-  if (!agentText) {
-    const answer = prompter
-      ? await prompter.ask(
-          `Agent tool (${choices.map((one) => one.label).join(" or ")}) [${first.label}]: `,
-        )
-      : "";
-    agentText = answer.trim() === "" ? first.name : answer;
-  }
-  const agent = chosenHarness(agentText, choices);
+  const agent = await chooseAgent(options, choices, first, prompter);
   if (agent.name === registered[0].name) {
-    const agentSignIn = await chooseToken(
+    if (
+      options.agentSignIn === undefined &&
+      options.saved?.agent === agent.name &&
+      options.saved.agentSignIn === "ok"
+    )
+      return { agent: agent.name, agentSignIn: "saved" as const };
+    const { source } = await chooseToken(
       options.agentSignIn,
       "The agent sign-in",
       "Paste the agent setup token (hidden): ",
       stageDir,
       prompter,
+      "--agent-token-file",
     );
-    if (agentSignIn === undefined)
-      throw new HubInstallError("The agent sign-in is needed");
-    return { agent: agent.name, agentSignIn: agentSignIn.source };
+    return { agent: agent.name, agentSignIn: source };
   }
   if (options.agentSignIn?.file !== undefined)
     throw new HubInstallError(
@@ -325,7 +400,9 @@ export async function collectAgentsJob(
   cleanupStagedAgents(stageDir);
   try {
     const prompter = prompterFor(options);
-    const slug = await readRepositoryAnswer(options.repository, prompter);
+    const slug = parseRepositorySlug(
+      await chooseRepository(options.repository, undefined, prompter),
+    );
     const github = await collectGithubTokens(options, slug, stageDir, prompter);
     const { agent, agentSignIn } = await collectAgentAnswer(
       options,

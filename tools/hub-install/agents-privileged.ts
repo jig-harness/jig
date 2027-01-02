@@ -2,7 +2,8 @@
 // path of a private job file. No credential value is named in its arguments.
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { setupAgents } from "./agents.ts";
-import { HubInstallError } from "./staging.ts";
+import { layoutWith } from "./layout.ts";
+import { HubInstallError, lockedFile } from "./staging.ts";
 
 const USAGE =
   "usage: bun --no-env-file tools/hub-install/agents-privileged.ts --job <staging job file>";
@@ -16,7 +17,10 @@ async function run(args: readonly string[]) {
     USAGE,
   );
   if (!values.job || process.getuid?.() !== 0) throw new HubInstallError(USAGE);
-  return await setupAgents({ jobPath: values.job });
+  const { job: jobPath } = values;
+  return await lockedFile(layoutWith({}).lockFile, () =>
+    setupAgents({ jobPath }),
+  );
 }
 
 if (import.meta.main)

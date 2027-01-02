@@ -36,15 +36,12 @@ import {
   type Ran,
   type RunOptions,
   type Runner,
+  removeStagingFilesIn,
   runCommand,
   writeWhole,
 } from "./commands.ts";
-import {
-  type AgentsJob,
-  checkGithubToken,
-  distinctGithubTokens,
-  readGithubTokenFile,
-} from "./credentials.ts";
+import type { AgentsJob } from "./credentials.ts";
+import { matchingHarness, type WantedHarness } from "./harness-installed.ts";
 import {
   clonePathOf,
   type HubInstallLayout,
@@ -53,6 +50,15 @@ import {
   pathsOf,
   STAGING_PREFIX,
 } from "./layout.ts";
+import {
+  agentEnvDocument,
+  hasPrivateCodexAuth,
+  hasUsableCodexAuth,
+  readPrivate,
+  settleSecrets,
+  tokenOwnerOf,
+  tokenPathOf,
+} from "./saved.ts";
 import { configureHubSource, type HubSourceRunner } from "./source.ts";
 import { HubInstallError } from "./staging.ts";
 
@@ -72,6 +78,7 @@ export interface AgentsSetupOptions extends DirectJobInput {
   readonly ghPath?: string;
   readonly bun?: string;
   readonly waitMs?: number;
+  readonly fetch?: typeof fetch;
 }
 
 export interface AgentsSetupResult {
@@ -146,28 +153,6 @@ function ensureWholeText(
     return;
   }
   writeWhole(path, text, { mode, uid: owner.uid, gid: owner.gid });
-}
-
-function ensureSecret(
-  path: string,
-  expected: string,
-  token: string,
-  owner: Accounts["hub"] | Accounts["agents"],
-  what: string,
-): void {
-  ensureWholeText(
-    path,
-    expected,
-    owner,
-    what,
-    0o600,
-    () => readGithubTokenFile(path, `The existing ${what}`) === token,
-    `The existing ${what} differs from the supplied credential; refusing to replace it`,
-  );
-}
-
-export function agentEnvDocument(token: string): string {
-  return `CLAUDE_CODE_OAUTH_TOKEN=${token}\n`;
 }
 
 function agentChoices() {
@@ -422,8 +407,10 @@ function installHarness(
     readonly agents: Accounts["agents"];
     readonly clone: string;
   },
-  tool: { readonly id: string; readonly program: string },
+  tool: Omit<WantedHarness["tool"], "pluginRoot">,
   programs: { readonly git: string; readonly gh: string; readonly bun: string },
+  /** Whether an earlier run came to its end with these same files. */
+  isPrepared: boolean,
 ): void {
   const { layout, paths, agents, clone } = context;
   const runtime = `/run/user/${agents.uid}`;
@@ -435,6 +422,29 @@ function installHarness(
   };
   const harness = join(installed, "harness");
   const program = join(harness, buildName());
+  const pluginRoot = join(installed, "plugin-package/plugin");
+  const matching = isPrepared
+    ? matchingHarness(
+        runner,
+        readAgentFile(runner, paths.harnessInstallation, execution),
+        {
+          program,
+          release: harness,
+          tool: { ...tool, pluginRoot },
+          git: programs.git,
+          gh: programs.gh,
+          bun: programs.bun,
+        },
+        execution,
+      )
+    : undefined;
+  if (matching !== undefined) {
+    for (const failure of matching.failures) console.error(`jig: ${failure}`);
+    console.log(
+      `  ok  the agents' harness is unchanged, so it was not installed again. Allowed dependency directories: ${matching.allowed.join(", ") || "none"}`,
+    );
+    return;
+  }
   const command = [
     program,
     "install",
@@ -449,7 +459,7 @@ function installHarness(
     "--bun",
     programs.bun,
     "--tool",
-    `${tool.id}=${join(installed, "plugin-package/plugin")},${tool.program}`,
+    `${tool.id}=${pluginRoot},${tool.program}`,
   ];
   const previous = previousDependencyDirs(
     runner,
@@ -484,7 +494,7 @@ function installHarness(
     registered,
   );
   console.log(
-    "If workspace setup creates dependency directories, the machine owner must name them before offering work. Each name applies to every repository using this machine's agents. Each run of this installer that prepares the agents empties that list.",
+    "If workspace setup creates dependency directories, the machine owner must name them before offering work. Each name applies to every repository using this machine's agents. A later run keeps that list, unless it has to install the harness again. Then it empties the list and says so.",
   );
   console.log(
     "To allow those directories again or for the first time, run this as jig-agents. Replace <name> with the folder name and repeat --dependencies=<name> for each additional name.",
@@ -663,51 +673,6 @@ function ensureClone(
   return clone;
 }
 
-function checkPrivateCodexAuth(
-  authPath: string,
-  agents: Accounts["agents"],
-): "missing" | "private" {
-  const existing = lstatSync(authPath, { throwIfNoEntry: false });
-  if (existing === undefined) return "missing";
-  if (
-    !existing.isFile() ||
-    existing.isSymbolicLink() ||
-    existing.nlink !== 1 ||
-    existing.uid !== agents.uid ||
-    (existing.mode & 0o777) !== 0o600
-  )
-    throw new HubInstallError(
-      "The Codex sign-in is not a private file of the agents' account (mode 0600)",
-    );
-  return "private";
-}
-
-function hasUsableCodexAuth(authPath: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(authPath, "utf8"));
-    if (!isRecord(parsed) || !isRecord(parsed.tokens)) return false;
-    const token = parsed.tokens.access_token;
-    const account = parsed.tokens.account_id;
-    if (
-      typeof token !== "string" ||
-      token === "" ||
-      typeof account !== "string" ||
-      account === ""
-    )
-      return false;
-    const payload = token.split(".")[1] ?? "";
-    const claims: unknown = JSON.parse(
-      Buffer.from(payload, "base64url").toString("utf8"),
-    );
-    if (!isRecord(claims) || typeof claims.exp !== "number") return false;
-    if (!Number.isFinite(claims.exp)) return false;
-    return claims.exp * 1_000 > Temporal.Now.instant().epochMilliseconds;
-  } catch (error) {
-    swallow(error, "an incomplete or unreadable Codex auth.json");
-    return false;
-  }
-}
-
 function codexLoginStatusOk(
   runner: Runner,
   codexProgram: string,
@@ -764,7 +729,7 @@ function ensureCodexLogin(
   ensureOwnedDirectory(paths.codexHome, agents, 0o700);
   const auth = join(paths.codexHome, "auth.json");
   if (
-    checkPrivateCodexAuth(auth, agents) === "private" &&
+    hasPrivateCodexAuth(auth, agents) &&
     hasUsableCodexAuth(auth) &&
     codexLoginStatusOk(runner, codexProgram, layout, paths, agents)
   )
@@ -800,64 +765,35 @@ function ensureCodexLogin(
     );
 }
 
-function readJobSecrets(job: AgentsJob) {
-  const hubRead = readGithubTokenFile(
-    job.tokens.hubRead.path,
-    "The hub read token",
-  );
-  const dispatcherRead = readGithubTokenFile(
-    job.tokens.dispatcherRead.path,
-    "The dispatcher read token",
-  );
-  const publish = readGithubTokenFile(
-    job.tokens.publish.path,
-    "The publishing token",
-  );
-  distinctGithubTokens({ hubRead, dispatcherRead, publish });
-  const agentSignIn =
-    job.agentSignIn === undefined
-      ? undefined
-      : checkGithubToken(
-          readGithubTokenFile(job.agentSignIn.path, "The agent sign-in"),
-          "The agent sign-in",
-        );
-  return { hubRead, dispatcherRead, publish, agentSignIn };
-}
+const PRIVATE = { mode: 0o600 } as const;
 
 function installPrivateSecrets(
   layout: HubInstallLayout,
   paths: HubInstallPaths,
-  hub: Accounts["hub"],
-  agents: Accounts["agents"],
-  secrets: ReturnType<typeof readJobSecrets>,
+  accounts: Accounts,
+  { tokens, changed, newSignIn }: Awaited<ReturnType<typeof settleSecrets>>,
 ): void {
+  const { hub, agents } = accounts;
   ensureOwnedDirectory(layout.hubHome, hub, 0o700);
   ensureOwnedDirectory(layout.agentsHome, agents, 0o700);
   ensureOwnedDirectory(paths.harnessHome, agents, 0o700);
   ensureOwnedDirectory(paths.dispatcherDir, agents, 0o700);
   ensureOwnedDirectory(paths.clonesDir, agents, 0o700);
-  ensureSecret(
-    paths.hubReadToken,
-    `${secrets.hubRead}\n`,
-    secrets.hubRead,
-    hub,
-    "hub read token",
-  );
-  ensureSecret(
-    paths.dispatcherReadToken,
-    `${secrets.dispatcherRead}\n`,
-    secrets.dispatcherRead,
-    agents,
-    "dispatcher read token",
-  );
-  ensureSecret(
-    paths.publishToken,
-    `${secrets.publish}\n`,
-    secrets.publish,
-    agents,
-    "publishing token",
-  );
+  // A run that was killed while it wrote a secret left it beside its file.
+  removeStagingFilesIn([layout.hubHome, paths.dispatcherDir]);
+  for (const role of changed)
+    writeWhole(tokenPathOf(paths, role), `${tokens[role]}\n`, {
+      ...PRIVATE,
+      ...ownerOf(tokenOwnerOf(accounts, role)),
+    });
+  if (newSignIn !== undefined)
+    writeWhole(paths.agentEnv, agentEnvDocument(newSignIn), {
+      ...PRIVATE,
+      ...ownerOf(agents),
+    });
 }
+
+const ownerOf = ({ uid, gid }: Accounts["hub"]) => ({ uid, gid });
 
 function jsonMatches(existing: string, expected: Record<string, unknown>) {
   try {
@@ -868,41 +804,55 @@ function jsonMatches(existing: string, expected: Record<string, unknown>) {
   }
 }
 
-function writeAgentConfigFiles(
+interface AgentConfigFile {
+  readonly path: string;
+  readonly what: string;
+  readonly document: Record<string, unknown>;
+}
+
+/** The two files that a run writes last. */
+function agentConfigFiles(
   job: AgentsJob,
   layout: HubInstallLayout,
   paths: HubInstallPaths,
-  agents: Accounts["agents"],
-  clone: string,
   tools: { readonly git: string; readonly gh: string; readonly agent: string },
-): void {
-  const publisher = publisherConfigDocument(job.repository, paths.publishToken);
-  ensureWholeText(
-    paths.publisherConfig,
-    `${JSON.stringify(publisher, null, 2)}\n`,
-    agents,
-    "publisher.json",
-    0o600,
-    (existing) => jsonMatches(existing, publisher),
-  );
-  const host = hostConfigDocument({
-    installed: job.installed,
-    layout,
-    paths,
-    repository: job.repository,
-    clone,
-    agent: job.agent,
-    git: tools.git,
-    gh: tools.gh,
-    agentProgram: tools.agent,
-  });
-  ensureWholeText(
-    paths.hostConfig,
-    `${JSON.stringify(host, null, 2)}\n`,
-    agents,
-    "host.json",
-    0o600,
-    (existing) => jsonMatches(existing, host),
+): readonly AgentConfigFile[] {
+  return [
+    {
+      path: paths.publisherConfig,
+      what: "publisher.json",
+      document: publisherConfigDocument(job.repository, paths.publishToken),
+    },
+    {
+      path: paths.hostConfig,
+      what: "host.json",
+      document: hostConfigDocument({
+        installed: job.installed,
+        layout,
+        paths,
+        repository: job.repository,
+        clone: clonePathOf(layout, job.repository),
+        agent: job.agent,
+        git: tools.git,
+        gh: tools.gh,
+        agentProgram: tools.agent,
+      }),
+    },
+  ];
+}
+
+/** Whether an earlier run came to its end: the clone and both files stand. */
+function isPrepared(
+  files: readonly AgentConfigFile[],
+  clone: string,
+  agents: Accounts["agents"],
+): boolean {
+  return (
+    lstatSync(clone, { throwIfNoEntry: false })?.isDirectory() === true &&
+    files.every(({ path, what, document }) => {
+      const text = readPrivate(path, agents, what);
+      return text !== undefined && jsonMatches(text, document);
+    })
   );
 }
 
@@ -917,8 +867,13 @@ export async function setupAgents(
   const { hub, agents } = accounts;
   if (!COMMIT.test(basename(job.installed)))
     throw new HubInstallError("Expected an installed copy named by its commit");
-  const secrets = readJobSecrets(job);
-  installPrivateSecrets(layout, paths, hub, agents, secrets);
+  const secrets = await settleSecrets(
+    job,
+    paths,
+    accounts,
+    options.fetch === undefined ? {} : { fetch: options.fetch },
+  );
+  installPrivateSecrets(layout, paths, accounts, secrets);
 
   const choices = agentChoices();
   const harness = choices.find((entry) => entry.name === job.agent);
@@ -932,17 +887,6 @@ export async function setupAgents(
   const gh = resolveProgram("gh", options.ghPath);
   const bun = options.bun ?? process.execPath;
 
-  if (job.agentSignIn !== undefined && secrets.agentSignIn !== undefined) {
-    const envText = agentEnvDocument(secrets.agentSignIn);
-    ensureWholeText(
-      paths.agentEnv,
-      envText,
-      agents,
-      "agent.env",
-      0o600,
-      (existing) => existing.trim() === envText.trim(),
-    );
-  }
   if (job.agent === choices[1].name)
     ensureCodexLogin(options, layout, paths, agents, runner, agentProgram);
 
@@ -960,20 +904,31 @@ export async function setupAgents(
     options.waitMs,
   );
 
-  installHarness(
-    job.installed,
-    runner,
-    { layout, paths, agents, clone: clonePathOf(layout, job.repository) },
-    { id: harness.runtime, program: agentProgram },
-    { git, gh, bun },
-  );
-  signInGh(layout, agents, runner, gh, secrets.dispatcherRead);
-  const clone = ensureClone(job, paths, layout, agents, runner, git);
-  writeAgentConfigFiles(job, layout, paths, agents, clone, {
+  const files = agentConfigFiles(job, layout, paths, {
     git,
     gh,
     agent: agentProgram,
   });
+  const clonePath = clonePathOf(layout, job.repository);
+  installHarness(
+    job.installed,
+    runner,
+    { layout, paths, agents, clone: clonePath },
+    { id: harness.runtime, program: agentProgram },
+    { git, gh, bun },
+    isPrepared(files, clonePath, agents),
+  );
+  signInGh(layout, agents, runner, gh, secrets.tokens.dispatcherRead);
+  const clone = ensureClone(job, paths, layout, agents, runner, git);
+  for (const { path, what, document } of files)
+    ensureWholeText(
+      path,
+      `${JSON.stringify(document, null, 2)}\n`,
+      agents,
+      what,
+      0o600,
+      (existing) => jsonMatches(existing, document),
+    );
   return {
     installed: job.installed,
     repository: `${job.repository.owner}/${job.repository.name}`,
