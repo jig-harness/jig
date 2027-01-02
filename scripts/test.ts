@@ -419,7 +419,7 @@ export function lockEnv(
       withoutPassEnv(withoutDurationEnv(withoutNightlyEnv(env))),
     ),
   );
-  // A test that starts a sharded run of its own must not cut it by CI's map.
+  // A test that starts a sharded run of its own must not cut it by this run's map.
   for (const name of [
     JUNIT_COPY_ENV,
     TIMINGS_ENV,

@@ -149,13 +149,10 @@ const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
 // request and a push to main, and never alters a suite's exit status. Only a
 // non-nightly step may set either; the expression never fires in a nightly.
 // The producer is the job's own readable name, so a record is attributed to
-// the matrix leg that wrote it. Which files a shard runs follows the test
-// timings, so they may only be the ones every leg of the run reads
-// (scripts/test-timings-workflow.test.ts); where a leg writes its own times
-// changes nothing.
+// the matrix leg that wrote it. Where a leg writes its files' times changes
+// nothing; a map to cut a shard by would (scripts/test-timings-workflow.test.ts),
+// so no step may name one.
 const PR_STEP_ENV: Record<string, RegExp> = {
-  JIG_TEST_TIMINGS:
-    /^\$\{\{ needs\.areas\.outputs\.test_timings && format\('\{0\}\/test-timings\.json', runner\.temp\) \|\| '' \}\}$/,
   JIG_TEST_MEASURED_TIMINGS: /^\$\{\{ runner\.temp \}\}\/test-times\.json$/,
   JIG_SELECTION_AUDIT_RESULTS:
     /^\$\{\{ \(github\.event_name == 'pull_request' \|\| github\.ref == 'refs\/heads\/main'\) && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,

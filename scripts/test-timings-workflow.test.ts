@@ -1,7 +1,6 @@
-// Scope: how gates.yml hands the test timings around. Which files a shard runs
-// depends on the map it reads (scripts/test-timings.ts), so one job picks the
-// map before any leg starts, every sharded leg reads that one or none does,
-// and only main's runs write the map later runs start from. The steps are
+// Scope: what gates.yml does with the test timings (scripts/test-timings.ts).
+// Every sharded leg splits its files by count and keeps the times they took,
+// and only main's runs write the map those times go into. The steps are
 // compared whole: a condition or a dependency added to one is a change to it.
 import { afterAll, expect, test } from "bun:test";
 import {
@@ -67,7 +66,6 @@ const RESTORE = {
   "timeout-minutes": 1,
   with: { path: MAP, key: KEY, "restore-keys": "test-timings-\n" },
 };
-const PICKED = "needs.areas.outputs.test_timings";
 
 /** Whether a step runs one shard of the tests. */
 const runsShard = (job: Job, step: Step) =>
@@ -75,35 +73,17 @@ const runsShard = (job: Job, step: Step) =>
   (step.run === "bun run gates" &&
     { ...job.env, ...step.env }.JIG_GATES_TEST_SHARD !== undefined);
 
-test("one job picks the map, hands it over only when it can be used, and never fails for want of it", () => {
-  const { outputs, steps = [] } = jobs.areas ?? {};
-  expect(outputs?.test_timings).toBe(
-    expression("steps.pin-timings.outputs.artifact-id"),
-  );
-  expect(steps.slice(-3).map(unpinned)).toEqual([
-    { ...RESTORE, "continue-on-error": true },
-    {
-      name: "See whether they can be used",
-      id: "check-timings",
-      "continue-on-error": true,
-      "timeout-minutes": 1,
-      run: 'bun scripts/test-timings.ts check "$RUNNER_TEMP/test-timings.json"',
-    },
-    {
-      name: "Hand every test leg of this run the same timings",
-      id: "pin-timings",
-      if: "steps.check-timings.outcome == 'success'",
-      uses: "actions/upload-artifact",
-      "continue-on-error": true,
-      "timeout-minutes": 1,
-      with: {
-        name: "test-timings",
-        path: MAP,
-        "if-no-files-found": "error",
-        "retention-days": 30,
-      },
-    },
-  ]);
+test("no workflow cuts a shard by recorded times", () => {
+  // The parsed file, so that a comment may name them, without its quotes and
+  // backslashes, which a shell takes out of a flag. A name put together from
+  // variables is not seen.
+  for (const file of readdirSync(WORKFLOWS))
+    expect(
+      JSON.stringify(load(readFileSync(join(WORKFLOWS, file), "utf8"))).replace(
+        /['"\\]/g,
+        "",
+      ),
+    ).not.toMatch(/--timings|JIG_TEST_TIMINGS/);
 });
 
 /** Each job with sharded legs: what tells them from its other legs, and the name its times go by. */
@@ -118,7 +98,7 @@ const LEGS = {
   },
 };
 
-test("every sharded leg reads the map that job picked or fails, and keeps its own times on main", () => {
+test("every sharded leg keeps its own times on main", () => {
   const sharded = Object.entries(jobs).filter(([, job]) =>
     job.steps?.some((step) => runsShard(job, step)),
   );
@@ -126,19 +106,9 @@ test("every sharded leg reads the map that job picked or fails, and keeps its ow
   for (const [id, job] of sharded) {
     const { only, times } = LEGS[id as keyof typeof LEGS];
     const steps = job.steps ?? [];
-    expect(job.needs).toBe("areas");
     const shards = steps.filter((step) => runsShard(job, step));
     expect(shards).toHaveLength(1);
-    expect(unpinned(steps[steps.indexOf(shards[0] as Step) - 1])).toEqual({
-      name: "Fetch this run's test timings (if they are gone, re-run all jobs)",
-      if: expression(`${only}${PICKED}`),
-      uses: "actions/download-artifact",
-      with: { "artifact-ids": expression(PICKED), path: TEMP },
-    });
     expect(shards[0]?.env).toMatchObject({
-      JIG_TEST_TIMINGS: expression(
-        `${only}${PICKED} && format('{0}/test-timings.json', runner.temp) || ''`,
-      ),
       JIG_TEST_MEASURED_TIMINGS: only
         ? expression(`${only}format('{0}/test-times.json', runner.temp) || ''`)
         : `${TEMP}/test-times.json`,
@@ -214,7 +184,6 @@ test("no other job of any workflow touches the cached map", () => {
     ),
   );
   expect(handled).toEqual([
-    "gates.yml areas actions/cache/restore",
     "gates.yml refresh-test-timings actions/cache/restore",
     "gates.yml refresh-test-timings actions/cache/save",
   ]);
