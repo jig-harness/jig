@@ -154,8 +154,8 @@ A repository with one product keeps the short form, `release: patch`. Each
 product has a changelog of its own. A changed input without a note for its
 product fails the check, so a new version never comes without a word about it.
 A note also has a field for a change that asks the user to act, and one for a
-change after which the hub returns only from a backup. The signed list takes both
-from there.
+change that makes the hub write something an older release cannot read. The
+signed list takes both from there.
 
 The notes that wait now are sorted once. The first changelog of each product
 opens with a short reviewed summary: what is new, what breaks and what to do.
@@ -182,8 +182,9 @@ A release is a set of exact parts that were tested together. Its signed list
   platform, the source commit and the version of Bun that built it, and the
   date of the release that first carried these files
 - the operations `jig` offers, and the protocol version
-- whether it asks the user to act, which form the hub's database has, and whether
-  the hub can return without a backup
+- whether it asks the user to act, and which form the hub's database has
+- the oldest hub release that reads everything this one may write, which is as
+  far as the hub [can go back](#changes-of-the-database)
 
 **Default:** `jig` and a hub ignore a field of the list that they do not know,
 since a release up to 8 weeks older has to read the newest list. A change that
@@ -361,7 +362,7 @@ database with what is installed, and leave out every step that nothing calls for
 | --- | --- | --- | --- |
 | Nothing that runs here | Nothing. The list alone is replaced | Not at all | Everything else |
 | The plugin for hub work, or `jig` | Nothing. The next agent starts from the new folder, and a running one keeps its own | Not at all | The restart of the dispatcher |
-| The dispatcher | One machine takes no new work until its last agent ends. The others work on | The rest of one run, then seconds | The hub, and the other machines |
+| The dispatcher | One idle machine at a time. One that is [never idle](#how-a-machine-catches-up) takes no new work until its last agent ends | Seconds, or the rest of one run | The hub, and the other machines |
 | The dashboard | The hub restarts, as below. [Later](#build-order) only the open pages load again | 2 minutes at most, later not at all | The database |
 | The hub or its front | New work, approvals, webhooks and pages wait. Agents work on | 2 minutes at most | The database, and the machines |
 | The hub, and the database with a way back | The same | The same 2 minutes, the change included | Waiting for machines |
@@ -391,9 +392,8 @@ maintainers' hub took it away for 57 to 140 seconds. Most of that is the start,
 which checks the whole recovery log twice, and the log grows. Three changes keep
 it short:
 
-- **Default:** the new release checks the log while the old hub still serves, as
-  `backup` does already for a database in a file. In the stop it checks only what
-  came since. The full check runs once more after the start.
+- **Default:** the new release [checks the log](#checking-the-log-before-the-stop)
+  while the old hub still serves, and in the stop only what came since.
 - **Default:** before a planned stop the hub renews the leases for 15 minutes
   instead of five. That takes a minute, and every dispatcher accepts it. The
   price: a machine that dies in that time holds its work that much longer.
@@ -405,6 +405,24 @@ begin, and tells a person how long it would be. When it takes longer after all,
 the command lets a start go on that makes progress, since a way back costs a
 second start. **Default:** after 8 minutes, or as soon as a check fails, it goes
 back. Both starts then still fit into the 15 minutes.
+
+### Checking the log before the stop
+
+Today each start checks the log in its own memory, and nothing carries the
+result to another process. **Default:** the check before the stop writes it to a
+file that only the hub's account can write. It names the log (the hub's identity
+and recovery epoch), the last entry of each partition, and the digests that were
+checked. The start uses it only when the log is the same one and still holds
+those entries. Otherwise it checks everything, and takes as long as today.
+
+- **A log in a file** can be read beside a serving hub. `backup` does that today.
+- **A log in PostgreSQL** is checked by queries inside the server, and the new
+  release runs them in a session that only reads. `backup` refuses PostgreSQL, so
+  the upgrade calls `pg_dump`.
+- **The full check runs again once the hub serves.** If it fails, the hub
+  [pauses](../packages/hub/README.md#when-the-hub-pauses): it decides and signs
+  nothing, and asks a person. It does not go back, since the older release would
+  refuse the same log.
 
 ### Changes of the database
 
@@ -418,18 +436,28 @@ Today every change runs in the stop, and the last one that fills a table from
 old rows does that there too.
 
 **A way back must not need a backup.** Restoring one ends every attempt that
-runs. **Default:** a release that would need it is not published. Its change
-comes in two steps: one release knows the new form and does not use it, and a
-later one does. The tables for topics came that way. On PostgreSQL every way back
-is a backup today, so `provision --schema` has to work there as well.
+runs. So each signed list names the oldest hub release that reads everything the
+new one may write: the database, the recovery log, the stored records and the
+configuration. A new right in a grant or a new setting blocks a return today
+just as a new table does.
 
-**The exception** is a break that cannot wait, such as a security hole. A person
-starts such an upgrade. The command first says how many agents and results a
-return would end. It then holds back new work for at most 10 minutes, so that
-writes that are under way and agents that are nearly done can finish, and goes
-on. It does not wait for the others: a return would end everything done since
-the upgrade as well, so a longer wait protects little. Their patches stay on the
-machines.
+- **Default:** a change comes in two steps. One release reads the new thing and
+  never writes it, and a later one writes it and names the first as the oldest.
+  The tables for topics came that way.
+- **A hub older than the oldest named release first takes that release,** and
+  then the new one. Each is a short restart of its own.
+- **CI goes back.** It writes every new thing with the new hub, returns to the
+  oldest release named, and lets that one start and sign people in.
+- On PostgreSQL every way back over a change of the form is a backup today, so
+  `provision --schema` has to work there as well.
+
+**The exception** is a release that names no older one, for a break that cannot
+wait, such as a security hole. A person starts such an upgrade. The command
+first says how many agents and results a return would end. It then holds back
+new work for at most 10 minutes, so that writes that are under way and agents
+that are nearly done can finish, and goes on. It does not wait for the others: a
+return would end everything done since the upgrade as well, so a longer wait
+protects little. Their patches stay on the machines.
 
 ## One machine
 
@@ -480,18 +508,33 @@ key changes, the withdrawals and the list of that release, and then:
 The command asks no question, so a program can run it. An option leaves out
 step 5. Its result says whether it failed before the switch or after it.
 
-An upgrade that is cut off leaves the previous set in use. Running work keeps
-the program it started with. The dispatcher is replaced only when the
-release brings another one and nothing runs under it.
+Running work keeps the program it started with, so `jig` deletes no folder from
+which something still runs. Today it keeps only the previous set, and a second
+upgrade during one long run would delete the folder in use. The dispatcher is
+replaced only when the release brings another one and nothing runs under it.
+
+**An enrolled machine must not lose its work to the command.** The dispatcher
+expects the digests that stand in its own configuration, so after an upgrade it
+would refuse every order. It therefore reads them, and the program's path, from
+the installation record whenever it starts an agent.
+
+**An upgrade that is cut off is finished or taken back.** Before the switch `jig`
+writes a record to the disk: the release, the kept set, the phase and a deadline.
+Whoever comes next, `jig`, the dispatcher at its start or the
+[updater](#how-a-machine-catches-up), goes on from there. A set that was
+switched and not checked is checked first. If that fails, or takes longer than
+the deadline, the kept set returns. **Default:** the deadline is 30 minutes. The
+lock belongs to a process that lives. Today a file stays behind after a power
+cut, and every later install refuses until a person deletes it.
 
 ### Going back
 
 `jig` keeps the previous set on the machine, its plugin for hub work included,
 and one command returns to it without a network. This is the only way to a lower
-release number. The agent tool's own copy stays as it is, which the rule for
-sessions covers. The release that was left is not installed again by itself;
-the next one is. A kept set more than 8 weeks older may be unable to read
-[the work that waits](#work-that-waits-on-the-machine).
+release number: a machine never downloads one. The agent tool's own copy stays
+as it is, which the rule for sessions covers. The release that was left is not
+installed again by itself; the next one is. A kept set more than 8 weeks older
+may be unable to read [the work that waits](#work-that-waits-on-the-machine).
 
 **Default:** a whole channel goes back by a new release with a higher number
 that names the earlier parts. Releases with a lower number can no longer be
@@ -646,23 +689,25 @@ all in turn:
 - **The machine fetches the request** with the events it asks the hub for anyway.
   The request holds the number of a release, never a program or a command. The
   machine checks the signature, the number and the withdrawals itself.
-- **One machine goes at a time,** and the first failure stops the round. The
-  others take its new work meanwhile. **Default:** the next one follows when the
-  one before has been back and ready for 15 minutes. A machine that is away takes
-  its turn when it returns.
-- **It waits for running agents and for writes that are under way,** not for
-  results that wait for an approval. Those lie on the disk, and the new
-  dispatcher goes on with them.
-- **A busy machine is passed over.** **Default:** when one of its agents may run
-  for more than another hour, it keeps taking work and the next machine goes
-  first. After a day it gets its turn all the same.
-- **The only machine for a repository waits for a quiet moment** and takes work
-  until then. **Default:** after a day without one, the dashboard asks a person.
-- **An [updater](../GLOSSARY.md#updater) makes the switch.** It is a small service
-  of its own, because systemd ends whatever the dispatcher started together with
-  it. When the new set fails, the updater returns to the kept one and reports
-  why. It does not try that release again unless a person asks. A failure before
-  the switch, such as a broken download, does not count.
+- **One machine goes at a time,** and the others take its new work. **Default:**
+  the next one follows when the one before has been ready for 15 minutes. Ready
+  means that it signed in, that every tool it starts agents with was verified,
+  and that it can take work.
+- **A machine is updated when it is idle.** **Default:** after a day without that
+  it takes no new work, and is updated when its work ends. If it is the only
+  machine for a repository, a person is asked instead. Results that wait for an
+  approval do not count as work: they lie on the disk, and the new dispatcher
+  goes on with them.
+- **No machine holds up the round.** **Default:** one that is away, or does not
+  answer a request within 30 minutes, is passed over and comes later. One that
+  is not ready 30 minutes after its switch has failed.
+- **The first failure stops the round,** and the dashboard tells a person.
+- **An [updater](../GLOSSARY.md#updater) makes the switch.** It is a small
+  service of its own, because systemd ends whatever the dispatcher started
+  together with it. When the new set fails, the updater returns to the kept one
+  and reports why. It reads the withdrawals once more just before the switch. It
+  does not try that release again unless a person asks. A failure before the
+  switch, such as a broken download, does not count.
 - **The agent tool's own copy of the plugin stays as it is.**
 
 This works on Linux alone as long as the dispatcher has no service on macOS. The
@@ -670,21 +715,22 @@ hub sends the request only to a machine that said it understands it, since a
 dispatcher refuses a whole batch of events when it does not know one of them.
 
 **An update costs a machine at most the time limit of one run.** A restart of the
-dispatcher ends its agents, so the machine takes no new work until the last one
-has finished. A release without a new dispatcher needs no restart: the next agent
-starts from the new folder. For that the dispatcher has to read the digests from
-the installation record whenever it starts an agent. Today they stand in its own
-configuration, which it reads for this only at its start.
+dispatcher ends its agents, so they have to finish first. A release without a new
+dispatcher needs no restart.
 
 **There is no hurry.** The hub goes first and may be up to 8 weeks ahead, so the
 machines can follow over days, each at a good moment.
 
-**Two dispatchers side by side would avoid even that gap:** the new one takes new
-work while the old one finishes its own. Today four things forbid it. A lock lets
-only one run, and a new process makes the hub refuse the leases of the one
-before. Both would share the journal and the accounts' limits, and systemd ends
-everything in the unit together. It is right and large, and it helps most where
-there is only one machine, so it comes [later](#build-order).
+**When a hub goes back, its machines follow.** A machine that is newer than its
+hub is refused. So when the hub names exactly the release that a machine kept,
+in a request or in a refusal, the updater returns to that set. It downloads
+nothing, and never returns to a withdrawn one. A planned return goes the other
+way round than an upgrade: first the machines, one at a time, and the hub last.
+
+Two dispatchers side by side, the old one finishing its work while the new one
+takes more, would avoid even the wait for an idle machine. Today the lock, the
+leases, the journal and the systemd unit allow only one. It is large and helps
+most where there is only one machine, so it comes [later](#build-order).
 
 A machine that was off for months installs the named release in one step. It does
 not walk through the releases in between, unless
@@ -740,8 +786,9 @@ One command on the hub's machine does only the steps that the release
    tries the change of the database and the start on a copy. It then says what
    will be interrupted, for how long, and whether there is a way back.
 2. It lets the hub renew the leases for longer, and stops giving out work.
-3. It stops the hub, brings the database forward, switches the programs and
-   starts the new hub.
+3. It reads the withdrawals once more, stops the hub, brings the database
+   forward, switches programs and configuration in one step and starts the new
+   hub.
 4. It checks that the hub is ready and is the release it should be.
 5. The hub gives out work again, or the command goes back when a check failed.
 
@@ -749,6 +796,20 @@ One command on the hub's machine does only the steps that the release
 server's own tools do, and the command has to call them. What is written between
 the backup and the switch is not lost: every decision also stands in the
 recovery log, which a restore replays.
+
+**The configuration belongs to the set.** It names the digests that the hub
+expects of itself, and an older release refuses a setting it does not know. So
+programs and configuration are kept, switched and taken back together.
+**Default:** after a return the command shows the settings that a person changed
+since the upgrade, and a person decides which to set again.
+
+**An upgrade that is cut off** has the same record on the disk as
+[on a machine](#upgrade), and the hub's service looks at it before it starts
+anything. The change of the database is one transaction, so it has happened or
+not. If it has not, the old hub starts. If it has, the switch is finished and the
+new hub is checked. When that fails, the database, the programs and the
+configuration go back together. An old hub never opens a newer database: it
+refuses, as today.
 
 Parts of this exist as private steps on the maintainers' hosts: backup, switch,
 check and way back. **Default:** their general form moves into Jig, and those
@@ -778,6 +839,9 @@ first public hub release.
 - **A release waits for a day** after the hub first saw it, by the hub's own
   clock. Somebody can then still notice a bad one. A person may start it earlier.
 - **The hub runs well** once it has done so for an hour.
+- **It asks a person before it shuts a machine out.** When a release would put a
+  machine that signed in within the last 30 days beyond the 8 weeks, because it
+  declined, was away or was passed over, evergreen names the machine and waits.
 - **A release that failed is skipped,** on the hub and on the machines. The next
   one is tried.
 - **It never goes to a lower number by itself,** and it pauses during a
@@ -785,17 +849,22 @@ first public hub release.
 
 **A withdrawal of the running release** stops new work on every machine that has
 it, as [always](#withdrawing-a-release), and the dashboard says so at the top.
-Evergreen takes the next release of its channel under the rules above. A person
-can start that at once, or go back to the kept set. **Default:** the maintainers
-therefore publish a withdrawal together with a release that replaces the
-withdrawn one, which may name earlier parts.
+So a replacement must not wait out the day:
+
+- **Default:** when it holds only parts that this installation has already run,
+  and the way back to them is open, evergreen takes it at once.
+- **Default:** otherwise it alerts a person at once, who may start it immediately
+  or go back to the kept set. Without an answer the day passes as usual.
+- **Default:** the maintainers publish a withdrawal together with its
+  replacement, which names earlier parts where that is possible.
 
 **What evergreen makes worse:**
 
 - **A hostile hub or administrator** can choose when a machine that allowed it
-  updates, hold it back, and make it restart once for each release. It can also
-  ignore the day. It cannot send a program, nor a release that is unsigned, lower
-  or withdrawn. Since a hub gives out the work anyway, this adds little.
+  updates, hold it back, make it restart once for each release, and send it back
+  to the set it kept. It can also ignore the day. It cannot send a program, nor
+  a release that is unsigned, lower or withdrawn. Since a hub gives out the work
+  anyway, this adds little.
 - **A stolen main key becomes much more dangerous.** Without evergreen a forged
   release waits for a person at each hub. With it, the release reaches every
   evergreen hub and the machines that allow it within days, and runs with the
@@ -807,8 +876,8 @@ withdrawn one, which may name earlier parts.
 ### Going back, and where the database ends it
 
 Whether a hub can return to its previous release depends on the database. Each
-release that changes its form says "Way back after serving: yes" or "no" in its
-notes.
+release [names the oldest one](#changes-of-the-database) to which the way is open.
+Until releases do that, these are the ways:
 
 - **SQLite, yes:** the newer release takes the database back with
   `provision --schema`, and nothing is lost. That way closes once the new form
@@ -828,9 +897,10 @@ A restored hub first waits out a
 [quarantine](../packages/hub/README.md#opening-recovered-storage) of at least
 six minutes before it gives out work.
 
-A hub that went back is older again than machines which already followed it. It
-refuses them, and they go back to the set they kept. An operator who watches a
-new hub for a day before naming its release to the machines avoids that.
+A hub that goes back because its own check failed has named no release yet, so no
+machine has followed it. The hour that it has to run well before it names one is
+there for that, also when a person upgrades. When somebody takes a hub back
+later, [the machines go first](#how-a-machine-catches-up).
 
 ### Container
 
@@ -902,8 +972,8 @@ the first publication is a decision of the owner after it, made by
    `0.500.0` and holds back the hub's notes. The boundary map moves the
    dispatcher.
 3. Every part says its version and commit. The signed list gets its new format,
-   the inputs of each product are defined, and the plugin says which operations
-   it needs.
+   the oldest readable hub release included. The inputs of each part are defined,
+   and the plugin says which operations it needs.
 4. CI compares the hub's messages with those of released versions.
 5. The waiting notes are sorted, and the summaries written, outside the
    changelogs.
@@ -912,8 +982,12 @@ the first publication is a decision of the owner after it, made by
    fetch these builds, as with every public repository. No installation trusts
    the key, so none takes them for a release.
 7. `jig` downloads, upgrades and goes back. It keeps its own plugin for hub
-   work, takes a release number, follows key changes and reads withdrawals. The
-   install command no longer needs a clone ([#626](https://github.com/jig-harness/jig/issues/626)).
+   work, takes a release number, follows key changes and reads withdrawals. An
+   upgrade that was cut off is finished or taken back, by the next command or
+   the start of the dispatcher. The lock belongs to a live process, no folder in
+   use is deleted, and the dispatcher reads the digests from the installation
+   record. The install command no longer needs a clone
+   ([#626](https://github.com/jig-harness/jig/issues/626)).
 8. The daily release and the weekly promotion, rehearsed with a throwaway key on
    a test channel. Before the merge that covers a release, a promotion, a
    withdrawal without its approval, and a key change. The environments accept
@@ -934,24 +1008,29 @@ the first publication is a decision of the owner after it, made by
 6. The hub names a release, and `jig upgrade` takes it. The dashboard shows each
    machine's, and the command to run.
 7. An administrator starts an update from the hub: the machine's consent, the
-   request, the updater with its way back, and the order of the machines.
-8. A short restart: the log is checked before the stop, leases last longer over a
-   planned one, and the database goes back on PostgreSQL too.
+   request, the updater, which also finishes what was cut off and follows a hub
+   that goes back, and the order of the machines.
+8. A short restart: the log is checked before the stop and the result handed
+   over, leases last longer over a planned one, and the database goes back on
+   PostgreSQL too. CI returns to the oldest release that a list names.
 9. The container image, built, signed and tested with several machines.
 10. Upgrade, way back and removal of a hub, as commands, with and without the
-    container. CI upgrades a hub while agents work on two machines, once with a
-    check that fails, on SQLite and on PostgreSQL. No attempt may end, and the hub
-    is ready within 2 minutes, with a recovery log as large as the largest we run.
+    container. The configuration switches with the programs, and the hub's
+    service finishes what was cut off. CI upgrades a hub while agents work on
+    two machines, once with a check that fails and once cut off in each phase,
+    on SQLite and on PostgreSQL. No attempt may end, and the hub is ready within
+    2 minutes, with a recovery log as large as the largest we run.
 11. The first public hub release, once all of these are proven.
 
 **After it**
 
 1. Evergreen, on the parts of an update that is started from the hub: the
-   setting, the day's wait, the time window, the updater on the hub's machine, and
-   the message to the maintainers for each release that appears.
+   setting, the day's wait, the time window, the alerts to a person, the updater
+   on the hub's machine, and the message to the maintainers for each release that
+   appears.
 2. The maintainers' hosts move to published builds.
 3. The dashboard changes without a restart of the hub.
-4. Two dispatchers side by side during an update.
+4. Two dispatchers side by side.
 5. Homebrew and Windows.
 
 Issues [#3569](https://github.com/jig-harness/jig/issues/3569),

@@ -179,9 +179,14 @@ keeps its 8 weeks.
 
 **An upgrade stops only what it replaces,** and never all work for hours. A
 hub's upgrade no longer waits for its machines. Their agents work on while the
-hub is away, for at most 2 minutes. A release has a way back that needs no
-backup, apart from a break that cannot wait, which a person starts. Machines are
-replaced one at a time, and the others take the work meanwhile.
+hub is away, for at most 2 minutes. Machines are replaced one at a time, and the
+others take the work meanwhile.
+
+**The way back needs no backup.** Each signed list names the oldest hub release
+that reads everything the new one may write, and an older hub takes that one
+first. A break that cannot wait is the exception, and a person starts it. When
+the hub goes back, a machine returns to the set it kept, and never downloads a
+lower release.
 
 Evergreen raises the price of a stolen signing key: a forged release would no
 longer wait for a person. [The design](../../design/releases.md#evergreen) says

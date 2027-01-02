@@ -244,10 +244,11 @@ not run the ordinary startup and restore
 [quarantine](hub-protocol/ordering-and-recovery.md#expiry-quarantine-outage-and-stop-propagation):
 the successor proves exclusion of the previous writer, exclusive storage
 and log ownership, verified schema and pending records, and continuous
-verified authority. The ordinary six-minute quarantine still applies at
-every unplanned restart, restore, lost reply or handover that does not
-prove that continuity, and refuses new claims and lease extensions
-during it.
+verified authority. The ordinary six-minute quarantine still applies to a
+Hub's first start, to a restore, and to the successor of a prepared
+handover that does not prove that continuity, because the stop was not
+clean or the handover ran out. It refuses new claims and lease extensions.
+Any other restart on the same database and log has no quarantine.
 
 Keep active attempts on their original binaries and work identities.
 The trusted local installation record selects the harness for each new
