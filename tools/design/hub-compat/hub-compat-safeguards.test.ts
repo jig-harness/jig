@@ -815,6 +815,74 @@ test("V2: adding required names via oneOf without properties in the branch fails
   const findings = compareSnapshots(before, after, []);
   expect(findings.some((f) => f.direction === "machine-to-hub")).toBe(true);
   expect(findings.some((f) => f.direction === "hub-to-machine")).toBe(true);
+
+  // P2: dropping a bare required name inside a kept oneOf answer branch fails on its own.
+  const keptBefore = makeSnap({
+    "work.claim@v1": makeRoute("work.claim", {
+      rep: { oneOf: [{ required: ["k"] }] },
+    }),
+  });
+  const keptAfter = makeSnap({
+    "work.claim@v1": makeRoute("work.claim", {
+      rep: { oneOf: [{}] },
+    }),
+  });
+  const p2Findings = compareSnapshots(keptBefore, keptAfter, []);
+  expect(
+    p2Findings.some(
+      (f) => f.direction === "hub-to-machine" && f.path === "$.k",
+    ),
+  ).toBe(true);
+
+  // X1: widening a oneOf branch so two branches overlap fails (priority 0..4 | null + 0..9, or null in both).
+  const prioBefore = makeSnap({
+    "tracker.observed@v1": makeRoute("tracker.observed", {
+      req: obj({
+        priority: {
+          oneOf: [
+            { type: "integer", minimum: 0, maximum: 4 },
+            { type: "null" },
+          ],
+        },
+      }),
+    }),
+  });
+  const prioOverlapBranch = makeSnap({
+    "tracker.observed@v1": makeRoute("tracker.observed", {
+      req: obj({
+        priority: {
+          oneOf: [
+            { type: "integer", minimum: 0, maximum: 4 },
+            { type: "null" },
+            { type: "integer", minimum: 0, maximum: 9 },
+          ],
+        },
+      }),
+    }),
+  });
+  const prioNestedNull = makeSnap({
+    "tracker.observed@v1": makeRoute("tracker.observed", {
+      req: obj({
+        priority: {
+          oneOf: [
+            {
+              oneOf: [
+                { type: "integer", minimum: 0, maximum: 4 },
+                { type: "null" },
+              ],
+            },
+            { type: "null" },
+          ],
+        },
+      }),
+    }),
+  });
+  expect(
+    compareSnapshots(prioBefore, prioOverlapBranch, []).length,
+  ).toBeGreaterThan(0);
+  expect(
+    compareSnapshots(prioBefore, prioNestedNull, []).length,
+  ).toBeGreaterThan(0);
 });
 
 // --- V4: remaining planted-fault safeguards ---
