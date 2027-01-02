@@ -1,7 +1,11 @@
 /** A person's stop of a drive that holds no lock: recorded on the retained acquisition before the ledger settles. */
-import { readDriverRecord, recoverIdleStop } from "./ledger-stop.ts";
+import {
+  readDriverRecord,
+  recoverIdleStop,
+  settleStop,
+} from "./ledger-stop.ts";
 import { RUNNING } from "./driver/pending-pass-record.ts";
-import { type LockRow, recheckPendingPass } from "./lock-listing.ts";
+import { type LockRow, readLock, recheckPendingPass } from "./lock-listing.ts";
 import {
   markIdlePersonStop,
   restoreIdlePersonStop,
@@ -17,6 +21,22 @@ export async function retainedStopMessage(
   return pending?.fault === null
     ? `PR #${row.key}'s driver already stopped and the retained pass now reads clear. Re-arm it to recover the locks.`
     : `PR #${row.key}'s driver already stopped, and its pass is not witnessed gone: ${pending?.fault ?? row.pendingPass.reason}. Recheck the processes on the original host and re-arm once the scan is clear.`;
+}
+
+/**
+ * Settle the stop of a driver that has just ended, and say so when it kept
+ * its locks: its command and the processes it was seen with are gone, but the
+ * next start refuses until the pass it could not witness is.
+ */
+export async function settleEndedStop(
+  stateDir: string,
+  pr: string,
+  row: LockRow,
+  witnessed: boolean,
+): Promise<void> {
+  await settleStop(stateDir, pr, row, witnessed);
+  const kept = await retainedStopMessage(readLock(stateDir, "pr", pr));
+  if (kept !== null) console.log(kept);
 }
 
 /**

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { DRIVER_COMMAND, driveScript } from "./lib/scripts.ts";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
-import { retainedStopMessage, settleIdleStop } from "./lib/idle-stop.ts";
+import * as idleStop from "./lib/idle-stop.ts";
 import { stopLocalLoop } from "./lib/local/stop.ts";
 import { gatherDoctorInput } from "./lib/doctor-input.ts";
 import {
@@ -636,7 +636,7 @@ async function stop(
   reason: string,
 ): Promise<number> {
   const { key: pr, stateDir } = row;
-  const retained = await retainedStopMessage(row);
+  const retained = await idleStop.retainedStopMessage(row);
   if (retained !== null) {
     console.log(retained);
     return 1;
@@ -647,7 +647,7 @@ async function stop(
         ? `no drive holds PR #${pr}'s lock — nothing to stop.`
         : `PR #${pr}'s lock is stale (owner pid ${row.pid} no longer counts as live) — nothing to stop; the next drive recovers it.`,
     );
-    return settleIdleStop(stateDir, pr, row, expectStarted, reason);
+    return idleStop.settleIdleStop(stateDir, pr, row, expectStarted, reason);
   }
   if (row.state !== "live") {
     console.log(
@@ -675,7 +675,7 @@ async function stop(
     "code" in v ? v.code : await stopVerifiedDriver(row, v.owner, reason);
   // Witnessed gone, or already gone with nothing witnessing its pass.
   if (code === 0)
-    await ledgerStop.settleStop(stateDir, pr, row, !("code" in v));
+    await idleStop.settleEndedStop(stateDir, pr, row, !("code" in v));
   return code;
 }
 

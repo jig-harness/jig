@@ -8,25 +8,33 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { PASS_DEADLINE_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
 import { appendDirective } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
+import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import {
+  binDir,
   DORMANT_ARM,
+  gitCleanEnv,
+  SCRIPTS,
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
 import {
+  DRIVE_PACING_ENV,
   lockDirs,
   lockHeld,
   pollUntil,
   runDriveIn,
+  simulateTakeover,
   spawnDriveIn,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
+import { isRunning } from "./pass-record-fixtures.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -41,15 +49,6 @@ const conflictFixture = {
 const reviewFixture = { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] };
 
 const writer = join(import.meta.dir, "drive-pr-push-held-finish-fixtures.ts");
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Whether the drive ended `pid`; one it left is ended here, so no test leaks it. */
 async function endedByDriver(pid: number): Promise<boolean> {
@@ -204,6 +203,106 @@ it.skipIf(process.platform !== "linux").each(["repair", "review"] as const)(
   120_000,
 );
 
+/** Starts a helper in a session of its own, by a shell that is gone at once, as a daemon is. */
+const daemonHelper = `( setsid sh -c 'trap "" TERM; echo $$ > "$0"; while :; do sleep 0.1; done' "$F/bg-pid" </dev/null >/dev/null 2>&1 & )`;
+
+it.skipIf(process.platform !== "linux").each([
+  ["a stop signal", "repair", "still runs", 143],
+  ["a stop signal", "review", "still runs", 143],
+  ["a stop signal", "repair", "has just ended", 143],
+  ["a stop signal", "review", "has just ended", 143],
+  ["a lost lock", "review", "still runs", 11],
+] as const)(
+  "%s while a %s pass %s ends a helper whose parent is gone before the locks go",
+  async (end, kind, when, exit) => {
+    const ended = when === "has just ended";
+    const tree = trackedTree(
+      `daemon-${end}-${kind}-${ended}`.replaceAll(" ", "-"),
+    );
+    const { dir, stateDir } = writeFixture(
+      kind === "repair" ? conflictFixture : reviewFixture,
+      tree,
+    );
+    // The process listing under way when the pass ends answers only once the
+    // driver acts on the signal, so the driver has not looked for what the
+    // pass left by then.
+    const extraBinDir = join(dir, "held-bin");
+    mkdirSync(extraBinDir);
+    if (ended)
+      writeFileSync(
+        join(extraBinDir, "ps"),
+        [
+          "#!/bin/sh",
+          'F="$DRIVE_PR_FIXTURES"',
+          'if [ -e "$F/pass-left" ]; then : > "$F/listing"; n=0; while [ ! -e "$F/answer" ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done; fi',
+          'PATH=/usr/bin:/bin exec ps "$@"',
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+    // The driver sees itself, the pass and the helper as they really are, and
+    // no other program of this host: one it may not read would keep it from
+    // ending the helper.
+    const procRoot = join(dir, "proc");
+    mkdirSync(procRoot);
+    symlinkSync("/proc/self", join(procRoot, "self"));
+    const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+    const args = [
+      "--no-head-sync",
+      "--",
+      "sh",
+      "-c",
+      [
+        ": pass for 999",
+        'F="$DRIVE_PR_FIXTURES"',
+        'ln -s "/proc/$$" "$F/proc/$$"',
+        daemonHelper,
+        'i=0; while [ ! -s "$F/bg-pid" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done',
+        'bg=$(cat "$F/bg-pid"); ln -s "/proc/$bg" "$F/proc/$bg"',
+        'echo $$ > "$F/pass-pid"',
+        ': > "$F/pass-left"',
+        ended
+          ? 'n=0; while [ ! -e "$F/listing" ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done; exit 0'
+          : "exec sleep 60",
+      ].join("\n"),
+    ];
+    const proc = spawnDriveIn(dir, stateDir, args, tree, {
+      env: {
+        DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+        DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "100",
+        DRIVE_PR_PROC_ROOT: procRoot,
+      },
+      extraBinDir,
+    });
+    const output = new Response(proc.stderr).text();
+    const pidIn = (file: string) =>
+      Number(readFileSync(join(dir, file), "utf8").trim());
+    expect(
+      await pollUntil(() => existsSync(join(dir, "pass-left")), 1200),
+    ).toBe(true);
+    const bgPid = pidIn("bg-pid");
+    expect(bgPid).toBeGreaterThan(1);
+    if (ended)
+      expect(await pollUntil(() => !isRunning(pidIn("pass-pid")), 1200)).toBe(
+        true,
+      );
+    if (end === "a lost lock") simulateTakeover(locks.pr, "another");
+    else proc.kill("SIGTERM");
+    const log = join(stateDir, "drive-pr-999.log");
+    const stopping = await pollUntil(
+      () => readFileSync(log, "utf8").includes("stopping the active pass"),
+      800,
+    );
+    writeFileSync(join(dir, "answer"), "");
+    const [stderr, exitCode] = await Promise.all([output, proc.exited]);
+    const alive = isRunning(bgPid);
+    await endedByDriver(bgPid);
+    expect(stopping).toBe(true);
+    expectSpawnExit({ exitCode, stdout: null, stderr }, exit);
+    expect(alive).toBe(false);
+  },
+  120_000,
+);
+
 it.skipIf(process.platform !== "linux").each([1, 5])(
   "stops what a review pass that exits %i left running before the drive goes on",
   async (exit) => {
@@ -247,6 +346,9 @@ it.skipIf(process.platform !== "linux").each([
   ["repair", "deadline", 9],
   ["review", "deadline", PASS_DEADLINE_EXIT],
   ["review", "failure", 1],
+  ["repair", "stop signal", 143],
+  ["review", "stop signal", 143],
+  ["review", "stop command", 143],
 ] as const)(
   "records a %s pass whose end after a %s cannot be witnessed, and refuses a re-arm until it can",
   async (kind, end, exit) => {
@@ -273,7 +375,8 @@ it.skipIf(process.platform !== "linux").each([
         `mkdir -p '${member}'`,
         `echo "${stat(String(LISTED_PID), "$$").replace(/ 1$/, ` ${Number.MAX_SAFE_INTEGER}`)}" > '${member}/stat'`,
         `printf 'OTHER=value\\0' > '${member}/environ'`,
-        end === "deadline" ? "sleep 60" : "exit 1",
+        `: > '${join(dir, "listed")}'`,
+        end === "failure" ? "exit 1" : "exec sleep 60",
       ].join("\n"),
     ];
     const settings = {
@@ -282,8 +385,36 @@ it.skipIf(process.platform !== "linux").each([
         DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
       },
     };
-    const stopped = await runDriveIn(dir, stateDir, args, tree, settings);
-    expectSpawnExit({ ...stopped, stdout: null }, exit);
+    const drive = spawnDriveIn(dir, stateDir, args, tree, settings);
+    const output = new Response(drive.stderr).text();
+    if (end === "stop signal" || end === "stop command")
+      await pollUntil(() => existsSync(join(dir, "listed")), 1200);
+    if (end === "stop signal") drive.kill("SIGTERM");
+    if (end === "stop command") {
+      const stop = Bun.spawn(
+        scriptArgv(join(SCRIPTS, "drives.ts"), "--stop", "999"),
+        {
+          cwd: tree,
+          env: {
+            ...gitCleanEnv(),
+            PATH: `${binDir}:${process.env.PATH}`,
+            DRIVE_PR_FIXTURES: dir,
+            DRIVE_PR_STATE_DIR: stateDir,
+            DRIVE_PR_MAILBOX_DIR: join(dir, "drive-mailbox"),
+            ...DRIVE_PACING_ENV,
+            ...settings.env,
+          },
+          stdout: "pipe",
+          stderr: "ignore",
+        },
+      );
+      // The command names what keeps the locks it was asked to have released.
+      const said = await new Response(stop.stdout).text();
+      expect(said).toContain("its pass is not witnessed gone");
+      expect(said).toContain(`pid ${LISTED_PID}`);
+    }
+    const [stderr, exitCode] = await Promise.all([output, drive.exited]);
+    expectSpawnExit({ exitCode, stdout: null, stderr }, exit);
     const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
     expect(lockHeld(locks.pr) && lockHeld(locks.worktree)).toBe(true);
     const refused = await runDriveIn(dir, stateDir, args, tree, settings);
