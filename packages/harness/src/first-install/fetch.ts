@@ -248,22 +248,26 @@ async function main(args: readonly string[]): Promise<number> {
     return exitCodeOf(program.code);
   }
   // Ends by the same signal once nothing is left, so that the script sees it.
-  // A signal is handled only while the download waits for the network, and then
-  // this process holds the folder.
+  // Only for as long as this process holds the folder: it may be another's.
   const stop = (signal: NodeJS.Signals) => {
     rmSync(downloadsDir(home), { recursive: true, force: true });
     void sweep(home).finally(() => process.kill(process.pid, signal));
   };
-  for (const signal of STOPS) process.once(signal, stop);
+  const begin = () => {
+    for (const signal of STOPS) process.once(signal, stop);
+  };
+  const end = () => {
+    for (const signal of STOPS) {
+      process.removeListener(signal, stop);
+      process.on(signal, () => undefined);
+    }
+  };
   const done = await withDownloaded(
-    { home, platform, installed: undefined },
+    { home, platform, installed: undefined, whenHeld: begin },
     { bytes, manifest },
     async (folder) => {
       // From here on the other program decides what an interruption leaves.
-      for (const signal of STOPS) {
-        process.removeListener(signal, stop);
-        process.on(signal, () => undefined);
-      }
+      end();
       // It learns its first key changes and withdrawals from beside the release.
       writeFileSync(
         join(folder, KEY_CHANGES_FILE),
@@ -278,6 +282,7 @@ async function main(args: readonly string[]): Promise<number> {
       return ok(await hand(program, folder, request));
     },
   );
+  end();
   await sweep(home);
   if (done.ok) return done.value;
   process.stderr.write(`jig: ${done.reason}\n`);

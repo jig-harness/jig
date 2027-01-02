@@ -105,10 +105,13 @@ export async function withDownloaded<T>(
     home,
     platform,
     installed,
+    whenHeld = () => undefined,
   }: {
     readonly home: string;
     readonly platform: string;
     readonly installed: InstallationRecord["harness"] | undefined;
+    /** Called once the folder for downloads is this process's alone. */
+    readonly whenHeld?: () => void;
   },
   {
     bytes,
@@ -140,6 +143,7 @@ export async function withDownloaded<T>(
       "another upgrade is downloading on this machine; try again when it has ended",
     );
   using _held = lock.value;
+  whenHeld();
   try {
     clear(dir);
     const folder = mkdtempSync(join(dir, ONE));

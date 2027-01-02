@@ -48,7 +48,7 @@ import {
 import { open, parseJson, whole } from "../shape.ts";
 import { TOOL_IDS, type ToolId } from "../tools.ts";
 import { CHANNELS, type Channel } from "../trust/seen.ts";
-import { bunLink, keepBun, removeBun, wantsLink } from "./bun.ts";
+import { bunLink, bunPlaceProblem, keepBun, wantsLink } from "./bun.ts";
 
 const say = (line: string): void => console.log(line);
 
@@ -193,14 +193,18 @@ function agrees(question: string): Outcome<boolean> {
 }
 
 /** Why this machine cannot take the install, found before anything is changed. */
-function problemHere({ home }: InstallPlace): Refusal | undefined {
+function problemHere(
+  { home }: InstallPlace,
+  newBun: string | undefined,
+): Refusal | undefined {
   if (lstatSync(recordPath(home), { throwIfNoEntry: false }) !== undefined)
     return refuse(
       "invalid-request",
       "jig is installed here already; run jig upgrade",
     );
   const command = checkCommandPath(home);
-  return command.ok ? undefined : command;
+  if (!command.ok) return command;
+  return newBun === undefined ? undefined : bunPlaceProblem(home, newBun);
 }
 
 /** `git`, when it runs: on a Mac without the developer tools it stands there and does not. */
@@ -311,7 +315,7 @@ export async function firstInstall(
       refuse("invalid-request", "only Jig's install script gives this command"),
     );
   const { channel, newBun } = request;
-  const problem = problemHere(place);
+  const problem = problemHere(place, newBun);
   if (problem !== undefined) return refused(problem);
   const git = gitHere();
   if (!git.ok) return refused(git);
@@ -331,10 +335,8 @@ export async function firstInstall(
     }
   }
   const { ready, failed } = addPlugins(tools, channel);
-  const bun =
-    newBun === undefined
-      ? (request.bun as string)
-      : keepBun(place.home, newBun, withLink);
+  const kept =
+    newBun === undefined ? undefined : keepBun(place.home, newBun, withLink);
   const gh = Bun.which("gh");
   const { install } = await import("../install.ts");
   const installed = await install(
@@ -349,12 +351,12 @@ export async function firstInstall(
       tools: ready,
       programs: gh === null ? { git: git.value } : { git: git.value, gh },
       forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
-      bun,
+      bun: kept?.path ?? request.bun,
     },
     place,
   );
   if (!installed.ok) {
-    if (newBun !== undefined) removeBun(place.home, true);
+    kept?.takeBack();
     const code = refused(installed);
     for (const { id } of ready)
       process.stderr.write(

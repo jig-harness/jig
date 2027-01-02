@@ -390,6 +390,7 @@ withdrawal. Withdrawals are kept even when the list cannot be had. It turns a
 release down, with the reason, when
 
 - a file was changed, or the download stopped halfway;
+- the list names a file on another host than GitHub;
 - its list is signed with a key this machine never trusted, with the
   [spare key](../GLOSSARY.md#spare-signing-key), or with a withdrawn key whose
   [key change](../GLOSSARY.md#key-change) does not name this list;

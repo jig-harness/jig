@@ -419,6 +419,19 @@ describe.skipIf(
       },
     );
 
+    test.concurrent("a file that the list says is on another host than GitHub's", async () => {
+      using m = await onTwo();
+      const three = m.publish("three", 3, {
+        list: (list) =>
+          JSON.parse(
+            JSON.stringify(list).replaceAll("//github.com/", "//example.org/"),
+          ),
+      });
+      m.show("stable", { release: three });
+      await expectRefused(m, "unexpected download host example.org");
+      expect(m.asked.some((path) => path.includes("example.org"))).toBe(false);
+    });
+
     test.concurrent("a redirect to an address without TLS, and to another host", async () => {
       using m = await onTwo();
       m.show("stable", { release: m.publish("three", 3) });

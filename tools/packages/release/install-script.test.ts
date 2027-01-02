@@ -5,9 +5,11 @@
 import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -22,7 +24,12 @@ import {
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { holdElsewhere, PLUGIN, type Ran } from "../harness/switch-fixture.ts";
+import {
+  holdElsewhere,
+  PLUGIN,
+  type Ran,
+  type ReleaseEdit,
+} from "../harness/switch-fixture.ts";
 import {
   keyChange,
   makeKeys,
@@ -187,6 +194,15 @@ ${program}`,
       ),
   };
 }
+/** A signed list whose plugin is not the one in its file, which only the installation itself finds out. */
+const withOtherPlugin: NonNullable<ReleaseEdit["list"]> = (list) => ({
+  ...list,
+  parts: {
+    ...list.parts,
+    plugin: { ...list.parts.plugin, tree: `sha256:${"0".repeat(64)}` },
+  },
+});
+
 type Newcomer = ReturnType<typeof newcomer>;
 
 /** The script is refused for `reason` and the home is as before. */
@@ -283,6 +299,20 @@ describe.skipIf(
     expect(left).toEqual([]);
     expect(lstatSync(link, { throwIfNoEntry: false })).toBeUndefined();
     expect(existsSync(join(m.home, ".local/bin/jig"))).toBe(false);
+  });
+
+  test.concurrent("a Bun that cannot be removed keeps the installation, so the uninstall can be run again", async () => {
+    using m = newcomer({ hasBun: false });
+    m.show("stable", { release: m.publish("two", 2) });
+    expectSpawnExit(await m.pipe(), 0);
+    const folder = join(m.jigHome, "bun", pin.version);
+    chmodSync(folder, 0o555);
+    const ran = await m.command(["uninstall", "--machine", "--yes"]);
+    chmodSync(folder, 0o755);
+    expectSpawnExitNot(ran, 0);
+    expect(existsSync(m.recordFile)).toBe(true);
+    expectSpawnExit(await m.jig(["uninstall", "--machine", "--yes"]), 0);
+    expect(existsSync(m.jigHome)).toBe(false);
   });
 
   test.concurrent("a Bun of another digest is refused before anything of it runs", async () => {
@@ -522,6 +552,52 @@ describe.skipIf(
       expectSpawnExit(await m.pipe(), 0, "once the other one has ended");
     });
 
+    test.concurrent("a signal to a refused second install leaves the download of the first alone", async () => {
+      using m = newcomer({
+        first: () => `const once = process.once.bind(process);
+process.once = (name, act) => { const done = once(name, act); if (name === "SIGTERM") process.kill(process.pid, name); return done; };`,
+      });
+      m.show("stable", { release: m.publish("two", 2) });
+      const downloads = join(m.harness, "downloads");
+      mkdirSync(join(downloads, "release-first"), {
+        recursive: true,
+        mode: 0o700,
+      });
+      const held = await holdElsewhere(downloads);
+      const ran = await m.pipe();
+      await held.release();
+      expectSpawnExitNot(ran, 0);
+      expect(m.downloads()).toEqual(["release-first"]);
+    });
+
+    test.concurrent("another file where the brought Bun goes stays, and nothing is installed", async () => {
+      using m = newcomer({ hasBun: false });
+      m.withClaude();
+      m.show("stable", { release: m.publish("two", 2) });
+      const folder = join(m.jigHome, "bun", pin.version);
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      writeFileSync(join(folder, "bun"), "mine");
+      await expectNoTrace(m, "is there already and is not the Bun");
+      expect(m.agentAsked().filter((line) => / install /.test(line))).toEqual(
+        [],
+      );
+    });
+
+    test.concurrent("the same Bun from before is used, and stays when the install is refused", async () => {
+      using m = newcomer({ hasBun: false });
+      const folder = join(m.jigHome, "bun", pin.version);
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      copyFileSync(m.at("npm/package/bin/bun"), join(folder, "bun"));
+      writeFileSync(join(folder, "note"), "mine");
+      m.show("stable", {
+        release: m.publish("two", 2, { list: withOtherPlugin }),
+      });
+      expectSpawnExitNot(await m.pipe(), 0);
+      expect(readdirSync(folder).sort()).toEqual(["bun", "note"]);
+      m.show("stable", { release: m.publish("three", 3) });
+      expectSpawnExit(await m.pipe(), 0);
+    });
+
     test.concurrent("a tool's own words cannot draw on the terminal", async () => {
       using m = newcomer();
       m.withClaude(true);
@@ -545,16 +621,7 @@ describe.skipIf(
       m.withClaude();
       m.show("stable", {
         release: m.publish("two", 2, {
-          list: (list) => ({
-            ...list,
-            parts: {
-              ...list.parts,
-              plugin: {
-                ...list.parts.plugin,
-                tree: `sha256:${"0".repeat(64)}`,
-              },
-            },
-          }),
+          list: withOtherPlugin,
         }),
       });
       const ran = await m.pipe();

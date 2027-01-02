@@ -13,7 +13,7 @@ import { linesOf } from "./signed-line.ts";
 
 const REPOSITORY = "jig-harness/jig";
 const CHANNEL_HOST = "raw.githubusercontent.com";
-/** Where GitHub sends whoever asks for a published file. */
+/** Where a release is published, and where GitHub sends whoever asks for one of its files. A list that names another host is refused, whoever signed it. */
 const FILE_HOSTS = [
   "github.com",
   "release-assets.githubusercontent.com",
@@ -115,7 +115,7 @@ export async function downloadFile(
     false,
     FILE_MS,
     `${name} (${size} bytes in the signed list)`,
-    [new URL(url).hostname, ...FILE_HOSTS],
+    FILE_HOSTS,
     size,
   );
   if (!got.ok) return got;
