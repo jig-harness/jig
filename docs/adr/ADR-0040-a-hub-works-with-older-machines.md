@@ -167,7 +167,7 @@ the run with older releases and for review.
 
 Touches the Decision's "An enrolled machine upgrades to the release its hub
 names" and the Costs' "A hub's upgrade therefore lets the machines hand in their
-results first". Ending all work for an upgrade is not acceptable, even rarely.
+results first".
 
 **How a machine gets there.** A person runs the command on the machine, or an
 administrator starts the update from the hub, if the machine's owner has allowed
@@ -177,11 +177,11 @@ newest release of `stable` or `latest`. The hub still goes first, and a machine
 still never gets ahead of it. A machine that did not allow it stays behind and
 keeps its 8 weeks.
 
-**An upgrade stops only what it replaces.** A hub's upgrade no longer waits for
-its machines. Their agents work on while the hub is away, for at most 2 minutes.
-A release has a way back that needs no backup, apart from a break that cannot
-wait, which a person starts. Machines are replaced one at a time, and the others
-take the work meanwhile.
+**An upgrade stops only what it replaces,** and never all work for hours. A
+hub's upgrade no longer waits for its machines. Their agents work on while the
+hub is away, for at most 2 minutes. A release has a way back that needs no
+backup, apart from a break that cannot wait, which a person starts. Machines are
+replaced one at a time, and the others take the work meanwhile.
 
 Evergreen raises the price of a stolen signing key: a forged release would no
 longer wait for a person. [The design](../../design/releases.md#evergreen) says

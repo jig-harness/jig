@@ -376,6 +376,13 @@ however long the hub is away. Approvals and answers wait for the hub. GitHub's
 messages are fetched from its log afterwards, or the hub reads the issues and
 pull requests again. Open pages connect again by themselves.
 
+The new hub renews leases at once. The
+[quarantine](../packages/hub/README.md#opening-recovered-storage) of six minutes,
+which refuses that, belongs to a hub's very first start and to a restore. It also
+follows an unproven handover in a
+[signed transition](#what-stays-of-the-signed-transitions), but not a restart on
+the same database and log.
+
 Tests cover leases and finished results over a restart, and an open dashboard.
 None covers an agent that works through the restart to its end.
 
@@ -385,8 +392,8 @@ which checks the whole recovery log twice, and the log grows. Three changes keep
 it short:
 
 - **Default:** the new release checks the log while the old hub still serves, as
-  `backup` does already for a database in a file. In the stop it checks only what came since. The full
-  check runs once more after the start.
+  `backup` does already for a database in a file. In the stop it checks only what
+  came since. The full check runs once more after the start.
 - **Default:** before a planned stop the hub renews the leases for 15 minutes
   instead of five. That takes a minute, and every dispatcher accepts it. The
   price: a machine that dies in that time holds its work that much longer.
@@ -505,8 +512,9 @@ keeps the old set and tells a person which release still reads that work.
 
 **Until the journal says its form,** that check has nothing to compare.
 **Default:** when the dispatchers differ, `jig` then neither switches nor goes
-back while work waits in the journal. It shows what waits, and the person lets it go out first. That includes
-results that wait for an approval, as in today's switch.
+back while work waits in the journal. It shows what waits, and the person lets it
+go out first. That includes results that wait for an approval, as in today's
+switch.
 
 The way back has the same limit. When the kept set is too old to read the
 journal, `jig` does not switch to it and tells the person which newer release to
@@ -938,7 +946,9 @@ the first publication is a decision of the owner after it, made by
 
 **After it**
 
-1. Evergreen, on the parts of an update that is started from the hub.
+1. Evergreen, on the parts of an update that is started from the hub: the
+   setting, the day's wait, the time window, the updater on the hub's machine, and
+   the message to the maintainers for each release that appears.
 2. The maintainers' hosts move to published builds.
 3. The dashboard changes without a restart of the hub.
 4. Two dispatchers side by side during an update.
