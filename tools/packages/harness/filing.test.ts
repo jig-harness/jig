@@ -332,7 +332,7 @@ describe("the request that creates the issue", () => {
     };
     personal([]);
     for (const labels of [[], ["area:app"]])
-      expect(await create(labels)).toContain("does not say whether acme");
+      expect(await create(labels)).toContain("says nothing of this owner");
     // Where the operator says that there is no registry, the text takes rights away and gives none.
     personal([{ forgeId: "github.com", owner: "acme", ownerId: "9001" }]);
     expect(await create(["hub:routine"])).toContain("is set by hand only");
