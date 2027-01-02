@@ -647,19 +647,25 @@ describe.skipIf(
     });
   });
 
-  test.concurrent("a damaged set is named with the command that repairs it, and then the upgrade goes on", async () => {
-    using m = await onTwo();
-    const file = join(m.record().dispatcher.path, "main.js");
-    chmodSync(file, 0o644);
-    writeFileSync(file, "changed\n");
-    m.show("stable", { release: m.publish("three", 3) });
-    const ran = await upgrade(m);
-    expectSpawnExitNot(ran, 0);
-    expect(m.record().sequence).toBe(2);
-    expect(ran.stderr).toContain("Make it whole with `jig upgrade 2`");
-    await expectUpgraded(m, 2, "2");
-    await expectUpgraded(m, 3);
-  });
+  test.concurrent.each([
+    ["dispatcher", "main.js"],
+    ["plugin", ".claude-plugin/plugin.json"],
+  ] as const)(
+    "a damaged %s is named with the command that repairs it, and then the upgrade goes on",
+    async (part, name) => {
+      using m = await onTwo();
+      const file = join(m.record()[part].path, name);
+      chmodSync(file, 0o644);
+      writeFileSync(file, "changed\n");
+      m.show("stable", { release: m.publish("three", 3) });
+      const ran = await upgrade(m);
+      expectSpawnExitNot(ran, 0);
+      expect(m.record().sequence).toBe(2);
+      expect(ran.stderr).toContain("Make it whole with `jig upgrade 2`");
+      await expectUpgraded(m, 2, "2");
+      await expectUpgraded(m, 3);
+    },
+  );
 
   describe("the folder for downloads", () => {
     test.concurrent("a link in its place is refused, and nothing behind it is touched", async () => {
