@@ -113,7 +113,6 @@ export interface GuardPlace {
   ) => Outcome<Admission>;
 }
 
-/** Proves every act again and remembers what each repository was when it was first proven. */
 /** What a managed repository means for an act: nearly always a refusal; a filing is judged by what it holds. */
 const managedTargetsFor = (step: FilingStep | undefined): ManagedTargets =>
   step === undefined ? "refuse" : "report";
@@ -133,6 +132,7 @@ async function filed(
   return problem;
 }
 
+/** Proves every act again and remembers what each repository was when it was first proven. */
 class Publisher {
   readonly #at: GuardPlace;
   readonly #memory: VerifierMemory = new Map();

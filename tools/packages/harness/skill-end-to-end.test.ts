@@ -408,6 +408,20 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         expect(written).toEqual([]);
       }, 60_000);
 
+      test("a create that fails is sent once and says why, and a new one files", async () => {
+        failing = "TrackerCreate";
+        const failed = await create();
+        expectSpawnExitNot(failed, 0);
+        expect(failed.stderr).toContain("the forge failed");
+        expect(failed.stderr).not.toContain(MANAGED);
+        expect(written).toEqual(["TrackerCreate"]);
+        expect(sent).toEqual([]);
+
+        failing = undefined;
+        expectSpawnExit(await create(), 0, "filing again");
+        expect(sent).toHaveLength(1);
+      }, 60_000);
+
       test("a relation that fails leaves one issue and is named", async () => {
         failing = "TrackerAddBlockedBy";
         const half = await create({ blockedBy: ["#1"], related: ["#2"] });

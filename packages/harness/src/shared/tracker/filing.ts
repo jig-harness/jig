@@ -22,7 +22,12 @@ export interface FilingStep {
   readonly filing: Filing;
   /** The input of the request that creates the issue; none for a relation. */
   readonly input: Readonly<Record<string, unknown>> | undefined;
-  /** Uses the step up: the same request is no part of the filing again. */
+  /**
+   * Uses the step up, before the request is sent: the same request is no part
+   * of the filing again, however it ends. A write is never repeated on its own,
+   * since one without an answer may have landed. Whoever wants to try again
+   * starts a new filing.
+   */
   readonly take: () => void;
 }
 
@@ -97,12 +102,15 @@ export class Filing {
 
 const filings = new AsyncLocalStorage<Filing>();
 
+const stepIn = (filing: Filing, mutation: Publication["mutation"]) =>
+  filing.stepOf(mutation);
+
 /** The step that `mutation` is of the filing the caller is part of, or nothing. */
 export function filingStep(
   mutation: Publication["mutation"],
 ): FilingStep | undefined {
-  const filing: Filing | undefined = filings.getStore();
-  return filing?.stepOf(mutation);
+  const filing = filings.getStore();
+  return filing === undefined ? undefined : stepIn(filing, mutation);
 }
 
 /** Runs `file` as the calls of `filing`. */
