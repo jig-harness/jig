@@ -1,7 +1,7 @@
 // Scope: the card of a task and what the page keeps of it: *Done* and words
 // under one key, what a refusal and a lost reply leave, a task revised or
 // opened again under the person's eyes, the ticks, and steps that are only text.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import type { TaskCard, TasksListed } from "@jig/protocol/task-calls";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
@@ -103,7 +103,12 @@ async function opened(
   pages.push(tasks);
   const panel = new TaskPanel(tasks);
   document.body.replaceChildren(panel.root);
-  tasks.subscribe(() => panel.update(state, askId));
+  let shown = askId;
+  const show = (id: string) => {
+    shown = id;
+    panel.update(state, shown);
+  };
+  tasks.subscribe(() => show(shown));
   const part = <T extends Element>(selector: string) => {
     const found = panel.root.querySelector<T & Element>(selector);
     if (!found) throw new Error(`no ${selector}`);
@@ -114,6 +119,7 @@ async function opened(
     sent,
     tasks,
     panel,
+    show,
     part,
     status: () => part(".decision-status").textContent,
     done: () => part<HTMLButtonElement>('[data-focus="task-done"]'),
@@ -139,7 +145,7 @@ async function opened(
     },
   };
   await page.live();
-  panel.update(state, askId);
+  show(askId);
   return page;
 }
 
@@ -310,6 +316,65 @@ test("the second in which a new version rests is not held against another task",
   page.panel.update(state, askId);
   expect(isOff()).toBe(true);
   await page.alive();
+});
+
+test("the second in which a new version rests belongs to its own task alone", async () => {
+  const [other, third] = ["8", "9"].map((one) => `ask_${one.repeat(32)}`) as [
+    string,
+    string,
+  ];
+  const page = await opened();
+  const isOff = () => page.done().hasAttribute("aria-disabled");
+  const unchanged = { ...task, askId: third, number: 3 };
+  page.hub.list = lists([
+    task,
+    { ...task, askId: other, number: 2 },
+    unchanged,
+  ]);
+  await page.live();
+  page.show(other);
+  await page.press("step 0");
+  page.show(askId);
+  page.hub.list = lists([
+    revised,
+    { ...revised, askId: other, number: 2 },
+    unchanged,
+  ]);
+  await page.live();
+  const press = (focus: string) =>
+    page.part<HTMLElement>(`[data-focus="${focus}"]`).click();
+  // The seconds pass on a clock of their own, so each can be looked at between
+  // its end and the other's.
+  jest.useFakeTimers();
+  try {
+    press("look-now");
+    expect(isOff()).toBe(true);
+    page.show(third);
+    expect(isOff()).toBe(false);
+    jest.advanceTimersByTime(600);
+    // The other one's new version begins a second of its own, which doesn't
+    // end that of the first.
+    page.show(other);
+    press("look-now");
+    expect(isOff()).toBe(true);
+    page.show(askId);
+    expect(isOff()).toBe(true);
+    press("task-done");
+    expect(page.sent).toEqual([]);
+    jest.advanceTimersByTime(400);
+    expect(isOff()).toBe(false);
+    // Nor does the end of the first one's second end the other's.
+    page.show(other);
+    expect(isOff()).toBe(true);
+    press("task-done");
+    expect(page.sent).toEqual([]);
+    jest.advanceTimersByTime(599);
+    expect(isOff()).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(isOff()).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("Done for words that changed a moment ago is refused, and says that nothing counts", async () => {
