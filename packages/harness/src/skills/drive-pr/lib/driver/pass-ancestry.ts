@@ -84,7 +84,14 @@ export function cgroupOf(dir: string): string | undefined {
   return path;
 }
 
+/** The real user a process runs as, which its entry's owner need not tell. */
+export function realUidOf(dir: string): number | undefined {
+  const uid = /^Uid:\s+(\d+)/m.exec(procFile(dir, "status") ?? "")?.[1];
+  return uid === undefined ? undefined : comparableTicks(uid);
+}
+
 type Link = { dir: string; stat: ProcStat };
+type Placed = { uid: number | undefined; cgroup: string | undefined };
 export interface PassEvidence {
   start: number;
   ancestors: readonly number[];
@@ -138,6 +145,52 @@ function stable(links: readonly Link[]): boolean {
     .every((link) => sameLink(link.stat, readStat(link.dir)));
 }
 
+/** Whether `child` is `daemon`'s own process: the same user, not `own`, in the same cgroup. */
+function runByDaemon(child: Placed, daemon: Placed, own: number): boolean {
+  return (
+    daemon.uid !== undefined &&
+    daemon.uid !== own &&
+    child.uid === daemon.uid &&
+    child.cgroup === daemon.cgroup
+  );
+}
+
+/**
+ * Whether the last of `links`, a driver's ancestor older than the pass, is
+ * another user's daemon that runs the candidate's branch itself, as a remote
+ * access service runs one login beside another. No cgroup there may be the
+ * pass's or in this user's service manager; all is read again at the end.
+ */
+function branchOfSharedDaemon(
+  links: readonly Link[],
+  { cgroup: passCgroup }: PassEvidence,
+): boolean {
+  const own = process.getuid?.();
+  if (own === undefined || passCgroup === undefined) return false;
+  const read = (): Placed[] =>
+    links.map(({ dir }) => ({ uid: realUidOf(dir), cgroup: cgroupOf(dir) }));
+  const before = read();
+  const [daemon, child] = before.toReversed();
+  if (!daemon || !child) return false;
+  const outside = ({ uid, cgroup }: Placed): boolean =>
+    uid !== undefined &&
+    cgroup !== undefined &&
+    cgroup !== passCgroup &&
+    !cgroup.split("/").includes(`user@${own}.service`);
+  return (
+    runByDaemon(child, daemon, own) &&
+    before.every(outside) &&
+    stable(links) &&
+    JSON.stringify(read()) === JSON.stringify(before)
+  );
+}
+
+/** What `links` prove that end at `pid`, a process older than the pass. */
+const belowOlder = (links: readonly Link[], pass: PassEvidence, pid: number) =>
+  pass.ancestors.includes(pid)
+    ? branchOfSharedDaemon(links, pass)
+    : stable(links);
+
 /**
  * Whether the candidate's ancestry proves it is not a pass process. Linux
  * reparents an orphan only to a living ancestor it was born under, so every
@@ -148,7 +201,8 @@ function stable(links: readonly Link[]): boolean {
  * environment lacks the pass token. The latter is the test the scan already
  * applies to every readable process, and what it starts inherits that
  * environment. A recorded ancestor of the driver could have adopted a pass
- * descendant, so reaching one first proves nothing. A different cgroup or a
+ * descendant, so reaching one first proves nothing, unless it is a shared
+ * daemon and the branch its own (`branchOfSharedDaemon`). A different cgroup or a
  * PID namespace below this scan's is not that proof either: a helper the
  * pass starts can move itself or its child between cgroups and create a PID
  * namespace for its own children, so neither identifies the pass, and a
@@ -177,12 +231,12 @@ export function rootedOutsidePass(
       childStart === undefined ||
       parentStart > childStart ||
       links.some((link) => link.dir === parentDir) ||
-      (pass.pgid !== undefined && parent.pgrp === pass.pgid) ||
-      pass.ancestors.includes(child.ppid)
+      parent.pgrp === pass.pgid ||
+      (parentStart >= pass.start && pass.ancestors.includes(child.ppid))
     )
       return false;
     links.push({ dir: parentDir, stat: parent });
-    if (parentStart < pass.start) return stable(links);
+    if (parentStart < pass.start) return belowOlder(links, pass, child.ppid);
     const environment = linkEnvironment(parentDir, pass.entry);
     if (environment === "pass") return false;
     if (environment === "free")
