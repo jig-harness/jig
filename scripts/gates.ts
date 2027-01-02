@@ -60,6 +60,7 @@ import type { Plan } from "./gates-scope.ts";
 import { scopeStages } from "./gates-stage-scope.ts";
 import { checkWorkflowSafety } from "./check-workflow-safety.ts";
 import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
+import { checkReleaseSigning } from "./check-release-signing.ts";
 import { checkPackageShards } from "./check-package-shards.ts";
 import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
 import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
@@ -261,6 +262,7 @@ export const CHECKS: Stage[] = [
   check("check-licences.ts", checkLicences),
   check("check-workflow-safety.ts", checkWorkflowSafety),
   check("check-workflow-conventions.ts", checkWorkflowConventions),
+  check("check-release-signing.ts", checkReleaseSigning),
   check("check-package-shards.ts", checkPackageShards),
   check("check-schedules-declared.ts", checkSchedulesDeclared),
   check("check-nightly-baseline.ts", checkNightlyBaseline),
