@@ -41,7 +41,7 @@ function countsCheck(
         id: COUNTS,
         status: "fail",
         detail: `${problem.reason.replace(/\.$/, "")}. It keeps working until it is replaced`,
-        fix: "jig upgrade",
+        fix: "jig upgrade, or jig rollback when no newer release is there",
       };
 }
 

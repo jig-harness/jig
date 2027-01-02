@@ -213,6 +213,6 @@ export function notNewer(
   return declined(
     signer === undefined || signer.ok
       ? `${not}. Only jig rollback returns to an earlier one`
-      : `${not}, which is signed with a withdrawn key and may be forged. Trust nothing on this machine that it could reach. Set the machine up anew with the install command`,
+      : `${not}, which is signed with a withdrawn key and may be forged. Trust nothing on this machine that it could reach. Set the machine up anew, and only then install jig on it`,
   );
 }

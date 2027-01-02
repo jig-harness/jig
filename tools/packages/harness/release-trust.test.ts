@@ -102,6 +102,10 @@ describe("a signed line", () => {
     ["a reason that ends its line", { reason: "a\nb" }],
     ["a reason that colours the terminal", { reason: "\u001b[31mred" }],
     ["a reason that turns the text around", { reason: "a\u202Eb" }],
+    [
+      "a reason that smears over other lines",
+      { reason: `a${"\u0301".repeat(5)}` },
+    ],
     ["a day that is none", { date: "2027-02-30" }],
     ["number 0", { number: 0 }],
     ["a release twice", { releases: [release(3), release(3, "b")] }],
@@ -198,6 +202,55 @@ describe("what a machine has seen", () => {
     );
     expect(again.seen.withdrawals).toEqual([notice]);
   });
+
+  test("a withdrawal that can never count again is not kept", () => {
+    const thief = Array.from({ length: 5 }, (_, at) =>
+      withdrawal([release(50 + at)], main),
+    );
+    const before = value(
+      learn(day1(), { ...none, withdrawals: thief.slice(0, 2) }, "channel"),
+    );
+    expect(before.seen.withdrawals).toHaveLength(2);
+    const next = { main: makeKeys(), spare: makeKeys() };
+    const own = withdrawal([release(3)], next.main);
+    const keyChanges = [keyChange(1, main, next, spare)];
+    const after = value(
+      learn(before, { keyChanges, withdrawals: [...thief, own] }, "channel"),
+    );
+    expect(after.seen.withdrawals).toEqual([own]);
+    // The thief writes the channel once more, and a folder says it too.
+    for (const source of ["channel", "folder"] as const)
+      expect(
+        value(
+          learn(after, { keyChanges, withdrawals: [...thief, own] }, source),
+        ).seen.withdrawals,
+      ).toEqual([own]);
+  });
+
+  test("a line of a later form names a way that works on an installed machine", () => {
+    const later = withdrawal([release(3)], main).replace(
+      "jig-withdrawal/v1",
+      "jig-withdrawal/v2",
+    );
+    expect(
+      reasonOf(learn(day1(), { ...none, withdrawals: [later] }, "channel")),
+    ).toMatch(/has form 2.*jig uninstall --machine --yes, then the install/);
+  });
+
+  test("nothing is learnt that could not be read again", () => {
+    const many = Array.from({ length: 11_000 }, (_, at) =>
+      withdrawal(
+        Array.from({ length: 64 }, (_, each) => release(at * 64 + each + 1)),
+        main,
+      ),
+    );
+    const reason = reasonOf(
+      learn(day1(), { ...none, withdrawals: many }, "folder"),
+    );
+    expect(reason).toContain(
+      "more key changes and withdrawals than this machine can keep",
+    );
+  }, 60_000);
 
   test("the clock of the warning: 14 days to the millisecond, and a clock that was wrong", () => {
     const DAY = 24 * 60 * 60_000;

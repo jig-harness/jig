@@ -155,13 +155,19 @@ function countChanges({ steps, cut }: Rig): void {
   }
 }
 
-/** Sends every request to the server of the test. Anything but TLS is refused, as no release is read without it. */
-function ask(web: string): void {
+/**
+ * Sends every request to the server of the test. Anything but TLS is refused, as
+ * no release is read without it. `isWhole`: an answer is handed on in one piece,
+ * since each piece is written by itself and a counted step must not depend on
+ * how many of them the network made.
+ */
+function ask(web: string, isWhole: boolean): void {
   const real = globalThis.fetch;
-  const asked = (input: string | URL | Request, init?: RequestInit) => {
+  const asked = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     assert.equal(url.protocol, "https:", `asked ${url.href}`);
-    return real(`${web}/${url.host}${url.pathname}`, init);
+    const answer = await real(`${web}/${url.host}${url.pathname}`, init);
+    return isWhole ? new Response(await answer.arrayBuffer(), answer) : answer;
   };
   globalThis.fetch = Object.assign(asked, real);
 }
@@ -187,7 +193,8 @@ if (import.meta.main) {
   const rig = rigIn(rigFile);
   const { nowMs, jumpMs = 0, web } = rig;
   let readings = 0;
-  if (web !== undefined) ask(web);
+  if (web !== undefined)
+    ask(web, rig.count !== undefined || rig.cut !== undefined);
   if (nowMs !== undefined)
     Object.assign(Temporal.Now, {
       instant: () =>

@@ -6,8 +6,11 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -236,13 +239,13 @@ describe.skipIf(
       await expectUpgraded(m, 3);
     });
 
-    test.concurrent("a file with another size than the list says", async () => {
+    test.concurrent("a file that is shorter than the list says", async () => {
       using m = await onTwo();
       m.show("stable", { release: m.publish("three", 3) });
       m.setFaults([
         {
           path: "jig-plugin.tar",
-          change: (bytes) => Buffer.concat([bytes, bytes]),
+          change: (bytes) => bytes.subarray(0, -1),
         },
       ]);
       await expectRefused(
@@ -594,6 +597,49 @@ describe.skipIf(
     });
   });
 
+  describe("the folder for downloads", () => {
+    test.concurrent("a link in its place is refused, and nothing behind it is touched", async () => {
+      using m = await onTwo();
+      const mine = m.at("mine");
+      mkdirSync(mine);
+      writeFileSync(join(mine, "photo"), "mine");
+      rmSync(join(m.harness, "downloads"), { recursive: true, force: true });
+      symlinkSync(mine, join(m.harness, "downloads"));
+      expectSpawnExit(await upgrade(m), 0, "nothing to download");
+      expect(readdirSync(mine)).toEqual(["photo"]);
+      m.show("stable", { release: m.publish("three", 3) });
+      const ran = await upgrade(m);
+      expectSpawnExitNot(ran, 0);
+      expect(ran.stderr).toContain("is not a folder of its own");
+      expect(readdirSync(mine)).toEqual(["photo"]);
+      expect(m.record().sequence).toBe(2);
+    });
+
+    test.concurrent("only what a download left there goes", async () => {
+      using m = await onTwo();
+      const folder = join(m.harness, "downloads");
+      mkdirSync(join(folder, "release-cut"), { recursive: true });
+      writeFileSync(join(folder, "mine"), "mine");
+      expectSpawnExit(await upgrade(m), 0);
+      expect(m.downloads()).toEqual(["mine"]);
+    });
+
+    test.concurrent("a file is read no further than the size that the list names", async () => {
+      using m = await onTwo();
+      m.show("stable", { release: m.publish("three", 3) });
+      m.setFaults([
+        {
+          path: "vthree/jig-plugin.tar",
+          change: (bytes) => Buffer.concat([bytes, Buffer.from("x")]),
+        },
+      ]);
+      await expectRefused(
+        m,
+        /jig-plugin\.tar \((\d+) bytes in the signed list\) exceeds maximum size/,
+      );
+    });
+  });
+
   describe("what was seen is never forgotten", () => {
     test.concurrent("a withdrawal is learnt also when the channel shows no list", async () => {
       using m = await onTwo();
@@ -651,7 +697,8 @@ describe.skipIf(
       const next = changeFrom(1, m.main, m.spare, [m.named(three)]);
       m.show("stable", { keyChanges: [next.line], withdrawals: [] });
       await expectUpgraded(m, 3);
-      expect(m.seen().withdrawals).toEqual([notice]);
+      // It can never count again, so it is not kept either.
+      expect(m.seen().withdrawals).toEqual([]);
       // Signed again with the new key it counts.
       m.show("stable", {
         withdrawals: [withdrawal([m.named(three)], next.main)],
@@ -873,7 +920,7 @@ describe.skipIf(
     const ran = await m.jig(["doctor"]);
     expectSpawnExitNot(ran, 0);
     expect(ran.stdout).toMatch(
-      /FAIL {2}trust:release: release 2 was withdrawn on 2027-02-01: It loses results\. It keeps[\s\S]*fix: jig upgrade/,
+      /FAIL {2}trust:release: release 2 was withdrawn on 2027-02-01: It loses results\. It keeps[\s\S]*fix: jig upgrade, or jig rollback when no newer release is there/,
     );
     expectSpawnExit(await m.jig(["verify", "--managed"]), 0);
     m.show("stable", { release: m.publish("three", 3) });

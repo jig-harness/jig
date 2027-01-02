@@ -6,6 +6,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -22,7 +23,7 @@ import {
 } from "../manifest.ts";
 import { harnessDir, type InstallationRecord } from "../record.ts";
 import { errorName, declined, ok, type Outcome, refuse } from "../refusal.ts";
-import { holdInstallLock, installLockFile } from "../switch/lock.ts";
+import { holdInstallLock } from "../switch/lock.ts";
 import { downloadFile } from "./channel.ts";
 
 /** Where releases are downloaded to. */
@@ -74,17 +75,24 @@ function filesFor(
   return ok([program.value, ...plugin.files, ...dispatcher.files]);
 }
 
-/** Removes what downloads left that were killed. The caller holds the lock of `dir`. */
+/** How the folder of one download begins. */
+const ONE = "release-";
+
+/** Whether `dir` is a folder itself. Behind a link somebody else's files may lie. */
+const isFolder = (dir: string): boolean =>
+  lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+
+/** Removes what downloads left that were killed, and nothing else. The caller holds the lock of `dir`. */
 function clear(dir: string): void {
   for (const left of readdirSync(dir))
-    if (join(dir, left) !== installLockFile(dir))
+    if (left.startsWith(ONE))
       rmSync(join(dir, left), { recursive: true, force: true });
 }
 
 /** The same when nothing is downloaded, unless another command downloads now. */
 export async function clearDownloads(home: string): Promise<void> {
   const dir = downloadsDir(home);
-  if (!existsSync(dir)) return;
+  if (!isFolder(dir)) return;
   const lock = await holdInstallLock(dir);
   if (!lock.ok) return;
   using _held = lock.value;
@@ -119,6 +127,11 @@ export async function withDownloaded<T>(
   } catch (error) {
     return unwritable(dir, error);
   }
+  if (!isFolder(dir))
+    return refuse(
+      "invalid-request",
+      `${dir} is not a folder of its own, so it is left alone; remove it and try again. Nothing was installed`,
+    );
   // The lock of this folder alone: nothing else waits for a slow network.
   const lock = await holdInstallLock(dir);
   if (!lock.ok)
@@ -129,7 +142,7 @@ export async function withDownloaded<T>(
   using _held = lock.value;
   try {
     clear(dir);
-    const folder = mkdtempSync(join(dir, "release-"));
+    const folder = mkdtempSync(join(dir, ONE));
     try {
       writeFileSync(join(folder, "manifest.json"), bytes, { flag: "wx" });
       for (const file of files.value) {

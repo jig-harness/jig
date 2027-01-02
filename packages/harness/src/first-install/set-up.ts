@@ -124,6 +124,10 @@ const requestFor = (
   programs: { [harness]: program },
 });
 
+/** What another program said of itself, as one short piece of plain text. */
+const plain = (said: string | undefined): string | undefined =>
+  said?.replace(/[\p{C}\p{Zl}\p{Zp}\p{M}]/gu, "").slice(0, 200);
+
 function agentTools(channel: Channel): readonly AgentTool[] {
   return TOOL_IDS.flatMap((id) => {
     const harness = updatable(id);
@@ -139,8 +143,8 @@ function agentTools(channel: Channel): readonly AgentTool[] {
         id,
         harness,
         program,
-        version: found?.version,
-        follows: found?.follows,
+        version: plain(found?.version),
+        follows: plain(found?.follows),
       },
     ];
   });
@@ -351,7 +355,12 @@ export async function firstInstall(
   );
   if (!installed.ok) {
     if (newBun !== undefined) removeBun(place.home, true);
-    return refused(installed);
+    const code = refused(installed);
+    for (const { id } of ready)
+      process.stderr.write(
+        `jig: ${updatable(id) ?? id} keeps the plugin ${PLUGIN_ID}, which it added or updated before this. The same install command goes on from there\n`,
+      );
+    return code;
   }
   const { record, jobs } = installed.value;
   const { printResults } = await import("../machine-files.ts");

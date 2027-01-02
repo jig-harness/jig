@@ -21,13 +21,13 @@ import { type Form, readSignedLine, type SignedLine } from "./signed-line.ts";
 const RELEASE = open({ sequence: whole(1), digest: text(DIGEST) });
 export type NamedRelease = Read<typeof RELEASE>;
 
-/** What a person wrote, which is shown as it is: no character that moves, hides or ends text. */
+/** What a person wrote, which is shown as it is: no character that moves, hides or ends text, and no pile of marks that covers other lines. */
 const reason = that(
   (value): value is string =>
     typeof value === "string" &&
     value.trim() !== "" &&
     value.length <= 300 &&
-    !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u.test(value),
+    !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]|\p{M}{5}/u.test(value),
 );
 
 /** Releases, each number once. */
@@ -189,17 +189,17 @@ export function withdrawalsIn(
   trust: Trust,
   lines: readonly string[],
 ): Outcome<readonly Withdrawal[]> {
-  const read: Withdrawal[] = [];
+  const read = new Map<string, Withdrawal>();
   for (const line of lines) {
     const one = readSignedLine(line, WITHDRAWAL, (id) =>
       trust.everKnown.get(id),
     );
     if (!one.ok) return one;
-    if (read.some(({ digest }) => digest === one.value.digest))
+    if (read.has(one.value.digest))
       return declined("a withdrawal stands twice in one file");
-    read.push(one.value);
+    read.set(one.value.digest, one.value);
   }
-  return ok(read);
+  return ok([...read.values()]);
 }
 
 /** Whether a withdrawal counts: one of the two keys in force signed it. */

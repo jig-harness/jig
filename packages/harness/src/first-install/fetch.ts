@@ -6,6 +6,7 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -23,7 +24,7 @@ import {
   type Outcome,
   refuse,
 } from "../refusal.ts";
-import { installLockFile } from "../switch/lock.ts";
+import { holdInstallLock, installLockFile } from "../switch/lock.ts";
 import { removeEmpty } from "../switch/remove.ts";
 import { type SignedList, signedList } from "../trust/believe.ts";
 import {
@@ -147,31 +148,35 @@ function fileIn(folder: string, name: string): Outcome<Buffer> {
   }
 }
 
-/** Holds the program in a carried folder to the list. It checks the other files itself when it installs them. */
-function programIn(
+/**
+ * A copy of the program in a carried folder, held to the list. What is checked
+ * is what runs: others may be able to write to that folder, and this script's
+ * own is private. The program checks the other files when it installs them.
+ */
+function programFrom(
   folder: string,
   manifest: ReleaseManifest,
   platform: string,
-): Outcome<void> {
+): Outcome<string> {
   const file = programFile(manifest, platform);
   if (!file.ok) return file;
   const bytes = fileIn(folder, file.value.name);
   if (!bytes.ok) return bytes;
-  return digestOf(bytes.value) === file.value.digest
-    ? ok(undefined)
-    : declined(
-        `${file.value.name} was changed: it is not the file that the signed list names`,
-      );
+  if (digestOf(bytes.value) !== file.value.digest)
+    return declined(
+      `${file.value.name} was changed: it is not the file that the signed list names`,
+    );
+  const copy = resolve("jig");
+  writeFileSync(copy, bytes.value, { flag: "wx", mode: 0o755 });
+  return ok(copy);
 }
 
-/** Has the checked `jig` in `folder` ask its questions and install itself. */
+/** Has the checked `program` ask its questions and install the release in `folder`. */
 async function hand(
+  program: string,
   folder: string,
   { mainKey, spareKey, channel, from, rest }: Asked,
-  platform: string,
 ): Promise<number> {
-  const program = join(folder, `jig-${platform}`);
-  chmodSync(program, 0o755);
   const started = Bun.spawn(
     [
       program,
@@ -186,16 +191,19 @@ async function hand(
   return started.exited;
 }
 
-/** Takes away the empty folders of a first install that came to nothing. */
-function sweep(home: string): void {
-  const downloads = downloadsDir(home);
-  if (existsSync(downloads))
-    rmSync(installLockFile(downloads), { force: true });
-  removeEmpty(downloads);
-  if (existsSync(recordPath(home))) return;
-  const dir = harnessDir(home);
-  if (existsSync(dir)) rmSync(installLockFile(dir), { force: true });
-  removeEmpty(dir);
+/** Takes away the empty folders of a first install that came to nothing. One that another command holds stays, with its lock. */
+async function sweep(home: string): Promise<void> {
+  for (const dir of [downloadsDir(home), harnessDir(home)]) {
+    if (dir === harnessDir(home) && existsSync(recordPath(home))) return;
+    const found = lstatSync(dir, { throwIfNoEntry: false });
+    if (found === undefined) continue;
+    if (!found.isDirectory()) return;
+    const lock = await holdInstallLock(dir);
+    if (!lock.ok) return;
+    using _held = lock.value;
+    rmSync(installLockFile(dir), { force: true });
+    removeEmpty(dir);
+  }
   removeEmpty(home);
 }
 
@@ -225,16 +233,21 @@ async function main(args: readonly string[]): Promise<number> {
   );
   const { from } = request;
   if (from !== undefined) {
-    const program = programIn(from, manifest, platform);
-    if (program.ok) return hand(from, request, platform);
+    const program = programFrom(from, manifest, platform);
+    if (program.ok) {
+      const code = await hand(program.value, from, request);
+      await sweep(home);
+      return code;
+    }
     refused(program.reason);
     return exitCodeOf(program.code);
   }
   // Ends by the same signal once nothing is left, so that the script sees it.
+  // A signal is handled only while the download waits for the network, and then
+  // this process holds the folder.
   const stop = (signal: NodeJS.Signals) => {
     rmSync(downloadsDir(home), { recursive: true, force: true });
-    sweep(home);
-    process.kill(process.pid, signal);
+    void sweep(home).finally(() => process.kill(process.pid, signal));
   };
   for (const signal of STOPS) process.once(signal, stop);
   const done = await withDownloaded(
@@ -255,10 +268,12 @@ async function main(args: readonly string[]): Promise<number> {
         join(folder, WITHDRAWALS_FILE),
         published.withdrawals.join(""),
       );
-      return ok(await hand(folder, request, platform));
+      const program = join(folder, `jig-${platform}`);
+      chmodSync(program, 0o755);
+      return ok(await hand(program, folder, request));
     },
   );
-  sweep(home);
+  await sweep(home);
   if (done.ok) return done.value;
   process.stderr.write(`jig: ${done.reason}\n`);
   return exitCodeOf(done.code);

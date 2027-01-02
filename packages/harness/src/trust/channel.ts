@@ -109,10 +109,15 @@ export async function downloadFile(
       "dependency-unavailable",
       `the release does not say where ${name} is published, so it installs only from a folder: jig upgrade --release <folder>`,
     );
-  const got = await streamDownload(url, path, false, FILE_MS, name, [
-    new URL(url).hostname,
-    ...FILE_HOSTS,
-  ]);
+  const got = await streamDownload(
+    url,
+    path,
+    false,
+    FILE_MS,
+    `${name} (${size} bytes in the signed list)`,
+    [new URL(url).hostname, ...FILE_HOSTS],
+    size,
+  );
   if (!got.ok) return got;
   return got.value === size
     ? ok(undefined)

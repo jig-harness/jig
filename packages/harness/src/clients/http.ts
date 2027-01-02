@@ -187,13 +187,14 @@ async function writeResponseStream(
   },
   fd: number,
   what: string,
+  maxBytes: number,
 ): Promise<Outcome<number>> {
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done || value === undefined) return ok(total);
     total += value.byteLength;
-    if (total > MAX_DOWNLOAD_BYTES) {
+    if (total > maxBytes) {
       await reader.cancel();
       return refuse(
         "authority-unverified",
@@ -214,6 +215,7 @@ export async function streamDownload(
   timeoutMs: number,
   what: string,
   allowedHosts?: readonly string[],
+  maxBytes = MAX_DOWNLOAD_BYTES,
 ): Promise<Outcome<number>> {
   const fetched = await fetchValidated(
     rawUrl,
@@ -235,7 +237,7 @@ export async function streamDownload(
       declared !== null && /^\d+$/.test(declared)
         ? Number(declared)
         : undefined;
-    if (expectedLen !== undefined && expectedLen > MAX_DOWNLOAD_BYTES)
+    if (expectedLen !== undefined && expectedLen > maxBytes)
       return refuse(
         "authority-unverified",
         `${what} exceeds maximum size (${expectedLen} bytes)`,
@@ -244,7 +246,7 @@ export async function streamDownload(
     if (reader === undefined)
       return refuse("dependency-unavailable", `${what} download had no body`);
     fd = openSync(destPath, "wx", 0o600);
-    const written = await writeResponseStream(reader, fd, what);
+    const written = await writeResponseStream(reader, fd, what, maxBytes);
     if (!written.ok) return written;
     if (expectedLen !== undefined && written.value !== expectedLen)
       return refuse(

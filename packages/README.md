@@ -367,7 +367,8 @@ and no shell profile changes.
 When the script, a key, the list or the program of the release is refused, or the
 person says no, nothing is left behind and nothing was changed. Two things can
 still go wrong after that. The installation itself can be refused: then no
-`jig` is installed, and a plugin that an agent tool added or updated stays. Or
+`jig` is installed, and a plugin that an agent tool added or updated stays,
+which the script says. Or
 `code-stats` or a plugin fails: then `jig` stays installed, the script says what
 is missing, and it ends with an error.
 
@@ -413,13 +414,17 @@ change `jig upgrade` refuses a lower number and says so. Set the machine up
 anew.
 
 **A withdrawn release that is installed** keeps working. `jig doctor` fails
-with the reason and names `jig upgrade`, and `jig rollback` does not return to
-one.
+with the reason and names `jig upgrade`, or `jig rollback` for the time when no
+newer release is there. `jig rollback` does not return to a withdrawn one.
 
 **Without contact.** When the last successful check is more than 14 days old,
 `jig run`, `jig verify`, `jig rollback`, `jig status` and `jig doctor` say so.
-Nothing is blocked. A copy of a channel that somebody froze looks like silence
-only after those 14 days.
+Nothing is blocked. A check succeeds when the channel answers and shows
+everything that this machine has seen. So a channel that somebody froze is not
+noticed, however long it stands still: whoever can write the channel's branch,
+or a proxy that ends the encryption on a company's machine, can keep a new
+release or withdrawal from a machine. They can't bring in a release, nor take
+back what the machine has seen.
 
 **An agent tool that updated itself** does not stop an upgrade on a machine
 that follows a channel. The upgrade says so and records the program as it is.

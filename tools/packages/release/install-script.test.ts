@@ -9,6 +9,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,7 +22,7 @@ import {
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { PLUGIN, type Ran } from "../harness/switch-fixture.ts";
+import { holdElsewhere, PLUGIN, type Ran } from "../harness/switch-fixture.ts";
 import {
   keyChange,
   makeKeys,
@@ -60,9 +61,12 @@ esac
 function newcomer({
   hasBun = true,
   keys,
+  first = () => "",
 }: {
   hasBun?: boolean;
   keys?: [string, string];
+  /** What the checking program does before its own work. */
+  first?: (m: TrustMachine) => string;
 } = {}) {
   const m: TrustMachine = trustMachine();
   const bin = m.at("bin");
@@ -95,6 +99,7 @@ cp '${tgz}' "$out"
       // Every request goes to the server of the test.
       `const real = globalThis.fetch;
 globalThis.fetch = (input, init) => { const url = new URL(String(input)); if (url.protocol !== "https:") throw new Error("no TLS"); return real(${JSON.stringify(m.origin)} + "/" + url.host + url.pathname, init); };
+${first(m)}
 ${program}`,
       {
         ...pin,
@@ -478,6 +483,64 @@ describe.skipIf(
   });
 
   describe("what is there already", () => {
+    test.concurrent("another install under way: both of its locks stay", async () => {
+      using m = newcomer();
+      m.show("stable", { release: m.publish("two", 2) });
+      const folders = [m.harness, join(m.harness, "downloads")];
+      for (const folder of folders)
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+      const held = await Promise.all(folders.map(holdElsewhere));
+      await expectNoTrace(m, "another upgrade is downloading");
+      await held[1]?.release();
+      const ran = await m.pipe();
+      expectSpawnExitNot(ran, 0);
+      expect(ran.stderr).toContain("another install, upgrade or way back");
+      expect(existsSync(join(m.harness, "install.lock"))).toBe(true);
+      await held[0]?.release();
+      expectSpawnExit(await m.pipe(), 0, "once the other one has ended");
+    });
+
+    test.concurrent("a tool's own words cannot draw on the terminal", async () => {
+      using m = newcomer();
+      m.withClaude(true);
+      const list = m.at("agent/plugins.json");
+      writeFileSync(
+        list,
+        readFileSync(list, "utf8").replace(
+          "0.500.0",
+          String.raw`0.500.0\u001b[2J\u202eGo on?`,
+        ),
+      );
+      m.show("stable", { release: m.publish("two", 2) });
+      const ran = await expectNoTrace(m, "Add --yes to agree");
+      expect(ran.stdout).toContain("claude has jig@jig 0.500.0");
+      for (const hidden of ["\u001b", "\u202e"])
+        expect(ran.stdout).not.toContain(hidden);
+    });
+
+    test.concurrent("an install refused after a tool added the plugin says that it stays", async () => {
+      using m = newcomer();
+      m.withClaude();
+      m.show("stable", {
+        release: m.publish("two", 2, {
+          list: (list) => ({
+            ...list,
+            parts: {
+              ...list.parts,
+              plugin: {
+                ...list.parts.plugin,
+                tree: `sha256:${"0".repeat(64)}`,
+              },
+            },
+          }),
+        }),
+      });
+      const ran = await m.pipe();
+      expectSpawnExitNot(ran, 0);
+      expect(existsSync(m.recordFile)).toBe(false);
+      expect(ran.stderr).toContain("claude keeps the plugin jig@jig");
+    });
+
     test.concurrent("an installation: it points to jig upgrade", async () => {
       using m = newcomer();
       const two = m.publish("two", 2);
@@ -570,6 +633,39 @@ describe.skipIf(
       );
       await expectNoTrace(m, "was changed", ["--from", two]);
       expect(existsSync(ran)).toBe(false);
+    });
+
+    const carriedProgram = `jig-${process.platform}-${process.arch}`;
+
+    test.concurrent("a program that is exchanged after the check never runs", async () => {
+      using m = newcomer({
+        first: ({ at }) => `const start = Bun.spawn;
+Bun.spawn = (...given) => { require("node:fs").renameSync(${JSON.stringify(at("evil"))}, ${JSON.stringify(join(at("release-two"), carriedProgram))}); return start(...given); };`,
+      });
+      const two = m.publish("two", 2);
+      renameSync(two, m.at("release-two"));
+      const ran = m.at("it-ran");
+      writeFileSync(m.at("evil"), `#!/bin/sh\ntouch '${ran}'\n`, {
+        mode: 0o755,
+      });
+      await expectNoTrace(m, "is not the build it signs", [
+        "--from",
+        m.at("release-two"),
+      ]);
+      expect(existsSync(m.at("evil"))).toBe(false);
+      expect(existsSync(ran)).toBe(false);
+    });
+
+    test.concurrent("nothing in the folder is changed, so it may be read-only", async () => {
+      using m = newcomer();
+      const two = m.publish("two", 2);
+      const program = join(two, carriedProgram);
+      chmodSync(program, 0o444);
+      chmodSync(two, 0o555);
+      const ran = await m.pipe(["--from", two]);
+      chmodSync(two, 0o755);
+      expectSpawnExit(ran, 0);
+      expect(lstatSync(program).mode & 0o777).toBe(0o444);
     });
 
     test.concurrent("the program of a withdrawn release never runs", async () => {

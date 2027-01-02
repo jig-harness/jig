@@ -92,7 +92,7 @@ export function readSignedLine<T>(
   const other = otherNumber(form, json.value);
   if (other !== undefined)
     return declined(
-      `a ${form.what} has form ${other}, and this jig reads form ${FORMAT}: install jig anew with the install command`,
+      `a ${form.what} has form ${other}, and this jig reads form ${FORMAT}: run jig uninstall --machine --yes, then the install command`,
     );
   const file = closed({
     schema: literal(schemaOf(form)),

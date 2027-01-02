@@ -1,9 +1,9 @@
 // Scope: what this machine has seen of Jig's keys and withdrawals, kept in
 // `trust.json` beside the installation record (plugin/RECORDS.md). It holds
 // the first two keys and every signed line as it was read, so what counts is
-// worked out again from the first key at each reading. Lines are only ever
-// added: a channel that shows fewer is an old copy, and a machine forgets
-// nothing.
+// worked out again from the first key at each reading. A line goes only when it
+// can never count again: a channel that shows fewer is an old copy, and a
+// machine forgets nothing else.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DIGEST } from "../digest.ts";
@@ -40,6 +40,7 @@ export type Channel = (typeof CHANNELS)[number];
 
 /** Far above what every line of both channel files can come to. */
 const FILE_MAX = 64 * 1024 * 1024;
+const LINES_MAX = 100_000;
 /** How long a machine may be without a successful check before `jig` says so. */
 const STALE_MS = 14 * 24 * 60 * 60_000;
 /** A check that lies further ahead than this was written by a clock that was wrong. */
@@ -47,7 +48,7 @@ const AHEAD_MS = 24 * 60 * 60_000;
 
 const KEY = text(/^[A-Za-z0-9+/=]{1,512}$/);
 const LINE = text(/^[^\n]{2,1048576}\n$/);
-const LINES = listOf(LINE, 0, 100_000);
+const LINES = listOf(LINE, 0, LINES_MAX);
 const NEWEST = open({ sequence: whole(1), digest: text(DIGEST) });
 
 const SEEN = open(
@@ -132,12 +133,18 @@ export function readKnown(
     : known;
 }
 
+const fileOf = (seen: Seen): string =>
+  `${JSON.stringify({ schema: SCHEMA, ...seen }, null, 2)}\n`;
+
+/** Whether the file would still be read, with room for the newest lists and the time of a check. */
+const fits = (seen: Seen): boolean =>
+  seen.withdrawals.length <= LINES_MAX &&
+  seen.keyChanges.length <= LINES_MAX &&
+  Buffer.byteLength(fileOf(seen)) <= FILE_MAX - 4096;
+
 /** Keeps `seen`. The caller holds the install lock. */
 export const writeSeen = (home: string, seen: Seen): void =>
-  writeDurably(
-    trustPath(home),
-    `${JSON.stringify({ schema: SCHEMA, ...seen }, null, 2)}\n`,
-  );
+  writeDurably(trustPath(home), fileOf(seen));
 
 /** Both files as somebody published or carried them, line by line. */
 export interface Published {
@@ -168,7 +175,12 @@ function keyChangesFrom(
   return ok(offered.length > has.length ? offered : has);
 }
 
-/** Adds what was published to what the machine has seen, or says why it does not fit. A channel has to show everything that still counts; a folder carried by hand may be older. */
+/**
+ * Adds what was published to what the machine has seen, or says why it does
+ * not fit. A channel has to show everything that still counts; a folder carried
+ * by hand may be older. A withdrawal that no longer counts is not kept, since
+ * no key comes back: whoever holds a withdrawn key could fill the file for good.
+ */
 export function learn(
   { seen }: Known,
   published: Published,
@@ -178,30 +190,42 @@ export function learn(
   if (!keyChanges.ok) return keyChanges;
   const isChanged = keyChanges.value.length > seen.keyChanges.length;
   const offered = new Set(published.withdrawals);
-  const next = knownFrom({
+  const had = new Set(seen.withdrawals);
+  const all = knownFrom({
     ...seen,
     keyChanges: keyChanges.value,
     withdrawals: [
       ...seen.withdrawals,
-      ...published.withdrawals.filter(
-        (line) => !seen.withdrawals.includes(line),
-      ),
+      ...published.withdrawals.filter((line) => !had.has(line)),
     ],
     // Whoever stole the earlier key may have pushed these numbers up.
     newest: isChanged ? {} : seen.newest,
   });
-  if (!next.ok) return next;
+  if (!all.ok) return all;
+  const { trust } = all.value;
+  const withdrawals = all.value.withdrawals.filter((notice) =>
+    isInForce(trust, notice),
+  );
+  const next: Known = {
+    trust,
+    withdrawals,
+    seen: {
+      ...all.value.seen,
+      withdrawals: withdrawals.map(({ line }) => line),
+    },
+  };
   if (offered.size < published.withdrawals.length)
     return declined("a withdrawal stands twice in one file");
-  const missing = next.value.withdrawals.filter(
-    (notice) =>
-      isInForce(next.value.trust, notice) && !offered.has(notice.line),
-  ).length;
-  return missing > 0 && source === "channel"
-    ? declined(
-        `the channel leaves out ${missing} withdrawal${missing === 1 ? "" : "s"} that this machine has seen, so it is an old copy`,
-      )
-    : next;
+  const missing = withdrawals.filter(({ line }) => !offered.has(line)).length;
+  if (missing > 0 && source === "channel")
+    return declined(
+      `the channel leaves out ${missing} withdrawal${missing === 1 ? "" : "s"} that this machine has seen, so it is an old copy`,
+    );
+  return fits(next.seen)
+    ? ok(next)
+    : declined(
+        "there are more key changes and withdrawals than this machine can keep",
+      );
 }
 
 /** Why `list`, the newest of `channel`, is older than what this machine has read there. */
