@@ -79,7 +79,7 @@ export async function lockedFile<T>(
     throw new HubInstallError(`${dir} must be a protected lock directory`);
   const fd = openSync(
     path,
-    constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW,
+    constants.O_CREAT | constants.O_RDONLY | constants.O_NOFOLLOW,
     0o644,
   );
   const stat = fstatSync(fd);

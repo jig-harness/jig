@@ -148,8 +148,17 @@ and never shows a token.
 | A Claude sign-in is saved | Keeps it and never asks. It cannot tell whether the sign-in still works. Replace it with `--agent-token-file <file>`. |
 | The Codex sign-in has ended | Starts the device login again. |
 
-If nobody has access to the dashboard yet, each run on a terminal asks about it
-again, also after a no. In the background it then stops at that question.
+Two questions stay open after a no, and each run on a terminal asks them again:
+
+| The run asks | As long as |
+| --- | --- |
+| whether the dashboard is for you | nobody has access to it with this machine's Tailscale login |
+| whether this machine joins | this machine has no saved key for the Hub |
+
+In the background, a run stops at such a question. In a script without a
+terminal it asks nothing, and says what it left out. Once the machine has a key,
+no run asks whether it joins, also when its time at the Hub is over or somebody
+ended it there: the last step then says so.
 
 Each secret is replaced whole. When a run is stopped in between, each file holds
 the old secret or the new one, and the next run tests all of them again. An
@@ -228,6 +237,64 @@ hub allow /etc/jig/hub.json front:alice@example.com --scope /etc/jig/viewer.json
 
 [Let a viewer in](../../packages/hub/README.md#let-a-viewer-in) has every right
 that the file can name.
+
+## Let this machine join
+
+The Hub gives work only to machines that it knows. After the question about the
+dashboard, the installer asks whether this machine joins for your repository.
+No is the default, and what you typed before the question appeared doesn't
+count. Without a terminal, say it with `--join <owner/name>`, which must be the
+installer's repository.
+
+After a yes, the last step waits for the rest of the Hub's first six minutes.
+Then the agents' account asks the Hub to join, and the step shows the code and
+the fingerprints of the machine's two keys. It approves this one join, and only
+when the Hub holds the same code, the same two fingerprints and the same terms:
+this one repository, one agent at a time, without the
+[owner's chores](#owners-chores-on-an-installed-single-machine-host). This lasts
+90 days. It never approves a join that somebody else started.
+
+**Joining starts nothing.** No service runs for the agents yet, so the machine
+takes no work.
+
+This installation is for one machine. If another one is active at this Hub, the
+step names it, prints the command that ends it, and stops. It ends only what an
+earlier run of its own left behind.
+
+You may stop the step at any time, and the join stops with it. Run the same
+command again, and say yes if it asks. `/etc/jig/join.json`, which only root can
+read, says what the stopped run had asked for. The next run ends that at the Hub
+and joins again, or finishes when this machine had already saved its key. Once
+the machine has joined, each run only looks, and says until when it lasts. It
+doesn't renew the 90 days.
+
+After a no, or without a terminal and the option, this machine doesn't join. The
+installer goes on, and prints the command that lets it join later. The next run
+on a terminal asks again.
+
+**Take it back.** With `hub` from the section above, look for the machine's ID
+and end it. The Hub then gives it nothing more, and a later run of the
+installer leaves it so:
+
+```sh
+hub hosts /etc/jig/hub.json
+hub revoke /etc/jig/hub.json host <ID>
+```
+
+To let it join after that, or after the 90 days, run the command that the
+installer prints, which deletes the machine's old key. Then run the installer
+again and say yes.
+
+**If the Hub does not confirm the key,** the step says what went wrong,
+deletes nothing and stops. Look at `hub hosts /etc/jig/hub.json` first: while it
+lists this machine as active, its key is good, so keep it. Only if you set the
+Hub up anew and it doesn't list this machine, delete the old key and run the
+installer again. If another machine has joined the new Hub by then, end that one
+first.
+
+```sh
+cd / && sudo -u jig-agents -H rm -- /var/lib/jig-agents/.jig/dispatcher/hub.json
+```
 
 ## Repositories that install packages
 

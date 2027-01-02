@@ -7,6 +7,8 @@ import { settleAccess } from "./access.ts";
 import { type Accounts, accountsProblem, readAccounts } from "./accounts.ts";
 import { type Runner, runCommand } from "./commands.ts";
 import { parseRepositorySlug } from "./credentials.ts";
+import { checkJoin } from "./join-answer.ts";
+import { settleJoin } from "./join.ts";
 import { type HubInstallLayout, layoutWith, pathsOf } from "./layout.ts";
 import { readTailscale } from "./machine.ts";
 import type { HubSourceRunner } from "./source.ts";
@@ -19,22 +21,22 @@ export interface FinishOptions {
   readonly repository: string;
   /** The Tailscale name that the person confirmed as theirs, if they did. */
   readonly dashboardLogin?: string | undefined;
+  /** The repository that the person lets this machine join for, if they did. */
+  readonly join?: string | undefined;
   readonly layout?: Partial<HubInstallLayout>;
-  readonly hub?: Accounts["hub"];
+  readonly accounts?: Accounts;
   readonly runner?: Runner;
   readonly bun?: string;
 }
 
-function installedHub(
-  runner: Runner,
-  layout: HubInstallLayout,
-): Accounts["hub"] {
+function installedAccounts(runner: Runner, layout: HubInstallLayout): Accounts {
   const accounts = readAccounts(runner, layout);
   const problem = accountsProblem(layout, accounts);
   if (problem !== undefined) throw new HubInstallError(problem);
-  if (accounts.hub === undefined)
+  const { hub, agents } = accounts;
+  if (hub === undefined || agents === undefined)
     throw new HubInstallError("This machine has no installed Hub");
-  return accounts.hub;
+  return { hub, agents };
 }
 
 export async function finishSetup(options: FinishOptions): Promise<void> {
@@ -47,12 +49,14 @@ export async function finishSetup(options: FinishOptions): Promise<void> {
   await lockedFile(layout.lockFile, async () => {
     const tailscale = readTailscale(runner);
     checkDashboardLogin(tailscale, dashboardLogin);
-    const hub: HubSourceRunner = {
+    checkJoin(`${owner}/${name}`, options.join);
+    const accounts = options.accounts ?? installedAccounts(runner, layout);
+    const hub: HubSourceRunner & { layout: HubInstallLayout } = {
       installed,
       bun: options.bun ?? process.execPath,
       layout,
       paths: pathsOf(layout),
-      hub: options.hub ?? installedHub(runner, layout),
+      hub: accounts.hub,
       runner,
     };
     if (nameProblem(tailscale) === undefined)
@@ -62,5 +66,11 @@ export async function finishSetup(options: FinishOptions): Promise<void> {
         confirmed: dashboardLogin !== undefined,
         repository: `${owner}/${name}`,
       });
+    await settleJoin({
+      ...hub,
+      agents: accounts.agents,
+      confirmed: options.join !== undefined,
+      repository: `${owner}/${name}`,
+    });
   });
 }

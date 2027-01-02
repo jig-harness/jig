@@ -2,9 +2,11 @@
 // only for what is missing or refused, keeps every other saved secret, and
 // shows none. The Hub and its commands are the built programs. GitHub is a
 // server here that answers as the real one does, also when it fails, and the
-// installer runs as a process of its own, so that it can be killed.
+// installer runs as a process of its own, so that it can be killed. One machine
+// has joined that Hub, and every other one of this file has its key.
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -62,6 +64,12 @@ Nothing is missing, so there is no question.
   ok  the agents' harness is unchanged, so it was not installed again. Allowed dependency directories: none
   ok  ${SLUG} is bound and the agents' files are ready
   ok  ${ALICE} may open the dashboard from another device until `;
+
+const JOINED =
+  /\n {2}ok {2}this machine has joined for example-owner\/sample as .+, until .+ UTC\n {6}This run started no agent and no service for it\.\nthe run is over\n$/;
+const QUESTION = `This machine joins for ${SLUG}. Join? `;
+const NOBODY = "Nobody said yes, so this run joins no machine.";
+const COMPLETED = "Nothing is missing, so there is no question.";
 
 const CTRL_C = "\u0003";
 /** The terminal's flag for input by lines, which is off while it is raw. */
@@ -126,8 +134,13 @@ function github() {
 let program: Program;
 let apis: Awaited<ReturnType<typeof openSources>>;
 let installed: string;
+let feed: string;
 let end: () => void;
 let over: Promise<void>;
+/** The Hub's command that an administrator gives. */
+let administer: (...args: string[]) => Promise<string>;
+/** The machine that has joined. */
+let joined: Machine;
 
 /** One Hub for all machines of this file: it serves the repository, and Alice
  * has access to its dashboard. */
@@ -149,18 +162,17 @@ beforeAll(async () => {
     buildHarness(join(cwd, "harness"));
     try {
       await serve(
-        async () => {
+        async (addresses) => {
           clock.set(PAST_HOLD_MS);
-          const administer = async (...args: string[]) =>
-            expectSpawnExit(
-              await made.runBeside(
-                args[0] ?? "",
-                { overrides, preload: apis.start.preload, env: apis.start.env },
-                args.slice(1),
-              ),
-              0,
-              args.join(" "),
+          administer = async (...args) => {
+            const ran = await made.runBeside(
+              args[0] ?? "",
+              { overrides, preload: apis.start.preload, env: apis.start.env },
+              args.slice(1),
             );
+            expectSpawnExit(ran, 0, args.join(" "));
+            return ran.stdout;
+          };
           await administer("bind-source", "bind", SLUG);
           const scope = join(cwd, "scope.json");
           writeFileSync(
@@ -173,10 +185,22 @@ beforeAll(async () => {
           );
           await administer("allow", `front:${ALICE}`, "--scope", scope);
           // The commands of each machine read a copy of these settings.
+          const { hostname, port } = new URL(addresses.host);
+          const host = { hostname, port: Number(port) };
+          const listeners = { ...config.listeners, host };
           writeFileSync(
             join(cwd, "hub.json"),
-            JSON.stringify({ ...config, ...overrides }),
+            JSON.stringify({ ...config, ...overrides, listeners }),
           );
+          // The built programs share the Hub's clock, as one machine's do.
+          writeFileSync(
+            join(cwd, "bun"),
+            `#!/bin/sh\nexec '${process.execPath}' --preload '${cwd}/clock.js' "$@"\n`,
+            { mode: 0o755 },
+          );
+          feed = addresses.feed;
+          joined = machine();
+          await joined.prepare({ join: SLUG });
           ready.resolve();
           await last.promise;
         },
@@ -211,6 +235,8 @@ interface RunOptions {
   /** On a terminal: what is typed, each once its text is there, in order.
    * The first may stand before any text, as typed during the build. */
   readonly types?: readonly (readonly [string, string])[];
+  /** On a terminal that belongs to another job, as after `&` in a shell. */
+  readonly isBehind?: boolean;
   readonly input?: Partial<DriverInput>;
 }
 
@@ -237,6 +263,12 @@ function machine() {
   const settings = JSON.parse(
     readFileSync(join(program.cwd, "hub.json"), "utf8"),
   );
+  copyFileSync(settings.signingKeyFile, paths.signingKey);
+  chmodSync(paths.signingKey, 0o600);
+  const socket = Bun.serve({
+    unix: paths.feedSocket,
+    fetch: (request) => fetch(new URL(new URL(request.url).pathname, feed)),
+  });
   settings.sources.github.tokenFile = paths.hubReadToken;
   const hubJson = (repositories: readonly object[]) =>
     writeFileSync(
@@ -273,8 +305,18 @@ function machine() {
     return path;
   };
   const calls = join(root, "calls");
+  /** What tells this machine that it has joined. */
+  const enrollment = {
+    key: join(paths.dispatcherDir, "hub.json"),
+    record: join(layout.etcDir, "join.json"),
+  };
 
-  async function run({ values = {}, types, input }: RunOptions = {}) {
+  async function run({
+    values = {},
+    types,
+    isBehind = false,
+    input,
+  }: RunOptions = {}) {
     const driver: DriverInput = {
       layout,
       installed,
@@ -282,6 +324,7 @@ function machine() {
       login: ALICE,
       github: forge.url,
       bin,
+      bun: join(program.cwd, "bun"),
       calls,
       ...input,
     };
@@ -312,7 +355,8 @@ function machine() {
     }
     let seen = "";
     const left = [...types];
-    const child = Bun.spawn(command, {
+    const behind = ["bash", "-c", 'set -m; "$@" & wait $!', "bash"];
+    const child = Bun.spawn(isBehind ? [...behind, ...command] : command, {
       env,
       timeout: 60_000,
       terminal: {
@@ -367,14 +411,16 @@ function machine() {
     run,
     files,
     tokenOf,
+    enrollment,
     /** How often the harness was installed. */
     installs: () =>
       readFileSync(calls, "utf8")
         .split("\n")
         .filter((line) => line.includes('"--trust-key"')).length,
     /** The first run, with its secrets in files. */
-    async prepare() {
+    async prepare(more: MainOptions = {}) {
       const values = {
+        ...more,
         repository: SLUG,
         "hub-token-file": given("hub", first.hub),
         "dispatcher-token-file": given("dispatcher", first.dispatcher),
@@ -387,15 +433,19 @@ function machine() {
     },
     [Symbol.dispose]() {
       forge.stop();
+      void socket.stop(true);
       rmSync(root, { recursive: true, force: true });
     },
   };
 }
 type Machine = ReturnType<typeof machine>;
 
+/** A machine after its first run, in which somebody said yes to everything. */
 async function prepared() {
   const one = machine();
   await one.prepare();
+  copyFileSync(joined.enrollment.key, one.enrollment.key);
+  copyFileSync(joined.enrollment.record, one.enrollment.record);
   return one;
 }
 
@@ -413,7 +463,7 @@ test("with nothing missing a run asks nothing, says what it found, and changes n
   expectSpawnExit(ran, 0, "the second run");
   expect(ran.stderr).toBe("");
   expect(ran.stdout).toStartWith(COMPLETE);
-  expect(ran.stdout).toEndWith(" UTC\nthe run is over\n");
+  expect(ran.stdout).toMatch(JOINED);
   expect(one.files()).toEqual(before);
   expect(one.installs()).toBe(1);
   // One look per token, and the publishing token's own check of its rights.
@@ -426,12 +476,15 @@ test("with nothing missing a run asks nothing, says what it found, and changes n
     ].toSorted(),
   );
 
-  // The same on a terminal, which it then leaves alone.
-  const shown = await one.run({ types: [] });
-  expectSpawnExit(shown, 0, "on a terminal");
-  expect(shown.stdout).toStartWith(COMPLETE);
-  expect(shown.stdout).not.toMatch(/hidden|\[y\/N\]|owner\/name/);
-  expect(one.files()).toEqual(before);
+  // The same on a terminal, which it then leaves alone, also in the background.
+  for (const isBehind of [false, true]) {
+    const shown = await one.run({ types: [], isBehind });
+    expectSpawnExit(shown, 0, `on a terminal, in the background: ${isBehind}`);
+    expect(shown.stdout).toStartWith(COMPLETE);
+    expect(shown.stdout).toMatch(JOINED);
+    expect(shown.stdout).not.toMatch(/hidden|\[y\/N\]|owner\/name/);
+    expect(one.files()).toEqual(before);
+  }
   // Nothing was given, so nothing was laid ready either.
   expect(existsSync(join(one.stage, "secrets"))).toBe(false);
 }, 60_000);
@@ -816,3 +869,72 @@ test("a run killed at any change of a file is finished by the next one", async (
     }),
   );
 }, 180_000);
+
+test("after a no, each run on a terminal asks again whether the machine joins", async () => {
+  using one = machine();
+  await one.prepare();
+  const unasked = await one.run();
+  expectSpawnExit(unasked, 0, "without a terminal");
+  expect(unasked.stdout).toContain(NOBODY);
+  for (const answer of ["n\n", "\n"]) {
+    const ran = await one.run({ types: [["[y/N] ", answer]] });
+    expectSpawnExit(ran, 0, "a no");
+    expect(ran.stdout.split(QUESTION)).toHaveLength(2);
+    expect(ran.stdout).toContain(NOBODY);
+    // Only the join is open, and a run that asks doesn't say that nothing is.
+    expect(ran.stdout).not.toContain("is the Tailscale name of this machine");
+    expect(ran.stdout).not.toContain(COMPLETED);
+    expect(ran.stdout).not.toContain("this machine has joined");
+  }
+  expect(existsSync(one.enrollment.key)).toBe(false);
+  expect(existsSync(one.enrollment.record)).toBe(false);
+}, 60_000);
+
+test("--join on a machine that has joined asks nothing and joins no second time", async () => {
+  using one = await prepared();
+  const key = readFileSync(one.enrollment.key, "utf8");
+  const before = await administer("hosts");
+  const ran = await one.run({ types: [], values: { join: SLUG } });
+  expectSpawnExit(ran, 0, "with the option");
+  expect(ran.stdout).toStartWith(COMPLETE);
+  expect(ran.stdout).toMatch(JOINED);
+  expect(ran.stdout).not.toContain("asks to join with the code");
+  const other = await one.run({ values: { join: "acme/other" } });
+  expectSpawnExit(other, 2, "another repository");
+  expect(other.stderr).toContain('--join names "acme/other"');
+  expect(readFileSync(one.enrollment.key, "utf8")).toBe(key);
+  expect(await administer("hosts")).toBe(before);
+}, 60_000);
+
+// This one ends the machine whose key the others have, so it is the last.
+test("a machine that somebody ended is not asked about until its key is gone", async () => {
+  using one = await prepared();
+  const { hostId } = JSON.parse(readFileSync(one.enrollment.record, "utf8"));
+  await administer("revoke", "host", hostId);
+  const runs: RunOptions[] = [
+    {},
+    { types: [] },
+    { types: [], isBehind: true },
+    { types: [], values: { join: SLUG } },
+  ];
+  for (const how of runs) {
+    const ran = await one.run(how);
+    expectSpawnExit(ran, 0, JSON.stringify(how));
+    expect(ran.stdout).toStartWith(COMPLETE);
+    expect(ran.stdout).toContain("someone ended that at the Hub");
+    expect(ran.stdout).not.toMatch(/\[y\/N\]|Nobody said yes|asks to join/);
+  }
+  const hosts = async (): Promise<{ hostId: string; status: string }[]> =>
+    JSON.parse(await administer("hosts"));
+  expect(await hosts()).toMatchObject([{ hostId, status: "revoked" }]);
+
+  rmSync(one.enrollment.key);
+  const again = await one.run({ types: [["[y/N] ", "y\n"]] });
+  expectSpawnExit(again, 0, "a yes without the old key");
+  expect(again.stdout).not.toContain(COMPLETED);
+  expect(again.stdout).toContain("asks to join with the code");
+  expect(again.stdout).toMatch(JOINED);
+  const active = (await hosts()).filter(({ status }) => status === "active");
+  expect(active).toHaveLength(1);
+  expect(active[0]?.hostId).not.toBe(hostId);
+}, 90_000);

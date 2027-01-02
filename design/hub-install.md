@@ -107,7 +107,7 @@ Paste tokens 1, 2 and 3 (hidden):
 The agents' sign-in. In another terminal run: claude setup-token
 Paste the token it shows (hidden):
   ok  <repository> is this hub's to work on; its clone is ready
-This machine joins for <repository>, one agent at a time, no owner duties. Join? [Y/n]
+This machine joins for <repository>, one agent at a time, no owner duties. Join? [y/N]
 Waiting for the six minutes to end (2:41 left)
   ok  <Tailscale login> may open the dashboard
   ok  this machine joined: code 7KQ-2M, keys sha256:a1…07 and sha256:9e…c4

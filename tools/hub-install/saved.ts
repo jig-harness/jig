@@ -38,6 +38,7 @@ import {
   TOKEN_WHAT,
   type TokenRole,
 } from "./credentials.ts";
+import { hasEnrollment } from "./join.ts";
 import type { HubInstallLayout, HubInstallPaths } from "./layout.ts";
 import { readTailscale } from "./machine.ts";
 import type { HubSourceRunner } from "./source.ts";
@@ -69,6 +70,8 @@ export interface SavedReport {
   readonly agentSignIn: "ok" | "missing";
   /** Whether the Hub has a record of this machine's Tailscale login. */
   readonly isDashboardSettled: boolean;
+  /** Whether this machine has a key for the Hub, also one that has ended. */
+  readonly isJoinSettled: boolean;
 }
 
 /** The text of a private file of `owner`, or undefined when there is none. The
@@ -423,6 +426,7 @@ export async function lookAtSaved(options: LookOptions): Promise<SavedReport> {
     ...agent,
     isDashboardSettled:
       nameProblem(tailscale) === undefined && hasStanding(hub, tailscale.login),
+    isJoinSettled: hasEnrollment(paths),
   };
 }
 
@@ -536,7 +540,8 @@ export function parseSavedReport(stdout: string): SavedReport {
     !isRecord(value) ||
     value.schema !== SCHEMA ||
     !isRecord(value.tokens) ||
-    typeof value.isDashboardSettled !== "boolean"
+    typeof value.isDashboardSettled !== "boolean" ||
+    typeof value.isJoinSettled !== "boolean"
   )
     throw new HubInstallError("The look at the saved tokens is not readable");
   for (const role of TOKEN_ROLES) savedToken(value.tokens[role]);
@@ -583,4 +588,5 @@ export const isComplete = (report: SavedReport): boolean =>
   TOKEN_ROLES.every((role) => report.tokens[role].state === "ok") &&
   report.agent !== undefined &&
   report.agentSignIn === "ok" &&
-  report.isDashboardSettled;
+  report.isDashboardSettled &&
+  report.isJoinSettled;
