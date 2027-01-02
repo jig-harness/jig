@@ -138,11 +138,14 @@ A Hub update leaves the repository's `jig.reconciled` unchanged.
 
 Default to operator approval. An operator may preauthorize compatible
 steps by installation, scope, maintenance window, maximum unavailable
-hosts and expiry. Discovery alone grants no permission. Rehearse the same
-digests in isolated staging under load, then update one eligible production
-host first where capacity permits. Check the results before each further
-batch. With one host, announce the local pause if work cannot move.
-The singleton Hub rehearses in staging and switches once in production.
+hosts and expiry. Discovery alone grants no permission.
+[Evergreen](releases.md#evergreen) is no such permission: it covers only
+upgrades that need no signed transition, and pauses while one is under
+way. Rehearse the same digests in isolated staging under load, then update
+one eligible production host first where capacity permits. Check the
+results before each further batch. With one host, announce the local pause
+if work cannot move. The singleton Hub rehearses in staging and switches
+once in production.
 
 A signed emergency revocation overrides every pin and rollout permission.
 Stop affected starts and writes, withdraw grants at the sources, isolate
@@ -241,10 +244,11 @@ not run the ordinary startup and restore
 [quarantine](hub-protocol/ordering-and-recovery.md#expiry-quarantine-outage-and-stop-propagation):
 the successor proves exclusion of the previous writer, exclusive storage
 and log ownership, verified schema and pending records, and continuous
-verified authority. The ordinary six-minute quarantine still applies at
-every unplanned restart, restore, lost reply or handover that does not
-prove that continuity, and refuses new claims and lease extensions
-during it.
+verified authority. The ordinary six-minute quarantine still applies to a
+Hub's first start, to a restore, and to the successor of a prepared
+handover that does not prove that continuity, because the stop was not
+clean or the handover ran out. It refuses new claims and lease extensions.
+Any other restart on the same database and log has no quarantine.
 
 Keep active attempts on their original binaries and work identities.
 The trusted local installation record selects the harness for each new

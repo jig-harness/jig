@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.24"
+version: "1.25"
 last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-11-17
@@ -456,6 +456,27 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2027-01-02 · A hub may start an update on a machine that allowed it (v1.25)
+
+Touches the Decision's "A person's act is made with that person's credential,
+from the person's own machine, never through the hub", and adds a second
+exception to it. An administrator of the hub may ask a machine to update to the
+release the hub names. The person whose machine it is allowed this once, on that
+machine, when it joined or later. Without an explicit yes it is off.
+
+The hub sends only the number of a release. The machine fetches the request,
+checks the signature, the number and the withdrawals itself, and waits until its
+running agents have finished. A service on the machine makes the switch. So the
+hub still calls no host, installs nothing and ends no session.
+
+With a setting called evergreen the hub may start such updates by itself, and its
+own too. It is off unless chosen, and for a machine it needs the same yes. A
+service outside the hub replaces the hub's programs or its container. The hub
+gets no right over the container service or the machine.
+
+None of this is built yet. The design is in
+[design/releases.md](../../design/releases.md#how-a-machine-catches-up).
 
 ### 2027-01-02 · A hub works with machines up to 8 weeks older (v1.24)
 
