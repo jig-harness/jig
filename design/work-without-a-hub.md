@@ -284,8 +284,8 @@ bound to the same project stops that person's next write.
 ## Review
 
 Reviewed on 2027-01-02 by an independent agent with fresh context, which looked
-for ways past a hub's record and compared the text with the code at `90a28b6413`.
-It read the draft before its first commit, `a7eb38669f`, which already holds the
-result. Not checked: how Linear and Jira
-show the sign to accounts with few rights, and how fast Jira's search finds a new
-one. The code needs [a review of its own](#build-order).
+for ways past a hub's record and compared the text with the code at
+`90a28b6413`. It read the draft before its first commit, `a7eb38669f`, which
+already holds the result. Not checked: how Linear and Jira show the sign to
+accounts with few rights, and how fast Jira's search finds a new one. The code
+needs [a review of its own](#build-order).

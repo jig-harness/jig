@@ -17,8 +17,8 @@ release: patch
   with it. The machine's operator first states in
   `~/.jig/harness/registries.json` where each owner's registry is, or that
   the owner has none, which is enough only for their own account. It works
-  with repositories and issues on public GitHub, and with Claude Code; Codex skill runs are refused until a run can be held to the installed
-  plugin
+  with repositories and issues on public GitHub, and with Claude Code;
+  Codex skill runs are refused until a run can be held to the installed plugin
   ([how it works](../packages/README.md#without-a-hub)). No release of the
   harness is published yet.
   **Consumer action:** none.
