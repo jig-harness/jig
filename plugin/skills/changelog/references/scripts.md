@@ -44,8 +44,14 @@ An optional summary of the release.
 - One change per list item, written for the reader of the changelog.
 ```
 
-- `release` is `patch`, `minor` or `major`. Leave the front matter out for a
-  change that ships in no release.
+- `release` is `patch`, `minor` or `major` in a single-product repository, or a
+  mapping of product names to bumps (`release: { hub: patch, harness: minor }`)
+  in a repository that sets `changelog.products`. Leave the front matter out for
+  a change that ships in no release.
+- `breaks_older_readers: true` (optional boolean, default `false`; refused
+  without `release:`) marks a change that makes the product write state an older
+  release cannot read. The release step passes this flag on as
+  `breaksOlderReaders` per product.
 - Common Changelog adds one front-matter key, `authors: Jane Doe, John Roe`
   (or `[Jane Doe, John Roe]`; `[]` credits nobody), which replaces the authors
   taken from git.
@@ -152,10 +158,26 @@ carry the later ones' changes (a breaking change under a patch number). A merge
 that lands during a run is released by the run queued behind it.
 
 `--json` prints `{ "plugin", "configured", "version", "previous", "notes",
-"waiting", "stamped", "changelog", "release" }`; `version` is null when no
-note asked for a release, `notes` are the notes written and `waiting` the notes
-left for a release, `changelog` is the changelog's path and `release` is
-`{ "push", "branch" }` from `changelog.release`.
+"waiting", "stamped", "changelog", "release" }` for a single-product repository;
+`version` is null when no note asked for a release, `notes` are the notes
+written and `waiting` the notes left for a release, `changelog` is the
+changelog's path and `release` is `{ "push", "branch" }` from
+`changelog.release`.
+
+In a multi-product repository (`changelog.products`), `--json` prints
+`{ "plugin", "configured", "products", "notes", "waiting", "kept", "stamped",
+"release" }`. Each entry of `products` is keyed by product name and holds
+`{ "version", "previous", "tag", "tagPrefix", "changelog", "held", "notes",
+"stamped", "consumerAction", "breaksOlderReaders" }`: `consumerAction` is
+`true` when any note released for that product carries a
+`**Consumer action:** required` entry (`advised` and `none` do not count), and
+`breaksOlderReaders` is `true` when any note released for that product sets
+`breaks_older_readers: true`. A product with `held: true` gets no version or
+tag; notes for it alone remain in `waiting`, and notes naming both a held and
+an unheld product are released for the unheld product and rewritten in place to
+keep only the held product(s) (`kept`). When a product sets `first_version` and
+its current version is lower (including `0.0.0` before the first release), the
+next release uses `first_version` and subsequent releases bump normally.
 
 ## The consumer-actions record
 

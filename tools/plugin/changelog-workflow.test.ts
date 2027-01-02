@@ -348,6 +348,46 @@ test("the action's release leaves a repository with no notes untouched and says 
   expect(git(dir, "rev-parse", "HEAD").trim()).toBe(start);
 });
 
+test("the action's release commits multi-product releases and emits per-product JSON", () => {
+  const emptyLog =
+    "# Changelog\n\nThe format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).\n\n## [Unreleased]\n";
+  const dir = repository({
+    "CHANGELOG.md": KEEP_CHANGELOG,
+    "packages/harness/CHANGELOG.md": emptyLog,
+    "changes/h.md": "---\nrelease: { harness: patch }\n---\n### Fixed\n\n- h\n",
+    ".config/jig.yaml": [
+      "changelog:",
+      "  format: keep-a-changelog",
+      "  products:",
+      "    plugin:",
+      "      file: CHANGELOG.md",
+      "      tag_prefix: v",
+      "      version: { tags: true }",
+      "    harness:",
+      "      file: packages/harness/CHANGELOG.md",
+      "      tag_prefix: harness-v",
+      "      version: { tags: true }",
+      "      first_version: 0.500.0",
+      "",
+    ].join("\n"),
+  });
+  const start = git(dir, "rev-parse", "HEAD").trim();
+  const temp = mkdtempSync(join(scratch, "temp-"));
+  const { refuse, release } = releaseSteps();
+  expectSpawnExit(runStep(refuse, dir, INPUTS, temp), 0, "the command check");
+  const result = runStep(release, dir, INPUTS, temp);
+  expectSpawnExit(result, 0, "the multi-product release step");
+  expect(result.outputs.changed).toBe("true");
+  expect(result.outputs.version).toBe("harness-v0.500.0");
+  expect(JSON.parse(result.outputs.products ?? "{}").harness).toMatchObject({
+    version: "0.500.0",
+    tag: "harness-v0.500.0",
+    consumerAction: false,
+    breaksOlderReaders: false,
+  });
+  expect(git(dir, "rev-parse", "HEAD^").trim()).toBe(start);
+});
+
 /** A step of the action by its id. */
 function stepById(id: string): Step {
   const step = steps().find((s) => s.id === id);

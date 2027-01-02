@@ -44,7 +44,9 @@ the note, and drops a note that is deleted without a release.
 
 ```markdown
 ---
-release: minor
+release:
+  plugin: minor
+  harness: patch
 ---
 
 One or two sentences that sum up the release, when it needs them.
@@ -61,12 +63,17 @@ One or two sentences that sum up the release, when it needs them.
 - What was wrong, as the user saw it, and what happens now.
 ```
 
-- **`release`** is `patch`, `minor` or `major`, as
-  [semantic versioning](https://semver.org) names them. Every pull request
-  that changes `plugin/` asks for one (`bun run gates` fails otherwise):
-  machines receive the change only through a new version. Before 1.0.0 a
-  breaking change asks for `minor`. Leave the front matter out when nothing
-  under `plugin/` changes: the note then goes under **Unreleased**.
+- **`release`** maps each changed product (`plugin`, `harness`, `hub`) to
+  `patch`, `minor` or `major`, as
+  [semantic versioning](https://semver.org) names them (inline
+  `release: { plugin: patch, harness: minor }` works too). Every pull request
+  that changes a product's shipped inputs asks for a release of that product
+  (`bun run gates` fails otherwise); tests and documents do not count. Before
+  1.0.0 a breaking change asks for `minor`. Leave the front matter out when no
+  product's shipped inputs change.
+- **`breaks_older_readers: true`** (optional) marks a change that makes the hub
+  write something an older release cannot read. The release step passes this
+  fact on for the signed release list.
 - **The sections** are
   [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)'s change types,
   each a `###` heading with a list: `Added`, `Changed`, `Deprecated`,

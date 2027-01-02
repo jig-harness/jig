@@ -30,7 +30,7 @@ import { parseProfiles } from "./profiles.ts";
 import { parseReadme } from "./readme.ts";
 import { parseSkills, type Skill } from "./skills.ts";
 import {
-  parseChangelog,
+  parseProductChangelogs,
   parseRoadmap,
   roadmapAnchor,
   type RoadmapItem,
@@ -167,7 +167,35 @@ export const greenfield = once(() =>
   parseGreenfield(read("adoption/greenfield.md")),
 );
 
-export const changelog = once(() => parseChangelog(read("CHANGELOG.md")));
+export const PRODUCT_CHANGELOGS = [
+  {
+    product: "plugin",
+    label: "Plugin",
+    tagPrefix: "v",
+    file: "CHANGELOG.md",
+  },
+  {
+    product: "harness",
+    label: "jig",
+    tagPrefix: "harness-v",
+    file: "packages/harness/CHANGELOG.md",
+  },
+  {
+    product: "hub",
+    label: "Hub",
+    tagPrefix: "hub-v",
+    file: "packages/hub/CHANGELOG.md",
+  },
+] as const;
+
+export const changelog = once(() =>
+  parseProductChangelogs(
+    PRODUCT_CHANGELOGS.map((p) => ({
+      ...p,
+      markdown: read(p.file),
+    })),
+  ),
+);
 
 export const roadmap = once(() => parseRoadmap(read("ROADMAP.md")));
 

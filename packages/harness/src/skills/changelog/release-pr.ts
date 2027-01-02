@@ -71,6 +71,10 @@ const GIT_TIMEOUT_MS = 300_000;
 const SHOWN_LINES = 3;
 
 /** git's output in `dir`, with a deadline; null when git fails or runs out of time. */
+export function gitCall(dir: string, args: string[]): string | null {
+  return git(dir, args);
+}
+
 function git(dir: string, args: string[]): string | null {
   const result = spawnSync("git", ["-C", dir, ...args], {
     env: gitEnv(),
@@ -132,7 +136,7 @@ export function isReleasePullRequest(
 }
 
 /** The release headings `after` has that `before` lacks, each with its version and title. */
-function newHeadings(
+export function newHeadings(
   before: string,
   after: string,
   format: Format,
@@ -152,12 +156,19 @@ export function headingDate(title: string): string | null {
 }
 
 /** Why `date` cannot be the day a release step ran; null when it can. */
-function dateRefusal(date: string, today: string): string | null {
+export function dateRefusal(date: string, today: string): string | null {
   if (!isCalendarDay(date))
     return `${JSON.stringify(date)} is not a calendar day written YYYY-MM-DD`;
   return date > today
     ? `${date} is later than today (${today} in UTC), so no release step ran on it`
     : null;
+}
+
+export function worktreeOf(
+  root: string,
+  revision: string,
+): (Disposable & { dir: string }) | null {
+  return worktree(root, revision);
 }
 
 /** A temporary worktree of `root` at `revision`, removed when disposed. */
@@ -216,7 +227,7 @@ const MODE_KINDS: Record<string, Kind> = {
 };
 
 /** What the index of `dir` records for each path it tracks: its kind and object id. */
-function indexed(dir: string): Map<string, { kind: Kind; oid: string }> {
+export function indexed(dir: string): Map<string, { kind: Kind; oid: string }> {
   const listing = git(dir, ["ls-files", "--stage", "-z"]);
   if (listing === null) refuse("git could not read the index");
   return new Map(
@@ -236,6 +247,14 @@ function indexed(dir: string): Map<string, { kind: Kind; oid: string }> {
  * symbolic links reads the kind git commits; a submodule is its commit,
  * whether or not it is checked out.
  */
+export function entryOf(
+  dir: string,
+  path: string,
+  index: Map<string, { kind: Kind; oid: string }>,
+): Entry | null {
+  return entry(dir, path, index);
+}
+
 function entry(
   dir: string,
   path: string,
@@ -488,7 +507,7 @@ function newRelease(
  * Every path the reproduction in `dir` or the branch at `root` changes from
  * `mergeBase`, untracked files included, sorted.
  */
-function candidatePaths(
+export function candidatePaths(
   root: string,
   dir: string,
   mergeBase: string,
@@ -526,7 +545,7 @@ function utf8(content: Buffer): string | null {
  * Why a file that differs from the reproduction, byte for byte, fails the
  * release pull request; empty when it may differ.
  */
-function difference(
+export function difference(
   path: string,
   ours: Buffer | null,
   theirs: Buffer | null,

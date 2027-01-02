@@ -264,12 +264,18 @@ async function settingsFor(
     2,
   );
   const file = valueAt(values, "changelog.file");
+  const products = valueAt(values, "changelog.products");
   return {
     settings,
     values,
     ref,
     commit,
-    changelog: typeof file === "string" && file !== "",
+    changelog:
+      (typeof file === "string" && file !== "") ||
+      (typeof products === "object" &&
+        products !== null &&
+        !Array.isArray(products) &&
+        Object.keys(products).length > 0),
   };
 }
 

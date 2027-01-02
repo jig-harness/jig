@@ -26,6 +26,14 @@ import {
   type Bump,
   nextVersion,
 } from "../../../../../plugin/shared/changelog/change-notes.ts";
+import { nextVersionWithFirst } from "../../../../../plugin/shared/changelog/products.ts";
+import {
+  describeMultiStatus,
+  multiStatus,
+  type MultiStatus,
+  type TagPicture,
+  type UntaggedVersion,
+} from "./multi-status.ts";
 import {
   loadResolved,
   type Resolved,
@@ -39,7 +47,9 @@ import {
   currentVersionOf,
   readNotes,
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
-import { type PlanSources, planTags, type TagState } from "./tag.ts";
+import { type PlanSources, planTags } from "./tag.ts";
+
+export type { TagPicture, UntaggedVersion };
 
 type Env = Record<string, string | undefined>;
 
@@ -64,23 +74,6 @@ export interface Status {
   /** The released versions origin has no tag for, or why they cannot be told. */
   tags: TagPicture;
 }
-
-/** A released version that waits for its tag. */
-export interface UntaggedVersion {
-  version: string;
-  tag: string;
-  state: TagState;
-  detail: string;
-  /** The releasing commit. */
-  commit: string;
-  /** The required checks that failed on it, for state `failed`. */
-  failing: string[];
-  failureLinks?: { name: string; detail: string; url: string }[];
-}
-
-export type TagPicture =
-  | { known: true; untagged: UntaggedVersion[] }
-  | { known: false; detail: string };
 
 /**
  * Which versions wait for their tag, from tag.ts's plan; unknown when it
@@ -149,9 +142,11 @@ export function status(
     configured: true,
     format: resolved.format.id,
     current,
-    next: nextVersion(
+    next: nextVersionWithFirst(
       current,
       releasing.map((r) => r.release),
+      resolved.config.firstVersion ?? null,
+      nextVersion,
     ),
     releasing,
     waiting: write ? [] : pending,
@@ -258,6 +253,35 @@ export function runStatus(
   if (resolved === null) {
     reportOff(json);
     return 0;
+  }
+  if (resolved.products !== undefined) {
+    let result: MultiStatus;
+    try {
+      result = multiStatus(
+        resolved,
+        hosting === undefined ? hostingFor(root) : hosting,
+        { unknownRun: UNKNOWN_RUN, tagPicture },
+        env,
+        tags,
+      );
+    } catch (error) {
+      if (errnoCode(error) !== undefined || error instanceof ConfigurationError)
+        throw error;
+      console.error(error instanceof Error ? error.message : String(error));
+      return 1;
+    }
+    if (json) console.log(JSON.stringify(result));
+    else
+      for (const line of describeMultiStatus(result, describeTags))
+        console.log(line);
+    const failedTag =
+      result.tags.known &&
+      result.tags.untagged.some((v) => v.state === "failed");
+    return result.errors.length ||
+      result.releaseRun.state === "failure" ||
+      failedTag
+      ? 1
+      : 0;
   }
   const result = tryStatus(
     resolved,
