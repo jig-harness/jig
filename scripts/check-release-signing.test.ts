@@ -195,7 +195,14 @@ test.each<[string, (job: Workflow["jobs"]["sign"]) => void, string]>([
         TOKEN: value("github.token"),
       };
     },
-    "gives its script more than the list's digest",
+    "gives a step other variables than it needs",
+  ],
+  [
+    "variables for an artifact action",
+    (job) => {
+      (job.steps[0] as Step).env = { NODE_OPTIONS: "--require=x" };
+    },
+    "gives a step other variables than it needs",
   ],
   [
     "a folder where the runner keeps its scripts",
@@ -299,7 +306,11 @@ test.each<[string, (workflow: Workflow) => void]>([
 
 test("what comes after the signature may change, and a comment too", () => {
   const workflow = load(`# more\n${text}`) as Workflow;
-  (workflow.jobs as Map).try = { "runs-on": "ubuntu-latest", steps: [] };
+  (workflow.jobs as Map).try = {
+    needs: "sign",
+    "runs-on": "ubuntu-latest",
+    steps: [],
+  };
   expect(signingFindings(workflow)).toEqual([]);
 });
 
@@ -398,6 +409,34 @@ test.each<[string, (workflow: Workflow) => void, string]>([
     "a comparison of nothing",
     ({ jobs }) => delete jobs.compare.needs,
     "job `compare` does not wait for `build`",
+  ],
+  [
+    "variables for the comparison",
+    ({ jobs }) => {
+      scriptStep(jobs.compare).env = { BASH_ENV: "first/files/x" };
+    },
+    "job `compare` gives a step other variables than it needs",
+  ],
+  [
+    "a trial that runs before the signature",
+    ({ jobs }) => {
+      (jobs as Map).try = { needs: "build", steps: [] };
+    },
+    "job `try` does not wait for `sign`",
+  ],
+  [
+    "a trial that waits for nothing",
+    ({ jobs }) => {
+      (jobs as Map).try = { steps: [] };
+    },
+    "job `try` does not wait for `sign`",
+  ],
+  [
+    "another workflow as its trial",
+    ({ jobs }) => {
+      (jobs as Map).try = { needs: "sign", uses: "./.github/workflows/x.yml" };
+    },
+    "job `try` has `uses:`",
   ],
   [
     "no signing job",

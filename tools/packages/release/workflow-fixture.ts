@@ -5,13 +5,18 @@ import { join, resolve } from "node:path";
 import { load } from "js-yaml";
 import { ReleaseError } from "../harness/compile.ts";
 
-const root = resolve(import.meta.dirname, "../../..");
+export const root = resolve(import.meta.dirname, "../../..");
 
 const workflow = load(
   readFileSync(join(root, ".github/workflows/release-build.yml"), "utf8"),
 ) as {
+  on: { pull_request: { paths: string[] } };
   jobs: Record<string, { steps: { run?: string }[] }>;
 };
+
+/** The paths whose change starts the workflow on a pull request. */
+export const pullRequestPaths = (): readonly string[] =>
+  workflow.on.pull_request.paths;
 
 /** The one script of `job`. */
 function scriptOf(job: string): string {

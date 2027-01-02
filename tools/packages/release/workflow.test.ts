@@ -19,17 +19,22 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { runJob } from "./workflow-fixture.ts";
+import { resolveImport } from "../../../scripts/import-graph.ts";
+import { pullRequestPaths, root, runJob } from "./workflow-fixture.ts";
 
 const SCHEMA = "jig-release-manifest/v2";
 
 const sha256 = (bytes: Buffer | string): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-/** One copy of a build at `dir`: two files and the list that names them. */
+/** One copy of a build at `dir`: three files and the list that names them, in its one written form. */
 function build(dir: string): string {
   mkdirSync(join(dir, "files"), { recursive: true });
-  const files = { "jig-linux-x64": "a program", "jig-plugin.tar": "a folder" };
+  const files = {
+    "jig-linux-x64": "a program",
+    "jig-plugin.tar": "a folder",
+    "jig-dispatcher.tar": "another",
+  };
   for (const [name, text] of Object.entries(files))
     writeFileSync(join(dir, "files", name), text);
   const named = Object.entries(files).map(([name, text]) => ({
@@ -37,8 +42,20 @@ function build(dir: string): string {
     name,
     size: text.length,
   }));
+  const part = (at: number) => ({
+    commit: "a".repeat(40),
+    files: [named[at]],
+    version: "0.0.0-dev",
+  });
   const list = JSON.stringify({
-    parts: { jig: { files: [named[0]] }, plugin: { files: [named[1]] } },
+    date: "2027-01-02",
+    operations: ["one"],
+    parts: { dispatcher: part(2), jig: part(0), plugin: part(1) },
+    products: {
+      harness: { version: "0.0.0-dev" },
+      plugin: { version: "0.0.0-dev" },
+    },
+    protocolVersion: 1,
     sequence: 1,
   });
   writeFileSync(join(dir, "list"), list);
@@ -172,6 +189,128 @@ test.each<[string, (dir: string) => void]>([
   expectSpawnExit(run, 1);
   expect(readdirSync(join(temp, "build/files"))).not.toContain("manifest.json");
   expect(readdirSync(temp)).not.toContain("public");
+});
+
+test.each(["manifest.json", "release.pub"])(
+  "nothing is signed when a file of the release is called %s",
+  (name) => {
+    const { temp, list } = received();
+    const dir = join(temp, "build");
+    writeFileSync(join(dir, "files", name), "a program");
+    rmSync(join(dir, "files/jig-linux-x64"));
+    const renamed = list.replace("jig-linux-x64", name);
+    writeFileSync(join(dir, "list"), renamed);
+    const { run, said } = runJob("sign", temp, { LIST: sha256(renamed) });
+    expectSpawnExit(run, 1);
+    expect(said).toContain("the name of the list or of its key");
+    expect(readdirSync(temp)).not.toContain("public");
+  },
+);
+
+test.each<[string, (list: string) => string, string]>([
+  ["two documents", (list) => list + list, "one written form"],
+  ["a space too many", (list) => `${list} `, "one written form"],
+  [
+    "a key written twice",
+    (list) => list.replace('"sequence":1', '"sequence":2,"sequence":1'),
+    "one written form",
+  ],
+  [
+    "keys in another order",
+    (list) =>
+      list
+        .replace(',"sequence":1', "")
+        .replace('{"date"', '{"sequence":1,"date"'),
+    "one written form",
+  ],
+  [
+    "no number",
+    (list) => list.replace(',"sequence":1', ""),
+    "lacks what every release says",
+  ],
+  [
+    "a date with a line break behind it",
+    (list) => list.replace("2027-01-02", "2027-01-02\\n"),
+    "lacks what every release says",
+  ],
+  [
+    "no version of a product",
+    (list) => list.replace('"harness":{"version":"0.0.0-dev"}', '"harness":{}'),
+    "lacks what every release says",
+  ],
+  [
+    "no plugin among its products",
+    (list) => list.replace(',"plugin":{"version":"0.0.0-dev"}', ""),
+    "lacks what every release says",
+  ],
+  [
+    "a part without its commit",
+    (list) => list.replace(`"commit":"${"a".repeat(40)}",`, ""),
+    "lacks what every release says",
+  ],
+  [
+    "another size than its file has",
+    (list) => list.replace('"size":9', '"size":10'),
+    "another size",
+  ],
+])("nothing is signed for a compared list with %s", (_, edit, message) => {
+  const { temp, list } = received();
+  const edited = edit(list);
+  expect(edited).not.toBe(list);
+  writeFileSync(join(temp, "build/list"), edited);
+  const { run, said } = runJob("sign", temp, { LIST: sha256(edited) });
+  expectSpawnExit(run, 1);
+  expect(said).toContain(message);
+  expect(readdirSync(temp)).not.toContain("public");
+});
+
+/** What a release's build runs, found by its imports; not the helpers it shares with everything, nor what it only names. */
+function machinery(): string[] {
+  const scan = new Bun.Transpiler({ loader: "ts" });
+  const paths = new Set(
+    Bun.spawnSync(["git", "ls-files"], { cwd: root })
+      .stdout.toString()
+      .split("\n"),
+  );
+  const found = new Set<string>();
+  const queue = ["tools/packages/release/build.ts"];
+  for (let at = queue.pop(); at !== undefined; at = queue.pop()) {
+    if (found.has(at)) continue;
+    found.add(at);
+    if (!/^(?:tools|scripts)\//.test(at)) continue;
+    const text = readFileSync(join(root, at), "utf8").replace(/^#!.*/, "");
+    for (const { path } of scan.scanImports(text)) {
+      const to = path.startsWith(".") ? resolveImport(at, path, paths) : null;
+      if (to !== null) queue.push(to);
+    }
+  }
+  /** What a release says of the programs, not how it is made. */
+  const content = [
+    "packages/harness/src/operations.ts",
+    "packages/harness/src/tools.ts",
+    "packages/hub/src/storage/version.ts",
+  ];
+  return [...found].filter(
+    (path) => !/^(?:lib|plugin)\//.test(path) && !content.includes(path),
+  );
+}
+
+test("a pull request that changes how a release is built starts the workflow", () => {
+  const globs = pullRequestPaths().map((each) => new Bun.Glob(each));
+  const needed = [
+    ...machinery(),
+    "packages/harness/src/shape.ts",
+    "packages/protocol/scripts/generate.ts",
+    "packages/tsconfig.base.json",
+    "bun.lock",
+    "bunfig.toml",
+    "mise.toml",
+    "package.json",
+  ];
+  expect(needed).toContain("tools/packages/inputs.ts");
+  expect(
+    needed.filter((path) => !globs.some((glob) => glob.match(path))),
+  ).toEqual([]);
 });
 
 /** What GitHub says of a run, and how the workflow is asked to use it. */

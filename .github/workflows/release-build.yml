@@ -43,14 +43,29 @@ on:
     paths:
       - .github/workflows/release-build.yml
       - scripts/check-release-signing.ts
+      - scripts/check-throws.ts
+      - scripts/import-graph.ts
       - tools/packages/release/**
       - tools/packages/harness/compile.ts
       - tools/packages/harness/release.ts
+      - tools/packages/boundaries.ts
       - tools/packages/build-package.ts
+      - tools/packages/evidence.ts
+      - tools/packages/inputs.ts
       - tools/plugin/artifact.ts
+      - tools/plugin/channel.ts
       - packages/harness/src/archive.ts
+      - packages/harness/src/digest.ts
       - packages/harness/src/manifest.ts
+      - packages/harness/src/plugin-tree.ts
+      - packages/harness/src/shape.ts
+      - packages/protocol/scripts/**
+      - packages/protocol/src/build-identity.ts
+      - packages/tsconfig.base.json
+      - bun.lock
+      - bunfig.toml
       - mise.toml
+      - package.json
 
 permissions:
   contents: read
@@ -122,7 +137,8 @@ jobs:
         with:
           install_args: bun
           cache: false
-      - run: bun install --frozen-lockfile
+      - run: bun scripts/check-supply-chain-lockstep.ts
+      - run: bun install --frozen-lockfile --ignore-scripts
       - if: inputs.previous-run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -208,9 +224,23 @@ jobs:
           fail() { echo "::error::$1"; exit 1; }
           cd "$RUNNER_TEMP/build"
           [ "$(sha256sum < list | cut -d ' ' -f 1)" = "$LIST" ] || fail "the list is not the one that was compared"
+          # A reader of the list refuses these too, and more; `try` has it read the whole.
+          jq -cSsj 'if length == 1 then .[0] else error("not one document") end' list | cmp -s - list || fail "the list is not in its one written form"
           jq -r '.parts[].files[] | (.digest | ltrimstr("sha256:")) + "  " + .name' list | LC_ALL=C sort > "$RUNNER_TEMP/named"
           (cd files && sha256sum -- *) | LC_ALL=C sort > "$RUNNER_TEMP/present"
           diff "$RUNNER_TEMP/named" "$RUNNER_TEMP/present" || fail "the files are not exactly the ones the list names"
+          jq -e '
+            def whole: type == "number" and . == floor and . >= 1;
+            (.sequence | whole) and (.protocolVersion | whole)
+            and (.date | test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}\\z"))
+            and (.operations | type == "array" and length > 0)
+            and ([.products.plugin, .products.harness, .products[]] | all(.version | type == "string" and . != ""))
+            and ([.parts.plugin, .parts.jig, .parts.dispatcher, .parts[]] | all(
+              (.version | type == "string" and . != "") and (.commit | test("\\A[0-9a-f]{40}\\z"))
+              and (.files | length > 0 and all((.size | whole) and (.digest | test("\\Asha256:[0-9a-f]{64}\\z"))))))
+          ' list > "$RUNNER_TEMP/whole" || fail "the list lacks what every release says"
+          jq -r '.parts[].files[] | "\(.size) \(.name)"' list | LC_ALL=C sort > "$RUNNER_TEMP/sizes"
+          (cd files && stat -c '%s %n' -- *) | LC_ALL=C sort | diff "$RUNNER_TEMP/sizes" - || fail "a file has another size than the list says"
           if [ -e files/manifest.json ] || [ -e files/release.pub ]; then fail "a file has the name of the list or of its key"; fi
           # What the signature covers: the format's name, a newline and the list.
           { printf 'jig-release-manifest/v2\n'; cat list; } > "$RUNNER_TEMP/signed"

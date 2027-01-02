@@ -9,6 +9,9 @@
 // has too many ways to say one thing. So everything up to the signature is held
 // to the digest of what was reviewed: every change, a newer action included,
 // turns this red until a person has read it and its digest is written here.
+// The digest stands in the same commit as the workflow, so this cannot tell who
+// read it: that is for the person who approves the merge (ADR-0003), and a
+// changed REVIEWED is what they look for.
 // The rules beside it name what must not come in even then. Exit 1 on a finding; 2 when the workflow cannot be read.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -23,9 +26,9 @@ import { isRecord } from "../lib/record.ts";
 import { readYaml } from "../lib/workflows.ts";
 
 const GATE = "release-signing";
-/** The workflow as it was last reviewed (`reviewedDigest`). */
+/** The workflow that this commit says was reviewed (`reviewedDigest`). */
 const REVIEWED =
-  "8770ea9e98444eec60b99511e924a5ff276ca09bfe3551d38bdf2f47d0ca9592";
+  "eb31ed537e38e7407577103d69ef905751cf99feae26f8e4f9290f464c8e9c9c";
 export const WORKFLOW = ".github/workflows/release-build.yml";
 
 const PINNED = /^(actions\/(?:download|upload)-artifact)@[0-9a-f]{40}$/;
@@ -44,9 +47,7 @@ const JOB_KEYS = [
 const STEP_KEYS = ["env", "id", "name", "run", "uses", "with"];
 const WITH_KEYS = ["if-no-files-found", "name", "path", "retention-days"];
 /** The only thing the signing script is told: the digest of the list that was compared. */
-const SIGN_ENV = JSON.stringify({
-  LIST: "$" + "{{ needs.compare.outputs.list }}",
-});
+const SIGN_ENV = { LIST: "$" + "{{ needs.compare.outputs.list }}" };
 type Fields = Readonly<Record<string, unknown>>;
 const fieldsOf = (value: unknown): Fields => (isRecord(value) ? value : {});
 const listOf = (value: unknown): readonly unknown[] =>
@@ -92,14 +93,20 @@ function actionProblems(step: Fields, action: unknown): string[] {
   return problems;
 }
 
-/** What is wrong with one step of a job that runs nothing from the repository. */
-const stepProblems = (step: Fields): string[] => [
-  ...others(step, STEP_KEYS).map((key) => `has a step with \`${key}:\``),
-  ...(step.uses === undefined ? [] : actionProblems(step, step.uses)),
-];
+/** What is wrong with one step of a job that runs nothing from the repository; only a script may be told `scriptEnv`. */
+function stepProblems(step: Fields, scriptEnv: Fields): string[] {
+  const allowed = step.uses === undefined ? scriptEnv : {};
+  return [
+    ...others(step, STEP_KEYS).map((key) => `has a step with \`${key}:\``),
+    ...(step.uses === undefined ? [] : actionProblems(step, step.uses)),
+    ...(JSON.stringify(step.env ?? {}) === JSON.stringify(allowed)
+      ? []
+      : ["gives a step other variables than it needs"]),
+  ];
+}
 
 /** What is wrong with a job that decides or makes the signature. */
-function closedJobProblems(job: Fields): string[] {
+function closedJobProblems(job: Fields, scriptEnv: Fields = {}): string[] {
   const problems = others(job, JOB_KEYS).map((key) => `has \`${key}:\``);
   if (!isEmptyMap(job.permissions))
     problems.push("does not say `permissions: {}`");
@@ -107,20 +114,26 @@ function closedJobProblems(job: Fields): string[] {
     problems.push("runs on another machine than GitHub's own `ubuntu-latest`");
   return [
     ...problems,
-    ...listOf(job.steps).flatMap((step) => stepProblems(fieldsOf(step))),
+    ...listOf(job.steps).flatMap((step) =>
+      stepProblems(fieldsOf(step), scriptEnv),
+    ),
   ];
 }
 
 function signProblems(job: Fields): string[] {
-  const problems = closedJobProblems(job);
+  const problems = closedJobProblems(job, SIGN_ENV);
   if (JSON.stringify(listOf(job.needs)) !== '["compare"]')
     problems.push("does not wait for `compare`, and for it alone");
   if (job.outputs !== undefined) problems.push("has `outputs:`");
-  for (const step of listOf(job.steps).map(fieldsOf)) {
-    if (typeof step.run !== "string") continue;
-    if (JSON.stringify(step.env ?? {}) !== SIGN_ENV)
-      problems.push("gives its script more than the list's digest");
-  }
+  return problems;
+}
+
+/** What is wrong with the job after the signature, which the digest leaves out: run before it, its code could reach what is signed. */
+function tryProblems(job: Fields): string[] {
+  const problems: string[] = [];
+  if (JSON.stringify(listOf(job.needs)) !== '["sign"]')
+    problems.push("does not wait for `sign`");
+  if (job.uses !== undefined) problems.push("has `uses:`");
   return problems;
 }
 
@@ -202,6 +215,9 @@ export function signingFindings(doc: unknown, raw = ""): Finding[] {
       ? []
       : [found("compare", "does not wait for `build`")]),
     ...signProblems(sign).map((each) => found("sign", each)),
+    ...(jobs.try === undefined ? [] : tryProblems(fieldsOf(jobs.try))).map(
+      (each) => found("try", each),
+    ),
   ];
 }
 
@@ -219,7 +235,7 @@ export function checkReleaseSigning(
     return 1;
   }
   console.log(
-    `${GATE}: OK — the signing job has no checkout, permission, environment or secret, and the workflow is the reviewed one`,
+    `${GATE}: OK — the signing job has no checkout, permission, environment or secret, and the workflow is the one this commit says was reviewed`,
   );
   return 0;
 }
