@@ -266,6 +266,7 @@ still denies and records calls to bind a socket.
 | `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
+| `release/build.ts`                                                | Builds every part of a release for every platform, unsigned.  |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
 | `harness/github-estate.ts`, `harness/public-github.ts`                 | Test support: what public GitHub shows a local run.           |
 | `harness/host-commands.test.ts`, `harness/gc/`, `harness/budget/` | The harness's `jig gc` and `jig budget`: parity with the last captured release, and the moved modules' tests. |

@@ -1084,8 +1084,10 @@ an attempt or a result.
 
 - **An urgent fix.** The promotion rule asks for 72 hours on `latest`. May a
   person shorten that for a security fix, and what has to be shown instead?
-- **Identical builds on two machines.** One machine gives the same files twice.
-  Two have not been compared, above all for macOS.
+- **Identical builds on two machines.** One machine gives the same files twice,
+  for every part and platform. The
+  [`release-build` workflow](../.github/workflows/release-build.yml) builds on two
+  machines, compares the files and publishes nothing.
 - **The container image in the signed list:** named there by its digest, or
   signed beside it. The step that builds the image settles it.
 
