@@ -471,6 +471,7 @@ export function refuseWrites(
   table: string,
   key: Record<string, string>,
   columns: string[] = [],
+  only = "",
 ): () => void {
   const drive = driveDb(stateDir);
   const when = Object.entries({ clone: drive.clone, ...key })
@@ -481,7 +482,7 @@ export function refuseWrites(
   const of = columns.length === 0 ? "" : ` OF ${columns.join(", ")}`;
   const triggers = [`${name}_update`];
   drive.db.run(
-    `CREATE TRIGGER ${name}_update BEFORE UPDATE${of} ON ${table} WHEN ${when} ${abort}`,
+    `CREATE TRIGGER ${name}_update BEFORE UPDATE${of} ON ${table} WHEN ${when}${only} ${abort}`,
   );
   if (columns.length === 0) {
     triggers.push(`${name}_insert`);
@@ -497,8 +498,15 @@ export function refuseWrites(
 /**
  * Make a driver lock refuse its diagnostics rewrite (the account-identity
  * update) while its heartbeat renewal, which sets no diagnostics, still
- * lands: a stand-in for a write that fails on this one lock only.
+ * lands, and so does the record of a pass, without which none starts: a
+ * stand-in for a write that fails on this one lock only.
  */
 export function refuseDiagWrites(slot: LockSlot): () => void {
-  return refuseWrites(slot.stateDir, "locks", { name: slot.name }, ["detail"]);
+  return refuseWrites(
+    slot.stateDir,
+    "locks",
+    { name: slot.name },
+    ["detail"],
+    " AND NEW.detail -> '$.pendingPass' IS OLD.detail -> '$.pendingPass'",
+  );
 }

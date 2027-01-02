@@ -12,6 +12,7 @@ import {
 import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
 import type { DriveLock } from "./locks.ts";
 import type { PendingPass } from "./pass-processes.ts";
+import { forgetPendingPass } from "./pending-pass-record.ts";
 import type { RoundPassResult } from "./pass-round.ts";
 import { driverRuntime } from "./runtime.ts";
 import type { RepairDispatch } from "./settings.ts";
@@ -73,7 +74,7 @@ async function unstoppedPassTasks(
   const left = await stopHeldPassTasks(spawned, task, pushHeld);
   const witnessed = !res.timedOut || handle === null || (await handle.stop());
   const unstopped = left ?? (witnessed ? null : UNWITNESSED_KILL);
-  if (unstopped === null) return null;
+  if (unstopped === null) return forgetPendingPass(locks);
   if ((await retainHeldPass(locks, spawned, unstopped)) === "gone") {
     console.error("  They are gone now.");
     return null;

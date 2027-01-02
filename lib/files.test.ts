@@ -4,6 +4,7 @@ import {
   diffFaults,
   generateDifferentialDocs,
 } from "./test-helpers/blank-code-differential.ts";
+import { openThreadClock } from "./test-helpers/thread-clock.ts";
 
 // Each case asserts the whole masked output, so a mask that removes prose or
 // Markdown beyond the code range fails as surely as one that leaves code.
@@ -647,17 +648,6 @@ function median(samples: number[]): number {
   return samples[Math.floor(samples.length / 2)] as number;
 }
 
-function medianMs(fn: () => void, reps = 3): number {
-  fn();
-  const samples: number[] = [];
-  for (let i = 0; i < reps; i++) {
-    const t0 = performance.now();
-    fn();
-    samples.push(performance.now() - t0);
-  }
-  return median(samples);
-}
-
 function cpuMs(fn: () => void): number {
   const start = process.cpuUsage();
   fn();
@@ -668,8 +658,9 @@ function cpuMs(fn: () => void): number {
 function scalingRatio(
   smallFn: () => void,
   largeFn: () => void,
-  floorMs: number,
+  floor: number,
   rounds = 5,
+  work = cpuMs,
 ): number {
   // Warm up both sizes so JIT compilation does not skew the first round, then
   // interleave clean-heap CPU measurements and take the median ratio across
@@ -680,12 +671,30 @@ function scalingRatio(
   const ratios: number[] = [];
   for (let i = 0; i < rounds; i++) {
     Bun.gc(true);
-    const small = cpuMs(smallFn);
+    const small = work(smallFn);
     Bun.gc(true);
-    const large = cpuMs(largeFn);
-    ratios.push(large / Math.max(small, floorMs));
+    const large = work(largeFn);
+    ratios.push(large / Math.max(small, floor));
   }
   return median(ratios);
+}
+
+// Fixed text work that shares no code with blankCode. Like the parser behind it,
+// it runs regular expressions over the whole text, keeps one record per token
+// and builds a new string, so throttling, garbage collection and a cold JIT
+// slow both down together. A bare loop allocates nothing and would stay fast
+// while the mask waits for the garbage collector.
+function blankWords(text: string): string {
+  const tokens: { word: boolean; start: number; text: string }[] = [];
+  for (const match of text.matchAll(/(\w+)|\s|[^\w\s]/g))
+    tokens.push({
+      word: match[1] !== undefined,
+      start: match.index,
+      text: match[0],
+    });
+  return tokens
+    .map((token) => (token.word ? token.text.replace(/\w/g, " ") : token.text))
+    .join("");
 }
 
 test("blankCode scales near-linearly on long tilde fence lines with U+2028", () => {
@@ -725,7 +734,7 @@ test("blankCode scales near-linearly with many code-bearing definitions and inli
   expect(ratio).toBeLessThan(7);
 }, 30_000);
 
-test("blankCode masks a 64 KiB mixed Markdown document under 250 ms", () => {
+test("blankCode masks 64 KiB mixed Markdown near-linearly and within a fixed multiple of plain text work", () => {
   const chunk = [
     "## Section overview",
     "",
@@ -757,15 +766,52 @@ test("blankCode masks a 64 KiB mixed Markdown document under 250 ms", () => {
     "[`fact-key`]: https://example.com/facts",
     "",
   ].join("\n");
-  const doc64k = chunk
-    .repeat(Math.ceil(65_536 / chunk.length))
-    .slice(0, 65_536);
+  const mixedDoc = (size: number): string =>
+    chunk.repeat(Math.ceil(size / chunk.length)).slice(0, size);
+  const doc16k = mixedDoc(16_384);
+  const doc64k = mixedDoc(65_536);
   const out = blankCode(doc64k);
   expect(out).toHaveLength(doc64k.length);
   expect(out).not.toContain("7 guides total");
   expect(out).toContain("<!-- measured -->");
-  expect(medianMs(() => blankCode(doc64k))).toBeLessThan(250);
-});
+  // The process's CPU time also counts the threads that compile and collect
+  // garbage, which adds up to as much again to some samples. The mask runs on
+  // this thread, so only this thread's work is compared.
+  using clock = openThreadClock();
+  const threadWork = (fn: () => void): number => {
+    const start = clock.read();
+    fn();
+    return clock.read() - start;
+  };
+  const maskLarge = (): void => {
+    blankCode(doc64k);
+  };
+  // Four calls on 16 KiB mask as much text as one on 64 KiB, so both samples take
+  // about equally long. The limit allows sevenfold work for four times the text.
+  const growth = scalingRatio(
+    () => {
+      for (let i = 0; i < 4; i++) blankCode(doc16k);
+    },
+    maskLarge,
+    1,
+    5,
+    threadWork,
+  );
+  expect(growth).toBeLessThan(7 / 4);
+  // Growth cannot show a slowdown that is the same at every size, so the mask is
+  // also held to a multiple of fixed work on the same text in the same run.
+  expect(blankWords(doc64k)).toHaveLength(doc64k.length);
+  const cost = scalingRatio(
+    () => {
+      for (let i = 0; i < 4; i++) blankWords(doc64k);
+    },
+    maskLarge,
+    1,
+    3,
+    threadWork,
+  );
+  expect(cost).toBeLessThan(8);
+}, 30_000);
 
 // Kept differential test: fixed Mulberry32 seed `20261226`, 2,000 generated
 // documents across all 3 families, cross-checked against Bun.markdown (md4c).
