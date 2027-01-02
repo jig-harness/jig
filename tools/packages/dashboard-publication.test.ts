@@ -75,6 +75,7 @@ async function openWorld() {
       headers.set("Origin", origin);
       headers.set("X-Forwarded-Host", new URL(ORIGIN).host);
       headers.set("Tailscale-User-Login", "alice@example.com");
+      headers.set("X-Forwarded-For", "192.0.2.7");
       headers.set("User-Agent", agent);
       return fetch(`http://localhost${wire.path}`, {
         unix,

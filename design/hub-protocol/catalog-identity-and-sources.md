@@ -210,26 +210,30 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     that owner's stable ID, that nobody runs a hub for the owner. It is kept in
     the operator's own file and never read from a checkout. Silence about the
     owner fails closed, and the refusal says what the statement means and to ask
-    the owner first. The statement never overrules a registry that is shown, a
-    property that names one, a `managed` record or a hub's mark. A GitHub App
+    the owner first. The statement never overrules a registry that is
+    shown under the conventional name, a property that names one, or a hub's
+    mark. A GitHub App
     installation has no operator and needs one of the three proofs. What this
-    gives up: a registry hidden from the credential is passed over
+    gives up: a registry hidden from the credential is passed over, and so is
+    one under another name, which is not searched for, whatever their records say
     ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md#amendments)).
   - **A hub without a registry (local runs):** Neither the third proof nor the
     operator's statement can show a hub that keeps the binding in its own store.
     So a caller that found no registry also reads the newest 100 open pull
     requests of the repository, and fails closed when one carries a hub's mark.
     The mark counts only on a pull request whose branch is in the repository
-    itself and has the name a hub's publisher gives, with the publisher's own
-    comment above the mark. One from a fork or from another branch is passed
-    over, since anybody can copy the comment. No mark is no proof of absence.
+    itself and has the name a hub's publisher gives, with a publication marker
+    directly above the mark. One from a fork or from another branch is passed
+    over, since anybody can copy the text. Who wrote it is not checked, so
+    anybody who may push such a branch can cause a refusal, never an admission.
+    No mark is no proof of absence.
   - **Fail-closed on uncertainty:** An HTTP `401`/`403`/`5xx`/timeout, a narrow
     token that cannot prove organization visibility (without the operator's
     statement), an unreadable or corrupt
     registry file, or a mismatch with a local hub profile never proves absence
     and fails closed with `authority-unverified`.
 - **State transition / Durable decision point:** Read-only verification; caches verified `(mode, pinnedInstanceId, authorityGeneration, verifiedAtMs)` for bounded freshness (rechecked before every grant, launch and publication)
-- **Allowed effects:** Confirmed unmanaged status permits `OP-WORK-09`; confirmed managed match `(instanceId, authorityGeneration)` permits managed admission
+- **Allowed effects:** Confirmed unmanaged status permits `OP-WORK-09`; confirmed managed status permits only its filing of a new issue; confirmed managed match `(instanceId, authorityGeneration)` permits managed admission
 - **Transport / Route & Proof:** Governed forge/tracker read (`ADR-0021`)
 - **Limits, Timeouts & Retries:** 5s per-read deadline, 15s pass deadline; one governed read retry on transient transport failure; never fails open
 - **Coded failure modes:** `authority-unverified`, `dependency-unavailable`, `rate-limited`, `deadline-passed`

@@ -70,6 +70,7 @@ async function openFront(scratch: Scratch, settings: Settings) {
           headers: {
             ...(init.headers as Record<string, string>),
             "X-Forwarded-Host": new URL(ORIGIN).host,
+            "X-Forwarded-For": "192.0.2.7",
             ...(person ? { "Tailscale-User-Login": person } : {}),
           },
         }),
@@ -327,6 +328,7 @@ test("a request with no session goes as the front's viewer, without cookies", as
         ...["Host", "localhost"],
         ...["X-Forwarded-Host", new URL(ORIGIN).host],
         ...["Tailscale-User-Login", "alice@example.com"],
+        ...["X-Forwarded-For", "192.0.2.7"],
         ...["Cookie", `${SESSION}=a`, "Cookie", "theme=dark"],
       ],
     });

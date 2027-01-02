@@ -173,6 +173,7 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "changelog.format",
   "changelog.notes_dir",
   "changelog.version",
+  "changelog.products",
   "changelog.release_paths",
   "changelog.note_paths",
   "changelog.placeholders",

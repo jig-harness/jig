@@ -113,6 +113,7 @@ test("the Hub and the front hand a browser every file unchanged with security he
         headers: {
           "X-Forwarded-Host": new URL(ORIGIN).host,
           "Tailscale-User-Login": "alice@example.com",
+          "X-Forwarded-For": "192.0.2.7",
         },
       });
       const bytes = Buffer.from(await reply.arrayBuffer());
@@ -173,6 +174,7 @@ test("turning the service worker off on the Hub serves a self-unregistering work
       headers: {
         "X-Forwarded-Host": new URL(ORIGIN).host,
         "Tailscale-User-Login": "alice@example.com",
+        "X-Forwarded-For": "192.0.2.7",
       },
     });
     expect(reply.status).toBe(200);
@@ -191,6 +193,7 @@ test("turning the service worker off on the Hub serves a self-unregistering work
       headers: {
         "X-Forwarded-Host": new URL(ORIGIN).host,
         "Tailscale-User-Login": "alice@example.com",
+        "X-Forwarded-For": "192.0.2.7",
       },
     });
     expect(page.status).toBe(200);
@@ -242,6 +245,7 @@ test("a newer Hub still loads and serves an older 8-file Relay artifact", async 
       const headers = {
         "X-Forwarded-Host": new URL(ORIGIN).host,
         "Tailscale-User-Login": "alice@example.com",
+        "X-Forwarded-For": "192.0.2.7",
       };
       const page = await fetch("http://localhost/", { unix, headers });
       expect(page.status).toBe(200);
@@ -306,6 +310,7 @@ test("viewer.hello names the served dashboard build or off when service workers 
         headers: {
           "X-Forwarded-Host": new URL(ORIGIN).host,
           "Tailscale-User-Login": "alice@example.com",
+          "X-Forwarded-For": "192.0.2.7",
           "Content-Type": "application/json",
         },
         body: JSON.stringify({

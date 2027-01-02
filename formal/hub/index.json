@@ -2269,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "c56a587859a63f4f145cf7aa02b8bf2f9ddadb6fe873341e0db91377d815495c",
+      "specSha256": "ba6704577d80c42554b7174fa2d1900ff5e08b6a3ff1b6c7f5ab5c4bd9298ded",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The read and its answers are as before. The text now also lets a local run with a person's own credential take the operator's statement about the owner where no registry is found, and says which pull requests a hub's mark counts on; a hub's own reads never take the statement."
+      "unchangedReason": "The check's steps are as before. Its text now also names the one act that a confirmed managed status leaves to a local run, the filing of a new issue, and lets a local run with a person's own credential take the operator's statement about the owner where no registry is found; a hub's own reads never take the statement. The operation has no model."
     },
     {
       "id": "OP-ID-12",
@@ -2745,10 +2745,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "f7c78cce1a6bbb7c31ca59eabf83ac7c222f06bc882db6d72ac3073770eb8c25",
+      "specSha256": "be16acfc5d25a366542e536de573c3e27e02dcb3984611c032857cba8023588f",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The modelled publication steps are as before. What changed is which evidence the preflight accepts as unmanaged: also the operator's statement where no registry is found. The models take that answer as given."
+      "unchangedReason": "The modelled publication steps are as before. The added texts let a person's local run file one new issue in a repository that a hub manages, which neither reserves nor consumes a launch's permission, and let the preflight also accept the operator's statement where no registry is found. The models take the preflight's answer as given."
     },
     {
       "id": "OP-WORK-10",

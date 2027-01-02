@@ -82,14 +82,17 @@ function changelogValidation(config: Config, root: string): void {
   if (section === null) return;
   const read = workingTree(root);
   const resolved = resolveChangelog(root, section, read);
-  if (resolved.version.kind === "files")
-    releasableVersion(resolved.version, {
-      read,
-      format: resolved.format,
-      tagPrefix: resolved.tagPrefix,
-      changelog: read(resolved.changelog) ?? "",
-      tags: () => [],
-    });
+  const targets = resolved.products ?? [resolved];
+  for (const target of targets) {
+    if (target.version.kind === "files")
+      releasableVersion(target.version, {
+        read,
+        format: target.format,
+        tagPrefix: target.tagPrefix,
+        changelog: read(target.changelog) ?? "",
+        tags: () => [],
+      });
+  }
 }
 
 /** The batchable sizes the file sets or defaults to; `null` when the labels do not parse. */

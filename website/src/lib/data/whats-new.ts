@@ -13,11 +13,27 @@ export interface ChangelogRelease {
   lead: string;
   /** `### Added`, `### Changed`, … each with its Markdown. */
   parts: { title: string; body: string }[];
+  /** Product identifier when merged from multiple product changelogs. */
+  product?: string;
+  /** Human label for the product (e.g. Plugin, jig, Hub). */
+  productLabel?: string;
+  /** Tag prefix for this product (e.g. `v`, `harness-v`, `hub-v`). */
+  tagPrefix?: string;
+  /** Source changelog path relative to the repository root. */
+  sourceFile?: string;
 }
 
 export interface Changelog {
   intro: string[];
   releases: ChangelogRelease[];
+}
+
+export interface ProductChangelogSource {
+  product: string;
+  label: string;
+  tagPrefix: string;
+  file: string;
+  markdown: string;
 }
 
 export function parseChangelog(markdown: string): Changelog {
@@ -36,6 +52,49 @@ export function parseChangelog(markdown: string): Changelog {
         parts,
       };
     }),
+  };
+}
+
+/**
+ * Parse and merge multiple product changelogs (plugin, harness, hub) into one
+ * stream of releases ordered newest first by date, preserving each release's
+ * product metadata and tag prefix.
+ */
+export function parseProductChangelogs(
+  sources: readonly ProductChangelogSource[],
+): Changelog {
+  let intro: string[] = [];
+  const unreleased: ChangelogRelease[] = [];
+  const released: (ChangelogRelease & { order: number })[] = [];
+
+  sources.forEach((source, order) => {
+    const parsed = parseChangelog(source.markdown);
+    if (order === 0) intro = parsed.intro;
+    for (const rel of parsed.releases) {
+      const tagged: ChangelogRelease = {
+        ...rel,
+        product: source.product,
+        productLabel: source.label,
+        tagPrefix: source.tagPrefix,
+        sourceFile: source.file,
+      };
+      if (rel.unreleased) unreleased.push(tagged);
+      else released.push({ ...tagged, order });
+    }
+  });
+
+  released.sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    if (a.order !== b.order) return a.order - b.order;
+    return Bun.semver.order(b.version, a.version);
+  });
+
+  return {
+    intro,
+    releases: [
+      ...unreleased,
+      ...released.map(({ order: _order, ...rel }) => rel),
+    ],
   };
 }
 

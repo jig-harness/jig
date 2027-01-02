@@ -41,6 +41,12 @@ const NOT_FOUND = { message: "Not Found", status: "404" };
 const asksHomes = ({ route, body }: FakeRequest): boolean =>
   route === "graphql" && JSON.stringify(body).includes("JigNodeHomes");
 
+const asksLabels = ({ route, body }: FakeRequest): boolean =>
+  route === "graphql" && JSON.stringify(body).includes("JigFilingLabels");
+/** The node ID the fake gives a label, which holds its name. */
+export const labelId = (name: string): string =>
+  `LA_${Buffer.from(name).toString("base64url")}`;
+
 /** The file's text of an operator who keeps the owner's registry at `repository`. */
 export const NAMED = (repository = REGISTRY, repositoryId = 4004) => ({
   registries: [
@@ -112,6 +118,13 @@ export class Estate {
   pulls: unknown[] = [];
   /** What a repository was forked from, by its name. */
   readonly parents = new Map<string, string>();
+  /** The files on default branches, each by `owner/name:path`; any other path is not there. */
+  readonly branchFiles = new Map<string, string>();
+  /** What GitHub answers for the label IDs a filing sets. */
+  labels = (ids: readonly string[]): unknown[] =>
+    ids.map((id) => ({
+      name: Buffer.from(id.slice(3), "base64url").toString("utf8"),
+    }));
   readonly #ownerType: "Organization" | "User";
 
   constructor(
@@ -177,6 +190,10 @@ export class Estate {
   ): Response | Promise<Response> {
     const { route, method } = request;
     if (asksHomes(request)) return this.#nodeHomes(request);
+    if (asksLabels(request)) {
+      const { variables } = request.body as { variables: { ids: string[] } };
+      return json(200, { data: { nodes: this.labels(variables.ids) } });
+    }
     if (method !== "GET") return serve();
     if (route.endsWith("/properties/values")) return json(200, this.properties);
     if (
@@ -187,6 +204,10 @@ export class Estate {
         value_type: "string",
         values_editable_by: this.editableBy,
       });
+    const file = /^repos\/([^/]+\/[^/]+)\/contents\/([^?]+)\?ref=main$/.exec(
+      route,
+    );
+    if (file !== null) return this.#branchFile(`${file[1]}:${file[2]}`);
     const numbered = /^repos\/acme\/app\/(pulls|issues)\/(\d+)$/.exec(route);
     if (numbered !== null)
       return this.#numbered(numbered[1] === "issues", Number(numbered[2]));
@@ -197,6 +218,19 @@ export class Estate {
     const parent = this.parents.get(route.replace(/^repos\//, ""));
     const answer = serve();
     return parent === undefined ? answer : withParent(answer, parent);
+  }
+
+  /** A file of a default branch, as the contents API gives it. */
+  #branchFile(at: string): Response {
+    const text = this.branchFiles.get(decodeURIComponent(at));
+    if (text === undefined) return json(404, NOT_FOUND);
+    const bytes = Buffer.from(text);
+    return json(200, {
+      type: "file",
+      encoding: "base64",
+      size: bytes.length,
+      content: bytes.toString("base64").replace(/.{60}/g, "$&\n"),
+    });
   }
 
   /** An issue or a pull request of `APP`. */
