@@ -14,6 +14,7 @@ import { placeProblem } from "../../packages/harness/src/trusted-file.ts";
 import { exitProblem } from "../packages/exit-status.ts";
 import { gitEnv } from "../plugin/artifact.ts";
 import { COMMIT_FILE, installedPrograms } from "./install.ts";
+import { nextReleaseSequence } from "./sequence.ts";
 import { HubInstallError, locked, removeStages } from "./staging.ts";
 
 const COMMAND_MS = 120_000;
@@ -148,6 +149,7 @@ function build(
       join(snapshot, "tools/hub-install/programs.ts"),
       out,
       key,
+      String(nextReleaseSequence(key, commit)),
     ],
     snapshot,
     fd,

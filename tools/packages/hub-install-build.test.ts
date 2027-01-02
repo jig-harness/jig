@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { createPublicKey } from "node:crypto";
+import { createPrivateKey, createPublicKey } from "node:crypto";
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -15,12 +17,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
+import { digestOf } from "../../packages/harness/src/digest.ts";
+import type { ReleaseManifest } from "../../packages/harness/src/manifest.ts";
 import { TOOL_IDS } from "../../packages/harness/src/tools.ts";
 import { buildAndInstall } from "../hub-install/build.ts";
 import { installPrograms } from "../hub-install/install.ts";
 import { git } from "../plugin/artifact.ts";
 import { artifactDigest } from "./evidence.ts";
-import { buildName } from "./harness/release.ts";
+import { buildName, signedManifest } from "./harness/release.ts";
 
 const source = resolve(import.meta.dir, "../..");
 
@@ -248,4 +252,150 @@ test.skipIf(process.platform !== "linux")(
     }
   },
   120_000,
+);
+
+test.skipIf(process.platform !== "linux")(
+  "builds from another commit get a higher release sequence and replace the installed harness",
+  async () => {
+    const scratch = realpathSync(
+      mkdtempSync(join(tmpdir(), "jig-hub-install-sequence-")),
+    );
+    try {
+      const uid = lstatSync(scratch).uid;
+      const checkout = join(scratch, "checkout");
+      git(scratch, ["clone", "--shared", "--quiet", source, checkout]);
+      const deps = Bun.spawnSync([
+        "cp",
+        "-a",
+        "--reflink=auto",
+        join(source, "node_modules"),
+        checkout,
+      ]);
+      expectSpawnExit(deps, 0, "copy the installed build dependencies");
+
+      const keys = join(scratch, "state");
+      mkdirSync(keys, { mode: 0o700 });
+      const keyFile = join(keys, "release.key");
+      const build = async (name: string): Promise<string> => {
+        const root = join(scratch, name);
+        mkdirSync(root);
+        return await buildAndInstall(
+          checkout,
+          keyFile,
+          root,
+          (_fd, revision, built) => installPrograms(root, uid, revision, built),
+        );
+      };
+
+      const home = join(scratch, "home");
+      const recordFile = join(home, ".jig", "harness", "installation.json");
+      const record = () =>
+        JSON.parse(readFileSync(recordFile, "utf8")) as {
+          readonly sequence: number;
+          readonly manifest: { readonly digest: string };
+        };
+      const installRelease = (harness: string, pluginRoot: string) => {
+        mkdirSync(home, { recursive: true });
+        const cwd = join(scratch, "working");
+        mkdirSync(cwd, { recursive: true });
+        return Bun.spawnSync(
+          [
+            join(harness, buildName()),
+            "install",
+            "--release",
+            harness,
+            "--trust-key",
+            join(harness, "release.pub"),
+            "--git",
+            requireUnshimmedGit(),
+            "--bun",
+            process.execPath,
+            ...TOOL_IDS.flatMap((id) => [
+              "--tool",
+              `${id}=${pluginRoot},${process.execPath}`,
+            ]),
+          ],
+          {
+            cwd,
+            env: {
+              PATH: process.env.PATH ?? "",
+              HOME: home,
+              JIG_HOME: join(home, ".jig"),
+            },
+            timeout: 15_000,
+          },
+        );
+      };
+
+      const first = await build("first");
+      const firstHarness = join(first, "harness");
+      const firstPlugin = join(first, "plugin-package", "plugin");
+      const firstManifest = digestOf(
+        readFileSync(join(firstHarness, "manifest.json")),
+      );
+
+      // An installation the old installer left at sequence 1 can be replaced.
+      const legacy = join(scratch, "legacy-harness");
+      mkdirSync(legacy);
+      copyFileSync(join(firstHarness, buildName()), join(legacy, buildName()));
+      chmodSync(join(legacy, buildName()), 0o755);
+      copyFileSync(
+        join(firstHarness, "release.pub"),
+        join(legacy, "release.pub"),
+      );
+      const signed = JSON.parse(
+        readFileSync(join(firstHarness, "manifest.json"), "utf8"),
+      ) as { manifest: ReleaseManifest };
+      writeFileSync(
+        join(legacy, "manifest.json"),
+        signedManifest(
+          { ...signed.manifest, sequence: 1 },
+          createPrivateKey(readFileSync(keyFile)),
+        ),
+      );
+      expectSpawnExit(
+        installRelease(legacy, firstPlugin),
+        0,
+        "installing a release that carries sequence 1",
+      );
+      expect(record().sequence).toBe(1);
+      expectSpawnExit(
+        installRelease(firstHarness, firstPlugin),
+        0,
+        "installing the first build over sequence 1",
+      );
+      expect(record()).toMatchObject({
+        sequence: 2,
+        manifest: { digest: firstManifest },
+      });
+
+      commitIn(checkout, "Another revision");
+      const second = await build("second");
+      const secondHarness = join(second, "harness");
+      const secondManifest = digestOf(
+        readFileSync(join(secondHarness, "manifest.json")),
+      );
+      expect(secondManifest).not.toBe(firstManifest);
+      expectSpawnExit(
+        installRelease(secondHarness, join(second, "plugin-package", "plugin")),
+        0,
+        "installing the build from the next commit",
+      );
+      expect(record()).toMatchObject({
+        sequence: 3,
+        manifest: { digest: secondManifest },
+      });
+
+      const kept = readFileSync(recordFile, "utf8");
+      const earlier = installRelease(firstHarness, firstPlugin);
+      expectSpawnExit(earlier, 4, "installing the earlier build again");
+      expect(earlier.stderr.toString()).toContain(
+        "release 2 is not newer than the installed release 3",
+      );
+      expect(readFileSync(recordFile, "utf8")).toBe(kept);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+  180_000,
 );
