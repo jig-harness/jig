@@ -2,16 +2,17 @@
 title: "ADR-0034: Roll out tested package combinations after Hub activation"
 type: adr
 status: draft
-description: "After Hub 1.0, permit only signed, tested transitions between release sets. Pause incompatible changes."
+description: "For a change that ADR-0040's 8-week promise cannot cover, permit only signed, tested transitions between release sets, or a coordinated pause."
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-12-20
+version: "1.1"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-12-20
 supersedes: ~
 superseded_by: ~
 related:
   - docs/adr/ADR-0004-change-notes-released-after-the-merge.md
+  - docs/adr/ADR-0040-a-hub-works-with-older-machines.md
 tags: [adr, release, hub]
 ---
 
@@ -64,3 +65,27 @@ Enable this only after both ends can enforce the transition.
 
 Compatibility and safe handover are not mechanically checkable from
 source patterns. Require signed test evidence and live admission checks.
+
+## Amendments
+
+### 2027-01-02 · Only for what the 8-week promise cannot cover (v1.1)
+
+Touches the Decision's "allow a time-limited rolling update only when the
+release authority signs the exact intermediate combinations and order that
+passed together".
+
+[ADR-0040](ADR-0040-a-hub-works-with-older-machines.md) lets a hub
+work with machines up to 8 weeks older. Once that is built, an upgrade inside
+that time needs no signed transition: the protocol stays compatible, CI runs
+older releases against the new hub, and the hub accepts a released build by its
+signature.
+
+What remains of this record is the case the promise cannot cover: a change that
+breaks releases still inside the 8 weeks. Such a change goes out with a
+coordinated pause, or with a signed transition where an installation cannot
+afford the pause. One hub still writes at a time, and every return to earlier
+code is still checked as a step of its own. The code for signed transitions
+stays off unless an operator configures it, and nothing more is built for it
+until a change needs it.
+
+This record stays a draft.

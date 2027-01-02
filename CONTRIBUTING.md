@@ -1259,11 +1259,13 @@ A release goes like this:
    adds names `next`.
 2. Merge it with green gates.
 3. Releases are paused: the workflow has no push trigger, so the note waits.
-   The next release is the smaller plugin, which
-   [ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md) keeps
-   off the release channels, while the `latest` job (step 5) moves the channel
-   to any tagged version; settle that before the trigger comes back. The
-   release workflow (`.github/workflows/release.yml`) then runs the
+   The next release is the smaller plugin. It goes out on the channels once
+   `jig` can be downloaded
+   ([ADR-0004 § v1.8](docs/adr/ADR-0004-change-notes-released-after-the-merge.md#2027-01-02--one-early-release-a-day-in-three-lines-from-the-channels-v18)),
+   and the `latest` job (step 5) moves the channel to any tagged version, so the
+   trigger stays away until then. Releases resume once a day, as
+   [design/releases.md](design/releases.md) describes, not after every merge.
+   The release workflow (`.github/workflows/release.yml`) then runs the
    `changelog` skill's release step on main, through the skill's action from
    this checkout (`./plugin/skills/changelog`), so Jig releases with the
    version being changed: it moves `version` in both manifests to the next

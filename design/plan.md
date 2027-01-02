@@ -59,6 +59,11 @@ normal use ([#4246](https://github.com/jig-harness/jig/issues/4246))
 loses no finished work, starts nothing twice and needs no command on the
 Hub's own machine.
 
+Other teams can run a hub once it can be downloaded, upgraded and taken back.
+[Releases](releases.md) designs that, with machines up to 8 weeks older than
+their hub. No hub is published before CI has proven this with a real older
+release.
+
 The program after activation follows in the order that
 [post-hub-operations.md](post-hub-operations.md) sets, extending
 [the hub](control-plane.md).
@@ -1411,6 +1416,9 @@ an audit sheet cites code-stats figures as evidence.
 
 ### 21. `changelog` skill: several artifacts
 
+[Releases](releases.md) needs this first: the plugin, `jig` and the hub each
+get their own number.
+
 The [`changelog` skill](../plugin/skills/changelog/README.md) is the
 runnable form of [M16](../modules/M16-releases-versions/README.md) for a
 repository with one released artifact. What is left:
@@ -1511,7 +1519,9 @@ the machine without writes and obtain explicit consent before provisioning
 missing prerequisites. Once those tools exist, it will check registrations
 and authentication before plugin or profile writes, then install through the
 agent tool's own marketplace, preserving existing sources and pins. Scheduler activation stays
-separate. An own Homebrew tap is a candidate only after this path is validated;
+separate. [Releases](releases.md) designs how the `jig` program itself is
+built, signed, downloaded and upgraded. An own Homebrew tap is a candidate only
+after this path is validated;
 other catalogs wait for component, identity and update compatibility evidence.
 
 Done when fresh and repeated installs work on the supported platforms,

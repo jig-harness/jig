@@ -83,6 +83,7 @@ with the review.
 | [Expanding the hosted Hub after activation](post-hub.md), with [operations](post-hub-operations.md), [policy](post-hub-policy.md), [merge rules](post-hub-merge.md), [accounts and shared tools](post-hub-providers.md) and [notebooks](post-hub-experience.md) | 33, 42, 49, 59, 60 and 63, proposed extensions |
 | [Rolling upgrades after Hub activation](hub-rolling-upgrades.md) | 49, proposed extension |
 | [Installing the hub on one machine with one command](hub-install.md) | 64, proposed extension |
+| [Releases: versions, builds and upgrades](releases.md) of the plugin, `jig` and the hub | 21, 45 and 64, proposed |
 | [Hosted hub technology choices and experiments](hub-stack/README.md) covering [observability](hub-observability.md), [resilience](hub-resilience.md) and [application boundaries](hub-application.md) | 33, 42, 49, proposed extension |
 | [Mobile access and notifications for the hosted Hub](hub-mobile.md) | 33, 42, 49 and 63, PWA shell built; Web Push proposed |
 | [Delivery Units and delivery economics](hub-delivery-units.md) | 49, proposed measurement study |

@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The hosted hub program lands on its own long-lived branch, hub-1.0, while main stays frozen and hosts keep running main's last release; code with no place in the target architecture is deleted there first, replacements are built reading main, parity is measured against the captured release, and local work keeps a thin local scheduler"
 lifecycle: permanent
-version: "1.1"
-last_updated: 2026-12-22
+version: "1.2"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-12-18
 supersedes: ~
@@ -300,6 +300,16 @@ pattern, and the repository has no decision-rules catalog, so no rule checks
 it.
 
 ## Amendments
+
+### 2027-01-02 · A merge to main is no longer a release (v1.2)
+
+Touches the Context's "A merge to `main` is released" and the decision built on
+it, that the program lands on a branch of its own while `main` is frozen. That
+described `main` when the program began. `hub-1.0` was merged into `main` on
+2026-12-22, and the hub's work lands on `main` since. Releases were paused the
+day before. When they resume, a release is made once a day and not by each merge
+([ADR-0004 § v1.8](ADR-0004-change-notes-released-after-the-merge.md#2027-01-02--one-early-release-a-day-in-three-lines-from-the-channels-v18)).
+The rest of this record is the account of the program and stays as it was.
 
 ### 2026-12-22 · Two steps instead of three ways to run work (v1.1)
 
