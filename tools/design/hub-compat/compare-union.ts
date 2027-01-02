@@ -181,9 +181,52 @@ function valuesDisjoint(a: SchemaObject, b: SchemaObject): boolean {
   return !va.some((x) => vb.some((y) => Bun.deepEquals(x, y, false)));
 }
 
+function numericBounds(node: SchemaObject): { min?: number; max?: number } {
+  const out: { min?: number; max?: number } = {};
+  if (typeof node.const === "number")
+    return { min: node.const, max: node.const };
+  if (typeof node.minimum === "number") out.min = node.minimum;
+  if (typeof node.maximum === "number") out.max = node.maximum;
+  return out;
+}
+
+function numericDisjoint(a: SchemaObject, b: SchemaObject): boolean {
+  const ta = possibleTypes(a);
+  const tb = possibleTypes(b);
+  if (!ta || !tb || ta.size !== 1 || tb.size !== 1) return false;
+  if (!ta.has("number") || !tb.has("number")) return false;
+  const ba = numericBounds(a);
+  const bb = numericBounds(b);
+  if (ba.max !== undefined && bb.min !== undefined && ba.max < bb.min) {
+    return true;
+  }
+  return bb.max !== undefined && ba.min !== undefined && bb.max < ba.min;
+}
+
 function isObjectTyped(node: SchemaObject, outerIsObject: boolean): boolean {
   if (outerIsObject) return true;
   return node.type === "object";
+}
+
+function closedKeysDisjoint(
+  a: SchemaObject,
+  b: SchemaObject,
+  reqA: ReadonlySet<string>,
+  reqB: ReadonlySet<string>,
+): boolean {
+  const propsA = objectMap(a.properties);
+  const propsB = objectMap(b.properties);
+  if (a.additionalProperties === false && a.patternProperties === undefined) {
+    for (const k of reqB) {
+      if (!Object.hasOwn(propsA, k)) return true;
+    }
+  }
+  if (b.additionalProperties === false && b.patternProperties === undefined) {
+    for (const k of reqA) {
+      if (!Object.hasOwn(propsB, k)) return true;
+    }
+  }
+  return false;
 }
 
 function objectsDisjoint(
@@ -199,6 +242,7 @@ function objectsDisjoint(
   }
   const reqA = new Set([...outerRequired, ...stringSet(a.required)]);
   const reqB = new Set([...outerRequired, ...stringSet(b.required)]);
+  if (closedKeysDisjoint(a, b, reqA, reqB)) return true;
   const propsA = objectMap(a.properties);
   const propsB = objectMap(b.properties);
   for (const key of reqA) {
@@ -249,7 +293,9 @@ export function areSchemasDisjoint(
       areSchemasDisjoint(a, br, defs, outerRequired, outerIsObject, depth + 1),
     );
   }
-  if (typesDisjoint(a, b) || valuesDisjoint(a, b)) return true;
+  if (typesDisjoint(a, b) || valuesDisjoint(a, b) || numericDisjoint(a, b)) {
+    return true;
+  }
   return objectsDisjoint(a, b, defs, outerRequired, outerIsObject, depth);
 }
 

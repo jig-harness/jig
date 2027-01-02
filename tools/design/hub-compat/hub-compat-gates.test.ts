@@ -723,3 +723,151 @@ test("oneOf identity preserves annotation-named wire properties and disjointness
   );
   expect(compareSnapshots(descBefore, annotated, [])).toEqual([]);
 });
+
+test("Y1: a declared optional field in a closed-key or numeric-range oneOf answer branch passes", () => {
+  const closedBefore = snap(
+    {
+      "work.held@v1": {
+        ...routeOf("work.held", {}),
+        replies: [
+          {
+            kind: "work.held",
+            schema: {
+              oneOf: [
+                {
+                  type: "object",
+                  properties: { reservationId: { type: "string" } },
+                  required: ["reservationId"],
+                  additionalProperties: false,
+                },
+                {
+                  type: "object",
+                  properties: { idempotencyKey: { type: "string" } },
+                  required: ["idempotencyKey"],
+                  additionalProperties: false,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    { headers: [], capabilities: [], versions: {} },
+  );
+  const closedAfter = snap(
+    {
+      "work.held@v1": {
+        ...routeOf("work.held", {}),
+        replies: [
+          {
+            kind: "work.held",
+            schema: {
+              oneOf: [
+                {
+                  type: "object",
+                  properties: {
+                    reservationId: { type: "string" },
+                    metered: { type: "boolean" },
+                  },
+                  required: ["reservationId"],
+                  additionalProperties: false,
+                },
+                {
+                  type: "object",
+                  properties: { idempotencyKey: { type: "string" } },
+                  required: ["idempotencyKey"],
+                  additionalProperties: false,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    { headers: ["x-jig-metered"], capabilities: [], versions: {} },
+  );
+  const closedDecl: DeclaredAddition = {
+    route: "work.held",
+    version: 1,
+    message: "work.held",
+    path: "$.metered",
+    change: "field",
+    gate: { kind: "header", name: "x-jig-metered", value: "1" },
+    reason: "Gated by x-jig-metered: 1.",
+  };
+  expect(compareSnapshots(closedBefore, closedAfter, [closedDecl])).toEqual([]);
+
+  const numericBefore = snap(
+    {
+      "work.range@v1": {
+        ...routeOf("work.range", {}),
+        replies: [
+          {
+            kind: "work.range",
+            schema: {
+              oneOf: [
+                {
+                  type: "object",
+                  properties: { offset: { const: 0 } },
+                  required: ["offset"],
+                  additionalProperties: false,
+                },
+                {
+                  type: "object",
+                  properties: { offset: { type: "integer", minimum: 1 } },
+                  required: ["offset"],
+                  additionalProperties: false,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    { headers: [], capabilities: [], versions: {} },
+  );
+  const numericAfter = snap(
+    {
+      "work.range@v1": {
+        ...routeOf("work.range", {}),
+        replies: [
+          {
+            kind: "work.range",
+            schema: {
+              oneOf: [
+                {
+                  type: "object",
+                  properties: {
+                    offset: { const: 0 },
+                    note: { type: "string" },
+                  },
+                  required: ["offset"],
+                  additionalProperties: false,
+                },
+                {
+                  type: "object",
+                  properties: { offset: { type: "integer", minimum: 1 } },
+                  required: ["offset"],
+                  additionalProperties: false,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    { headers: ["x-jig-range-note"], capabilities: [], versions: {} },
+  );
+  const numericDecl: DeclaredAddition = {
+    route: "work.range",
+    version: 1,
+    message: "work.range",
+    path: "$[offset=0].note",
+    change: "field",
+    gate: { kind: "header", name: "x-jig-range-note", value: "1" },
+    reason: "Gated by x-jig-range-note: 1.",
+  };
+  expect(compareSnapshots(numericBefore, numericAfter, [numericDecl])).toEqual(
+    [],
+  );
+});
