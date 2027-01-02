@@ -281,7 +281,7 @@ export async function interruptedLaunch(
     reportWorkerExit(ledger, grant, runId, exitCode, exitedAtMs),
   );
   const undone = await undoClaim?.(signal, {
-    holds: lease.live,
+    holds: lease.holds,
     live: lease.live,
     afterLaunch: "refusal",
   });
@@ -330,7 +330,7 @@ async function endAtShutdown(
   const isKept = answer.kind === "refused" && undoClaim !== undefined;
   if (isKept || ports.outlives?.({ offer, grant })) return undefined;
   const undone = await undoClaim?.(signal, {
-    holds: lease.live,
+    holds: lease.holds,
     live: lease.live,
     afterLaunch: "shutdown",
   });
@@ -388,7 +388,7 @@ export async function finishExecution(
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
     const undone = await undoClaim?.(signal, {
-      holds: lease.live,
+      holds: lease.holds,
       live: lease.live,
       afterLaunch: "refusal",
       refused: answer,

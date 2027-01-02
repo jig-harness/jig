@@ -753,7 +753,7 @@ export function hostAttempts(
         // never settled. The lease must still cover every tracker write.
         undone = await assignment.undoClaim?.(
           error instanceof ReservationWaitEnded ? shutdown : signal,
-          { live: lease.live },
+          { holds: lease.holds, live: lease.live },
         );
         if (!undone) throw error;
         log("not-started", { workId, reason: String(error) });
@@ -764,7 +764,10 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      undone ??= await assignment.undoClaim?.(signal, { live: lease.live });
+      undone ??= await assignment.undoClaim?.(signal, {
+        holds: lease.holds,
+        live: lease.live,
+      });
       if (undone) return endAfterUndo[undone];
       // Only the Hub knows whether a launch was admitted, and then it counts.
       return assignment.undoClaim && signal.reason === "host-shutdown"

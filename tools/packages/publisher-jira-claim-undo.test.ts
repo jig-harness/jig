@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EffectLedger } from "../../packages/dispatcher/src/effects/ledger.ts";
 import type { JiraClaimLeft } from "../../packages/dispatcher/src/host/jira-claim-undo.ts";
+import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
 import { markerText } from "../../packages/dispatcher/src/publisher/jira-claim-look.ts";
 import * as F from "./hub-jira-fixture.ts";
 import { status } from "./hub-jira-rules.ts";
@@ -889,4 +890,60 @@ test("a lease that ends between two parts, or an agent that starts there, stops 
   ];
   expect(partsOf(await undo(on, { ledger: { history } }))).toEqual([...PARTS]);
   expect(starting.writes()).toEqual([]);
+});
+
+test("a claim goes back when the Hub renews a lease that was almost over, however slowly", async () => {
+  await using it = await taken();
+  const { on, site } = it;
+  const { grant } = on;
+  await using lease = keepLease(
+    {
+      async renew() {
+        const endsAtMs = site.now() + 300_000;
+        site.advance(1900);
+        return { leaseId: grant.leaseId, status: "renewed", endsAtMs };
+      },
+    },
+    { now: site.now, sleep: async () => undefined },
+    { ...grant, endsAtMs: site.now() + 21_000 },
+    () => undefined,
+  );
+  lease.workerEnded();
+  expect(await undo(on, { holds: lease.holds, live: lease.live })).toEqual([]);
+  expect(it.writes()).toEqual(UNDO);
+  expect(fieldsOf(site)).toEqual(FREE);
+});
+
+test("a release after the first part keeps the others, also when an older renewal is answered late", async () => {
+  await using it = await taken();
+  const { on, site } = it;
+  const { grant } = on;
+  const late = Promise.withResolvers<void>();
+  let asked = 0;
+  await using lease = keepLease(
+    {
+      async renew() {
+        asked += 1;
+        const endsAtMs = site.now() + 300_000;
+        const answer = { leaseId: grant.leaseId, endsAtMs };
+        // The first part is taken back with the first answer. Before the next
+        // one the host renews by itself, and then the attempt is released.
+        if (asked === 2) await late.promise;
+        if (asked < 3) return { ...answer, status: "renewed" };
+        setImmediate(late.resolve);
+        return { ...answer, status: "attempt-closed" };
+      },
+    },
+    { now: site.now, sleep: async () => undefined },
+    { ...grant, endsAtMs: site.now() + 60_000 },
+    () => undefined,
+  );
+  lease.workerEnded();
+  site.at((request) => {
+    if (nameOf(request) === "POST transitions" && it.writes().length)
+      lease.renewNow();
+  });
+  const left = await undo(on, { holds: lease.holds, live: lease.live });
+  expect(partsOf(left)).toEqual(["assignee", "marker"]);
+  expect(it.writes()).toEqual(["POST transitions"]);
 });

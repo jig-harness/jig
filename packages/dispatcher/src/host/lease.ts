@@ -21,6 +21,9 @@ const RENEW_MS = 60_000;
 const RETRY_MS = 5_000;
 /** Time for the evidence read, even when the Hub keeps renewing the lease. */
 const HUB_READ_MS = 180_000;
+/** Time for the Hub to say whether an attempt still holds its issue. An undo
+ * starts as late as the margin below, and needs the rest of it for its tracker. */
+const HOLDS_MS = 2_000;
 /** The longest a timer can wait. */
 const UNTIL_WOKEN_MS = 2 ** 31 - 1;
 /** The end of a harness that has to be killed still fits in this. */
@@ -41,6 +44,14 @@ const PASSING: readonly Renewal["status"][] = [
   "lease-expired",
   "quarantine-active",
 ];
+
+/** What says that the attempt is over, so that another one may have its issue.
+ * The other answers, such as that the host's grant changed, leave it its lease. */
+const OVER = new Set<Renewal["status"]>([
+  "attempt-closed",
+  "lease-lost",
+  "lease-expired",
+]);
 
 /** Resolves after `ms`, or as soon as `signal` ends. */
 export async function pause(ms: number, signal: AbortSignal): Promise<void> {
@@ -284,11 +295,19 @@ export function keepLease(
   let isHeld = false;
   let { endsAtMs } = grant;
   let retryMs = RETRY_MS;
+  let isUnheard = false;
+  /** The Hub said that the attempt is over. An older answer that arrives later
+   * changes nothing of it for an undo. */
+  let isOver = false;
+  /** How often `renew` heard the Hub's answer. */
+  let heard = 0;
   const signatures = signatureRetries();
 
-  const live = (needsMs = 0) => confirmed && clock.now() + needsMs < endsAtMs;
+  const covers = (needsMs = 0) => confirmed && clock.now() + needsMs < endsAtMs;
+  const live = (needsMs = 0) => !isOver && covers(needsMs);
+  // A proposal may outlive its lease: the Hub renews that one again.
   const obstacle = (): "hold" | "hub" | undefined =>
-    isHeld ? "hold" : !live() ? "hub" : undefined;
+    isHeld ? "hold" : !covers() ? "hub" : undefined;
 
   /** End the worker in time for its cleanup, also while the hub is asked. */
   function runsUntil(atMs: number) {
@@ -330,13 +349,16 @@ export function keepLease(
       renewal = await hub.renew(grant);
     } catch (error) {
       if (mayAnswerLater(error) || signatures.allows(error)) return later();
+      heard += 1;
       stop("lease-lost");
       return undefined;
     }
     signatures.reset();
+    heard += 1;
+    const { status, stopReason } = renewal;
+    if (status === "attempt-closed" || status === "lease-lost") isOver = true;
     if (over.signal.aborted) return undefined;
     const wasObstructed = obstacle();
-    const { status, stopReason } = renewal;
     isHeld = status === "work-stopped" && stopReason === "hold";
     if (status !== "renewed" && !isHeld) return refused(status);
     confirmed = true;
@@ -348,6 +370,32 @@ export function keepLease(
       wasWaiting.abort();
     }
     return RENEW_MS;
+  }
+
+  /** Ask the Hub whether the attempt still has its lease, before a write that
+   * another attempt's work must not meet. The Hub may have ended the attempt
+   * while this machine's clock still gives it time. Without an answer about the
+   * lease the clock decides, and the Hub is not asked again.
+   *
+   * The Hub's answer also makes the lease longer, and a write that follows may
+   * need that time. So a later end counts here too, unless `renew` heard an
+   * answer meanwhile: that one may be newer, and may have ended the work. */
+  async function holds(): Promise<boolean> {
+    if (!live() || isUnheard) return live();
+    const before = heard;
+    try {
+      const renewal = await hub.renew(grant, { deadlineMs: HOLDS_MS });
+      const { status, stopReason } = renewal;
+      const goesOn = status === "renewed" || stopReason === "hold";
+      if (OVER.has(status)) isOver = true;
+      else if (goesOn && heard === before && renewal.endsAtMs > endsAtMs)
+        runsUntil(renewal.endsAtMs);
+    } catch {
+      // Also of a process that was replaced: its attempt is not over by that,
+      // and the one after it may know nothing of the claim.
+      isUnheard = true;
+    }
+    return live();
   }
 
   async function keep() {
@@ -378,8 +426,10 @@ export function keepLease(
     },
     /** Why the attempt may not act now, although it is not over. */
     obstacle,
-    /** Whether the lease still has time left, even while the work is held. */
+    /** Whether an undo may still write: the lease has time left, even while the
+     * work is held, and the Hub has not said that the attempt is over. */
     live,
+    holds,
     async [Symbol.asyncDispose]() {
       over.abort();
       unblocked.abort();
