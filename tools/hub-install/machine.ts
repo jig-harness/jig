@@ -36,9 +36,14 @@ import { HubInstallError } from "./staging.ts";
 
 export { BUBBLEWRAP, bubblewrapProblem } from "./machine-tools.ts";
 
+/** Stands in for the login where Tailscale names none. It is nobody's. */
+export const UNNAMED_LOGIN = "installer";
+
 export interface TailscaleInfo {
   readonly dnsName: string;
   readonly login: string;
+  /** Whether the machine has a tag. It then belongs to no person. */
+  readonly tagged: boolean;
   readonly dashboardOrigin: string;
 }
 
@@ -79,12 +84,12 @@ function loginProblem(runner: Runner): string | undefined {
 }
 
 function readTailscaleLogin(users: unknown, userId: unknown): string {
-  if (!isRecord(users) || userId === undefined) return "installer";
+  if (!isRecord(users) || userId === undefined) return UNNAMED_LOGIN;
   const user = users[String(userId)];
-  if (!isRecord(user)) return "installer";
+  if (!isRecord(user)) return UNNAMED_LOGIN;
   return typeof user.LoginName === "string" && user.LoginName
     ? user.LoginName
-    : "installer";
+    : UNNAMED_LOGIN;
 }
 
 export function readTailscale(runner: Runner): TailscaleInfo {
@@ -110,6 +115,7 @@ export function readTailscale(runner: Runner): TailscaleInfo {
   return {
     dnsName,
     login: readTailscaleLogin(status.User, status.Self.UserID),
+    tagged: Array.isArray(status.Self.Tags) && status.Self.Tags.length > 0,
     dashboardOrigin: dashboardOriginFor(dnsName),
   };
 }

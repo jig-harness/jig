@@ -116,6 +116,76 @@ directories, keeps a completed installation of the same commit, and
 refuses to replace an installation from a different commit. The installer
 then prepares the selected agent for the repository you name.
 
+## Who may open the dashboard
+
+After the questions about the repository, the installer names the Tailscale
+login of this machine and asks whether that is you. No is the default, because
+a colleague may have signed the machine in. Without a terminal, say it with
+`--dashboard-login <name>`, which must be the login that Tailscale gives for
+this machine. A machine with a tag in Tailscale belongs to no person, so nobody
+gets access there.
+
+After a yes, the last step asks the Hub for access for this login, and waits
+for the rest of the Hub's first six minutes. The login then may, for 90 days:
+
+- see the work of this one repository, and start, stop and answer it
+  (`work.read`, `work.operate`);
+- see all machines of this Hub and how it is doing (`health.read`, with the
+  whole fleet).
+
+It may not merge. The installer makes no token for it, but the person can make
+one in the dashboard, with these rights or fewer, for up to 24 hours. Access
+counts on every other device that is signed in to Tailscale with this login, so
+whoever holds such a device unlocked has it too. This machine itself is refused,
+because Tailscale can't tell its accounts apart. Nobody else gets in: the
+dashboard tells them that they have no access.
+
+A new Hub gives nothing out in its first six minutes, so that what an earlier
+Hub may have given out has ended by then. You may close the terminal during the
+wait. The step then stops, and nobody has access yet. Run the same command and
+answer again, and it goes on.
+
+After a no, or without a terminal and the option, nobody gets access. The
+installer goes on, and prints the command that gives it later.
+
+The step gives access once. Each run says until when it lasts, and from 14 days
+before the end also how many days are left. It never renews access, replaces
+rights that differ from these, or gives revoked access back. Do that with the
+Hub's own commands, from the machine owner's shell:
+
+```sh
+cd /
+hub() {
+  sudo -u jig-hub -H "$(bun -p process.execPath)" --no-env-file --no-install \
+    /opt/jig/<commit>/hub/main.js "$@"
+}
+hub viewers /etc/jig/hub.json
+```
+
+**Take access back.** It ends at once, with every session and token under it:
+
+```sh
+hub revoke /etc/jig/hub.json viewer front:alice@example.com
+```
+
+**Renew it, change it, or give it back after that.** `allow` replaces everything
+this person has with what the file says, for 90 days from now. Look at `viewers`
+first, and keep in the file what should stay:
+
+```sh
+sudo install -m 644 /dev/stdin /etc/jig/viewer.json <<'JSON'
+{
+  "capabilities": ["work.read", "work.operate", "health.read"],
+  "repositories": ["acme/app"],
+  "fleetScope": "all"
+}
+JSON
+hub allow /etc/jig/hub.json front:alice@example.com --scope /etc/jig/viewer.json
+```
+
+[Let a viewer in](../../packages/hub/README.md#let-a-viewer-in) has every right
+that the file can name.
+
 ## Repositories that install packages
 
 If workspace setup creates directories such as `node_modules`, the machine
@@ -301,7 +371,8 @@ sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/jira.ts on \
 `on` makes the folder of the sign-in with its rights and copies the secret there,
 writes `/etc/jig/jira-read.json` and the units `jig-renew-jira@read.service` and
 `.timer`, and asks for the consent. With `--person`, your name at the front, the
-browser comes back through the front; without it you paste the address. Only when
+browser comes back through the front, if it runs on another device. Without
+`--person`, or with a browser on this machine, you paste the address. Only when
 the account was taken does it start the timer, add `sources.jira` to
 `/etc/jig/hub.json`, restart the hub and bind the projects. When the consent or
 a check is refused, the hub's settings stay as they were. Delete the file with
