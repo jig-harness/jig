@@ -42,6 +42,7 @@ const JOB_KEYS = [
   "timeout-minutes",
 ];
 const STEP_KEYS = ["env", "id", "name", "run", "uses", "with"];
+const WITH_KEYS = ["if-no-files-found", "name", "path", "retention-days"];
 /** The only thing the signing script is told: the digest of the list that was compared. */
 const SIGN_ENV = JSON.stringify({
   LIST: "$" + "{{ needs.compare.outputs.list }}",
@@ -49,7 +50,7 @@ const SIGN_ENV = JSON.stringify({
 type Fields = Readonly<Record<string, unknown>>;
 const fieldsOf = (value: unknown): Fields => (isRecord(value) ? value : {});
 const listOf = (value: unknown): readonly unknown[] =>
-  Array.isArray(value) ? value : value === undefined ? [] : [value];
+  [value].flat().filter((each) => each !== undefined);
 
 /** Every text below `value`, its keys included. */
 function texts(value: unknown): string[] {
@@ -72,31 +73,34 @@ export function reviewedDigest(doc: unknown): string {
     .digest("hex");
 }
 
-/** What is wrong with one step of a job that runs nothing from the repository. */
-function stepProblems(step: Fields): string[] {
-  const problems = Object.keys(step)
-    .filter((key) => !STEP_KEYS.includes(key))
-    .map((key) => `has a step with \`${key}:\``);
-  if (step.uses === undefined) return problems;
-  if (typeof step.uses !== "string" || !PINNED.test(step.uses))
-    return [...problems, `uses ${String(step.uses)}`];
-  const { name, path, ...others } = fieldsOf(step.with);
-  for (const key of Object.keys(others))
-    if (!["if-no-files-found", "retention-days"].includes(key))
-      problems.push(`gives an artifact action \`${key}:\``);
-  if (typeof name !== "string" || !ARTIFACT.test(name))
+/** The names in `map` that are not among `known`. */
+const others = (map: Fields, known: readonly string[]): string[] =>
+  Object.keys(map).filter((key) => !known.includes(key));
+
+/** What is wrong with the artifact action of a step. */
+function actionProblems(step: Fields, action: unknown): string[] {
+  if (typeof action !== "string" || !PINNED.test(action))
+    return [`uses ${String(action)}`];
+  const moved = fieldsOf(step.with);
+  const problems = others(moved, WITH_KEYS).map(
+    (key) => `gives an artifact action \`${key}:\``,
+  );
+  if (!ARTIFACT.test(String(moved.name ?? "")))
     problems.push("does not name the one artifact it moves");
-  if (typeof path !== "string" || !FOLDER.test(path))
+  if (!FOLDER.test(String(moved.path ?? "")))
     problems.push("moves an artifact to or from another place than its folder");
-  if (step.env !== undefined) problems.push("gives an action an environment");
   return problems;
 }
 
+/** What is wrong with one step of a job that runs nothing from the repository. */
+const stepProblems = (step: Fields): string[] => [
+  ...others(step, STEP_KEYS).map((key) => `has a step with \`${key}:\``),
+  ...(step.uses === undefined ? [] : actionProblems(step, step.uses)),
+];
+
 /** What is wrong with a job that decides or makes the signature. */
 function closedJobProblems(job: Fields): string[] {
-  const problems = Object.keys(job)
-    .filter((key) => !JOB_KEYS.includes(key))
-    .map((key) => `has \`${key}:\``);
+  const problems = others(job, JOB_KEYS).map((key) => `has \`${key}:\``);
   if (!isEmptyMap(job.permissions))
     problems.push("does not say `permissions: {}`");
   if (job["runs-on"] !== "ubuntu-latest")
@@ -120,34 +124,35 @@ function signProblems(job: Fields): string[] {
   return problems;
 }
 
+/** What is wrong with the rights of one job, whichever it is. */
+function rightsProblems(id: string, job: Fields): string[] {
+  const problems: string[] = [];
+  const given = job.permissions ?? {};
+  const isReading =
+    isRecord(given) &&
+    Object.values(given).every((right) => right === "read" || right === "none");
+  if (!isReading) problems.push(`lets job \`${id}\` write`);
+  if (job.environment !== undefined)
+    problems.push(`gives job \`${id}\` an environment`);
+  return problems;
+}
+
 /** What is wrong with the workflow around the two jobs. */
 function workflowProblems(doc: Fields): string[] {
-  const problems: string[] = [];
-  const triggers = doc.on;
-  const events = isRecord(triggers)
-    ? Object.keys(triggers)
-    : listOf(triggers).map(String);
-  for (const event of events)
-    if (!["workflow_dispatch", "pull_request"].includes(event))
-      problems.push(`runs on \`${event}\``);
-  for (const key of ["env", "defaults"])
-    if (doc[key] !== undefined)
-      problems.push(`has \`${key}:\`, which reaches the signing job`);
+  const problems = [
+    ...others(fieldsOf(doc.on), ["workflow_dispatch", "pull_request"]).map(
+      (event) => `runs on \`${event}\``,
+    ),
+    ...["env", "defaults"]
+      .filter((key) => doc[key] !== undefined)
+      .map((key) => `has \`${key}:\`, which reaches the signing job`),
+    ...Object.entries(fieldsOf(doc.jobs)).flatMap(([id, job]) =>
+      rightsProblems(id, fieldsOf(job)),
+    ),
+  ];
   if (JSON.stringify(doc.permissions) !== '{"contents":"read"}')
     problems.push("does not say `permissions:` with `contents: read` alone");
-  for (const [id, each] of Object.entries(fieldsOf(doc.jobs))) {
-    const job = fieldsOf(each);
-    const given = job.permissions;
-    if (
-      given !== undefined &&
-      (!isRecord(given) ||
-        Object.values(given).some((each) => each !== "read" && each !== "none"))
-    )
-      problems.push(`lets job \`${id}\` write`);
-    if (job.environment !== undefined)
-      problems.push(`gives job \`${id}\` an environment`);
-  }
-  if (texts(doc).some((text) => /\bsecrets\b(?!\w)/i.test(text)))
+  if (texts(doc).some((text) => /\bsecrets\b/i.test(text)))
     problems.push("names a secret");
   return problems;
 }
