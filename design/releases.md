@@ -1032,8 +1032,8 @@ the first publication is a decision of the owner after it, made by
    so the build runs in a run that starts at the release's commit.
 9. People and teams without a hub can keep working: steps 1 to 6 of
    [working without a hub](work-without-a-hub.md#build-order). Until then `jig`
-   refuses most of their writes, which the published plugin makes. They do not
-   depend on the steps above and can go first. **The first publication waits for
+   refuses most of their writes. The published plugin refuses none of them. These
+   steps do not depend on the ones above and can go first. **The first publication waits for
    this one.**
 
 **Then: the first public hub release**

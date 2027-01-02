@@ -13,8 +13,8 @@ release: minor
   repository's owner, or says of that owner in `ownersWithoutRegistry` that
   there is none. The refusal prints the entry to add
   ([how it works](../packages/README.md#without-a-hub)). Listing the owner is
-  enough only for your own account with your own token of the whole `repo` scope. No release of the
-  harness is published yet.
+  enough only for your own account with your own token of the whole `repo`
+  scope. No release of the harness is published yet.
   **Consumer action:** required at machine. In
   `~/.jig/harness/registries.json`, name the registry of each owner whose
   repositories you work on under `registries`, the conventional one included.

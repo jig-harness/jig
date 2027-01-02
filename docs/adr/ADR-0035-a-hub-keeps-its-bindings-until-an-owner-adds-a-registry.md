@@ -127,8 +127,9 @@ only an open pull request of that hub".
 
 Each repository and tracker project that a hub works in will carry a visible sign,
 the label `jig:managed`. The person who binds the source makes it, and the hub
-offers no new work from a source without it. A person's local run reads it before
-each write and stops. This also makes up for a looser rule: a person without a hub
+offers no new work from a source without it. Where the owner has a registry, that
+decides alone for a person's local run, as it does for the hub. Everywhere else
+the run looks for the sign before each write and stops when it is there. This also makes up for a looser rule: a person without a hub
 only says so, and [proves it no longer](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2027-01-02--without-a-hub-a-persons-answer-is-enough-v126).
 
 The sign is a detection, like the mark on a pull request: anybody who can make a
