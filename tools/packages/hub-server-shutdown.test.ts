@@ -288,51 +288,66 @@ AbortSignal.any = function(signals) {
   });
 }, 60_000);
 
-/** The limit leaves a fifth of itself, 2 s, for closing after the listeners.
- * Closing the storage flushes several times, so a smaller limit is red on a
- * runner with a slow disk. */
-async function serveWithPartialWebhook(options: {
+/** Stop a Hub whose administration closes slowly and whose listeners hold a
+ * request that never ends. Returns how much of the limit, in milliseconds, is
+ * left when closing the storage begins: with the first use of a database after
+ * the last listener closed. The Hub's own limit runs until then and is taken
+ * away there, because closing the storage waits for several flushes, and how
+ * long a flush takes is a matter of the runner's disk. */
+async function limitLeftForStorage(options: {
   readonly shutdownMs: number;
   readonly adminDelayMs: number;
-  readonly dbCloseDelayMs?: number;
 }) {
+  let leftMs = Number.NaN;
   await withProgram(async ({ config, run, serve }) => {
     const dir = dirname(config.databasePath);
     const marker = join(dir, "partial-arrived");
-    const dbClosed = join(dir, "db-closed");
+    const storageCloses = join(dir, "storage-closes.json");
     const overrides = {
       ...logAt(join(dir, "recovery-log.sqlite")),
       shutdownMs: options.shutdownMs,
     };
-    const dbDelayPatch = options.dbCloseDelayMs
-      ? `const { Database } = require("bun:sqlite");
-let stopping = false;
-process.on("SIGTERM", () => { stopping = true; });
-const origDbClose = Database.prototype.close;
-Database.prototype.close = function() {
-  if (stopping) {
-    stopping = false;
-    const until = performance.now() + ${options.dbCloseDelayMs};
-    while (performance.now() < until) {}
-    writeFileSync(${JSON.stringify(dbClosed)}, "");
-  }
-  return origDbClose.apply(this, arguments);
-};`
-      : "";
     const preload = join(dir, "delay-shutdown.js");
     writeFileSync(
       preload,
       `const { writeFileSync } = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
+const { Database } = require("bun:sqlite");
+let stoppedAt;
+process.once("SIGTERM", () => { stoppedAt = performance.now(); });
+// The Hub arms its limit right after the signal, before any other timer.
+let limit;
+const origSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = function(callback, ms, ...args) {
+  const timer = origSetTimeout(callback, ms, ...args);
+  if (stoppedAt !== undefined && ms === ${options.shutdownMs}) limit ??= timer;
+  return timer;
+};
+let open = 0;
+let drained = false;
 const origClose = http.Server.prototype.close;
 http.Server.prototype.close = function(cb) {
   if (typeof this.address?.() === "string") {
     return setTimeout(() => origClose.call(this, cb), ${options.adminDelayMs});
   }
+  open += 1;
+  this.once("close", () => { drained = --open === 0; });
   return origClose.call(this, cb);
 };
-${dbDelayPatch}
+for (const method of ["run", "close"]) {
+  const call = Database.prototype[method];
+  Database.prototype[method] = function() {
+    if (drained) {
+      drained = false;
+      const leftMs = ${options.shutdownMs} - (performance.now() - stoppedAt);
+      const limited = limit !== undefined;
+      clearTimeout(limit);
+      writeFileSync(${JSON.stringify(storageCloses)}, JSON.stringify({ limited, leftMs }));
+    }
+    return call.apply(this, arguments);
+  };
+}
 const origEmit = net.Server.prototype.emit;
 net.Server.prototype.emit = function(event, socket) {
   if (event === "connection" && typeof this.address?.() !== "string") {
@@ -360,20 +375,29 @@ net.Server.prototype.emit = function(event, socket) {
     } finally {
       for (const socket of sockets) socket.destroy();
     }
-    if (options.dbCloseDelayMs) expect(existsSync(dbClosed)).toBe(true);
+    const seen: unknown = JSON.parse(readFileSync(storageCloses, "utf8"));
+    expect(seen).toEqual({ limited: true, leftMs: expect.any(Number) });
+    leftMs = (seen as { leftMs: number }).leftMs;
   });
+  return leftMs;
 }
 
 test("installed Hub bounds listener draining by the remaining shutdown budget after earlier disposals", async () => {
-  await serveWithPartialWebhook({ shutdownMs: 10_000, adminDelayMs: 4_000 });
+  const leftMs = await limitLeftForStorage({
+    shutdownMs: 10_000,
+    adminDelayMs: 4_000,
+  });
+  expect(leftMs).toBeGreaterThan(0);
 }, 60_000);
 
 test("installed Hub preserves the full post-listener reserve for storage close after slow earlier disposals", async () => {
-  await serveWithPartialWebhook({
+  const leftMs = await limitLeftForStorage({
     shutdownMs: 10_000,
     adminDelayMs: 8_000,
-    dbCloseDelayMs: 650,
   });
+  // The reserve is 2 s. The rest is for a busy processor, not for the disk:
+  // nothing is flushed before this moment.
+  expect(leftMs).toBeGreaterThan(650);
 }, 60_000);
 
 test("installed Hub names the stop step still running when the shutdown deadline fires", async () => {
