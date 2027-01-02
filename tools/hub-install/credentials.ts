@@ -38,13 +38,26 @@ export interface GithubTokens {
   readonly publish: string;
 }
 
+export const TOKEN_ROLES = ["hubRead", "dispatcherRead", "publish"] as const;
+export type TokenRole = (typeof TOKEN_ROLES)[number];
+export const TOKEN_WHAT = {
+  hubRead: "hub read token",
+  dispatcherRead: "dispatcher read token",
+  publish: "publishing token",
+} as const satisfies Record<TokenRole, string>;
+
+/** GitHub answered, and not with what was asked for. */
+export class GithubRefusal extends HubInstallError {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export interface ValidatedGithubTokens {
   readonly repository: GithubRepositoryIdentity;
-  readonly logins: {
-    readonly hubRead: string;
-    readonly dispatcherRead: string;
-    readonly publish: string;
-  };
+  readonly logins: Readonly<Partial<Record<TokenRole, string>>>;
 }
 
 export interface GithubCheckOptions {
@@ -98,20 +111,20 @@ export function readGithubTokenFile(path: string, what: string): string {
 }
 
 /** Refuse two roles that would use the same credential. */
-export function distinctGithubTokens(tokens: GithubTokens): GithubTokens {
-  const named: GithubTokens = {
-    hubRead: checkGithubToken(tokens.hubRead, "The hub read token"),
-    dispatcherRead: checkGithubToken(
-      tokens.dispatcherRead,
-      "The dispatcher read token",
-    ),
-    publish: checkGithubToken(tokens.publish, "The publishing token"),
-  };
-  if (new Set([named.hubRead, named.dispatcherRead, named.publish]).size !== 3)
+export function distinctGithubTokens<Tokens extends Partial<GithubTokens>>(
+  tokens: Tokens,
+): Tokens {
+  const named = TOKEN_ROLES.flatMap((role) => {
+    const token = tokens[role];
+    return token === undefined
+      ? []
+      : [[role, checkGithubToken(token, `The ${TOKEN_WHAT[role]}`)] as const];
+  });
+  if (new Set(named.map(([, token]) => token)).size !== named.length)
     throw new HubInstallError(
       "The three GitHub tokens must be different: the hub read, dispatcher read and publishing tokens need credentials of their own",
     );
-  return named;
+  return Object.fromEntries(named) as Tokens;
 }
 
 function stringField(value: unknown, what: string): string {
@@ -156,8 +169,9 @@ async function githubGet(
   }
   if (!answer.ok) {
     await answer.body?.cancel();
-    throw new HubInstallError(
+    throw new GithubRefusal(
       `The ${what} cannot read ${path === "/user" ? "GitHub" : "the repository"} (GitHub answered ${answer.status})`,
+      answer.status,
     );
   }
   try {
@@ -185,6 +199,22 @@ interface RepositoryCheck {
   readonly isPrivate: boolean;
   readonly canPush: boolean;
   readonly oauthScopes: string | null;
+  /** The last day of a token that ends, as year-month-day. */
+  readonly endsOn: string | undefined;
+}
+
+/** GitHub names the end of a token beside each answer, if it has one. */
+function endOf(headers: Headers): string | undefined {
+  const day = /^\d{4}-\d{2}-\d{2}(?= )/.exec(
+    headers.get("github-authentication-token-expiration") ?? "",
+  )?.[0];
+  if (day === undefined) return undefined;
+  try {
+    return Temporal.PlainDate.from(day).toString();
+  } catch (error) {
+    swallow(error, "a day that GitHub's answer does not have right");
+    return undefined;
+  }
 }
 
 async function repositoryFor(
@@ -226,6 +256,7 @@ async function repositoryFor(
     isPrivate: typeof body.private === "boolean" ? body.private : true,
     canPush: permissions?.push === true,
     oauthScopes: headers.get("x-oauth-scopes"),
+    endsOn: endOf(headers),
   };
 }
 
@@ -268,48 +299,55 @@ async function verifyPublishAccess(
     );
 }
 
-/** Check each credential against GitHub and return the repository's stable IDs. */
+/** Check one credential with the requests of its role. This leaves out whose it is. */
+export async function checkTokenRole(
+  role: TokenRole,
+  token: string,
+  repository: { readonly owner: string; readonly name: string },
+  options: GithubCheckOptions,
+): Promise<Pick<RepositoryCheck, "identity" | "endsOn">> {
+  const check = await repositoryFor(
+    repository,
+    token,
+    TOKEN_WHAT[role],
+    options,
+  );
+  if (role === "publish")
+    await verifyPublishAccess(repository, check, token, options);
+  return check;
+}
+
+/** Check each given credential against GitHub and return the repository's
+ * stable IDs. `known` is the repository that they all have to reach. */
 export async function validateGithubTokens(
   repositorySlug: string,
-  tokens: GithubTokens,
+  tokens: Partial<GithubTokens>,
   options: GithubCheckOptions = {},
+  known?: GithubRepositoryIdentity,
 ): Promise<ValidatedGithubTokens> {
   const repository = parseRepositorySlug(repositorySlug);
   const named = distinctGithubTokens(tokens);
-  const roles = ["hubRead", "dispatcherRead", "publish"] as const;
-  const labels = {
-    hubRead: "hub read token",
-    dispatcherRead: "dispatcher read token",
-    publish: "publishing token",
-  } as const;
-  const logins = {} as Record<(typeof roles)[number], string>;
-  let identity: GithubRepositoryIdentity | undefined;
-  for (const role of roles) {
-    const what = labels[role];
+  const logins: Partial<Record<TokenRole, string>> = {};
+  let identity = known;
+  for (const role of TOKEN_ROLES) {
     const token = named[role];
-    logins[role] = await tokenLogin(token, what, options);
-    const check = await repositoryFor(repository, token, what, options);
-    if (role === "publish")
-      await verifyPublishAccess(repository, check, token, options);
+    if (token === undefined) continue;
+    logins[role] = await tokenLogin(token, TOKEN_WHAT[role], options);
+    const check = await checkTokenRole(role, token, repository, options);
     if (identity === undefined) identity = check.identity;
     else if (
       identity.ownerId !== check.identity.ownerId ||
       identity.repositoryId !== check.identity.repositoryId
     )
       throw new HubInstallError(
-        "GitHub answered the three tokens with different repositories",
+        known === undefined
+          ? "GitHub answered the three tokens with different repositories"
+          : `The ${TOKEN_WHAT[role]} reaches another repository than the one this Hub works on`,
       );
   }
   if (identity === undefined)
     throw new HubInstallError("No GitHub credential was checked");
-  return {
-    repository: identity,
-    logins: {
-      hubRead: logins.hubRead,
-      dispatcherRead: logins.dispatcherRead,
-      publish: logins.publish,
-    },
-  };
+  return { repository: identity, logins };
 }
 
 export interface SecretSource {
@@ -317,17 +355,21 @@ export interface SecretSource {
   readonly staged: boolean;
 }
 
+/** Where one secret of the job comes from. "saved" keeps the one of an earlier
+ * run, which the installing person's own process never sees. */
+export type JobSecret = SecretSource | "saved";
+
 export interface AgentsJob {
   readonly schema: "jig-hub-install-agents/v1";
   readonly installed: string;
   readonly repository: GithubRepositoryIdentity;
   readonly tokens: {
-    readonly hubRead: SecretSource;
-    readonly dispatcherRead: SecretSource;
-    readonly publish: SecretSource;
+    readonly hubRead: JobSecret;
+    readonly dispatcherRead: JobSecret;
+    readonly publish: JobSecret;
   };
   readonly agent: string;
-  readonly agentSignIn?: SecretSource;
+  readonly agentSignIn?: JobSecret;
   readonly stageDir: string;
   readonly installerUid: number;
   readonly installerGid: number;

@@ -6,11 +6,13 @@ import { dirname, isAbsolute, join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
 import { CODEX_NAME } from "../../plugin/shared/agent-harness/codex.ts";
 import { defaultHarness } from "../../plugin/shared/agent-harness/index.ts";
+import { ownedRegularFile } from "./commands.ts";
 import {
   type AgentsJob,
   checkGithubToken,
   defaultStageDirectory,
   ensureStageDirectory,
+  type JobSecret,
   type SecretSource,
   writeStageFile,
 } from "./credentials.ts";
@@ -74,7 +76,8 @@ function textField(value: unknown, what: string, form: RegExp): string {
   return value;
 }
 
-function sourceField(value: unknown, what: string): SecretSource {
+function sourceField(value: unknown, what: string): JobSecret {
+  if (value === "saved") return value;
   if (!isRecord(value))
     throw new HubInstallError(`${what} is not a secret source`);
   exactKeys(value, SECRET_KEYS, what);
@@ -113,7 +116,7 @@ function parseTokensField(value: unknown): AgentsJob["tokens"] {
 
 function parseAgentFields(value: Record<string, unknown>): {
   readonly agent: string;
-  readonly agentSignIn?: SecretSource;
+  readonly agentSignIn?: JobSecret;
 } {
   const defaultAgent = defaultHarness().name;
   const agent = textField(value.agent, "The agent", /^[A-Za-z0-9._-]{1,100}$/);
@@ -148,29 +151,23 @@ function parseInstallerIds(value: Record<string, unknown>): {
 }
 
 function privateSourceProblem(
-  source: SecretSource,
+  source: JobSecret,
   job: AgentsJob,
   what: string,
 ): string | undefined {
-  if (!source.staged) return undefined;
+  if (source === "saved" || !source.staged) return undefined;
   const secretsDir = join(job.stageDir, "secrets");
   if (dirname(source.path) !== secretsDir)
     return `${what} is not a staged secret of this install`;
   const stat = lstatSync(source.path, { throwIfNoEntry: false });
   if (stat === undefined) return `${what} is missing`;
-  if (
-    !stat.isFile() ||
-    stat.isSymbolicLink() ||
-    stat.nlink !== 1 ||
-    stat.uid !== job.installerUid ||
-    (stat.mode & 0o777) !== 0o600
-  )
-    return `${what} is not a private staged file of the installing person`;
-  return undefined;
+  return ownedRegularFile(stat, job.installerUid, 0o600)
+    ? undefined
+    : `${what} is not a private staged file of the installing person`;
 }
 
 function verifyStagedSources(job: AgentsJob): void {
-  const entries: readonly (readonly [string, SecretSource])[] = [
+  const entries: readonly (readonly [string, JobSecret])[] = [
     ["The hub read token", job.tokens.hubRead],
     ["The dispatcher read token", job.tokens.dispatcherRead],
     ["The publishing token", job.tokens.publish],
@@ -258,7 +255,7 @@ export function readAgentsJob(jobPath: string): AgentsJob {
     job.tokens.dispatcherRead,
     job.tokens.publish,
     ...(job.agentSignIn === undefined ? [] : [job.agentSignIn]),
-  ].some((source) => source.staged);
+  ].some((source) => source !== "saved" && source.staged);
   if (anyStaged) assertPrivateStageDir(job.stageDir, job.installerUid);
   return job;
 }
@@ -267,8 +264,8 @@ function directSecret(
   value: SecretSource | string | undefined,
   stageDir: string,
   what: string,
-): SecretSource | undefined {
-  if (value === undefined) return undefined;
+): JobSecret | undefined {
+  if (value === undefined || value === "saved") return value;
   if (typeof value !== "string") return value;
   if (isAbsolute(value)) {
     const stat = lstatSync(value, { throwIfNoEntry: false });

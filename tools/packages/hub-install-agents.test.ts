@@ -23,6 +23,7 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
+import { REFRESH_COMMAND } from "../../packages/harness/src/install-args.ts";
 import type { InstallationRecord } from "../../packages/harness/src/record.ts";
 import { shellQuote } from "../../plugin/shared/cli.ts";
 import { CODEX_NAME } from "../../plugin/shared/agent-harness/codex.ts";
@@ -455,7 +456,7 @@ function createRunnerHarness(config: RunnerHarnessOptions) {
     if (codex !== undefined) return codex;
     if (
       command[0] === join(installed, "harness", buildName()) &&
-      command[1] === "install"
+      (command[1] === "install" || command[1] === REFRESH_COMMAND)
     ) {
       // Only fixture programs can be found on PATH. The runtime directory is
       // private too, so no search can reach the real user's scheduler.
@@ -469,6 +470,7 @@ function createRunnerHarness(config: RunnerHarnessOptions) {
           XDG_RUNTIME_DIR: join(config.bin, "no-user-manager"),
         },
       });
+      if (command[1] === REFRESH_COMMAND) return result;
       expectSpawnExit(result, 0, "install the signed harness");
       expect(options.env?.XDG_RUNTIME_DIR).toBe(`/run/user/${options.uid}`);
       const cwd = options.cwd;
@@ -700,19 +702,33 @@ test.each(CLAUDE_CASES)("%s installs and resumes", async (_label, agents) => {
     log.mockClear();
     const second = await setupAgents(options);
     const repeat = log.mock.calls.flat().join("\n");
-    if (agents.length === 1)
-      expect(repeat).toContain(
-        "Removed allowed dependency directories: node_modules.",
-      );
-    else expect(repeat).not.toContain("Removed allowed dependency directories");
-    expect(installationText(paths.harnessInstallation, "claude-code")).toBe(
-      record,
+    // What the printed command allowed stays, and the harness is left alone.
+    const [said, allowed] =
+      agents.length === 1
+        ? ["node_modules", ["node_modules"]]
+        : ["none", undefined];
+    expect(repeat).toContain(
+      `it was not installed again. Allowed dependency directories: ${said}`,
     );
+    expect(harness.installs).toHaveLength(1);
+    const kept = JSON.parse(readFileSync(paths.harnessInstallation, "utf8"));
+    expect(kept.dependencyDirs).toEqual(allowed);
     expect(second.sourceChanged).toBe(false);
     expect(second.sourceBound).toBe(true);
     expect(harness.counts().restarts).toBe(1);
     expect(harness.counts().binds).toBe(1);
     expect(second.clone).toBe(first.clone);
+
+    // The harness refuses to start while others can write it.
+    chmodSync(JSON.parse(record).harness.path, 0o775);
+    await setupAgents(options);
+    expect(harness.installs).toHaveLength(2);
+    // What an install writes beside the harness comes back without one.
+    const jig = join(layout.agentsHome, ".local/bin/jig");
+    rmSync(jig);
+    await setupAgents(options);
+    expect(lstatSync(jig).isFile()).toBe(true);
+    expect(harness.installs).toHaveLength(2);
 
     if (process.platform === "linux" && agents.length === 1)
       checkPrintedGcCommand(output, first.clone, layout, programs.bin);

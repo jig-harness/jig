@@ -116,6 +116,49 @@ directories, keeps a completed installation of the same commit, and
 refuses to replace an installation from a different commit. The installer
 then prepares the selected agent for the repository you name.
 
+## Run it again
+
+Run the same command again at any time. It tests what the earlier run saved and
+asks only for what is missing or what GitHub refuses. With nothing missing it
+asks nothing, and a script or a run in the background goes through:
+
+```text
+From an earlier run, tested at GitHub now:
+  ok  Hub read token: works until 1 April 2027
+  ok  Dispatcher read token: works until 1 April 2027
+  ok  Publishing token: works until 1 April 2027
+  ok  Claude Code sign-in: saved. Not tested, because a test uses your account. Its end is not known here. --agent-token-file replaces it
+Nothing is missing, so there is no question.
+```
+
+The test runs as root, because the files are private to the Hub's and the
+agents' accounts. It sends each token to GitHub only. It tells the rest of the
+installer whether a token works, is missing or is refused, and its last day,
+and never shows a token.
+
+| What the installer finds | What it does |
+| --- | --- |
+| GitHub takes the token | Keeps it. A token that you give with an option does not replace it: delete the old one at GitHub first. |
+| GitHub refuses it (401), because it has ended or was deleted | Asks for a new one, or takes the one from the option. The new one must reach the same repository, by GitHub's own number for it. |
+| The file is missing | Asks for the token. |
+| GitHub gives no answer, or 403, 404, 5xx | Stops and changes no token. Try again later, or look at the token's rights at GitHub. |
+| The repository was renamed or has another owner | Stops and changes no token. The Hub knows the repository by its old name. |
+| A file has another owner or mode, or is a link | Stops, names the file and sends no token to GitHub. |
+| Two saved tokens are the same | Stops and names both. Delete one of the files, and the next run asks for that token. |
+| A Claude sign-in is saved | Keeps it and never asks. It cannot tell whether the sign-in still works. Replace it with `--agent-token-file <file>`. |
+| The Codex sign-in has ended | Starts the device login again. |
+
+If nobody has access to the dashboard yet, each run on a terminal asks about it
+again, also after a no. In the background it then stops at that question.
+
+Each secret is replaced whole. When a run is stopped in between, each file holds
+the old secret or the new one, and the next run tests all of them again. An
+answer counts only when you type it after its question.
+
+The Hub and the publisher read a new GitHub token at their next use of it. A
+service for the agents reads a new Claude sign-in only when it starts, so
+restart one that runs already.
+
 ## Who may open the dashboard
 
 After the questions about the repository, the installer names the Tailscale
@@ -190,8 +233,13 @@ that the file can name.
 
 If workspace setup creates directories such as `node_modules`, the machine
 owner needs to allow them before the Hub offers work. Each named directory
-applies to **every repository** using this machine's agents. Each run of
-agent setup empties the list and reports any names it removed.
+applies to **every repository** using this machine's agents. A later run of the
+installer keeps the list while the harness passes its own check: its bytes,
+signature, owner, mode and links, the plugin and the agent tool. The clone and
+the agents' two settings files must be there as well. Otherwise, for example
+after an update of Claude Code, it installs the harness again, empties the list
+and reports the names it removed. The `jig` command and the jobs beside the
+harness are brought up to date on each run.
 
 From the machine owner's shell, open a shell as the agents' account.
 
@@ -204,7 +252,7 @@ agents' private dispatcher directory and runs the compiled harness by its
 full path with the release, trust key, Git, GitHub CLI, Bun and selected agent.
 Replace `<name>` with the folder name, such as `node_modules`, and add a
 `--dependencies=<name>` option for each additional name. Repeat this step
-after each run of agent setup. See
+when a run says that it removed the names. See
 [The workspace of an attempt](../../packages/hub/README.md#the-workspace-of-an-attempt).
 
 ## Harness clean-up

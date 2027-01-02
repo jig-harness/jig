@@ -43,29 +43,6 @@ export function checkDashboardLogin(
     );
 }
 
-/** Throw away what was typed before now. A yes counts only for a question that
- * the person has seen, and the build before it takes long enough to type in.
- * Lines already entered wait in the terminal, which hands them over at once. */
-async function forgetTypedAhead(stdin = process.stdin): Promise<void> {
-  if (!stdin.isTTY) return;
-  let isCancelled = false;
-  const drop = (typed: Buffer) => {
-    // Ctrl-C, which is a character like any other while the terminal is raw.
-    isCancelled ||= typed.includes(3);
-  };
-  stdin.setRawMode(true);
-  stdin.on("data", drop);
-  stdin.resume();
-  try {
-    await Bun.sleep(100);
-  } finally {
-    stdin.off("data", drop);
-    stdin.pause();
-    stdin.setRawMode(false);
-  }
-  if (isCancelled) throw new HubInstallError("Cancelled");
-}
-
 const giveLater = (installed: string, repository: string) =>
   `To give it later, sign this machine in to Tailscale as yourself. Then run this in the clone, with your name:
   sudo ${shellQuote(process.execPath)} --no-env-file tools/hub-install/finish-privileged.ts --installed ${shellQuote(installed)} --repository ${shellQuote(repository)} --dashboard-login '<your Tailscale name>'`;
@@ -94,8 +71,6 @@ export async function confirmDashboardLogin({
       `The Tailscale name of this machine is ${login}. Nobody confirmed that this is them.`,
     );
   else {
-    // Only here: a run in the background may not touch the terminal.
-    await forgetTypedAhead();
     const answer = await prompter.ask(
       `${login} is the Tailscale name of this machine. Is this you? It may then see all machines of this Hub and start, stop and answer work in ${repository}, from every other device signed in with it. [y/N] `,
     );

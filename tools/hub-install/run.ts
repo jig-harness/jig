@@ -5,15 +5,24 @@ import { swallow } from "../../plugin/shared/errors.ts";
 import { checkDashboardLogin, confirmDashboardLogin } from "./access-answer.ts";
 import {
   cleanupStagedAgents,
+  chooseRepository,
   type CollectAgentsOptions,
   collectAgentsJob,
   prompterFor,
 } from "./answers.ts";
 import { buildAndInstall } from "./build.ts";
 import { readCompanySignIn } from "./company-sign-in.ts";
+import { defaultStageDirectory, ensureStageDirectory } from "./credentials.ts";
 import { INSTALL_ROOT } from "./install.ts";
-import { layoutWith, pathsOf } from "./layout.ts";
+import { type HubInstallLayout, layoutWith, pathsOf } from "./layout.ts";
 import { checkMachine, type MachineReport } from "./machine.ts";
+import {
+  describeSaved,
+  isComplete,
+  parseSavedReport,
+  repositoryOfHub,
+  type SavedReport,
+} from "./saved.ts";
 import { HubInstallError } from "./staging.ts";
 
 const USAGE =
@@ -114,6 +123,26 @@ async function runPrivilegedStep(
   if ((await proc.exited) !== 0) throw new HubInstallError(failure);
 }
 
+/** What an earlier run saved. The root step prints states and never a value. */
+async function lookAtSaved(
+  installed: string,
+  repository: string,
+): Promise<SavedReport> {
+  const args = [`--installed=${installed}`, `--repository=${repository}`];
+  const proc = Bun.spawn(sudoCommand("saved-privileged.ts", args), {
+    cwd: "/",
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const report = await Bun.readableStreamToText(proc.stdout);
+  if ((await proc.exited) !== 0)
+    throw new HubInstallError(
+      "The installer stopped before the agents' setup. Correct what it names, and run the same command again",
+    );
+  return parseSavedReport(report);
+}
+
 function collectOptionsFrom(
   installed: string,
   values: MainOptions,
@@ -141,28 +170,62 @@ function collectOptionsFrom(
   };
 }
 
-async function runAgentsPhase(
+/** The steps that need root, and where the Hub's files are. */
+export interface RootSteps {
+  readonly layout: HubInstallLayout;
+  readonly look: typeof lookAtSaved;
+  readonly run: typeof runPrivilegedStep;
+}
+
+const throughSudo: RootSteps = {
+  layout: layoutWith({}),
+  look: lookAtSaved,
+  run: runPrivilegedStep,
+};
+
+export async function runAgentsPhase(
   installed: string,
   values: MainOptions,
   { agents, tailscale }: Pick<MachineReport, "agents" | "tailscale">,
+  steps: RootSteps = throughSudo,
 ): Promise<void> {
-  console.log("A new hub waits six minutes before it admits work.");
-  console.log("The questions come meanwhile.");
-  const collected = await collectAgentsJob(
-    collectOptionsFrom(installed, values, agents),
+  // A killed run left its staged tokens, and this one may stop before it asks.
+  const stageDir = defaultStageDirectory();
+  ensureStageDirectory(stageDir);
+  cleanupStagedAgents(stageDir);
+  const ofHub = repositoryOfHub(pathsOf(steps.layout));
+  if (ofHub === undefined) {
+    console.log("A new hub waits six minutes before it admits work.");
+    console.log("The questions come meanwhile.");
+  }
+  const repository = await chooseRepository(
+    values.repository,
+    ofHub,
+    prompterFor({}),
   );
+  const saved = await steps.look(installed, repository);
+  for (const line of describeSaved(saved)) console.log(line);
+  if (isComplete(saved))
+    console.log("Nothing is missing, so there is no question.");
+  const collected = await collectAgentsJob({
+    ...collectOptionsFrom(installed, values, agents),
+    repository,
+    saved,
+  });
   const repo = `${collected.job.repository.owner}/${collected.job.repository.name}`;
   let login: string | undefined;
   try {
     console.log(`  ok  three distinct tokens can reach ${repo}`);
-    login = await confirmDashboardLogin({
-      tailscale,
-      installed,
-      repository: repo,
-      given: values["dashboard-login"],
-      prompter: prompterFor({}),
-    });
-    await runPrivilegedStep(
+    // Whoever the Hub has on record already is told so by the last step.
+    if (!saved.isDashboardSettled || values["dashboard-login"] !== undefined)
+      login = await confirmDashboardLogin({
+        tailscale,
+        installed,
+        repository: repo,
+        given: values["dashboard-login"],
+        prompter: prompterFor({}),
+      });
+    await steps.run(
       "agents-privileged.ts",
       ["--job", collected.jobPath],
       "The agents' setup did not complete",
@@ -172,7 +235,7 @@ async function runAgentsPhase(
     cleanupStagedAgents(collected.stageDir);
   }
   // It can wait for minutes, so the staged tokens are gone before it begins.
-  await runPrivilegedStep(
+  await steps.run(
     "finish-privileged.ts",
     [
       `--installed=${installed}`,

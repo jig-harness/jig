@@ -78,7 +78,10 @@ function printedJson(stdout: string): unknown {
 }
 
 /** What the Hub has recorded for this person, if anything. */
-function readStanding(options: AccessOptions): Standing | undefined {
+function readStanding(
+  options: HubSourceRunner,
+  login: string,
+): Standing | undefined {
   const listed = printedJson(
     mustRun(
       options.runner,
@@ -91,10 +94,15 @@ function readStanding(options: AccessOptions): Standing | undefined {
     throw new HubInstallError(
       "The Hub did not list who may open the dashboard",
     );
-  const viewer = viewerOf(options.login);
+  const viewer = viewerOf(login);
   const found = listed.find((one) => isRecord(one) && one.viewer === viewer);
   return found === undefined ? undefined : standingIn(found);
 }
+
+/** Whether the Hub has a record of this login, also an ended or revoked one.
+ * Then nothing is left to ask: no run changes that record. */
+export const hasStanding = (options: HubSourceRunner, login: string) =>
+  readStanding(options, login) !== undefined;
 
 const scopeFileOf = ({ layout }: AccessOptions) =>
   join(layout.runDir, "dashboard-scope.json");
@@ -219,7 +227,7 @@ export async function settleAccess(options: AccessOptions): Promise<void> {
   // A run that was killed while it asked left its file.
   rmSync(scopeFileOf(options), { force: true });
   for (;;) {
-    const standing = readStanding(options);
+    const standing = readStanding(options, login);
     if (standing !== undefined) return sayStanding(options, standing, now());
     if (!confirmed) return;
     const ran = askForAccess(options);
