@@ -86,6 +86,32 @@ export function guardPassTasks(
 }
 
 /**
+ * The running pass as a stop or a lost lock must end it: after its process
+ * group and tree, also what carries its token elsewhere, such as a helper in
+ * a session of its own whose parent has exited. Only Linux can look for that.
+ * What is not witnessed gone answers `false`: the locks then stay, with the
+ * record the pass got when it started.
+ */
+export function guardRunningPass(
+  handle: RunHandle,
+  pass: PendingPass | undefined,
+): RunHandle {
+  if (process.platform !== "linux" || pass === undefined) return handle;
+  let stopping: Promise<boolean> | null = null;
+  const stopAll = async (): Promise<boolean> => {
+    const groupGone = await handle.stop();
+    return (await stopPendingTasks(pass)) === null && groupGone;
+  };
+  return {
+    ...handle,
+    stop: () => {
+      stopping ??= stopAll();
+      return stopping;
+    },
+  };
+}
+
+/**
  * Settle a held pass whose tasks could not be witnessed gone: `"recorded"`
  * once its identity is stored where a later driver rechecks it, or `"gone"`
  * once a later scan witnesses the tasks gone. While neither holds, this

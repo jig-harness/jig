@@ -16,7 +16,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExited,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   pendingPassStart,
   pendingTasks,
@@ -461,3 +464,47 @@ describe.skipIf(!linux)("an unreadable process below a shared daemon", () => {
     30_000,
   );
 });
+
+it.skipIf(!linux)(
+  "a look finds a helper that began during it, although what started it has ended by its turn",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-begun-during-look-"));
+    const before = process.env.DRIVE_PR_PROC_ROOT;
+    const stat = (pid: number, state: string) =>
+      `${pid} (helper) ${state} 1 ${pid} ${"0 ".repeat(16)}5`;
+    // Reading the first process waits until the second one is there: a pipe
+    // takes the place of its file, and is open only once the look has begun.
+    mkdirSync(join(root, "100"));
+    const pipe = join(root, "100", "stat");
+    const made = Bun.spawnSync(["mkfifo", pipe]);
+    expectSpawnExit(
+      { exitCode: made.exitCode, stdout: null, stderr: made.stderr.toString() },
+      0,
+    );
+    const starts = Bun.spawn([
+      "sh",
+      "-c",
+      [
+        `exec 3> '${pipe}'`,
+        `mkdir '${root}/200'`,
+        `printf '%s' '${stat(200, "S")}' > '${root}/200/stat'`,
+        `printf 'JIG_DRIVE_PASS_TOKEN=during\\0' > '${root}/200/environ'`,
+        `printf '%s' '${stat(100, "Z")}' >&3`,
+      ].join("\n"),
+    ]);
+    try {
+      process.env.DRIVE_PR_PROC_ROOT = root;
+      const pass = { token: "during", pgid: 300, start: 1 };
+      expect(await pendingTasks(pass)).toEqual({
+        tasks: [expect.objectContaining({ pid: 200 })],
+      });
+      await expectSpawnExited(starts, 0);
+    } finally {
+      if (before === undefined) delete process.env.DRIVE_PR_PROC_ROOT;
+      else process.env.DRIVE_PR_PROC_ROOT = before;
+      starts.kill("SIGKILL");
+      rmSync(root, { recursive: true });
+    }
+  },
+  30_000,
+);

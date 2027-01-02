@@ -40,6 +40,7 @@ import type {
   RunOptions,
   RunResult,
 } from "../../../../../../../plugin/shared/drive/proc.ts";
+import { guardRunningPass } from "./held-pass-tasks.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
 import { noteTakeover } from "./lifecycle.ts";
@@ -325,7 +326,8 @@ export async function runRoundPass(
       onSpawn: (handle) => {
         driverRuntime.incompletePasses += 1;
         startedAt = currentIso();
-        driverRuntime.activePass = handle;
+        const guarded = guardRunningPass(handle, pending);
+        driverRuntime.activePass = guarded;
         driverRuntime.passRound = round;
         driverRuntime.passStartedAt = startedAt;
         driverRuntime.quotaScanTruncated = [];
@@ -334,7 +336,7 @@ export async function runRoundPass(
         console.error("drive.ts: cannot record the started pass; stopping it.");
         // After a takeover the dispatch waits for this witness before it
         // gives up the lock that is left.
-        driverRuntime.passStopWitness = handle.stop();
+        driverRuntime.passStopWitness = guarded.stop();
       },
     });
   } finally {

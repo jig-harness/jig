@@ -11,7 +11,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { pidAlive } from "../../../plugin/shared/drive/proc.ts";
 import { runDriveIn, spawnDriveIn } from "./drive-loop-harness.ts";
 
 /** Where in a pass the driver is held, in the order a pass reaches them. */
@@ -44,7 +43,17 @@ export function agentRuns(dir: string): AgentRun[] {
 export const livingAgents = (dir: string): number[] =>
   agentRuns(dir)
     .map((run) => run.pid)
-    .filter((pid) => pidAlive(pid, ""));
+    .filter(isRunning);
+
+/** On Linux, whether `pid` can still act: a killed process that nobody has reaped cannot. */
+export function isRunning(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 1).trim()[0] !== "Z";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * A pass command that writes itself down beside the earlier ones that still
@@ -62,7 +71,7 @@ export function agentCommand(
   const text = [
     'import { spawn } from "node:child_process";',
     'import { appendFileSync, existsSync, readFileSync } from "node:fs";',
-    `const dir = ${JSON.stringify(dir)};`,
+    "const dir = import.meta.dir;",
     "const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };",
     'const log = dir + "/agents.jsonl";',
     'const seen = existsSync(log) ? readFileSync(log, "utf8").split("\\n").filter(Boolean).map((l) => JSON.parse(l).pid) : [];',
@@ -93,8 +102,8 @@ export const STORAGE_THEN = ["writable", "read-only", "full"] as const;
  * it wrote `JIG_HOLD_READY`; `JIG_BREAK` names a `PassBreak`; `JIG_LOSE` names
  * the lock another driver takes once the agent runs and before its group is
  * recorded, and `JIG_THEN` the `STORAGE_THEN` from then on: the release of a
- * lock beside a living agent then leaves `released-early`. `JIG_AS_MAC`
- * makes it take the host for a Mac, whose `/proc` it cannot read.
+ * lock beside a living agent then leaves `released-early`. `JIG_AGENTS` is how
+ * many agents and helpers must run by then. `JIG_AS_MAC` makes it take the host for a Mac, whose `/proc` it cannot read.
  */
 export function writeDriverHook(dir: string): string {
   const hook = join(dir, "hold-hook.ts");
@@ -103,6 +112,7 @@ export function writeDriverHook(dir: string): string {
     'import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";',
     'import { Database } from "bun:sqlite";',
     'if (process.argv.some((a) => a.endsWith("/drive.ts"))) {',
+    '  const agents = import.meta.dir + "/agents.jsonl";',
     "  const at = process.env.JIG_HOLD_AT;",
     "  const broken = process.env.JIG_BREAK;",
     "  let started = false;",
@@ -118,7 +128,8 @@ export function writeDriverHook(dir: string): string {
     "    const result = spawn.call(this, options);",
     "    started = true;",
     "    if (process.env.JIG_LOSE) {",
-    `      while (!existsSync(${JSON.stringify(join(dir, "agents.jsonl"))})) nap();`,
+    '      const ran = () => existsSync(agents) ? readFileSync(agents, "utf8").split("\\n").length - 1 : 0;',
+    "      while (ran() < Number(process.env.JIG_AGENTS ?? 1)) nap();",
     `      run.call(locks, "UPDATE locks SET token = 'another' WHERE name GLOB ?", [process.env.JIG_LOSE]);`,
     '      if (process.env.JIG_THEN === "read-only") run.call(locks, "PRAGMA query_only = 1");',
     '      full = process.env.JIG_THEN === "full";',
@@ -130,11 +141,11 @@ export function writeDriverHook(dir: string): string {
     "    return result;",
     "  };",
     "  let locks, full = false;",
-    `  const living = () => readFileSync(${JSON.stringify(join(dir, "agents.jsonl"))}, "utf8").trim().split("\\n").some((l) => { try { process.kill(JSON.parse(l).pid, 0); return true; } catch { return false; } });`,
+    `  const living = () => readFileSync(agents, "utf8").trim().split("\\n").some((l) => { try { return !readFileSync("/proc/" + JSON.parse(l).pid + "/stat", "utf8").split(") ").at(-1).startsWith("Z"); } catch { return false; } });`,
     "  const run = Database.prototype.run;",
     "  Database.prototype.run = function (sql, ...rest) {",
     '    if (String(sql).includes("SET detail = ?")) locks = this;',
-    `    if (process.env.JIG_LOSE && String(sql).startsWith("DELETE FROM locks") && String(rest[0]?.[1]).startsWith("pr-drive-") && living()) writeFileSync(${JSON.stringify(join(dir, "released-early"))}, "");`,
+    `    if (process.env.JIG_LOSE && String(sql).startsWith("DELETE FROM locks") && String(rest[0]?.[1]).startsWith("pr-drive-") && living()) writeFileSync(import.meta.dir + "/released-early", "");`,
     '    if (full && /^\\s*(UPDATE|INSERT|DELETE)/.test(String(sql))) throw Object.assign(new Error("database or disk is full"), { code: "SQLITE_FULL" });',
     '    if (at === "before the record" && String(sql).includes("SET detail = ?") && JSON.stringify(rest).includes("pendingPass")) hold();',
     '    if (String(sql).includes("SET detail = ?") && JSON.stringify(rest).includes("pendingPass") && (broken === "record" || (broken === "group" && started))) {',

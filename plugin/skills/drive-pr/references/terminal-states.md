@@ -1066,6 +1066,15 @@ the locks. Releasing first was the same defect by a second path — a signal
 delivered to the driver pid alone (a supervisor, `kill <pid>`) never reaches the
 pass, so the locks came free while the agent kept writing the tree.
 
+On Linux both stops also end what the pass started outside its process group
+and tree: a helper in a session of its own whose parent has gone, as a
+background service usually is, is found by the pass's token in its environment.
+The locks go only once no such process is left. If the driver cannot tell,
+because it may not read a process that began after the pass, it keeps the locks.
+The pass is on record, so the next start looks again and goes on by itself once
+that process has ended or can be ruled out. Two helpers stay unseen: one that
+dropped the token, and on macOS every helper outside the process group.
+
 On POSIX, both stops signal the pass's whole **process group**, which is why
 the pass is spawned detached: signalling the pass alone leaves `guarded-push.ts` and the
 `git push` under it running. The cost of detaching is that the pass no longer

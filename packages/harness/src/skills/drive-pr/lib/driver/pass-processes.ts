@@ -326,6 +326,25 @@ function lookFor(pass: PendingPass): { look: Look; uninspected: string[] } {
   };
 }
 
+/** How often one look lists `/proc`. */
+const LISTINGS = 3;
+
+/**
+ * The entries of `/proc`, and after them those a further listing adds. To
+ * read every process takes a while: one that started another after the first
+ * listing, and ended before its own turn, would hide both. A further
+ * listing holds only the few that came since, which are read at once.
+ */
+function* procEntries(): Generator<string> {
+  const listed = new Set<string>();
+  for (let listing = 0; listing < LISTINGS; listing += 1)
+    for (const name of readdirSync(procRoot()))
+      if (!listed.has(name)) {
+        listed.add(name);
+        yield name;
+      }
+}
+
 /**
  * The live processes carrying the pass's token in their environment or in its
  * process group, read from `/proc`, with the reasons a process of this user
@@ -334,20 +353,13 @@ function lookFor(pass: PendingPass): { look: Look; uninspected: string[] } {
 function pendingTasksLinux(
   pass: PendingPass,
 ): { tasks: PendingTask[]; uninspected: string[] } | null {
-  let entries: string[];
-  try {
-    entries = readdirSync(procRoot());
-  } catch (err) {
-    swallow(err, "the process list could not be read from /proc");
-    return null;
-  }
   const tasks: PendingTask[] = [];
   const byGroup: PendingTask[] = [];
   const { look, uninspected } = lookFor(pass);
   const stats: ReturnType<typeof candidateStat>[] = [];
-  for (const name of entries) {
+  const inspect = (name: string): void => {
     const pid = /^[0-9]+$/.test(name) ? Number.parseInt(name, 10) : null;
-    if (pid === null || pid === process.pid) continue;
+    if (pid === null || pid === process.pid) return;
     const dir = `${procRoot()}/${name}`;
     const stat = candidateStat(dir);
     stats.push(stat);
@@ -363,6 +375,12 @@ function pendingTasksLinux(
       uninspected.push(
         `pid ${pid} (${procCommand(dir) || "program unreadable"}): ${found.reason}`,
       );
+  };
+  try {
+    for (const name of procEntries()) inspect(name);
+  } catch (err) {
+    swallow(err, "the process list could not be read from /proc");
+    return null;
   }
   if (sawEmptied(look.pgid, stats)) emptiedGroups.add(pass);
   judgeGroup(pass, byGroup, { tasks, uninspected });

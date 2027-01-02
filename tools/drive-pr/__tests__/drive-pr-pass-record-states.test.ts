@@ -387,6 +387,26 @@ describe.skipIf(process.platform !== "linux").each([
   );
 });
 
+it.skipIf(process.platform !== "linux").each([
+  ["the pull request's", "pr-drive-999"],
+  ["the tree's", "pr-drive-worktree-*"],
+])(
+  "a driver that loses %s lock right after the start ends a helper whose agent is gone before it lets go of the other lock",
+  async (_, lost) => {
+    const at = fixture(`late-helper-${lost.length}`);
+    const args = ["--no-head-sync", "--", ...agentCommand(at.dir, true, true)];
+    const r = await runDriveIn(at.dir, at.stateDir, args, at.tree, {
+      preload: writeDriverHook(at.dir),
+      env: { JIG_LOSE: lost, JIG_THEN: "read-only", JIG_AGENTS: "2" },
+    });
+    expect(agentRuns(at.dir)).toHaveLength(2);
+    expect(existsSync(join(at.dir, "released-early"))).toBe(false);
+    if (!r.stderr.includes("could not be inspected"))
+      expect(livingAgents(at.dir)).toEqual([]);
+  },
+  60_000,
+);
+
 describe.skipIf(process.platform !== "linux")(
   "a host without /proc (macOS)",
   () => {
