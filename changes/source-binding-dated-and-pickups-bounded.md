@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A verified source binding now records the start of its verification pass as `verifiedAtMs`, not the time of its last read, so its age never understates the evidence it rests on.

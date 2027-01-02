@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - Source-binding registry verification now bounds each individual read to 5 s and the full pass to 15 s instead of capping the entire multi-read pass at 5 s, so normal GitHub latencies around 0.5 s per read no longer fail passes with `authority-unverified`.

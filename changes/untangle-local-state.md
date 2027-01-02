@@ -1,5 +1,6 @@
 ---
-release: patch
+release:
+  harness: patch
 ---
 
 The local skills no longer import the dispatcher library for the helpers and

@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Changed
 
 - An agent that works on an order of the hosted Hub is told to read the

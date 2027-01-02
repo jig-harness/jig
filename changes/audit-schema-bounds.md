@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - The configuration audit rejects schema definitions that use `min` or

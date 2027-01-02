@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - Taking a Hub backup while the Hub is writing no longer fails with a false

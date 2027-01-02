@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - Review setup and `jig gc` preserve a review session between commands.

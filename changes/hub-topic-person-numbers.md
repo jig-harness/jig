@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Changed
 
 - Every person-identifying column in the Hub's schema-14 topic, decision, task

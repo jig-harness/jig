@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - `dispatch hub.json <owner>/<repository>#<number>` on the hosted Hub's server

@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - Fleet Health shows enrolled host names, reported slots and stale reports.

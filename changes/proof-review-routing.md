@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (.config, GLOSSARY.md)"
+---
+
 ### Changed
 
 - A change that may retire a test now reaches the `proof-obligations` area,

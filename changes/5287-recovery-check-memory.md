@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The start of a Hub whose recovery log is a file takes much less memory when

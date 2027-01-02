@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Added
 
 - A hosted dispatcher can hold back how fast it writes while it prepares

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A dispatched issue whose attempt ends at a host stop is offered again by itself

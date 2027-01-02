@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - When the installed Hub is stopped and nothing else goes wrong, an error from

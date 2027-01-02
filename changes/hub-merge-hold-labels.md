@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Hub counts a custom dispatch hold label toward merge readiness only

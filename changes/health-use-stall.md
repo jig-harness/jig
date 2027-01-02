@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - An open Health page no longer stops the hub for about three seconds once a

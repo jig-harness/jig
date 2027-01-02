@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - A pull request that the installed dispatcher opened gets bounded repair

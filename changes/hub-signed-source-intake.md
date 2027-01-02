@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The hosted Hub package can take in signed GitHub and Linear webhooks and

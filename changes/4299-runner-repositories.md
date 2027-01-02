@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Added
 
 - A dispatcher's runner can name the repositories it serves with

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Opening the dashboard no longer keeps a hub with a long history busy for

@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - A dispatcher host that only runs agents can let dashboard merges go on

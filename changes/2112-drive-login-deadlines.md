@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - The drive's shared login lookup bounds each caller by its own deadline and

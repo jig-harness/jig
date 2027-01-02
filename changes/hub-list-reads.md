@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Hub answers the dashboard's list several times faster when a tracker has

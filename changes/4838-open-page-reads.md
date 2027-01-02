@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A dashboard left open no longer multiplies what the hub reads. While a page

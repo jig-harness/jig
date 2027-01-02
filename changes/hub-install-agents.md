@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Bind a repository and prepare the agents' account while a new hub waits

@@ -1,5 +1,6 @@
 ---
-release: patch
+release:
+  harness: minor
 ---
 
 ### Added

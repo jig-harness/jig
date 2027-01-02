@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The [design for rolling upgrades](../design/hub-rolling-upgrades.md) of a

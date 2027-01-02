@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Changed
 
 - The Hub requires `"agentQuestions": true` to let verified dispatchers' agents

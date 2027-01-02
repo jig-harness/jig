@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The Hub's dashboard, Relay, follows work from the offer to the draft pull

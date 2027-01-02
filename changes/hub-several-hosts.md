@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - A hosted Hub offers work to more than one enrolled host. Each issue, repair

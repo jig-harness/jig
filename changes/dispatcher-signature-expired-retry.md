@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - A running host dispatcher no longer exits when a signed Hub request hits a

@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (.config, GLOSSARY.md, modules, tools)"
+---
+
 ### Added
 
 - [M11](../modules/M11-process-observability/README.md#what-happens-after-the-merge)

@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The hosted Hub package can now serve webhooks, host traffic, viewer requests

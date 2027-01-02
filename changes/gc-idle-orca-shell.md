@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Changed
 
 - When every process holding a worktree is an Orca login shell asleep in the

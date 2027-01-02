@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - When an agent declines work, the Hub keeps its reason with the attempt.

@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - A host can take part in a [rolling upgrade](../packages/hub/README.md#move-a-host):

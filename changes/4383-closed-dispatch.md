@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A dispatch that a host declined stops waiting when its issue is closed.

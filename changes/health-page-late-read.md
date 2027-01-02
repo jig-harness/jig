@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Leaving the Health page no longer lets a read that finishes afterwards

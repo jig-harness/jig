@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - A drive's or follow-up's state label change now adds the new label before

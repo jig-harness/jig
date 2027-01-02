@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Selecting work opens its epic's progress in the picker. A manual choice stays selected while you view the same item. The picker shows how many visible children are done when the hub has the recently closed work.

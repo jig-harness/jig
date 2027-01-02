@@ -1,5 +1,7 @@
 ---
-release: patch
+release:
+  harness: patch
+  hub: patch
 ---
 
 ### Added

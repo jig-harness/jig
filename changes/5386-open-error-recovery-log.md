@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **An error while a Hub opens its recovery log no longer leaves a log that is

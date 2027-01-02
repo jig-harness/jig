@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Changed
 
 - Health lists accounts first and shows remaining usage, reset times and reserves there. Machines group models using the same sign-in under one account. Set `account.name` and `account.provider` in the machine configuration to choose the displayed name.

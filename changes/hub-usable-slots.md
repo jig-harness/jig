@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - The Hub schedules work within each dispatcher's reported usable slots.

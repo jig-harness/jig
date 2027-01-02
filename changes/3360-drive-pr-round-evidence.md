@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - `drive-pr` now populates `roundEvidence.newComments` from the companion

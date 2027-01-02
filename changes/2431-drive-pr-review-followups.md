@@ -1,5 +1,7 @@
 ---
-release: patch
+release:
+  plugin: minor
+  harness: minor
 ---
 
 ### Fixed

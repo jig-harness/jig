@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - **Retry, hold, release and stop ask for both rights in the hub:** to read the

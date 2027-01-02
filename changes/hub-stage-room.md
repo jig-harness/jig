@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - The Hub offers a pickup, review, repair round or follow-up only to a host

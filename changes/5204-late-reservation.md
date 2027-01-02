@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - A write of a repair round, a follow-up or a pickup goes on when the Hub

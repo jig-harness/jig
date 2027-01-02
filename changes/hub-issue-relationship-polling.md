@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The hub's GitHub and Linear issue polls detect parent and blocker edits even

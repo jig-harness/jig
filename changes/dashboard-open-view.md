@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - Work, Merge, item details and epic children can load as soon as the hub confirms access, while the dashboard catches up in the background. The open view shows when its rows were confirmed.

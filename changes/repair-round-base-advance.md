@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A Hub review or checks repair can publish after its pull request's base branch advances.

@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Changed
 
 - The Hub's Work list and dashboard open faster on a Hub with many open pull

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - The Hub builds the Web Push baseline in batches so dashboard requests can

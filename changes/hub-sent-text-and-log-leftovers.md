@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Inbox card no longer says the sent text is unknown when Jig never let

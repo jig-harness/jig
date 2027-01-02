@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Kept HTTP 401 credential refusals distinct from missing Jira issues so `read` never answers `absent` and `issueNumbered` returns `undefined` without requesting the project, while 403 and 404 with a good project read still report absent.

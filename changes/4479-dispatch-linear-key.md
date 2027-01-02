@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The Hub's administrator command `dispatch` also takes a Linear issue key, such

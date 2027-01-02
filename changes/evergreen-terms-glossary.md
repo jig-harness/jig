@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (GLOSSARY.md, design, docs)"
+---
+
 ### Added
 
 - The [glossary](../GLOSSARY.md#evergreen) explains two more words of Jig's

@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Changed
 
 - The Hub keeps the hold of a source that is down, and the requests it has

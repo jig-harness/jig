@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - The hub's program can sign in to a Jira Cloud site through an OAuth 2.0 (3LO)

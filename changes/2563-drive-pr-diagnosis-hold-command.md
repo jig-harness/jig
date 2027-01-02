@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - `drive-pr` no longer marks a failed CI-diagnosis outcome write as retry-safe

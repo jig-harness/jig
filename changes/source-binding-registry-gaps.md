@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A tracker namespace needs an explicit record to prove it is unmanaged. Registry writers can enroll a tracker or carry over existing history into an empty registry.

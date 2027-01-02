@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (modules, tools)"
+---
+
 ### Changed
 
 - The [M1](../modules/M1-gates-enforcement-ladder/README.md) reference ratchet

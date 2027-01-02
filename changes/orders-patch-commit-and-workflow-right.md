@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - Work orders now include the exact `git diff --cached --binary <commit> --` command with the starting commit hash (the pull request's head for repair rounds) and check patch applicability before the run ends—both in `jig check-handin` while the agent runs and in the harness's hand-in correction pass—so a patch made against the wrong base is caught and reported with the commit it must target instead of spending an attempt at publication.

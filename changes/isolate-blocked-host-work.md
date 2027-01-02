@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A dispatcher can take later offers while an earlier issue is closed or waiting for a fresh read. Waiting offers can still resume.

@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - A dispatcher that is killed just after an attempt's lease lapsed no longer

@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - The started hosted Hub now takes in signed GitHub and Linear webhooks, when

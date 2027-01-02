@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Fixed
 
 - The hub no longer logs a refused webhook for a connection that ended without

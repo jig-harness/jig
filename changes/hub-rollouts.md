@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - A Hub can [coordinate a rolling upgrade](../packages/hub/README.md#rolling-upgrades):

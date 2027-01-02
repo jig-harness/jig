@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Fixed
 
 - A Hub restart after a failed Push seed seal keeps the captured seed

@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - `takeOverAuthors` on a repository in the Hub's configuration lists logins,

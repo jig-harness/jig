@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "internal refactor of subsequently retired steward/send protocol sources, chapters' content unchanged"
 ---
 
 ### Changed

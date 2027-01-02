@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - When the Hub stops answering an evidence read before a repair round or

@@ -1,5 +1,6 @@
 ---
-release: patch
+release:
+  hub: minor
 ---
 
 ### Added

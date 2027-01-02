@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Being worked on now counts work the hub has started. Queue shows handoffs, work waiting for its first slot, and your Todo items. Open pull requests have their own list.

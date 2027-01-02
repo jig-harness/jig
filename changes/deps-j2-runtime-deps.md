@@ -1,5 +1,8 @@
 ---
-release: patch
+release:
+  plugin: patch
+  harness: patch
+  hub: patch
 ---
 
 ### Changed

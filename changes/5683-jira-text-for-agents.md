@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - An agent that works on a Jira issue sees everything that the description and the

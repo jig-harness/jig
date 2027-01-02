@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - An issue that a person starts is no longer dropped when the Hub cannot tell,

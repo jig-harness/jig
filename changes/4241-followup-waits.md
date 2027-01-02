@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A follow-up that a request limit of Linear or GitHub keeps from starting now

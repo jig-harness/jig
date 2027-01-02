@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Added [Connect Okta](../docs/runbooks/connect-okta.md), an operator guide for

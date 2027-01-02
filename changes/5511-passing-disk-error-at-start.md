@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **A passing disk error during a start is no longer called a damaged recovery

@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The hosted Hub's Relay app has an Inbox. Answer a parked question, or

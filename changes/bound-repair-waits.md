@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - When checks, a reviewer or evidence leave a pull request waiting for an

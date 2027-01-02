@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - The dispatcher installs the dependencies of a repository that uses Bun into

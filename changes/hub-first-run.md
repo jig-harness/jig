@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - The installed dispatcher carries an offered issue to one draft pull request:

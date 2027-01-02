@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - The audit's scoring checklist escapes a backslash that stands before a pipe

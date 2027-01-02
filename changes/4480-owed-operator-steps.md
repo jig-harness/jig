@@ -1,5 +1,8 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
+  hub: minor
 ---
 
 ### Changed

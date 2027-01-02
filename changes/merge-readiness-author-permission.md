@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Security
 
 - Merge readiness checks the pull request author's GitHub repository write

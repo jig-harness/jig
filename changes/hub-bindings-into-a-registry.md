@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - An owner whose bindings a Hub keeps itself can move them into a registry
@@ -10,10 +16,7 @@
 - `bind-source hub.json check <team>` also works for a Linear team that is bound
   without a registry. It asks the running Hub for the binding.
 - A Hub that keeps its bindings itself notices another Hub in the same repository.
-  Each pull request now ends with a hidden comment that names the Hub that opened
-  it. A Hub that reads another one's name stops that repository and shows
-  `another-hub` in `bind-source … list`, until you run `confirm <owner>`. A local
-  run without a Hub is refused when one of the newest 100 open pull requests
-  carries such a name.
+  A Hub that reads another one's name stops that repository and shows
+  `another-hub` in `bind-source … list`, until you run `confirm <owner>`.
   This is a detection, not a guarantee
   ([limits](../packages/hub/README.md#binding-a-source)).

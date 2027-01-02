@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (.config, modules, scripts)"
+---
+
 ### Fixed
 
 - The reference ratchet's `Ratchet-Loosen` trailer reader no longer takes an

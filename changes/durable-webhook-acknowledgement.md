@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Hub acknowledges a tracked webhook as soon as its delivery and pending

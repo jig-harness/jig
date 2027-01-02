@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (.claude, .config, .github, FACTORY.md, FEATURES.md, GLOSSARY.md, README.md, ROADMAP.md, adoption, design, docs, modules, profiles, website)"
+---
+
 ### Changed
 
 - Rebuilt every page of the website in one look. The home page and How it

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - "Open epic" and the links to an epic's issues open that issue. Where the

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The dashboard counts only the hosts that still call the Hub as online, and

@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A computer that joins a busy Hub no longer gives up when one request passes its deadline. `join` starts over up to three times with new keys, and then says that nothing was enrolled and to join again.

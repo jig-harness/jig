@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - On a Hub-managed pull request, a reviewer whose GitHub organization membership

@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Security
 
 - Jig verifies that an associated GitHub issue comment author can write to

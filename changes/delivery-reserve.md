@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - With Linear webhooks configured, issue listings leave room for delivery

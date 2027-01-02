@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Security
 
 - The hosted Hub checks repository scope when a machine claims an offer, checks

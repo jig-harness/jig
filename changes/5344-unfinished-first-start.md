@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **A power failure during the very first start of a Hub leaves a store that can

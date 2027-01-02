@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - On a single-machine Hub install, use `owner-chores` to check the publisher's

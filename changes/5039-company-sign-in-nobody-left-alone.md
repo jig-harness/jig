@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - The installer with `--oidc-file`, and without an option for a repository, its

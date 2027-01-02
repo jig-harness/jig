@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - `rehearse-restore <configuration> <database> <recovery log>` tells before a

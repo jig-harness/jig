@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "glossary definition and documentation/comment links only, no shipped behavior change"
 ---
 
 ### Fixed

@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - Managed Antigravity can respond to review findings with local fixes and

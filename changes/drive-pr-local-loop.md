@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 A person can drive a pull request with no dispatcher and no hub through a

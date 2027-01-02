@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 `do-item` and `followup` run their scripts from the installed standalone harness, which proves that no hub manages a repository right before it publishes there.

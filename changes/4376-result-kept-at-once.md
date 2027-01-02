@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - The result of a repair round or a follow-up is saved the moment its agent

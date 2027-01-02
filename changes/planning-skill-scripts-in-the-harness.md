@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 The planning, audit and authoring skills run their scripts from the installed standalone harness. Their texts, references, criteria and templates stay in the plugin.

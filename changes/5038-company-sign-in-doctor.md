@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - `doctor` checks company sign-in in one go: the settings, the file of the client

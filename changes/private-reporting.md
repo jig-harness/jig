@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - The [integration runtime](../GLOSSARY.md#integration-runtime) can report

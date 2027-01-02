@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - Linear reports the missing issue key as `unresolved` when adding or

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - The dashboard's first page opens faster on a Hub with many open pull

@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Changed
 
 - The result of an issue that waits for approval survives a restart of the

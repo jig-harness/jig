@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Open the Hub's dashboard at a name in your own domain, still only from your

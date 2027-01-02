@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - The Hub and the host's publisher can work with a GitHub App, whose tokens end

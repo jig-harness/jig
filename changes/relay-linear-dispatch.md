@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Relay Work can dispatch an issue from a bound Linear team directly to its

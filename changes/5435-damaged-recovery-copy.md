@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **`rebuild-log` no longer makes a recovery log from a damaged synchronous copy

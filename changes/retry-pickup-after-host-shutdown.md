@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A host shutdown returns an issue's spent try immediately when the attempt

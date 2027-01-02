@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 `jig gc` and the `priorities` skill no longer read the dispatcher's state, so the plugin's local mode runs without the dispatch library.

@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - The hosted Hub now answers an enrolled host that reserves, spends and reports

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Inbox card of a ready pull request no longer names a Merge button that

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - When the dashboard cannot reach Jig and has a route and a privacy-safe

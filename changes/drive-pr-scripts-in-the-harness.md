@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 The scripts of `/jig:drive-pr` now run from the installed standalone harness, and the plugin keeps the skill's text only.

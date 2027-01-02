@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - **Work shows the review rounds of every pull request.** The column that held

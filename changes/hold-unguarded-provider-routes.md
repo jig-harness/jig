@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Security
 
 - **Breaking:** Jig holds built-in Codex OpenAI provider accounts with an explicit

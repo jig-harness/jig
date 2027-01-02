@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - Reload a running dispatcher's runner stages, tiers, stage caps, reserves and

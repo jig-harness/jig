@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Keep private poller pages pending after `invalid-request` and pace retries.

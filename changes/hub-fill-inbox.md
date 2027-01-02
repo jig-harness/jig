@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Filled the hosted Hub viewer feed's Inbox (`viewer.snapshot` and `viewer.changes`) with escalated writes (including item names), publications waiting for approval, repair rounds and follow-ups handed to a person, merge-ready pull requests (excluding pull requests with a live standing/automatic merge wish), human-blocked pull requests (changes requested, approval needed, human gate), and exhausted work items in priority order, scoped to the viewer's grant and visible hosts.

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Hub's upkeep of measurements takes smaller steps: a day with many merges, and evidence that has had its 28 days, no longer hold up its other requests.

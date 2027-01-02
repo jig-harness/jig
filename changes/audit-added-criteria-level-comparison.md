@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Changed
 
 - **Breaking:** In the JSON of the audit's `record compare --json`,

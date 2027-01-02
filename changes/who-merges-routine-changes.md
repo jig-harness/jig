@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (.claude, .coderabbit.yaml, .config, AGENTS.md, CONTRIBUTING.md, GLOSSARY.md, GOVERNANCE.md, SECURITY.md, docs)"
+---
+
 ### Changed
 
 - **Agents merge Jig's own routine changes.** Under the maintainer's

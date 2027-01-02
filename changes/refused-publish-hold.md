@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - Catalogued every host publisher refusal under `publicationRefusals` and recorded the attempt on Hub refusal holds even when an older host sends an unknown refusal summary, so refused publications never fall back to opaque empty-body holds.

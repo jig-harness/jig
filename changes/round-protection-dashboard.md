@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - When a pull request's base branch starts protecting a file changed by a Hub

@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - A hosted agent and its workspace setup now find the tools that a repository

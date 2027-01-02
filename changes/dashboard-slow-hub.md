@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The dashboard waits up to 5 seconds, not 2, for a busy Hub to greet it before

@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The dashboard's Inbox can answer a parked question in your own words, not

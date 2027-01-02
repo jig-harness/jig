@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Hosted Hub source reads recheck the circuit breaker before reserving budget

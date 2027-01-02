@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - Label comparisons in the Hub's edited-issue and pull-request takeover checks,

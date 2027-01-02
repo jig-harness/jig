@@ -1,5 +1,6 @@
 ---
-release: patch
+release:
+  plugin: patch
 ---
 
 ### Changed

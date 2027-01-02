@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Hub Work lists, details and feeds can show the newest attempt's model once

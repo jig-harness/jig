@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - An agent that works on a Jira issue gets its newest 50 comments that have a

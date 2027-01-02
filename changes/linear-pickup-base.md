@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - When the Hub runs out of GitHub reads, Relay can dispatch work using the

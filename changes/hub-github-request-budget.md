@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - Hub background GitHub reads share each owner's hourly allowance evenly

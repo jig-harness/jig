@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Changed
 
 - Within the chosen provider, the dispatcher prefers the free runner whose
