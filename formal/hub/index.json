@@ -2269,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "ba6704577d80c42554b7174fa2d1900ff5e08b6a3ff1b6c7f5ab5c4bd9298ded",
+      "specSha256": "5e942dfbdddc7b0a566cf1b7c5bb1ea8d24cb138f533f03d2daa440e83176fdf",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The check's steps are as before. Its text now also names the one act that a confirmed managed status leaves to a local run, the filing of a new issue, and lets a local run with a person's own credential take the operator's statement about the owner where no registry is found; a hub's own reads never take the statement. The operation has no model."
+      "unchangedReason": "The check's steps are as before. Its text now also names the one act that a confirmed managed status leaves to a local run, the filing of a new issue, lets a local run with a person's own credential take the operator's statement about the owner where no registry is found, and says which sources one local publication must prove and how its address is written; a hub's own reads never take the statement. The operation has no model."
     },
     {
       "id": "OP-ID-12",

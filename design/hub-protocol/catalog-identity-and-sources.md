@@ -227,6 +227,25 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     over, since anybody can copy the text. Who wrote it is not checked, so
     anybody who may push such a branch can cause a refusal, never an admission.
     No mark is no proof of absence.
+  - **What one local publication must prove:** the sources it writes to. A push
+    and a write to a pull request touch a repository only, so they need the proof
+    for that repository, and not one for a configured tracker that has none yet
+    (Linear, Jira or a GitHub project board). A write to such a tracker and a
+    whole local run still fail closed. So does a change of an issue, a label's
+    definition or a milestone beside it, the start of a workflow, and any command
+    that the rule does not name. A workflow's rerun is sent, because it repeats
+    what a push started, although a workflow can write to a tracker. The other
+    exception: a REST call to an existing number (its text, state, labels
+    or comments) does not say whether that is an issue or a pull request, so it is
+    held to the proof of its repository alone. It reaches no board. What this
+    gives up: a person can push for a ticket that a hub works, where that hub
+    binds the tracker but not the repository. A tracker that follows GitHub, as
+    Linear does by the ticket's key in a branch or a pull request's title, may
+    then move that ticket by itself.
+  - **The address of a local publication:** a write over the forge's API is
+    refused before the proof unless its address is in plain form and on the
+    forge that is proven, so that the repository that is
+    proven is the one written to.
   - **Fail-closed on uncertainty:** An HTTP `401`/`403`/`5xx`/timeout, a narrow
     token that cannot prove organization visibility (without the operator's
     statement), an unreadable or corrupt

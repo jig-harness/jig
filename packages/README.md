@@ -1045,7 +1045,9 @@ Some things are **not** proven:
   does, nor the settings an administrator gives the tool for the whole machine,
   nor what a shell's startup file sets for the commands the agent runs.
 - **Another tracker.** A configured tracker other than GitHub Issues refuses
-  the run, because nothing yet ties its namespace to a registry.
+  the run, because nothing yet ties its namespace to a registry. What a skill's
+  script pushes or writes to a pull request is still sent
+  ([the skills' scripts](#the-skills-scripts)).
 - **A registry with checkpoints.** The operator's file has no place for the
   key that signs them, so such a registry is refused.
 - **A repository that came from another owner.** Its new owner's registry has
@@ -1072,6 +1074,27 @@ proven when the run started. When that cannot be shown, the act is refused as
 and the script reports it. A write to Linear or Jira is always refused, because
 nothing yet ties their namespaces to a registry. A write to a GitHub Projects
 board is also refused until the board has its own authority proof.
+
+Where the configuration names one of these trackers, a push and a write to a pull
+request are sent once their repository is proven, because they are written to the
+repository and not to the tracker. A change of a GitHub issue, a label's
+definition or a milestone is refused there, so that no issue is changed halfway.
+One kind of change cannot be told apart: a REST call for a number that exists
+(its text, state, labels or comments) doesn't say whether the number is an issue
+or a pull request, so it is sent. Starting a workflow is refused, because a
+workflow can write to a tracker; running one again (`gh run rerun`) is sent,
+because it repeats what a push started. Any other command that this rule doesn't
+know is refused.
+
+If a hub works your tracker but not this repository, nothing here notices it. A
+tracker may also follow GitHub by itself: Linear links a pull request by the
+ticket's key in its branch or title, and can then move the ticket. So don't push
+for a ticket that hub may pick up.
+
+The address of a write over GitHub's API has to be in its plain form and on
+public GitHub, so that what is proven is what is written to. One with `..`, a doubled slash or
+an encoded dot or slash is refused.
+
 
 #### Filing where a hub manages the repository
 

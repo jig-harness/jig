@@ -2,7 +2,9 @@
 // (`OP-ID-11`): the repositories the act names, or that GitHub says its nodes
 // are in, and those of the checkout it runs in are proven unmanaged again on
 // fresh reads, every time. Where a run was started by `jig run`, each must
-// still be the repository that was proven then. Whatever cannot be read,
+// still be the repository that was proven then. A push and a write to a pull
+// request touch the repository alone, so a configured tracker that nothing can
+// prove yet refuses only what may write to a tracker. Whatever cannot be read,
 // looked up or proven refuses as `authority-unverified`, and nothing is sent.
 // One act goes ahead in a repository that a hub manages: the filing of one
 // issue (`filing.ts`).
@@ -38,6 +40,7 @@ import {
 import { type FilingPlace, filingProblem } from "./filing.ts";
 import { GITHUB, GITHUB_API } from "./github.ts";
 import { LAUNCH_PROOF, launchProof, type LaunchProof } from "./launch-proof.ts";
+import type { Writes } from "./configured.ts";
 import { pushRemotes, type Remote } from "./remotes.ts";
 import { checkoutTargets, type RunTargets } from "./run-targets.ts";
 
@@ -85,6 +88,15 @@ function each<T, R>(
     found.push(one.value);
   }
   return ok(found);
+}
+
+/** The acts without a node that write to a repository or its pull requests. Any other may write to a tracker. A rerun repeats what a push started; any other start of a workflow is not among them. */
+const REPOSITORY_ACTS = /^(?:git push$|gh (?:api|pr) |gh run rerun$|GitHub )/;
+
+/** What the act names, and how far it writes. */
+interface NamedByAct {
+  readonly repositories: readonly Remote[];
+  readonly writes: Writes;
 }
 
 /** Why the variables of the act's environment could send it somewhere else, or nothing. */
@@ -168,6 +180,8 @@ class Publisher {
       return unverified(
         "no authority binds the reflection store to this repository",
       );
+    if (act.changesBoard === true)
+      return unverified("nothing can prove a board unmanaged yet");
     this.#installed ??= this.#at.installed();
     if (!this.#installed.ok) return this.#installed;
     return this.#proven(act, this.#installed.value);
@@ -217,7 +231,7 @@ class Publisher {
       (await this.#filed(
         step,
         {
-          repositories: named.value,
+          repositories: named.value.repositories,
           proofs: proof.value,
           github: admission.value.github,
           cwd,
@@ -251,19 +265,33 @@ class Publisher {
     return undefined;
   }
 
-  /** The repositories the act names, and those its nodes are in. */
+  /** The repositories the act names, and those its nodes are in. A REST call names its repository, and no board can be reached through one. */
   async #namedBy(
     act: Publication,
     { github }: Admission,
-  ): Promise<Outcome<readonly Remote[]>> {
+  ): Promise<Outcome<NamedByAct>> {
     const named = each(act.repositories, remoteIn);
-    if (!named.ok || act.nodes.length === 0) return named;
+    if (!named.ok) return named;
+    if (act.nodes.length === 0)
+      return ok({
+        repositories: named.value,
+        writes:
+          REPOSITORY_ACTS.test(act.act) && act.reachesTracker !== true
+            ? "repository"
+            : "any",
+      });
     const homes = await github.homesOf(act.nodes, now() + LOOKUP_MS);
     if (!homes.ok) return unverified(homes.reason);
-    if (homes.value.length === 0 && named.value.length === 0)
+    const { repositories, arePull } = homes.value;
+    if (repositories.length === 0 && named.value.length === 0)
       return unverified("it names nothing that is in a repository");
-    const found = each(homes.value, remoteIn);
-    return found.ok ? ok([...named.value, ...found.value]) : found;
+    const found = each(repositories, remoteIn);
+    return found.ok
+      ? ok({
+          repositories: [...named.value, ...found.value],
+          writes: arePull ? "repository" : "any",
+        })
+      : found;
   }
 
   /** Compares fresh evidence with the launch and earlier writes. A local run writes only where its launch proof, which every child inherits, says; otherwise a newly proven repository is remembered. */
@@ -315,7 +343,7 @@ const slug = ({ owner, name }: Pick<Proof, "owner" | "name">): string =>
 /** Everything the act writes to, with the checkout it runs in and a drive's own tree. */
 function targetsOf(
   act: Publication,
-  named: readonly Remote[],
+  { repositories: named, writes }: NamedByAct,
   git: string,
   cwd: string,
   env: Record<string, string>,
@@ -324,14 +352,19 @@ function targetsOf(
     (at) => at !== undefined && at !== "",
   );
   const found = each([...new Set(places)] as string[], (at) =>
-    checkoutTargets({ git, cwd: at, env }, () => {
-      if (act.destination === undefined || at !== cwd)
-        return ok({ args: [], targets: named });
-      const pushed = pushRemotes({ program: git, env }, cwd, act.destination);
-      return pushed.ok
-        ? ok({ args: [], targets: [...named, ...pushed.value] })
-        : pushed;
-    }),
+    checkoutTargets(
+      { git, cwd: at, env },
+      () => {
+        if (act.destination === undefined || at !== cwd)
+          return ok({ args: [], targets: named });
+        const pushed = pushRemotes({ program: git, env }, cwd, act.destination);
+        return pushed.ok
+          ? ok({ args: [], targets: [...named, ...pushed.value] })
+          : pushed;
+      },
+      undefined,
+      writes,
+    ),
   );
   return found.ok
     ? ok({ args: [], targets: found.value.flatMap(({ targets }) => targets) })

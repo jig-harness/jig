@@ -15,7 +15,7 @@
  */
 import { failed, type Failure, JigError } from "../outcome.ts";
 import { currentMs } from "../time.ts";
-import { apiRoute } from "./gh-route.ts";
+import { apiRoute, apiRouteAt } from "./gh-route.ts";
 import {
   type GithubMutation,
   githubMutation,
@@ -33,6 +33,10 @@ export interface Publication {
   readonly repositories: readonly string[];
   /** The GraphQL node IDs it writes to, whose repository only the forge knows. */
   readonly nodes: readonly string[];
+  /** Set when it changes a project board, which is in no repository. */
+  readonly changesBoard?: true;
+  /** Set when a REST address says that it may reach a tracker: it changes an issue, or a label or milestone that issues share, or starts a workflow. */
+  readonly reachesTracker?: true;
   /** The mutation a GraphQL request sends, when it has a form that can be read. */
   readonly mutation?: GithubMutation;
   /** Where a push goes, as git was told: a remote's name or an address; the branch's own when absent. */
@@ -254,6 +258,33 @@ const addressed = (args: readonly string[]): string[] =>
       [],
   );
 
+/** An option of `gh pr` and `gh issue` that puts the item on a board or takes it off; `-p` may follow the short options that take no value. */
+const BOARD_OPTION = /^(?:--(?:add-|remove-)?project(?:=|$)|-[defw]*p)/;
+
+/** The options of `gh pr` and `gh issue` whose next argument is free text. */
+const TEXT_OPTIONS: ReadonlySet<string> = new Set([
+  "-b",
+  "--body",
+  "-t",
+  "--title",
+  "--subject",
+]);
+
+/** Whether an argument puts the item on a board or takes it off. A text may look like such an option, so it is passed over; but only where its own option cannot be the value of the one before it, which would leave the next argument an option. */
+function namesBoard(args: readonly string[]): boolean {
+  let startsOption = true;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] ?? "";
+    if (startsOption && TEXT_OPTIONS.has(arg)) {
+      at += 1;
+      continue;
+    }
+    if (BOARD_OPTION.test(arg)) return true;
+    startsOption = !arg.startsWith("-") || arg.includes("=");
+  }
+  return false;
+}
+
 /** What a `gh` subcommand publishes, or `null` for one that only reads. */
 function ghSubcommand(
   [command, sub]: readonly [string, string],
@@ -262,11 +293,15 @@ function ghSubcommand(
 ): Publication | null {
   if (READS.has(`${command} ${sub}`) || READS.has(`${command} *`)) return null;
   const named = /^[a-z-]+$/.test(sub) ? `${command} ${sub}` : command;
+  const changesBoard =
+    command === "project" ||
+    (["pr", "issue"].includes(command) && namesBoard(args));
   return {
     system: "github",
     act: `gh ${named}`,
     repositories: [...repositories, ...addressed(args)],
     nodes: [],
+    ...(changesBoard ? { changesBoard } : {}),
   };
 }
 
@@ -286,20 +321,40 @@ function apiMethod(args: readonly string[]): string {
   );
 }
 
+/** Whether a `gh api` run asks another host than public GitHub, by its option or a full URL. */
+function asksElsewhere(args: readonly string[], written: string): boolean {
+  return (
+    flagValues(args, ["--hostname"]).some((host) => host !== "github.com") ||
+    (written.includes("://") && !written.startsWith(API))
+  );
+}
+
 /** What a `gh api` run publishes, or `null` for one that only reads. */
 function ghApi(
   given: readonly string[],
   stdin: string | undefined,
   repositories: readonly string[],
 ): Publication | null {
-  const route = apiRoute(given);
-  // `-i` takes no value, so gh reads what follows it as the next short option.
-  const args = given.map((arg) => arg.replace(/^-i(?=.)/, "-"));
-  if (route === "graphql") return ghGraphql(args, stdin, repositories);
+  // `-i` takes no value, so gh reads what follows it as the next short option,
+  // whose value is then no address.
+  const args = given.map((arg) => arg.replace(/^-i+(?=.)/, "-"));
+  const written = args[apiRouteAt(args)] ?? "";
   const method = apiMethod(args);
-  return READ_METHODS.has(method)
-    ? null
-    : restPublication(method, route, repositories, "gh api");
+  const publication =
+    apiRoute(args) === "graphql"
+      ? ghGraphql(args, stdin, repositories)
+      : READ_METHODS.has(method)
+        ? null
+        : // As it is written, because `apiRoute` drops any slashes before it.
+          restPublication(
+            method,
+            written.startsWith(API) ? written.slice(API.length) : written,
+            repositories,
+            "gh api",
+          );
+  return publication !== null && asksElsewhere(args, written)
+    ? { ...publication, unreadable: "its address is on another host" }
+    : publication;
 }
 
 /** What a `gh` run with `args` publishes, or `null` when it only reads. */
@@ -321,6 +376,30 @@ function ghPublication(
     : ghSubcommand([command, sub], args, repositories);
 }
 
+const API = "https://api.github.com/";
+
+/**
+ * Whether the sender asks for exactly the path that is read here. A URL is
+ * rewritten before it is sent (`..` is resolved, a tab dropped, a letter
+ * encoded), and a server may decode an encoded dot or slash or join two
+ * slashes, so the repository read here could differ from the one written to.
+ */
+function isPlain(route: string): boolean {
+  const path = (route.split("?")[0] ?? "")
+    .replace(/^\//, "")
+    .replace(/\{(?:owner|repo|branch)\}/g, "filled");
+  const url = `${API}${path}`;
+  return (
+    !/^\/|\/\/|%(?:2e|2f|5c|25)/i.test(path) &&
+    URL.canParse(url) &&
+    new URL(url).pathname === `/${path}`
+  );
+}
+
+/** What follows the repository in a route whose write may reach a tracker: what is an issue's by its address (a number alone may be a pull request's), what issues share, and what starts a workflow. */
+const TRACKER_ROUTE =
+  /^(?:(?:labels|milestones|import|dispatches|actions\/workflows)(?:\/|$)|issues(?!\/(?:comments\/)?\d+(?:\/(?:comments|labels|assignees|lock|reactions)(?:\/|$)|$)))/;
+
 /** What a REST write to `route` publishes. */
 export function restPublication(
   method: string,
@@ -328,7 +407,8 @@ export function restPublication(
   repositories: readonly string[],
   act = "GitHub",
 ): Publication {
-  const [, owner, name] = /^\/?repos\/([^/?]+)\/([^/?]+)/.exec(route) ?? [];
+  const [, owner, name, rest = ""] =
+    /^\/?repos\/([^/?]+)\/([^/?]+)\/?([^?]*)/.exec(route) ?? [];
   // gh fills `{owner}/{repo}` from GH_REPO or the checkout, which the guard
   // proves; a placeholder beside a literal part names a repository it cannot.
   const filled = owner === "{owner}" && name === "{repo}";
@@ -337,7 +417,9 @@ export function restPublication(
       ? "its address names no repository"
       : !filled && `${owner}${name}`.includes("{")
         ? "its address holds an unresolved repository placeholder"
-        : undefined;
+        : isPlain(route)
+          ? undefined
+          : "its address isn't written in its plain form";
   return {
     system: "github",
     act: `${act} ${method.toUpperCase()}`,
@@ -346,6 +428,8 @@ export function restPublication(
       ...(filled || unreadable !== undefined ? [] : [`${owner}/${name}`]),
     ],
     nodes: [],
+    ...(/^projects(?:\/|$)/.test(rest) ? { changesBoard: true as const } : {}),
+    ...(TRACKER_ROUTE.test(rest) ? { reachesTracker: true as const } : {}),
     ...(unreadable === undefined ? {} : { unreadable }),
   };
 }

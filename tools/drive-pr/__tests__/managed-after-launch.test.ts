@@ -227,6 +227,22 @@ describe.skipIf(
       }
     }, 60_000);
 
+  it("a drive's push is sent beside Linear while the repository is unmanaged, and refused once it is managed", async () => {
+    const publisher = PUBLISHERS["guarded-push"];
+    if (publisher === undefined) throw new Error("no such publisher");
+    const overlay = join(scratch, "linear.yaml");
+    writeFileSync(overlay, "issue_tracker:\n  adapter: linear\n  team: APP\n");
+    for (const managed of [false, true]) {
+      const r = await run("guarded-push", publisher, managed, {
+        JIG_OVERLAY: overlay,
+      });
+      expect({ sent: r.sent, stderr: r.stderr }).toMatchObject({
+        sent: !managed,
+      });
+      expect(r.stderr.includes("it is managed")).toBe(managed);
+    }
+  }, 60_000);
+
   type LoopMode = "unmanaged" | "managed" | "becomes-managed";
   async function runLoop(mode: LoopMode) {
     const bin = join(scratch, `loop-${made++}`);
