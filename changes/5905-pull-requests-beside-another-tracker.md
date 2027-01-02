@@ -1,6 +1,8 @@
 ---
 release:
+  plugin: patch
   harness: minor
+  hub: patch
 ---
 
 ### Changed
