@@ -247,7 +247,7 @@ is not part of this design, so macOS may warn about a copy fetched with a
 browser.
 
 **Default:** each file also carries GitHub's own
-[build record](../GLOSSARY.md): which workflow built it from which commit. That
+[build record](../GLOSSARY.md#build-record): which workflow built it from which commit. That
 is a second proof from another party. `jig`'s own check does not need it.
 
 **The first download rests on GitHub and HTTPS.** Nobody can check a signature
@@ -261,7 +261,8 @@ GitHub's own command-line tool. From then on the installed keys decide.
 - **The main key** signs every release. It is a secret of the protected
   `release` environment, which only `main` may use. The job that holds it
   checks nothing out and runs nothing from the repository. It receives finished
-  files and signs the list.
+  files and signs the list. A second copy, for withdrawals, lies behind
+  [an approval](#withdrawing-a-release).
 - **The [spare key](../GLOSSARY.md#spare-signing-key)** signs nothing in normal
   times. The owner keeps it offline.
 
@@ -269,7 +270,7 @@ The owner makes both. Every installation trusts both public keys from its first
 day, so replacing the main key needs no visit to any machine.
 
 **A change of keys is a chain.** When the main key leaks or is retired, the
-owner signs a key change with the spare. **Default:** it withdraws the main
+owner signs a [key change](../GLOSSARY.md#key-change) with the spare. **Default:** it withdraws the main
 key, names a new main key and a new spare, and names by digest each release
 signed with the old key that still counts. Nothing else signed with the old key
 counts any more, its withdrawal notices included. A release number would not be
@@ -287,10 +288,28 @@ anew.
 
 ### Withdrawing a release
 
-A withdrawal is a small signed notice of its own. It names the releases and the
-reason. CI signs it with the main key on a person's word, or the owner signs it
-with the spare. It is added to both channels at once, so a machine on `stable`
-learns of it without waiting for a promotion.
+A [withdrawal notice](../GLOSSARY.md#withdrawal-notice) is a small signed file of
+its own. It names the releases and the reason. CI signs it with the main key
+after a named person has approved it, or the owner signs it with the spare. It is
+added to both channels at once, so a machine on `stable` learns of it without
+waiting for a promotion.
+
+**Default:** GitHub proves the approval. A job can wait until one of the
+reviewers named for its
+[environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+approves it, and gets the environment's secrets only then. That holds for every
+job of an environment, so in `release` the daily release would wait as well.
+Withdrawals therefore use a second environment, `withdrawal`:
+
+- only `main` may use it, and administrators cannot pass its approval by
+- it holds its own copy of the main key, which a key change replaces too
+- an earlier job shows the releases and the reason, so the person sees what they
+  approve
+
+This guards against a mistake and against somebody who may start the job but not
+approve it. It does not guard against a changed workflow on `main`, which could
+sign with the copy in `release`. Such a change is
+[reserved](../GLOSSARY.md#reserved-change) for the owner's approval.
 
 `jig` reads the notices at each `jig upgrade` and `jig doctor`, and a
 dispatcher and a hub read them once a day. `jig` never installs a withdrawn
@@ -334,7 +353,8 @@ older one back. So there are two copies with two purposes:
 `jig upgrade` takes the number of a release. Without one, a machine that is
 enrolled at a hub takes the release [its hub names](#how-a-machine-catches-up),
 never the channel's newest, which may be newer than the hub. Any other machine
-takes the newest of the channel it follows. The command reads the key changes,
+takes the newest of the channel it follows. So does an enrolled one until hubs
+can name a release, which is [built later](#build-order). The command reads the key changes,
 the withdrawals and the list of that release, and then:
 
 1. checks the signature, and refuses a withdrawn release or a lower number
@@ -598,7 +618,8 @@ proof does not hold, which includes every hub with several machines. The image
 files of the hub's release and has its version. **Default:** it is published
 with every hub release, from the first public one on, and is upgraded and taken
 back by the same commands. Without it a published hub could serve only one
-machine, and the 8 weeks would have little use.
+machine, and the 8 weeks would have little use. The install from a clone on one
+machine, which ADR-0038 allows, does not wait for the image.
 
 ## How the pause ends
 
@@ -711,26 +732,7 @@ while a machine of an older release worked on, without losing a result.
 
 ## Review
 
-Reviewed on 2027-01-02 by an independent reader with fresh context, against
-commit `be3e593854`. What changed:
-
-- `jig` keeps its own plugin for hub work, because neither a repair nor a way
-  back can rest on the copy that the agent tool owns
-- key changes form a chain, and a withdrawal is a notice of its own
-- the promise has a start, the sign-in covers all three callers, and the hub's
-  date can move without new programs
-- host keys are replaced early enough to outlast 8 weeks, and the dispatcher's
-  local files follow the same rule
-- the inputs that make a new version are defined, and machines upgrade by a
-  person's command first
-
-A second look at commit `f3c91dec30` on the same day led to these changes:
-
-- the key change names by digest the releases that still count
-- the container image comes before the first public hub release
-- replacing a key must not end open work, and that change comes first
-- an enrolled machine takes the release its hub names, the journal is readable
-  across all 8 weeks, and the text says where finished work is lost
+Reviewed on 2027-01-02 by an independent reader with fresh context.
 
 Not checked: whether two machines build identical files, whether a macOS program
 built on Linux starts on a Mac, how the agent tools behave when a channel

@@ -174,13 +174,16 @@ machines support releases up to 8 weeks apart, hub first
 independent versions, content digests and [interface versions](hub-interfaces.md#one-definition-for-each-message)
 in a signed [release manifest](../GLOSSARY.md#release-manifest). An installation needs only the entries
 for its selected components. A new dashboard can reuse the same
-dispatcher and integration packages by digest. Check the installed
-files locally against the trusted manifest before invocation, even
-without a hub. An unexpected marketplace update or stale local binary
-must stop the affected command and explain how to reinstall the tested
-set. A tool-initiated update may install a release, but it must not make
-that release active for managed work until the local launcher has verified
-the manifest's compatible harness and plugin pair. An offline installation
+dispatcher and integration packages by digest. Check the files that do
+the hub's work, with [the plugin copy that `jig` keeps](releases.md#two-copies-of-the-plugin),
+locally against the trusted manifest before invocation, even while the
+hub is offline. A changed file or stale local binary must stop the
+affected command and explain how to reinstall the tested set. A
+marketplace update stops nothing by itself. It changes the agent tool's
+own copy, which serves a person's sessions and works as long as `jig`
+offers the operations it asks for. It must not make a release active for
+managed work: the local launcher first verifies the manifest's compatible
+harness and plugin pair. An offline installation
 keeps its previously verified local mode and refuses only the managed
 operations it cannot prove compatible; it can opt in later by installing a
 complete tested set. The [rolling upgrade proposal](hub-rolling-upgrades.md)

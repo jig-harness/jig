@@ -58,9 +58,10 @@ viewer or CLI request and integration registration to check the
 [approved package set](hosted-hub.md#what-each-installation-includes),
 message versions and capabilities required for each operation. Check
 the selected agent plugin, dispatcher and harness together for work
-orders and results. These checks grant no authority. Released machines up to 8
-weeks older than the hub pass them
-([how the hub decides](releases.md#what-the-hub-checks-at-sign-in)).
+orders and results. These checks grant no authority. Today the hub's
+configuration names the packages that pass. Released machines up to 8
+weeks older than the hub will pass by their signature
+([how the hub will decide](releases.md#what-the-hub-checks-at-sign-in)).
 
 Reject unexpected versions or missing capabilities with a coded
 error and reinstall guidance. Keep affected work pending. Never

@@ -75,9 +75,10 @@ release authority signs the exact intermediate combinations and order that
 passed together".
 
 [ADR-0040](ADR-0040-a-hub-works-with-older-machines.md) lets a hub
-work with machines up to 8 weeks older. An upgrade inside that time needs no
-signed transition: the protocol stays compatible, CI runs older releases against
-the new hub, and the hub accepts a released build by its signature.
+work with machines up to 8 weeks older. Once that is built, an upgrade inside
+that time needs no signed transition: the protocol stays compatible, CI runs
+older releases against the new hub, and the hub accepts a released build by its
+signature.
 
 What remains of this record is the case the promise cannot cover: a change that
 breaks releases still inside the 8 weeks. Such a change goes out with a

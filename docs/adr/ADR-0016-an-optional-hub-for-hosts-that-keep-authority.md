@@ -476,9 +476,12 @@ the hub's
 Unchanged from that amendment: message versions and capabilities are checked
 before work is accepted, a machine the hub cannot work with gets none, its work
 stays pending, and the answer says what to install. Enrollment and grants are
-unchanged too. A host replaces its key after 30 days, so that it outlives the 8
-weeks, and a change of the key alone ends no work. The promise starts with the first public hub release. The first
-activation of a hub still installs one tested set together.
+unchanged too, except that a host is to replace its key after 30 days, so that it
+outlives the 8 weeks. Today such a change ends the host's open work. Before keys
+are replaced automatically, a change of the key alone must let it go on. The
+promise starts with the first public hub release. Until it is built, the hub goes
+on accepting the builds its configuration names. The first activation of a hub
+still installs one tested set together.
 
 ### 2026-12-29 · Topic membership gives access, and the hub takes a topic's ordinary answers (v1.23)
 

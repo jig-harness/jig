@@ -57,7 +57,7 @@ that update.
 | Documentation investigation | Nix and home-manager | Investigate declaring the existing marketplace before adding a flake or nixpkgs package. Immutable store paths need separate treatment. | Nix owns declared store content. Do not claim `jig upgrade` mutates that content or advances its pin; local marketplace updates are skipped. |
 | Declined as a full install | skills.sh | Skill-folder installation does not supply Jig's full plugin, command and scheduled jobs. A partial offering would need its own scope decision. | Its skills update path is separate from `jig upgrade`; this design defines no supported partial-install pin. |
 | Declined | Nx | Nx configures agents and distributes Nx-specific generators and executors. Jig has no Nx-specific artifact to publish. | No separate installation, pin or update path. |
-| Designed elsewhere | Compiled `jig` program | The skills' scripts run in the [standalone harness](../GLOSSARY.md#standalone-harness), one executable. It is downloaded from a release, not through the marketplace. | [Releases](releases.md) gives its versions, upgrades and way back. The plugin stays with the agent marketplace. |
+| Designed elsewhere | Compiled `jig` program | The skills' scripts run in the [standalone harness](../GLOSSARY.md#standalone-harness), one executable. It will be downloaded from a release, not through the marketplace. | [Releases](releases.md) gives its versions, upgrades and way back. The plugin stays with the agent marketplace. |
 
 ## How the bootstrap will work
 
