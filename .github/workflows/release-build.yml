@@ -1,0 +1,286 @@
+# Builds every part of a release from one commit, twice and on two runners,
+# compares the files, and signs the release list with a key that is made for
+# the run and ends with it. It publishes nothing: no job may write to the
+# repository, so a run can leave no tag, no GitHub Release and no change on a
+# channel. Its result is an artifact that expires after a day, and no
+# installation trusts its key (design/releases.md, "Early releases every day").
+#
+#   inputs  -> build (first, second) -> compare -> sign -> try
+#
+# - `inputs` runs nothing from the repository. It settles the day, which both
+#   builds write into the list, and fetches the earlier release when the run is
+#   given one. It alone may read this repository's runs (`actions: read`).
+# - `build` runs the repository's code, twice, each time on a fresh runner with
+#   no cache. Each copy writes the files and the unsigned list, which names
+#   every file's digest.
+# - `compare` runs nothing from the repository. It names each file that differs
+#   and then fails. `sign` needs it without a condition, so nothing is signed.
+# - `sign` checks nothing out, runs nothing from the repository, and has no
+#   permission, no environment and no secret. What it signs is tied to what was
+#   compared: `compare` hands on the list's digest as a job output, and `sign`
+#   holds the list to that digest and every file to the list. The private key
+#   exists only as a variable of the step's shell: it is never in a file, an
+#   argument or the log. scripts/check-release-signing.ts, one of the gates,
+#   holds `inputs`, `compare` and `sign` to the text that was reviewed.
+# - `try` installs the signed files on a Linux and a macOS machine of each
+#   processor type and runs a skill there, without a checkout.
+#
+# It runs by hand, and on a pull request that changes how a release is built.
+name: release-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      previous-run:
+        description: the number of an earlier run of this workflow; only the parts that changed since are built
+        type: string
+        default: ""
+      alter:
+        description: change one file of the second copy on purpose, to see the run end before it signs
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/release-build.yml
+      - scripts/check-release-signing.ts
+      - tools/packages/release/**
+      - tools/packages/harness/compile.ts
+      - tools/packages/build-package.ts
+      - tools/plugin/artifact.ts
+      - packages/harness/src/archive.ts
+      - packages/harness/src/manifest.ts
+      - mise.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    outputs:
+      date: ${{ steps.settle.outputs.date }}
+    steps:
+      - id: settle
+        name: Settle the day, and check the earlier run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous-run }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          [ -n "$PREVIOUS" ] || exit 0
+          [[ "$PREVIOUS" =~ ^[1-9][0-9]{0,18}$ ]] || fail "the earlier run is not the number of a run"
+          # A fork's pull request can run this workflow too, with its own code.
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS")
+          [ "$(jq -r .path <<< "$run")" = .github/workflows/release-build.yml ] || fail "run $PREVIOUS is not a run of this workflow"
+          [ "$(jq -r .head_repository.full_name <<< "$run")" = "$GITHUB_REPOSITORY" ] || fail "run $PREVIOUS built another repository's code"
+          # Its files are taken as they are, not built again, so another branch's are not.
+          branch=$(jq -r .head_branch <<< "$run")
+          [ "$branch" = main ] || [ "$branch" = "$BRANCH" ] || fail "run $PREVIOUS is of another branch than main or this one"
+          [ "$(jq -r .conclusion <<< "$run")" = success ] || fail "run $PREVIOUS did not succeed"
+      - if: inputs.previous-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/previous
+          run-id: ${{ inputs.previous-run }}
+          github-token: ${{ github.token }}
+      - if: inputs.previous-run != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: previous
+          path: ${{ runner.temp }}/previous
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    name: build (${{ matrix.copy }})
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [first, second]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: a file that both copies took from one cache would agree
+      # without having been built twice.
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: bun
+          cache: false
+      - run: bun install --frozen-lockfile
+      - if: inputs.previous-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: previous
+          path: ${{ runner.temp }}/previous
+      - name: Build the parts, and write the list that names them
+        env:
+          DATE: ${{ needs.inputs.outputs.date }}
+          PREVIOUS: ${{ inputs.previous-run }}
+        run: |
+          set -euo pipefail
+          args=(--date "$DATE" --out "$RUNNER_TEMP/build")
+          if [ -n "$PREVIOUS" ]; then
+            # What changed is read from the commits the earlier parts came from.
+            jq -r '.manifest.parts[].commit' "$RUNNER_TEMP/previous/manifest.json" | sort -u | while read -r commit; do
+              [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the earlier list names no commit"; exit 1; }
+              git fetch -q --no-tags --depth=1 origin "$commit"
+            done
+            args+=(--previous "$RUNNER_TEMP/previous")
+          fi
+          bun tools/packages/release/build.ts "${args[@]}"
+      - if: inputs.alter && matrix.copy == 'second'
+        name: Change one file on purpose
+        run: printf 'x' >> "$RUNNER_TEMP/build/files/jig-darwin-arm64"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.copy }}
+          path: ${{ runner.temp }}/build
+          if-no-files-found: error
+          retention-days: 1
+
+  compare:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    outputs:
+      list: ${{ steps.compare.outputs.list }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-first
+          path: ${{ runner.temp }}/first
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-second
+          path: ${{ runner.temp }}/second
+      - id: compare
+        name: Compare the two copies, file by file
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [ -s first/list ] || { echo "::error::the first copy has no list"; exit 1; }
+          for copy in first second; do
+            (cd "$copy" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$copy.sums"
+          done
+          cat first.sums
+          # Each name with its digest in both copies; `-` where a copy has no such file.
+          differ=$(LC_ALL=C join -j 2 -a 1 -a 2 -e - -o 0,1.1,2.1 first.sums second.sums | awk '$2 != $3')
+          if [ -n "$differ" ]; then
+            while read -r name first second; do
+              echo "::error::$name differs: $first in the first copy, $second in the second"
+            done <<< "$differ"
+            exit 1
+          fi
+          echo "list=$(sha256sum < first/list | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+  sign:
+    needs: compare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-first
+          path: ${{ runner.temp }}/build
+      - name: Check the files against the list, and sign it
+        env:
+          LIST: ${{ needs.compare.outputs.list }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          cd "$RUNNER_TEMP/build"
+          [ "$(sha256sum < list | cut -d ' ' -f 1)" = "$LIST" ] || fail "the list is not the one that was compared"
+          jq -r '.parts[].files[] | (.digest | ltrimstr("sha256:")) + "  " + .name' list | LC_ALL=C sort > "$RUNNER_TEMP/named"
+          (cd files && sha256sum -- *) | LC_ALL=C sort > "$RUNNER_TEMP/present"
+          diff "$RUNNER_TEMP/named" "$RUNNER_TEMP/present" || fail "the files are not exactly the ones the list names"
+          if [ -e files/manifest.json ] || [ -e files/release.pub ]; then fail "a file has the name of the list or of its key"; fi
+          # What the signature covers: the format's name, a newline and the list.
+          { printf 'jig-release-manifest/v2\n'; cat list; } > "$RUNNER_TEMP/signed"
+          key=$(openssl genpkey -algorithm ed25519)
+          openssl pkey -pubout -outform DER -in <(printf '%s\n' "$key") -out "$RUNNER_TEMP/public"
+          signature=$(openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$key") -in "$RUNNER_TEMP/signed" | base64 -w 0)
+          unset key
+          id=$(sha256sum < "$RUNNER_TEMP/public" | cut -d ' ' -f 1)
+          {
+            printf '{"manifest":'
+            cat list
+            printf ',"schema":"jig-release-manifest/v2","signature":{"algorithm":"ed25519","keyId":"sha256:%s","value":"%s"}}\n' "$id" "$signature"
+          } > files/manifest.json
+          { base64 -w 0 "$RUNNER_TEMP/public"; echo; } > files/release.pub
+          echo "signed with the key sha256:$id, which ends with this step"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/build/files
+          if-no-files-found: error
+          retention-days: 1
+
+  try:
+    name: try (${{ matrix.platform }})
+    needs: sign
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, runner: ubuntu-latest }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+          - { platform: darwin-arm64, runner: macos-15 }
+          - { platform: darwin-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Install the release, and run a skill
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          uname -sm
+          release="$RUNNER_TEMP/release"
+          program="$release/jig-$PLATFORM"
+          # An artifact keeps no file modes.
+          chmod +x "$program"
+          mkdir "$RUNNER_TEMP/home" "$RUNNER_TEMP/project"
+          # As on a machine with nothing but the system's own programs.
+          clean() { env -i HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" "$@"; }
+          clean "$program" version
+          install=("$program" install --release "$release" --git /usr/bin/git)
+          # Another key of the same kind: this one with its last bytes changed.
+          sed 's/............$/AAAAAAAAAAA=/' "$release/release.pub" > "$RUNNER_TEMP/other.pub"
+          if clean "${install[@]}" --trust-key "$RUNNER_TEMP/other.pub" 2> "$RUNNER_TEMP/refusal"; then
+            fail "the release was accepted with another key"
+          fi
+          cat "$RUNNER_TEMP/refusal"
+          grep -q 'signed by another key' "$RUNNER_TEMP/refusal" || fail "the release was refused for another reason than its key"
+          clean "${install[@]}" --trust-key "$release/release.pub"
+          installed=$(echo "$RUNNER_TEMP"/home/.jig/harness/*/jig)
+          clean "$installed" verify
+          cd "$RUNNER_TEMP/project"
+          git init -q .
+          echo 'console.log("hello");' > hello.js
+          git add hello.js
+          clean "$installed" skill code-stats code-stats --json > "$RUNNER_TEMP/stats"
+          grep -q '"totals":{"files":1,' "$RUNNER_TEMP/stats" || fail "the skill did not read the project"
+          echo "$PLATFORM: installed, and the code-stats skill ran"
