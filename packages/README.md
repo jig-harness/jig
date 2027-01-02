@@ -921,7 +921,8 @@ repository. Every place that can name it is asked at every start:
 
    **With this entry you state that nobody runs a hub for the owner.** GitHub
    answers "not found" also for a private registry that your token may not see,
-   so `jig` cannot check it for you. If a hub does work there, your run and the
+   and `jig` does not search for one under another name, even one that you can
+   see. So it cannot check the entry for you. If a hub does work there, your run and the
    hub can work the same issue and push over each other. To work on your fork of
    somebody else's repository, both owners need an entry.
 
@@ -1075,13 +1076,52 @@ nothing yet ties their namespaces to a registry. A write to a GitHub Projects
 board is also refused until the board has its own authority proof.
 
 Where the configuration names one of these trackers, a push and a write to a pull
-request are sent once their repository is proven, because they don't touch the
-tracker. A change of a GitHub issue with `gh issue` or over GraphQL, which the
-tracker scripts use, is refused there, so that no issue is changed halfway. A
-REST call says which repository it writes to, but not whether its number is an
-issue or a pull request, so it is sent too. If a hub works your tracker but not
-this repository, nothing here notices it: don't push for a ticket that hub may
-pick up.
+request are sent once their repository is proven, because they are written to the
+repository and not to the tracker. A change of a GitHub issue, a label's
+definition or a milestone is refused there, so that no issue is changed halfway.
+One kind of change cannot be told apart: a REST call for a number that exists
+(its text, state, labels or comments) doesn't say whether the number is an issue
+or a pull request, so it is sent. Any command that this rule doesn't know is
+refused.
+
+If a hub works your tracker but not this repository, nothing here notices it. A
+tracker may also follow GitHub by itself: Linear links a pull request by the
+ticket's key in its branch or title, and can then move the ticket. So don't push
+for a ticket that hub may pick up.
+
+The address of a REST write has to be in its plain form and on public GitHub,
+so that what is proven is what is written to. One with `..`, a doubled slash or
+an encoded dot or slash is refused.
+
+
+#### Filing where a hub manages the repository
+
+One act is allowed where the proof shows that a hub manages the repository:
+`do-item tracker create`. It sends the one request that creates the issue, then
+one for each blocker and each related issue the draft names, on the new issue
+alone. Any other request of the same process is refused as before, a second
+issue included. A relation is recorded only when GitHub's answers show the new
+issue itself, in the configured repository, under one ID throughout.
+
+- The issue goes into the repository that the checkout's repository names for
+  its issues. Its parent, blockers and related issues have to be there too.
+- It holds a title, a text, labels, a type, a priority, a size and a parent. An
+  assignee or a project is refused.
+- Every label has to be in the label taxonomy, and none may be one that only a
+  person sets (`issue_tracker.by_hand_labels`). That holds for a label that a
+  type, a priority or a size is written as, too. Until the configuration has the
+  list, an issue takes no label. The labels' names are read from GitHub.
+- When the issues are kept in another repository, both repositories need the
+  list and the taxonomy, and a label has to pass in both.
+- The configuration and the taxonomy are read from the default branch on
+  GitHub, not from the checkout. With several remotes, `jig.policyRemote` in the
+  clone's Git configuration names the one that counts.
+
+A draft that breaks one of these is refused with exit code `3` and nothing is
+written. What cannot be proven or read still refuses as `authority-unverified`.
+When a relation fails after the issue exists, `create` exits `13` and names the
+issue and what is missing. An agent working for the hub files nothing
+(`effect-forbidden`).
 
 Jig's own checks and workflows run the same source files with Bun, in a
 checkout, with no harness installed. There is no proof in that form; it is how
@@ -1134,7 +1174,8 @@ own. Before anything is **published**, that is each `gh` command that writes,
 each `git push` and each request a script sends itself to write, the harness
 proves on fresh reads that every repository the act names, and every one the
 checkout names, is still unmanaged. Otherwise the act is refused as
-`authority-unverified` and nothing is sent. So is an act whose target cannot
+`authority-unverified` and nothing is sent, except for
+[filing an issue](#filing-where-a-hub-manages-the-repository). So is an act whose target cannot
 be read, and one to a Linear or Jira project, because nothing ties their
 namespaces to a registry yet. A managed worker starts no script at all
 (`effect-forbidden`).

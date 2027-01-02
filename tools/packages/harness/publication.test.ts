@@ -26,7 +26,6 @@ import { git } from "../../plugin/artifact.ts";
 import { github } from "../../../plugin/shared/changelog/hosting.ts";
 import { githubFetchTransport } from "../../../plugin/shared/outbound/github-fetch.ts";
 import {
-  commandPublication,
   guardedRunner,
   guardPublications,
   publicationRefusal,
@@ -546,6 +545,92 @@ describe("what cannot be told is refused", () => {
   });
 });
 
+describe("a REST address", () => {
+  /** What a real server was asked for when the transport wrote to `path`; nothing when it was refused. */
+  const arrived = async (path: string): Promise<string[]> => {
+    const seen: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: ({ url }) => {
+        seen.push(url.slice(new URL(url).origin.length));
+        return Response.json({});
+      },
+    });
+    const send = (url: string | URL | Request, init?: RequestInit) =>
+      fetch(
+        String(url).replace("https://api.github.com/", server.url.href),
+        init,
+      );
+    try {
+      await writer(send as typeof fetch).rest({
+        method: "POST",
+        path,
+        body: {},
+        ...call(),
+      });
+    } finally {
+      await server.stop(true);
+    }
+    return seen;
+  };
+  const byGh = (path: string, ...args: string[]) =>
+    runs(["gh", "api", "-X", "POST", ...args, path]);
+
+  test.each([
+    "repos/acme/app/issues/3/comments",
+    "/repos/acme/app/pulls/3/comments?x=../y",
+    "repos/acme/app/git/refs/heads/a-b_c~1",
+    "repos/acme/app/issues/3/labels/two%20words",
+  ])("in its plain form arrives as it was proven: %s", async (path) => {
+    install();
+    expect(await byGh(path)).toBe("sent");
+    expect(await arrived(path)).toEqual([path.replace(/^\/?/, "/")]);
+  });
+
+  test.each([
+    "repos/acme/app/../other/issues/3",
+    "repos/acme/app/./issues/3",
+    "repos/acme/app/..",
+    "repos/acme/app/%2e%2E/other/issues/3",
+    "repos/acme/app/.%2e/other/issues/3",
+    "repos/acme/app/x%2f..%2F..%2fother",
+    "repos/acme/app/..%5cother",
+    "repos/acme/app/%252e%252e/other",
+    "repos/acme/app/..\\other/issues/3",
+    "repos/acme/app/.\t./other/issues/3",
+    "repos/acme/app//issues/3",
+    "repos/acme/app/issues/3#x",
+    "repos/acme/app/labels/two words",
+  ])("in another form is refused before the proof: %j", async (path) => {
+    install();
+    expect(await byGh(path)).toContain("isn't written in its plain form");
+    expect(await arrived(path)).toEqual([]);
+    expect(said.at(-1)).toContain("isn't written in its plain form");
+    expect(estate.fake.requests).toEqual([]);
+  });
+
+  test("with two slashes before it is refused for gh, which keeps them", async () => {
+    install();
+    expect(await byGh("//repos/acme/app/issues/3")).toContain(
+      "names no repository",
+    );
+  });
+
+  test("on another host is refused, and a full one on GitHub is sent", async () => {
+    install();
+    const path = "repos/acme/app/issues/3/comments";
+    expect(await byGh(`https://api.github.com/${path}`)).toBe("sent");
+    expect(await byGh(path, "--hostname", "github.com")).toBe("sent");
+    for (const sent of [
+      byGh(`https://forge.example/api/v3/${path}`),
+      byGh(`https://api.github.com@forge.example/${path}`),
+      byGh(path, "--hostname", "forge.example"),
+      byGh(path, "--hostname=forge.example"),
+    ])
+      expect(await sent).toMatch(/is on another host|names no repository/);
+  });
+});
+
 describe("beside a tracker that nothing can prove yet", () => {
   const TRACKERS: [string, string][] = [
     ["Linear", "issue_tracker:\n  adapter: linear\n  team: APP\n"],
@@ -609,6 +694,19 @@ describe("beside a tracker that nothing can prove yet", () => {
   const TRACKER: [string, () => Promise<string>][] = [
     ["an issue edited", () => runs(["gh", "issue", "edit", "5"])],
     ["a command that no rule names", () => runs(["gh", "release", "create"])],
+    ["a repository's label", () => runs(["gh", "label", "create", "bug"])],
+    ...[
+      "issues",
+      "issues?x=1",
+      "issues/5/sub_issues",
+      "issues/5/dependencies/blocked_by",
+      "labels",
+      "labels/bug",
+      "milestones/2",
+    ].map((route): [string, () => Promise<string>] => [
+      `REST to ${route}`,
+      () => runs(["gh", "api", `repos/acme/app/${route}`, "-f", "name=x"]),
+    ]),
     ["a board's item", () => runs(["gh", "project", "item-edit", "--id", "I"])],
     [
       "a comment on an issue",
@@ -628,6 +726,13 @@ describe("beside a tracker that nothing can prove yet", () => {
       "a write that names an issue beside a pull request",
       () => {
         inRepository("PullRequest", "Issue");
+        return label();
+      },
+    ],
+    [
+      "a write that names a milestone beside a pull request",
+      () => {
+        inRepository("PullRequest", "Milestone");
         return label();
       },
     ],
@@ -666,6 +771,23 @@ describe("beside a tracker that nothing can prove yet", () => {
         /^authority-unverified: .*(?:another tracker's namespace|a board unmanaged yet)/,
       );
     });
+  });
+
+  test.each([
+    "issues/3",
+    "issues/3?x=1",
+    "issues/3/labels",
+    "issues/3/labels/bug",
+    "issues/comments/31",
+    "issues/comments/31/reactions",
+    "pulls/3/comments",
+    "code-scanning/alerts/4",
+  ])("REST to %s, which may be a pull request's, is sent", async (route) => {
+    configure(TRACKERS[0]?.[1] ?? "");
+    install();
+    expect(
+      await runs(["gh", "api", `repos/acme/app/${route}`, "-f", "body=x"]),
+    ).toBe("sent");
   });
 
   test("an issue repository the configuration names is still proven for a push", async () => {
@@ -793,110 +915,5 @@ describe("a run that jig run started", () => {
     estate.repository("fork", 1002);
     estate.heads.set(3, "acme/fork");
     expect(await runs(["git", "push"])).toContain("pull request head changed");
-  });
-});
-
-describe("which commands publish", () => {
-  const publishes = (...argv: string[]) => commandPublication(argv, {});
-
-  test("a gh command nobody listed counts as a write", () => {
-    expect(publishes("gh", "new-thing", "now")).not.toBeNull();
-    expect(publishes("/usr/bin/gh", "pr", "comment", "3")?.act).toBe(
-      "gh pr comment",
-    );
-    expect(publishes("gh", "-R", "acme/app", "pr", "view")).toBeNull();
-  });
-
-  test("a field or an input makes a gh api call a write", () => {
-    const route = "repos/acme/app/issues";
-    expect(publishes("gh", "api", route)).toBeNull();
-    for (const more of [
-      ["-f", "title=x"],
-      ["-ftitle=x"],
-      ["--raw-field=title=x"],
-      ["--input", "-"],
-      ["-XPOST"],
-      ["--method=POST"],
-    ])
-      expect(publishes("gh", "api", route, ...more)?.repositories).toEqual([
-        "acme/app",
-      ]);
-  });
-
-  test("resolves variables used by the mutation, including every label", () => {
-    const document =
-      "mutation($i: AddLabelsToLabelableInput!) { addLabelsToLabelable(input: $i) { clientMutationId } }";
-    expect(
-      commandPublication(["gh", "api", "graphql", "--input", "-"], {
-        stdin: JSON.stringify({
-          query: document,
-          variables: {
-            unusedId: "I_unused",
-            i: {
-              labelableId: "I_1",
-              labelIds: ["LA_1", "LA_2"],
-              clientMutationId: "not-a-node",
-            },
-          },
-        }),
-      })?.nodes,
-    ).toEqual(["I_1", "LA_1", "LA_2"]);
-  });
-
-  test("help and a version are governed like every other unrecognised command", () => {
-    expect(publishes("gh", "stack", "--version")).not.toBeNull();
-    expect(publishes("gh", "pr", "comment", "--help")).not.toBeNull();
-    expect(
-      publishes("gh", "pr", "comment", "3", "--body", "--help"),
-    ).not.toBeNull();
-  });
-  test("a push goes to its first argument, whatever its repository option says", () => {
-    expect(
-      publishes("git", "push", "--repo", "origin", "https://x.example/a/b.git")
-        ?.destination,
-    ).toBe("https://x.example/a/b.git");
-    expect(publishes("git", "push", "--repo", "origin")?.destination).toBe(
-      "origin",
-    );
-  });
-
-  test("a push with inline configuration must prove its destination", () => {
-    for (const option of [
-      "-cremote.origin.pushurl=fixture",
-      "--config-env=remote.origin.pushurl=FIXTURE",
-    ]) {
-      expect(
-        publishes("git", option, "push", "origin")?.unreadable,
-      ).toBeDefined();
-    }
-    expect(
-      publishes("git", "-cuser.name=fixture", "push", "origin")?.unreadable,
-    ).toBeUndefined();
-  });
-  test("a later absolute -C directory replaces an earlier one", () => {
-    expect(publishes("git", "-C", "first", "-C", "/second", "push")?.cwd).toBe(
-      "/second",
-    );
-  });
-  test("an attached checkout option is accounted for before a push", () => {
-    expect(publishes("git", "-C", "first", "-C/second", "push")?.cwd).toBe(
-      "/second",
-    );
-  });
-  test("a method or a repository given twice hides nothing", () => {
-    expect(
-      publishes("gh", "api", "-XGET", "-XDELETE", "repos/acme/app/labels/x")
-        ?.act,
-    ).toBe("gh api DELETE");
-    expect(
-      publishes("gh", "pr", "close", "3", "-R", "acme/app", "-R", "acme/other")
-        ?.repositories,
-    ).toEqual(["acme/app", "acme/other"]);
-  });
-  test("refuses REST routes with a repository placeholder", () => {
-    expect(
-      publishes("gh", "api", "-X", "PATCH", "repos/{owner}/other/issues/1")
-        ?.unreadable,
-    ).toContain("unresolved repository placeholder");
   });
 });

@@ -38,6 +38,7 @@ import {
   signInOffer,
   signInStep,
 } from "./github-sign-in.ts";
+import { isAnotherDevice } from "./tailscale.ts";
 
 export interface FrontOptions extends SignInOptions, CompanySignInOptions {
   /** The Hub's `feed` listener. */
@@ -69,11 +70,16 @@ const PERSON = "tailscale-user-login";
 /** The address the person opened. Serve sets this one too, and gives a Unix
  * socket `Host: localhost`. */
 const OPENED = "x-forwarded-host";
+/** The address the person came from. Serve overwrites this one as well, with
+ * one address, whenever it names a person. */
+const SOURCE = "x-forwarded-for";
 const SERVE: WayIn = {
-  trusted: [OPENED, PERSON],
+  trusted: [OPENED, PERSON, SOURCE],
   opened: OPENED,
-  person: (_, headers) => headers[PERSON],
-  nobody: "Open this address from a device you signed in to your tailnet.",
+  person: (_, headers) =>
+    isAnotherDevice(headers[SOURCE]) ? headers[PERSON] : undefined,
+  nobody:
+    "Open this address from another device you signed in to your tailnet.",
 };
 
 /** What a browser may tell the Hub. Both of the front's own headers, any

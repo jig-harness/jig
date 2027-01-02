@@ -1,6 +1,6 @@
 ---
 name: changelog
-description: "Manage change notes and changelog releases (write, check, lint, convert, status, setup). Use only where .config/jig.yaml sets changelog.file, except setup."
+description: "Manage change notes and changelog releases (write, check, lint, convert, status, setup). Use only where .config/jig.yaml sets changelog.file or changelog.products, except setup."
 argument-hint: "[note | check | lint | status | convert | setup]"
 allowed-tools: "Read Write Edit Grep Glob Bash(bun *) Bash(git *)"
 ---
@@ -39,7 +39,7 @@ configuration from the working directory.
 
 ## When it applies
 
-Only in a repository whose own `.config/jig.yaml` sets `changelog.file`. Find
+Only in a repository whose own `.config/jig.yaml` sets `changelog.file` or `changelog.products`. Find
 out by running, from the repository root:
 
 ```bash
@@ -102,17 +102,7 @@ a released section the reviewer reads the diff.
    | Fixes a defect, or changes nothing they can observe | `patch` |
    | Ships in no release: nothing under the released paths changes | leave the front matter out |
 
-   Put it in the front matter: a block of `key: value` lines between two `---`
-   lines at the top of the file.
-
-   ```markdown
-   ---
-   release: minor
-   ---
-   ```
-
-   Several notes waiting are one release at the largest bump any asks for, so
-   ask for what your change needs and no more.
+   Put it in the front matter between two `---` lines: `release: minor` for one product, or `release: { hub: patch, harness: minor }` when `changelog.products` lists several. Add `breaks_older_readers: true` when a change makes the product write state an older release cannot read. Several notes waiting are one release per product at the largest bump any asks for.
 
 4. **Write each change as one list item, for the reader of the changelog, not
    the reviewer of the diff.** Say what changed for them and where they meet
@@ -461,12 +451,7 @@ on the branch that adds it.
 
 The `changelog:` section of the repository's own `.config/jig.yaml`; every field
 is documented, with its default, in the
-[configuration reference](../../CONFIGURATION.md#changelog). `file` is the one
-field that turns the skill on. Besides `file`: `format`, `notes_dir`, `version`,
-`release_paths`, `note_paths`, `placeholders`, `after_version`, `unreleased`,
-`authors`, `tag_prefix`, `release.push` / `release.branch`,
-`release.rerun_failed_gates`,
-`consumer_actions` and `consumer_actions_record`. The integration
+[configuration reference](../../CONFIGURATION.md#changelog). `file` (one product) or `products` (several products, each with `file`, `tag_prefix`, optional `version`, `first_version`, `held`, `release_paths`, `exclude_paths`, `placeholders` and `consumer_actions_record`) turns the skill on. Besides those: `format`, `notes_dir`, `version`, `release_paths`, `note_paths`, `placeholders`, `after_version`, `unreleased`, `authors`, `tag_prefix`, `release.push` / `release.branch`, `release.rerun_failed_gates`, `consumer_actions` and `consumer_actions_record`. The integration
 branch is `repository.base_branch`, else the hosting service's default branch.
 Outside the section, `tag.ts` and `status.ts` read `ci.required_checks`, the
 checks a releasing commit must pass before its tag, from the integration

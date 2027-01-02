@@ -197,6 +197,7 @@ export async function exerciseLifecycleIsolation(options: {
     headers: {
       "X-Forwarded-Host": host,
       "Tailscale-User-Login": options.login,
+      "X-Forwarded-For": "192.0.2.7",
     },
   });
   await down.body?.cancel();

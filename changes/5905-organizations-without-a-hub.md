@@ -1,5 +1,6 @@
 ---
-release: minor
+release:
+  harness: minor
 ---
 
 ### Changed
@@ -15,10 +16,11 @@ release: minor
 
 - An entry under `ownersWithoutRegistry` states that **nobody runs a hub for this
   owner**, so ask the owner first. `jig` cannot check it: GitHub also answers "not
-  found" for a private registry that your token may not see. If a hub does work
-  there, your run and the hub can work the same issue and push over each other.
-  A registry that GitHub shows, a record that says `managed` and one of the
-  newest 100 open pull requests that a hub opened from a branch of the repository
-  itself are still refused, whatever the entry says
+  found" for a private registry that your token may not see, and `jig` does not
+  search for one under another name. If a hub does work there, your run and the
+  hub can work the same issue and push over each other. Whatever the entry says,
+  `jig` still refuses when it finds a registry under the usual name, one that the
+  organization's property names, or a hub's own branch among the newest 100 open
+  pull requests
   ([how it works](../packages/README.md#without-a-hub)). **Consumer action:**
   none.

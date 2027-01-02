@@ -3,7 +3,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { LEAKY_GIT_ENV, spawnSync } from "../guarded-git-spawn.ts";
-import { type ChangeNote, parseNote } from "./change-notes.ts";
+import {
+  type ChangeNote,
+  type ParseNoteOptions,
+  parseNote,
+} from "./change-notes.ts";
 import { ChangelogError } from "./errors.ts";
 import type { Format } from "./formats.ts";
 import {
@@ -70,7 +74,10 @@ function noteFiles(config: NotesConfig): string[] {
  * the current branch (a note not committed yet sorts last). Notes from one
  * merge keep file-name order.
  */
-export function readNotes(config: NotesConfig): {
+export function readNotes(
+  config: NotesConfig,
+  options?: ParseNoteOptions,
+): {
   notes: ChangeNote[];
   errors: string[];
 } {
@@ -83,6 +90,7 @@ export function readNotes(config: NotesConfig): {
       path,
       readFileSync(join(config.root, path), "utf8"),
       config.format,
+      options,
     );
     errors.push(...parsed.errors);
     if (parsed.note) notes.push(parsed.note);

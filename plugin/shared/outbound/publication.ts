@@ -15,8 +15,12 @@
  */
 import { failed, type Failure, JigError } from "../outcome.ts";
 import { currentMs } from "../time.ts";
-import { apiRoute } from "./gh-route.ts";
-import { githubMutationTargets } from "./github-mutation-targets.ts";
+import { apiRoute, apiRouteAt } from "./gh-route.ts";
+import {
+  type GithubMutation,
+  githubMutation,
+  githubMutationTargets,
+} from "./github-mutation-targets.ts";
 import { writesOrStreams } from "./graphql-document.ts";
 
 /** What is about to be published, as far as the request itself says. */
@@ -31,6 +35,10 @@ export interface Publication {
   readonly nodes: readonly string[];
   /** Set when it changes a project board, which is in no repository. */
   readonly changesBoard?: true;
+  /** Set when a REST address says that it changes an issue, or a label or milestone that issues share, and no pull request. */
+  readonly changesIssue?: true;
+  /** The mutation a GraphQL request sends, when it has a form that can be read. */
+  readonly mutation?: GithubMutation;
   /** Where a push goes, as git was told: a remote's name or an address; the branch's own when absent. */
   readonly destination?: string;
   /** Why the request cannot be read, so nothing can say what it writes to. */
@@ -185,9 +193,11 @@ export function graphqlPublication(
 ): Publication | null {
   if (!writesOrStreams(document)) return null;
   const nodes = githubMutationTargets(document, variables);
+  const mutation = githubMutation(document, variables);
   return {
     ...about,
     nodes: nodes ?? [],
+    ...(mutation === undefined ? {} : { mutation }),
     ...(nodes === undefined
       ? { unreadable: "its mutation targets cannot all be established" }
       : {}),
@@ -311,6 +321,14 @@ function apiMethod(args: readonly string[]): string {
   );
 }
 
+/** Whether a `gh api` run asks another host than public GitHub, by its option or a full URL. */
+function asksElsewhere(args: readonly string[], written: string): boolean {
+  return (
+    flagValues(args, ["--hostname"]).some((host) => host !== "github.com") ||
+    (written.includes("://") && !written.startsWith(API))
+  );
+}
+
 /** What a `gh api` run publishes, or `null` for one that only reads. */
 function ghApi(
   given: readonly string[],
@@ -322,9 +340,18 @@ function ghApi(
   const args = given.map((arg) => arg.replace(/^-i(?=.)/, "-"));
   if (route === "graphql") return ghGraphql(args, stdin, repositories);
   const method = apiMethod(args);
-  return READ_METHODS.has(method)
-    ? null
-    : restPublication(method, route, repositories, "gh api");
+  if (READ_METHODS.has(method)) return null;
+  const written = given[apiRouteAt(given)] ?? "";
+  // As it is written, because `route` has lost any slashes before it.
+  const publication = restPublication(
+    method,
+    written.startsWith(API) ? written.slice(API.length) : written,
+    repositories,
+    "gh api",
+  );
+  return asksElsewhere(args, written)
+    ? { ...publication, unreadable: "its address is on another host" }
+    : publication;
 }
 
 /** What a `gh` run with `args` publishes, or `null` when it only reads. */
@@ -346,6 +373,30 @@ function ghPublication(
     : ghSubcommand([command, sub], args, repositories);
 }
 
+const API = "https://api.github.com/";
+
+/**
+ * Whether the sender asks for exactly the path that is read here. A URL is
+ * rewritten before it is sent (`..` is resolved, a tab dropped, a letter
+ * encoded), and a server may decode an encoded dot or slash or join two
+ * slashes, so the repository read here could differ from the one written to.
+ */
+function isPlain(route: string): boolean {
+  const path = (route.split("?")[0] ?? "")
+    .replace(/^\//, "")
+    .replace(/\{(?:owner|repo|branch)\}/g, "filled");
+  const url = `${API}${path}`;
+  return (
+    !/^\/|\/\/|%(?:2e|2f|5c|25)/i.test(path) &&
+    URL.canParse(url) &&
+    new URL(url).pathname === `/${path}`
+  );
+}
+
+/** What a repository's route may write to beside a tracker: not what is an issue's by its address. A number alone may be a pull request's. */
+const ISSUES_ROUTE =
+  /^\/?repos\/[^/?]+\/[^/?]+\/(?:(?:labels|milestones|projects)(?:[/?]|$)|issues(?!\/(?:comments\/)?\d+(?:\/(?:comments|labels|assignees|lock|reactions)(?:[/?]|$)|\?|$)))/;
+
 /** What a REST write to `route` publishes. */
 export function restPublication(
   method: string,
@@ -362,7 +413,9 @@ export function restPublication(
       ? "its address names no repository"
       : !filled && `${owner}${name}`.includes("{")
         ? "its address holds an unresolved repository placeholder"
-        : undefined;
+        : isPlain(route)
+          ? undefined
+          : "its address isn't written in its plain form";
   return {
     system: "github",
     act: `${act} ${method.toUpperCase()}`,
@@ -371,6 +424,7 @@ export function restPublication(
       ...(filled || unreadable !== undefined ? [] : [`${owner}/${name}`]),
     ],
     nodes: [],
+    ...(ISSUES_ROUTE.test(route) ? { changesIssue: true as const } : {}),
     ...(unreadable === undefined ? {} : { unreadable }),
   };
 }

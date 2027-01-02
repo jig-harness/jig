@@ -101,7 +101,7 @@ not exist.
 - After a restore a person has to look for other hubs and confirm each owner.
 - A person's local run cannot see a binding in a hub's store, only an open pull
   request of that hub. Nor can it see a registry that GitHub hides from the
-  person's credential (v1.1).
+  person's credential, or one under another name that nobody told it (v1.1).
 
 ## Implementation
 
@@ -140,19 +140,20 @@ account and for the operator's own.
 
 - **Silence refuses**, and the refusal prints the entry, says what adding it
   states, and tells the operator to ask the owner first.
-- **The statement never overrules what is seen.** A registry that GitHub shows, a
-  `managed` record, an organization property that names a registry, and a hub's
-  mark on one of the newest 100 open pull requests refuse as before. So does an
-  answer that failed. A mark counts only on a pull request that a hub's publisher
+- **The statement never overrules what is found.** A registry under the
+  conventional name that GitHub shows, one that the organization's property names,
+  and a hub's mark on one of the newest 100 open pull requests refuse as before.
+  So does an answer that failed. A mark counts only on a pull request that a hub's publisher
   opened from a branch of the repository itself.
 - **An App installation has no operator** who could have asked, so it is still
   refused.
 - **Nothing changes for a hub.** It never takes a missing registry as proof that
   a source is unmanaged.
 
-**What this accepts.** A person whose credential cannot see a private registry can
-state that the owner has none, and `jig` then works beside a hub, even where that
-registry says `managed`. The worst realistic case is a person who adds the
+**What this accepts.** `jig` does not find a registry that GitHub hides from the
+person's credential, or one under another name, which it does not search for even
+where the person can see it. If the person then states that the owner has none,
+`jig` works beside a hub, even where that registry says `managed`. The worst realistic case is a person who adds the
 printed entry without asking: their run and the hub work the same issue and push
 over each other, until the hub has an open pull request among the newest 100. The
 statement gives nobody a new right on GitHub, where the same person can push by

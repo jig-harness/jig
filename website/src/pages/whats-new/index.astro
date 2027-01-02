@@ -4,7 +4,7 @@ import Release from "../../components/Release.astro";
 import Reading from "../../layouts/Reading.astro";
 import { changelog, roadmap } from "../../lib/data/index.ts";
 import { md, mdInline } from "../../lib/markdown.ts";
-import { byMonth, dateLabel, earlierReleases, latestReleases, rendered } from "../../lib/releases.ts";
+import { byMonth, dateLabel, earlierReleases, latestReleases, releaseTag, rendered } from "../../lib/releases.ts";
 import { REPO_URL } from "../../lib/routes.ts";
 import { newThings } from "../../lib/data/moving.ts";
 import { installable, repoRoot } from "../../lib/site.ts";
@@ -82,7 +82,10 @@ const groups = await Promise.all(
         <>
           <h3 class="month">{m.month}</h3>
           <ul class="versions">
-            {m.releases.map((r) => <li id={`v${r.version}`}><a href={`/whats-new/earlier/#v${r.version}`}>{r.version}</a></li>)}
+            {m.releases.map((r) => {
+              const tag = releaseTag(r);
+              return <li id={tag}><a href={`/whats-new/earlier/#${tag}`}>{tag}</a></li>;
+            })}
           </ul>
         </>
       ))

@@ -106,6 +106,7 @@ async function openServeProxy(
       if (k && k !== "host" && k !== "connection") headers[k] = v;
     }
     headers["x-forwarded-host"] = incoming.headers.host ?? "";
+    headers["x-forwarded-for"] = "192.0.2.7";
     if (signedIn()) headers["tailscale-user-login"] = "alice@example.com";
     const path = incoming.url ?? "/";
     const out = httpRequest(

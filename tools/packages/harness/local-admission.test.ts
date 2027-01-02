@@ -295,6 +295,24 @@ describe("where no registry is found, the operator's word decides", () => {
     expect(await problem({ stated: said(NAMED()) })).toContain("is not shown");
   });
 
+  // The limit that ADR-0035 states: only the named places are asked.
+  test.each(OTHERS)(
+    "%s: a registry in sight under another name is passed over on their word",
+    async (_, made) => {
+      estate = made();
+      const place = { name: "hub-records", id: 5005 };
+      estate.registry(await records({}), place);
+      const none = said({ ownersWithoutRegistry: [NO_REGISTRY] });
+      expect(await problem({ stated: none })).toBeUndefined();
+      expect(await problem({ stated: said({}) })).toContain(
+        "which is not searched for",
+      );
+      expect(
+        await problem({ stated: said(NAMED(place.name, place.id)) }),
+      ).toContain("is not shown");
+    },
+  );
+
   test.each(["Organization", "User"] as const)(
     "a hub's open pull request shows a binding that no registry has (%s)",
     async (ownerType) => {

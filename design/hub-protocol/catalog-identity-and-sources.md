@@ -210,10 +210,12 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     that owner's stable ID, that nobody runs a hub for the owner. It is kept in
     the operator's own file and never read from a checkout. Silence about the
     owner fails closed, and the refusal says what the statement means and to ask
-    the owner first. The statement never overrules a registry that is shown, a
-    property that names one, a `managed` record or a hub's mark. A GitHub App
+    the owner first. The statement never overrules a registry that is
+    shown under the conventional name, a property that names one, or a hub's
+    mark. A GitHub App
     installation has no operator and needs one of the three proofs. What this
-    gives up: a registry hidden from the credential is passed over
+    gives up: a registry hidden from the credential is passed over, and so is
+    one under another name, which is not searched for, whatever their records say
     ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md#amendments)).
   - **A hub without a registry (local runs):** Neither the third proof nor the
     operator's statement can show a hub that keeps the binding in its own store.
@@ -229,18 +231,25 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     and a write to a pull request touch a repository only, so they need the proof
     for that repository, and not one for a configured tracker that has none yet
     (Linear, Jira or a GitHub project board). A write to such a tracker and a
-    whole local run still fail closed. So does a change of an issue beside it, with
-    one exception: a REST call does not say whether its number is an issue or a
-    pull request, so it is held to the proof of its repository alone. It reaches no
-    board. What this gives up: a person can push for a ticket that a hub works, where that hub binds the
-    tracker but not the repository.
+    whole local run still fail closed. So does a change of an issue, a label's
+    definition or a milestone beside it, and any act that the rule does not name.
+    The one exception: a REST call to an existing number (its text, state, labels
+    or comments) does not say whether that is an issue or a pull request, so it is
+    held to the proof of its repository alone. It reaches no board. What this
+    gives up: a person can push for a ticket that a hub works, where that hub
+    binds the tracker but not the repository. A tracker that follows GitHub, as
+    Linear does by the ticket's key in a branch or a pull request's title, may
+    then move that ticket by itself.
+  - **The address of a local publication:** a REST write is refused before the
+    proof unless its address is in plain form, so that the repository that is
+    proven is the one written to.
   - **Fail-closed on uncertainty:** An HTTP `401`/`403`/`5xx`/timeout, a narrow
     token that cannot prove organization visibility (without the operator's
     statement), an unreadable or corrupt
     registry file, or a mismatch with a local hub profile never proves absence
     and fails closed with `authority-unverified`.
 - **State transition / Durable decision point:** Read-only verification; caches verified `(mode, pinnedInstanceId, authorityGeneration, verifiedAtMs)` for bounded freshness (rechecked before every grant, launch and publication)
-- **Allowed effects:** Confirmed unmanaged status permits `OP-WORK-09`; confirmed managed match `(instanceId, authorityGeneration)` permits managed admission
+- **Allowed effects:** Confirmed unmanaged status permits `OP-WORK-09`; confirmed managed status permits only its filing of a new issue; confirmed managed match `(instanceId, authorityGeneration)` permits managed admission
 - **Transport / Route & Proof:** Governed forge/tracker read (`ADR-0021`)
 - **Limits, Timeouts & Retries:** 5s per-read deadline, 15s pass deadline; one governed read retry on transient transport failure; never fails open
 - **Coded failure modes:** `authority-unverified`, `dependency-unavailable`, `rate-limited`, `deadline-passed`
