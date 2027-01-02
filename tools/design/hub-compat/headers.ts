@@ -4,7 +4,8 @@
 // hub request parsing (`packages/hub/src/server/dispatch.ts`), and every
 // supported machine client (`packages/harness/src/hub/`,
 // `packages/dispatcher/src/`, `packages/integration/src/`). Comments and
-// unrelated string literals are ignored.
+// unrelated string literals are ignored; local string bindings are resolved at
+// header use sites.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -27,6 +28,13 @@ const REQUIRED_CLIENT_DIRS = [
   "packages/integration/src",
 ] as const;
 
+const WRAPPER_EXPR_TYPES = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+  "ParenthesizedExpression",
+]);
+
 function compareUnits(a: string, b: string): number {
   return a === b ? 0 : a < b ? -1 : 1;
 }
@@ -48,38 +56,97 @@ function collectSourceFiles(dir: string, out: string[]): void {
   }
 }
 
-const WRAPPER_EXPR_TYPES = new Set([
-  "TSAsExpression",
-  "TSSatisfiesExpression",
-  "TSTypeAssertion",
-  "ParenthesizedExpression",
-]);
-
-function stringLiteralValue(node: unknown): string | undefined {
+function unwrapExpr(node: unknown): Record<string, unknown> | undefined {
   if (!isRecord(node)) return undefined;
   if (
     typeof node.type === "string" &&
     WRAPPER_EXPR_TYPES.has(node.type) &&
     node.expression !== undefined
   ) {
-    return stringLiteralValue(node.expression);
+    return unwrapExpr(node.expression);
   }
-  if (node.type === "Literal" && typeof node.value === "string") {
-    return node.value;
-  }
+  return node;
+}
+
+function staticTemplateValue(
+  node: Record<string, unknown>,
+): string | undefined {
   if (
-    node.type === "TemplateLiteral" &&
-    Array.isArray(node.expressions) &&
-    node.expressions.length === 0 &&
-    Array.isArray(node.quasis) &&
-    node.quasis.length === 1 &&
-    isRecord(node.quasis[0]) &&
-    isRecord(node.quasis[0].value) &&
-    typeof node.quasis[0].value.cooked === "string"
+    node.type !== "TemplateLiteral" ||
+    !Array.isArray(node.expressions) ||
+    node.expressions.length !== 0 ||
+    !Array.isArray(node.quasis) ||
+    node.quasis.length !== 1
   ) {
-    return node.quasis[0].value.cooked;
+    return undefined;
   }
-  return undefined;
+  const first = node.quasis[0];
+  if (!isRecord(first) || !isRecord(first.value)) return undefined;
+  return typeof first.value.cooked === "string"
+    ? first.value.cooked
+    : undefined;
+}
+
+function stringLiteralValue(node: unknown): string | undefined {
+  const unwrapped = unwrapExpr(node);
+  if (unwrapped === undefined) return undefined;
+  if (unwrapped.type === "Literal" && typeof unwrapped.value === "string") {
+    return unwrapped.value;
+  }
+  return staticTemplateValue(unwrapped);
+}
+
+function resolveStringValues(
+  node: unknown,
+  bindings: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] {
+  const literal = stringLiteralValue(node);
+  if (literal !== undefined) return [literal];
+  const unwrapped = unwrapExpr(node);
+  if (
+    unwrapped !== undefined &&
+    unwrapped.type === "Identifier" &&
+    typeof unwrapped.name === "string"
+  ) {
+    const vals = bindings.get(unwrapped.name);
+    if (vals !== undefined) return [...vals];
+  }
+  return [];
+}
+
+function recordStringBinding(
+  node: Record<string, unknown>,
+  bindings: Map<string, Set<string>>,
+): void {
+  if (
+    node.type !== "VariableDeclarator" ||
+    !isRecord(node.id) ||
+    node.id.type !== "Identifier" ||
+    typeof node.id.name !== "string"
+  ) {
+    return;
+  }
+  const lit = stringLiteralValue(node.init);
+  if (lit === undefined || !XJIG_HEADER_RE.test(lit.trim())) return;
+  const set = bindings.get(node.id.name) ?? new Set<string>();
+  set.add(lit);
+  bindings.set(node.id.name, set);
+}
+
+function collectLocalStringBindings(
+  value: unknown,
+  bindings: Map<string, Set<string>>,
+): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectLocalStringBindings(item, bindings);
+    return;
+  }
+  if (!isRecord(value)) return;
+  recordStringBinding(value, bindings);
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "type" || key === "start" || key === "end") continue;
+    collectLocalStringBindings(child, bindings);
+  }
 }
 
 function addHeaderIfValid(
@@ -92,6 +159,16 @@ function addHeaderIfValid(
   if (trimmed.length === 0) return;
   if (!requireXJigPrefix || XJIG_HEADER_RE.test(trimmed)) {
     found.add(trimmed);
+  }
+}
+
+function addResolvedHeaders(
+  node: unknown,
+  bindings: ReadonlyMap<string, ReadonlySet<string>>,
+  found: Set<string>,
+): void {
+  for (const val of resolveStringValues(node, bindings)) {
+    addHeaderIfValid(val, found, true);
   }
 }
 
@@ -112,10 +189,23 @@ function isHeaderCall(callee: unknown): boolean {
 
 function extractFromCall(
   node: Record<string, unknown>,
+  bindings: ReadonlyMap<string, ReadonlySet<string>>,
   found: Set<string>,
 ): void {
   if (!isHeaderCall(node.callee) || !Array.isArray(node.arguments)) return;
-  addHeaderIfValid(stringLiteralValue(node.arguments[0]), found, true);
+  addResolvedHeaders(node.arguments[0], bindings, found);
+}
+
+function extractFromProperty(
+  node: Record<string, unknown>,
+  bindings: ReadonlyMap<string, ReadonlySet<string>>,
+  found: Set<string>,
+): void {
+  if (node.computed === true) {
+    addResolvedHeaders(node.key, bindings, found);
+  } else {
+    addHeaderIfValid(stringLiteralValue(node.key), found, true);
+  }
 }
 
 function extractFromDeclarator(
@@ -157,17 +247,19 @@ function extractFromExport(
 
 function extractFromArray(
   node: Record<string, unknown>,
+  bindings: ReadonlyMap<string, ReadonlySet<string>>,
   found: Set<string>,
 ): void {
   if (!Array.isArray(node.elements)) return;
   for (const el of node.elements) {
-    addHeaderIfValid(stringLiteralValue(el), found, true);
+    addResolvedHeaders(el, bindings, found);
   }
 }
 
 function inspectNode(
   node: Record<string, unknown>,
   includeExportedConsts: boolean,
+  bindings: ReadonlyMap<string, ReadonlySet<string>>,
   found: Set<string>,
 ): void {
   const type = node.type;
@@ -176,32 +268,35 @@ function inspectNode(
   } else if (type === "VariableDeclarator") {
     extractFromDeclarator(node, false, includeExportedConsts, found);
   } else if (type === "Property") {
-    addHeaderIfValid(stringLiteralValue(node.key), found, true);
+    extractFromProperty(node, bindings, found);
   } else if (type === "CallExpression") {
-    extractFromCall(node, found);
+    extractFromCall(node, bindings, found);
   } else if (type === "ArrayExpression") {
-    extractFromArray(node, found);
+    extractFromArray(node, bindings, found);
   } else if (type === "MemberExpression" && node.computed === true) {
-    addHeaderIfValid(stringLiteralValue(node.property), found, true);
+    addResolvedHeaders(node.property, bindings, found);
   }
 }
 
 function walkAst(
   value: unknown,
   includeExportedConsts: boolean,
+  bindings: ReadonlyMap<string, ReadonlySet<string>>,
   found: Set<string>,
 ): void {
   if (Array.isArray(value)) {
-    for (const item of value) walkAst(item, includeExportedConsts, found);
+    for (const item of value) {
+      walkAst(item, includeExportedConsts, bindings, found);
+    }
     return;
   }
   if (!isRecord(value)) return;
   if (typeof value.type === "string") {
-    inspectNode(value, includeExportedConsts, found);
+    inspectNode(value, includeExportedConsts, bindings, found);
   }
   for (const [key, child] of Object.entries(value)) {
     if (key === "type" || key === "start" || key === "end") continue;
-    walkAst(child, includeExportedConsts, found);
+    walkAst(child, includeExportedConsts, bindings, found);
   }
 }
 
@@ -217,7 +312,9 @@ function scanFileAst(
       `failed to parse header source ${filePath}: ${parsed.errors[0]?.message ?? "syntax error"}`,
     );
   }
-  walkAst(parsed.program, includeExportedConsts, found);
+  const bindings = new Map<string, Set<string>>();
+  collectLocalStringBindings(parsed.program, bindings);
+  walkAst(parsed.program, includeExportedConsts, bindings, found);
 }
 
 /**

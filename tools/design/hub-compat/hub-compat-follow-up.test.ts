@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
+import { verifyAgainstProtectedBase } from "./base-guard.ts";
 import { checkHubCompatibility } from "./check.ts";
 import { collectKnownHeadersFromRoot } from "./headers.ts";
 import { recordReleaseSnapshot } from "./record.ts";
@@ -21,7 +23,7 @@ import type { ContractSnapshot, JsonSchema, RouteSnapshot } from "./types.ts";
 import { activeSnapshots, validateSnapshot } from "./window.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
-const GIT = Bun.which("git", { PATH: "/usr/bin:/bin" }) ?? "git";
+const GIT = requireUnshimmedGit();
 
 function makeSingleRouteSnap(
   schema: JsonSchema,
@@ -253,24 +255,149 @@ test("LVifz: candidate PR cannot drop, weaken, or forge stored copies relative t
     expect(deletedReport.failures.length).toBeGreaterThan(0);
     writeFileSync(baselinePath, originalText);
 
-    // 4. Control: recording a genuine release copy from HEAD passes against base HEAD.
-    const recorded = recordReleaseSnapshot(wt.dir, {
+    // 4. Unreleased (untagged) or backdated release copy cannot be added or supersede the baseline (LWtfe).
+    const unreleased = recordReleaseSnapshot(wt.dir, {
       id: "hub-v0.500.0",
       kind: "release",
       releasedAt: "2027-01-02",
       commit: "HEAD",
       outDir: releasesDir,
     });
+    const unreleasedReport = checkHubCompatibility(wt.dir, {
+      today: Temporal.PlainDate.from("2027-01-02"),
+      baseRef: "HEAD",
+    });
+    expect(unreleasedReport.failures.length).toBeGreaterThan(0);
+    expect(unreleasedReport.snapshotErrors.some((e) => e.includes("tag"))).toBe(
+      true,
+    );
+    rmSync(unreleased.path);
+
+    // 5. Control: untouched baseline passes against base HEAD.
     const cleanReport = checkHubCompatibility(wt.dir, {
       today: Temporal.PlainDate.from("2027-01-02"),
       baseRef: "HEAD",
     });
     expect(cleanReport.failures).toEqual([]);
-    rmSync(recorded.path);
   } finally {
     wt.cleanup();
   }
 }, 30_000);
+
+test("LWtfe & LWtfi: base-guard binds new releases to git tags/dates and fails closed when git ls-tree fails", () => {
+  const repo = mkdtempSync(join(tmpdir(), "jig-hub-compat-base-guard-"));
+  const git = (args: string[], env: Record<string, string> = {}) => {
+    const res = spawnSync(GIT, ["-C", repo, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+    });
+    if (res.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+    }
+    return res.stdout.trim();
+  };
+  try {
+    git(["init", "-q"]);
+    git(["config", "user.email", "test@example.com"]);
+    git(["config", "user.name", "Test"]);
+    const baseDir = join(
+      repo,
+      "packages",
+      "protocol",
+      "compatibility",
+      "releases",
+    );
+    mkdirSync(baseDir, { recursive: true });
+    const baseSnap: ContractSnapshot = {
+      ...makeSingleRouteSnap({ type: "string" }, "machine-to-hub", "base-0"),
+      kind: "baseline",
+      releasedAt: "2026-12-31",
+    };
+    writeFileSync(
+      join(baseDir, "baseline-base-0.json"),
+      JSON.stringify(baseSnap),
+    );
+    git(["add", "."]);
+    git(["commit", "-q", "-m", "init"], {
+      GIT_AUTHOR_DATE: "2027-01-01T12:00:00Z",
+      GIT_COMMITTER_DATE: "2027-01-01T12:00:00Z",
+    });
+    const baseSha = git(["rev-parse", "HEAD"]);
+    git(["tag", "-a", "hub-v0.500.0", "-m", "release"], {
+      GIT_COMMITTER_DATE: "2027-01-05T12:00:00Z",
+    });
+
+    const today = Temporal.PlainDate.from("2027-01-10");
+    const makeRel = (id: string, releasedAt: string): ContractSnapshot => ({
+      ...baseSnap,
+      id,
+      kind: "release",
+      commit: baseSha,
+      releasedAt,
+    });
+    const fakeExtract = (
+      _root: string,
+      _rev: string,
+      meta: {
+        id: string;
+        kind: "baseline" | "release";
+        commit: string;
+        releasedAt: string;
+      },
+    ): ContractSnapshot => ({
+      ...baseSnap,
+      id: meta.id,
+      kind: meta.kind,
+      commit: meta.commit,
+      releasedAt: meta.releasedAt,
+    });
+
+    // 1. Tagged release with matching annotated tag date passes (and may replace baseline).
+    const valid = verifyAgainstProtectedBase(
+      repo,
+      [makeRel("hub-v0.500.0", "2027-01-05")],
+      today,
+      { baseRef: baseSha, extractCommit: fakeExtract },
+    );
+    expect(valid.errors).toEqual([]);
+
+    // 2. Backdated release whose date disagrees with the tag fails.
+    const backdated = verifyAgainstProtectedBase(
+      repo,
+      [baseSnap, makeRel("hub-v0.500.0", "2026-10-01")],
+      today,
+      { baseRef: baseSha, extractCommit: fakeExtract },
+    );
+    expect(backdated.errors.length).toBeGreaterThan(0);
+
+    // 3. Untagged release id fails.
+    const untagged = verifyAgainstProtectedBase(
+      repo,
+      [baseSnap, makeRel("hub-v0.501.0", "2027-01-05")],
+      today,
+      { baseRef: baseSha, extractCommit: fakeExtract },
+    );
+    expect(untagged.errors.some((e) => e.includes("tag"))).toBe(true);
+
+    // 4. LWtfi: corrupted tree object makes git ls-tree fail closed instead of treating base as empty.
+    const treeSha = git(["rev-parse", `${baseSha}^{tree}`]);
+    const objPath = join(
+      repo,
+      ".git",
+      "objects",
+      treeSha.slice(0, 2),
+      treeSha.slice(2),
+    );
+    rmSync(objPath, { force: true });
+    const corrupt = verifyAgainstProtectedBase(repo, [baseSnap], today, {
+      baseRef: baseSha,
+      extractCommit: fakeExtract,
+    });
+    expect(corrupt.errors.some((e) => e.includes("ls-tree"))).toBe(true);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
 
 // --- LVigG: future-dated releases must not prematurely supersede the baseline ---
 
@@ -416,7 +543,15 @@ test("LVigL: collectKnownHeadersFromRoot scans dispatcher and integration client
     );
     writeFileSync(
       join(dir, "packages", "dispatcher", "src", "host", "hub.ts"),
-      'export function send(h: Headers) { h.set("x-jig-from-dispatcher-set", "1"); return { "x-jig-from-dispatcher-obj": "1" }; }\n',
+      [
+        'const optIn = "x-jig-local-var-set";',
+        'const computedKey = "x-jig-local-var-obj";',
+        "export function send(h: Headers) {",
+        '  h.set("x-jig-from-dispatcher-set", "1");',
+        '  h.set(optIn, "1");',
+        '  return { "x-jig-from-dispatcher-obj": "1", [computedKey]: "1" };',
+        "}",
+      ].join("\n"),
     );
     writeFileSync(
       join(dir, "packages", "integration", "src", "hub-transport.ts"),
@@ -430,6 +565,8 @@ test("LVigL: collectKnownHeadersFromRoot scans dispatcher and integration client
     expect(headers).toContain("x-jig-from-harness");
     expect(headers).toContain("x-jig-from-dispatcher-set");
     expect(headers).toContain("x-jig-from-dispatcher-obj");
+    expect(headers).toContain("x-jig-local-var-set");
+    expect(headers).toContain("x-jig-local-var-obj");
     expect(headers).toContain("x-jig-from-integration");
 
     // Comments and unrelated strings must never be collected as supported headers.
