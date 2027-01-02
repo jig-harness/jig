@@ -95,7 +95,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "  upgrade ",
-        "  upgrade                     Install the signed successor of the installed release.\n  verify                      Check the installed set again; --managed also checks that managed work may start.\n  version                     Print the harness's version.",
+        "  upgrade                     Install the signed successor of the installed release.\n  verify                      Check the installed set again; --managed also checks that managed work may start.\n  version                     Print the harness's version and source commit, as jig --version does.",
       ],
     },
     reason: `${LIFECYCLE}; verify and version are the harness's own commands, listed beside the verbs`,

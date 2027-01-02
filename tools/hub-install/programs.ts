@@ -5,17 +5,17 @@ import { join } from "node:path";
 import { cli } from "../../lib/cli.ts";
 import { TOOL_IDS } from "../../packages/harness/src/tools.ts";
 import { buildPackage } from "../packages/build-package.ts";
-import { makeRelease, today } from "../packages/harness/release.ts";
+import { makeRelease } from "../packages/harness/release.ts";
 import { checkoutBuild } from "../packages/release/identity.ts";
 import { buildPlugin } from "../packages/release/plugin.ts";
 import { HubInstallError } from "./staging.ts";
 
 if (import.meta.main)
   cli(async () => {
-    const [out, keyFile] = process.argv.slice(2);
-    if (out === undefined || keyFile === undefined)
+    const [out, keyFile, sequence, date] = process.argv.slice(2);
+    if (!out || !keyFile || !sequence || !date)
       throw new HubInstallError(
-        "The build needs an output directory and a signing key",
+        "The build needs an output directory, a signing key, its number and its day",
       );
 
     const root = process.cwd();
@@ -26,8 +26,8 @@ if (import.meta.main)
       root,
       out: join(out, "harness"),
       key: createPrivateKey(readFileSync(keyFile)),
-      sequence: 1,
-      date: today(),
+      sequence: Number(sequence),
+      date,
       plugin,
       tools: TOOL_IDS,
     });

@@ -14,6 +14,7 @@ import { placeProblem } from "../../packages/harness/src/trusted-file.ts";
 import { exitProblem } from "../packages/exit-status.ts";
 import { gitEnv } from "../plugin/artifact.ts";
 import { COMMIT_FILE, installedPrograms } from "./install.ts";
+import { type Numbered, numberBuild } from "./sequence.ts";
 import { HubInstallError, locked, removeStages } from "./staging.ts";
 
 const COMMAND_MS = 120_000;
@@ -85,6 +86,7 @@ function build(
   checkout: string,
   commit: string,
   key: string,
+  { sequence, date }: Numbered,
   stage: string,
   fd: number,
 ): string {
@@ -148,6 +150,8 @@ function build(
       join(snapshot, "tools/hub-install/programs.ts"),
       out,
       key,
+      String(sequence),
+      date,
     ],
     snapshot,
     fd,
@@ -174,7 +178,16 @@ export async function buildAndInstall(
     try {
       const key = join(parent, basename(keyFile));
       prepareKey(key, stage);
-      return await copy(fd, commit, build(root, commit, key, stage, fd));
+      const numbered = numberBuild(key, stage, {
+        commit,
+        bun: Bun.revision,
+        today: Temporal.Now.plainDateISO("UTC").toString(),
+      });
+      return await copy(
+        fd,
+        commit,
+        build(root, commit, key, numbered, stage, fd),
+      );
     } finally {
       rmSync(stage, { recursive: true, force: true });
     }

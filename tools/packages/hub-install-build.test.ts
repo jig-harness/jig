@@ -13,7 +13,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { TOOL_IDS } from "../../packages/harness/src/tools.ts";
 import { buildAndInstall } from "../hub-install/build.ts";
@@ -132,6 +135,50 @@ function useInstalledPrograms(dir: string, scratch: string) {
   expect(existsSync(log)).toBe(true);
 }
 
+/** The number of the signed release in an installer's programs. */
+function sequenceOf(dir: string): number {
+  const list = JSON.parse(
+    readFileSync(join(dir, "harness/manifest.json"), "utf8"),
+  ) as { manifest: { sequence: number } };
+  return list.manifest.sequence;
+}
+
+/** Installs the harness of `later` over that of `earlier`, which `useInstalledPrograms` installed, and tries to go back. */
+function replaceInstalled(earlier: string, later: string, scratch: string) {
+  const home = join(scratch, "operator");
+  const record = join(home, ".jig/harness/installation.json");
+  const install = (dir: string) => {
+    const harness = join(dir, "harness");
+    return Bun.spawnSync(
+      [
+        ...[join(harness, buildName()), "install", "--release", harness],
+        ...["--trust-key", join(harness, "release.pub")],
+        ...["--git", requireUnshimmedGit(), "--bun", process.execPath],
+        "--tool",
+        `claude-code=${join(dir, "plugin-package/plugin")},${process.execPath}`,
+      ],
+      {
+        cwd: join(scratch, "working"),
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: home,
+          JIG_HOME: join(home, ".jig"),
+        },
+        timeout: 15_000,
+      },
+    );
+  };
+  const installedSequence = () =>
+    (JSON.parse(readFileSync(record, "utf8")) as { sequence: number }).sequence;
+  expect(installedSequence()).toBe(2);
+  expectSpawnExit(install(later), 0, "install the later build");
+  expect(installedSequence()).toBe(3);
+  const back = install(earlier);
+  expectSpawnExitNot(back, 0, "install the earlier build again");
+  expect(back.stderr.toString()).toContain("is not newer than");
+  expect(installedSequence()).toBe(3);
+}
+
 function commitIn(checkout: string, message: string) {
   git(checkout, [
     "-c",
@@ -242,6 +289,9 @@ test.skipIf(process.platform !== "linux")(
       await expect(installPrograms(first, uid, other)).rejects.toThrow(
         "A different commit is already installed",
       );
+      const third = await run(join(scratch, "third"));
+      expect([installed, second, third].map(sequenceOf)).toEqual([2, 2, 3]);
+      replaceInstalled(installed, third, scratch);
       expect(artifactDigest(installed)).toBe(original);
     } finally {
       rmSync(scratch, { recursive: true, force: true });

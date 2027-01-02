@@ -20,6 +20,7 @@ import {
 } from "./jig-differences.ts";
 import {
   installMachine,
+  type Machine,
   makeMachine,
   programOf,
   runAs,
@@ -46,6 +47,8 @@ describe.skipIf(
   () => {
     let suite: Suite;
     let frozen: FrozenPlugin;
+    let installed: Machine;
+    let bare: Machine;
     let runWrapper: (args: string[]) => Promise<Ran>;
     let scratch: string;
     let run: (args: string[]) => Promise<Ran>;
@@ -54,6 +57,8 @@ describe.skipIf(
     beforeAll(async () => {
       suite = await startSuite();
       const m = makeMachine(suite, "parity");
+      installed = m;
+      bare = makeMachine(suite, "parity-bare");
       await installMachine(suite, m);
       runWrapper = (args) => runAs(suite, m, m.command, args, {}, m.work);
       run = (args) => runAs(suite, m, programOf(m), args, {}, m.work);
@@ -149,6 +154,47 @@ describe.skipIf(
         expect(ran.stderr).toContain(`usage: jig ${name}`);
       },
     );
+
+    test("--version answers as version does, without an installation too, and only alone", async () => {
+      const version = await run(["version"]);
+      expectSpawnExit(version, 0, "jig version");
+      expect(version.stdout).toMatch(/^jig .*commit .*\n$/);
+      for (const [name, ran] of [
+        ["installed", await run(["--version"])],
+        [
+          "without an installation",
+          await runAs(
+            suite,
+            bare,
+            programOf(installed),
+            ["--version"],
+            {},
+            bare.work,
+          ),
+        ],
+      ] as const) {
+        expectSpawnExit(ran, 0, name);
+        expect([name, ran.stdout, ran.stderr]).toEqual([
+          name,
+          version.stdout,
+          "",
+        ]);
+      }
+      const extra = await run(["--version", "extra"]);
+      expectSpawnExit(extra, 2, "jig --version extra");
+      expect(extra.stderr).toContain("usage: jig --version");
+      // A script that mistypes a command must still see it fail.
+      for (const args of [
+        ["bogus", "--version"],
+        ["--bogus", "--version"],
+      ]) {
+        const refused = await run(args);
+        expectSpawnExit(refused, 2, args.join(" "));
+        expect(refused.stdout).toBe("");
+      }
+      const help = await run(["--help"]);
+      expect(help.stdout.replace(/\s+/g, " ")).toContain("jig --version");
+    });
 
     test("an option the verbs retired is an unknown option", async () => {
       for (const option of [

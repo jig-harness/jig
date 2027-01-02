@@ -220,6 +220,13 @@ function identity(): number {
 /** Which build this is, as `jig version` says it: its version, its commit and the protocol it speaks. */
 const versionLine = (): string => buildLine("jig", PROTOCOL);
 
+function versionCommand(name: string, args: readonly string[]): number {
+  if (args.length > 0)
+    return refused(refuse("invalid-request", `usage: jig ${name}`));
+  print(versionLine());
+  return EXIT.done;
+}
+
 /** The commands that read their own arguments, whose `--help` the command frame prints. */
 const FRAMED_HELP: readonly string[] = [
   "install",
@@ -382,12 +389,9 @@ const COMMANDS: Readonly<
   [REFRESH_COMMAND]: refreshCommand,
   install: installCommand,
   verify: verifyCommand,
-  version: (args) => {
-    if (args.length > 0)
-      return refused(refuse("invalid-request", "usage: jig version"));
-    print(versionLine());
-    return EXIT.done;
-  },
+  version: (args) => versionCommand("version", args),
+  // The form most programs answer. Only alone: behind a mistyped command it stays a refusal.
+  "--version": (args) => versionCommand("--version", args),
   "protocol-steps": stepsCommand,
   "merge-isolation-probe": mergeProbe,
   [MERGE_ISOLATION_INSIDE]: mergeProbeInside,
