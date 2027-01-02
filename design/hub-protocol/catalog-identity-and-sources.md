@@ -223,6 +223,13 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     itself and has the name a hub's publisher gives, with the publisher's own
     comment above the mark. One from a fork or from another branch is passed
     over, since anybody can copy the comment. No mark is no proof of absence.
+  - **What one local publication must prove:** the sources it writes to. A push
+    and a write to a pull request touch a repository only, so they need the proof
+    for that repository, and not one for a configured tracker that has none yet
+    (Linear, Jira or a GitHub project board). A write to such a tracker, a change
+    of an issue beside it and a whole local run still fail closed. What this gives
+    up: a person can push for a ticket that a hub works, where that hub binds the
+    tracker but not the repository.
   - **Fail-closed on uncertainty:** An HTTP `401`/`403`/`5xx`/timeout, a narrow
     token that cannot prove organization visibility (without the operator's
     statement), an unreadable or corrupt

@@ -11,6 +11,7 @@ import {
   configuredTargets,
   mappedClone,
   readConfiguration,
+  type Writes,
 } from "./configured.ts";
 import { type Named, namedBy } from "./arguments.ts";
 import {
@@ -43,12 +44,13 @@ function targetsAt(
   git: Git,
   root: string,
   env: Env,
+  writes: Writes,
 ): Outcome<readonly Remote[]> {
   const remotes = forgeRemotes(git, root);
   if (!remotes.ok) return remotes;
   const config = readConfiguration(root, env);
   if (!config.ok) return config;
-  const configured = configuredTargets(config.value);
+  const configured = configuredTargets(config.value, writes);
   return configured.ok
     ? ok([...remotes.value, ...configured.value])
     : configured;
@@ -90,11 +92,12 @@ export const runTargets = ({
     settings,
   );
 
-/** Every repository work in the checkout writes to, with those `naming` adds to its own; `settings` are the files that could lead an agent tool elsewhere. */
+/** Every repository work in the checkout writes to, with those `naming` adds to its own; `settings` are the files that could lead an agent tool elsewhere, and `writes` says whether a tracker may be written to as well. */
 export function checkoutTargets(
   { git: program, cwd, env }: Checkout,
   naming: (own: readonly Remote[]) => Outcome<Named>,
   settings?: Asked["settings"],
+  writes: Writes = "any",
 ): Outcome<RunTargets> {
   const git: Git = { program, env };
   const own = forgeRemotes(git, cwd);
@@ -122,7 +125,7 @@ export function checkoutTargets(
     ...roots.map((place) => [place, env] as const),
     ...clones.value.map((clone) => [clone, elsewhere] as const),
   ]) {
-    const found = targetsAt(git, at, its);
+    const found = targetsAt(git, at, its, writes);
     if (!found.ok) return found;
     targets.push(...found.value);
   }

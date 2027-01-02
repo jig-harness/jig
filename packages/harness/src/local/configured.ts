@@ -3,7 +3,7 @@
 // board that holds those issues' states, and the one that keeps reflections.
 // The same layers are read as the skills read. Configuration only adds targets
 // to prove; it never says where a registry is. A tracker that has no proof yet
-// refuses the run.
+// refuses the run, and every write but one to the repository itself.
 import { clonePath } from "../../../../plugin/shared/config-layers.ts";
 import { layeredConfig } from "../../../../plugin/shared/consumer.ts";
 import {
@@ -91,15 +91,20 @@ export function mappedClone(
   }
 }
 
+/** What is about to be written: `any`, as far as can be told, or only to the `repository` and its pull requests, which leaves a tracker that no proof exists for untouched. */
+export type Writes = "any" | "repository";
+
 /** The repository the issues are in and the board's problem, from `issue_tracker`. */
-function trackerTargets(value: unknown): Outcome<Remote[]> {
+function trackerTargets(value: unknown, writes: Writes): Outcome<Remote[]> {
   const tracker = section(value, "issue_tracker");
   if (!tracker.ok) return tracker;
   const { adapter } = tracker.value;
   if (isSet(adapter) && adapter !== "github")
-    return unverified(
-      "the configured issue tracker is not GitHub Issues, and nothing can prove another tracker's namespace unmanaged yet",
-    );
+    return writes === "repository"
+      ? ok([])
+      : unverified(
+          "the configured issue tracker is not GitHub Issues, and nothing can prove another tracker's namespace unmanaged yet",
+        );
   const github = section(tracker.value.github, "issue_tracker.github");
   if (!github.ok) return github;
   const issues = repositoryOf(
@@ -107,7 +112,9 @@ function trackerTargets(value: unknown): Outcome<Remote[]> {
     "issue_tracker.github.repository",
   );
   if (!issues.ok) return issues;
-  return boardProblem(github.value.project) ?? issues;
+  return writes === "repository"
+    ? issues
+    : (boardProblem(github.value.project) ?? issues);
 }
 
 /** The repository reflections are kept in, from `reflection`. */
@@ -122,8 +129,11 @@ function reflectionTargets(value: unknown): Outcome<Remote[]> {
 }
 
 /** The repositories `config` names, or the refusal for a target nothing can prove. */
-export function configuredTargets(config: Fields): Outcome<readonly Remote[]> {
-  const issues = trackerTargets(config.issue_tracker);
+export function configuredTargets(
+  config: Fields,
+  writes: Writes = "any",
+): Outcome<readonly Remote[]> {
+  const issues = trackerTargets(config.issue_tracker, writes);
   if (!issues.ok) return issues;
   const reflections = reflectionTargets(config.reflection);
   return reflections.ok

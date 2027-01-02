@@ -1044,7 +1044,9 @@ Some things are **not** proven:
   does, nor the settings an administrator gives the tool for the whole machine,
   nor what a shell's startup file sets for the commands the agent runs.
 - **Another tracker.** A configured tracker other than GitHub Issues refuses
-  the run, because nothing yet ties its namespace to a registry.
+  the run, because nothing yet ties its namespace to a registry. What a skill's
+  script pushes or writes to a pull request is still sent
+  ([the skills' scripts](#the-skills-scripts)).
 - **A registry with checkpoints.** The operator's file has no place for the
   key that signs them, so such a registry is refused.
 - **A repository that came from another owner.** Its new owner's registry has
@@ -1071,6 +1073,15 @@ proven when the run started. When that cannot be shown, the act is refused as
 and the script reports it. A write to Linear or Jira is always refused, because
 nothing yet ties their namespaces to a registry. A write to a GitHub Projects
 board is also refused until the board has its own authority proof.
+
+Where the configuration names one of these trackers, a push and a write to a pull
+request are sent once their repository is proven, because they don't touch the
+tracker. A change of a GitHub issue with `gh issue` or over GraphQL, which the
+tracker scripts use, is refused there, so that no issue is changed halfway. A
+REST call says which repository it writes to, but not whether its number is an
+issue or a pull request, so it is sent too. If a hub works your tracker but not
+this repository, nothing here notices it: don't push for a ticket that hub may
+pick up.
 
 Jig's own checks and workflows run the same source files with Bun, in a
 checkout, with no harness installed. There is no proof in that form; it is how

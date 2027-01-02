@@ -40,14 +40,22 @@ export interface GitHub {
   /** Whether the credential is an App installation's, which answers for itself. */
   readonly isInstallation: boolean;
   get(path: string, deadlineAt: number): Promise<Answer>;
-  /** The repository, `owner/name`, each GraphQL node is in, or why one cannot be told. */
+  /** Where the GraphQL nodes are, or why one cannot be told. */
   homesOf(
     nodes: readonly string[],
     deadlineAt: number,
   ): Promise<
-    | { readonly ok: true; readonly value: readonly string[] }
+    | { readonly ok: true; readonly value: Homes }
     | { readonly ok: false; readonly reason: string }
   >;
+}
+
+/** Where the GraphQL nodes that one write names are. */
+export interface Homes {
+  /** The repository, `owner/name`, each of them is in. */
+  readonly repositories: readonly string[];
+  /** Whether the write is to a pull request: one is named, and nothing else but labels and accounts. */
+  readonly arePull: boolean;
 }
 
 const HOMES = `query JigNodeHomes($ids: [ID!]!) {
@@ -64,6 +72,27 @@ const HOMES = `query JigNodeHomes($ids: [ID!]!) {
 const MOST_NODES = 100;
 /** What a write may name that is in no repository. */
 const ACCOUNTS = new Set(["User", "Bot", "Mannequin", "Organization", "Team"]);
+
+const PULLS = new Set([
+  "PullRequest",
+  "PullRequestReview",
+  "PullRequestReviewComment",
+  "PullRequestReviewThread",
+]);
+
+/** Whether the nodes of the answer are of pull requests, with at most labels and accounts beside them. */
+function arePull(nodes: readonly unknown[]): boolean {
+  const types = nodes.map((node) => {
+    const read = fields(node, "node");
+    return read.ok ? String(read.value.__typename) : "";
+  });
+  return (
+    types.some((type) => PULLS.has(type)) &&
+    types.every(
+      (type) => PULLS.has(type) || ACCOUNTS.has(type) || type === "Label",
+    )
+  );
+}
 
 /** The repository a node of the answer is in, null for an account, undefined when it cannot be told. */
 function homeOf(node: unknown): string | null | undefined {
@@ -151,9 +180,16 @@ export function githubAs(
         };
       const read = fields(called.value, "data");
       const found = read.ok ? read.value.nodes : undefined;
-      const homes = Array.isArray(found) ? found.map(homeOf) : [];
+      const shown: readonly unknown[] = Array.isArray(found) ? found : [];
+      const homes = shown.map(homeOf);
       return homes.length === ids.length && !homes.includes(undefined)
-        ? { ok: true, value: homes.filter((home) => typeof home === "string") }
+        ? {
+            ok: true,
+            value: {
+              repositories: homes.filter((home) => typeof home === "string"),
+              arePull: arePull(shown),
+            },
+          }
         : {
             ok: false,
             reason:

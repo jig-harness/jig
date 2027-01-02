@@ -546,6 +546,147 @@ describe("what cannot be told is refused", () => {
   });
 });
 
+describe("beside a tracker that nothing can prove yet", () => {
+  const TRACKERS: [string, string][] = [
+    ["Linear", "issue_tracker:\n  adapter: linear\n  team: APP\n"],
+    [
+      "Jira",
+      "issue_tracker:\n  adapter: jira\n  team: APP\n  jira:\n    site: https://example.atlassian.net\n",
+    ],
+    [
+      "a project board",
+      "issue_tracker:\n  github:\n    project: https://github.com/orgs/acme/projects/4\n",
+    ],
+  ];
+  const configure = (text: string): void => {
+    mkdirSync(join(dir, ".config"), { recursive: true });
+    writeFileSync(join(dir, ".config", "jig.yaml"), text);
+  };
+  const inRepository = (...types: string[]): void => {
+    estate.nodes = types.map((type) => ({
+      __typename: type,
+      repository: { nameWithOwner: "acme/app" },
+    }));
+  };
+  const graphql = (mutation: string, input: string, ids: string[]) =>
+    runs([
+      ...["gh", "api", "graphql", "-f"],
+      `query=mutation { ${mutation}(input: {${input}}) { clientMutationId } }`,
+      ...ids,
+    ]);
+  const resolve = () => graphql("resolveReviewThread", 'threadId: "T_1"', []);
+  const label = () =>
+    graphql("addLabelsToLabelable", 'labelableId: "N_1", labelIds: $ids', [
+      "-f",
+      "ids=L_1",
+    ]);
+  const comment = () =>
+    graphql("addComment", 'subjectId: "N_1", body: "x"', []);
+  /** The writes that touch the repository and its pull requests only. */
+  const REPOSITORY: [string, () => Promise<string>][] = [
+    ["a push", () => runs(["git", "push", "origin", "HEAD"])],
+    ["a new pull request", () => runs(["gh", "pr", "create", "--draft"])],
+    [
+      "a comment on a pull request",
+      () =>
+        runs(["gh", "api", "repos/acme/app/issues/3/comments", "-f", "body=x"]),
+    ],
+    [
+      "a thread resolved",
+      () => {
+        inRepository("PullRequestReviewThread");
+        return resolve();
+      },
+    ],
+    [
+      "a pull request's label",
+      () => {
+        inRepository("PullRequest", "Label");
+        return label();
+      },
+    ],
+  ];
+  const TRACKER: [string, () => Promise<string>][] = [
+    ["an issue edited", () => runs(["gh", "issue", "edit", "5"])],
+    ["a board's item", () => runs(["gh", "project", "item-edit", "--id", "I"])],
+    [
+      "a comment on an issue",
+      () => {
+        inRepository("Issue");
+        return comment();
+      },
+    ],
+    [
+      "an issue's label",
+      () => {
+        inRepository("Issue", "Label");
+        return label();
+      },
+    ],
+    [
+      "a write that names an issue beside a pull request",
+      () => {
+        inRepository("PullRequest", "Issue");
+        return label();
+      },
+    ],
+    [
+      "a label alone",
+      () => {
+        inRepository("Label");
+        return comment();
+      },
+    ],
+    [
+      "a comment that may be an issue's",
+      () => {
+        inRepository("IssueComment");
+        return comment();
+      },
+    ],
+  ];
+
+  describe.each(TRACKERS)("%s", (_tracker, config) => {
+    beforeEach(() => configure(config));
+
+    test.each(REPOSITORY)(
+      "%s is sent, until a hub manages the repository",
+      async (_, write) => {
+        install();
+        expect(await write()).toBe("sent");
+        becomesManaged();
+        expect(await write()).toContain("it is managed by a hub");
+      },
+    );
+
+    test.each(TRACKER)("%s is refused", async (_, write) => {
+      install();
+      expect(await write()).toMatch(
+        /^authority-unverified: .*(?:another tracker's namespace|a board unmanaged yet)/,
+      );
+    });
+  });
+
+  test("an issue repository the configuration names is still proven for a push", async () => {
+    configure("issue_tracker:\n  github:\n    repository: acme/issues\n");
+    install();
+    expect(await runs(["git", "push"])).toContain("github.com/acme/issues");
+  });
+
+  test("a tracker setting that cannot be read refuses a push", async () => {
+    configure("issue_tracker: linear\n");
+    install();
+    expect(await runs(["git", "push"])).toContain("is not a mapping");
+  });
+
+  test("a board is refused where none is configured", async () => {
+    install();
+    expect(await runs(["gh", "project", "item-edit", "--id", "I"])).toContain(
+      "nothing can prove a board unmanaged yet",
+    );
+  });
+});
+
 describe("a run that jig run started", () => {
   beforeEach(() => {
     seed(
