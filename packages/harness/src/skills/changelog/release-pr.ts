@@ -541,6 +541,46 @@ function utf8(content: Buffer): string | null {
   }
 }
 
+function matchesSimultaneousVersions(
+  line: string,
+  theirs: string,
+  wholeAny: RegExp,
+  byPrev: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  const parts: (
+    | { kind: "lit"; text: string }
+    | { kind: "ver"; choices: readonly string[] }
+  )[] = [];
+  let cursor = 0;
+  wholeAny.lastIndex = 0;
+  for (const match of line.matchAll(wholeAny)) {
+    const start = match.index ?? 0;
+    const prev = match[0];
+    if (start > cursor)
+      parts.push({ kind: "lit", text: line.slice(cursor, start) });
+    const targets = byPrev.get(prev) ?? [];
+    parts.push({ kind: "ver", choices: [prev, ...targets] });
+    cursor = start + prev.length;
+  }
+  if (cursor < line.length)
+    parts.push({ kind: "lit", text: line.slice(cursor) });
+  let positions = new Set<number>([0]);
+  for (const part of parts) {
+    const next = new Set<number>();
+    if (part.kind === "lit") {
+      for (const pos of positions)
+        if (theirs.startsWith(part.text, pos)) next.add(pos + part.text.length);
+    } else {
+      for (const pos of positions)
+        for (const choice of part.choices)
+          if (theirs.startsWith(choice, pos)) next.add(pos + choice.length);
+    }
+    if (!next.size) return false;
+    positions = next;
+  }
+  return positions.has(theirs.length);
+}
+
 function linesBeyondVersions(
   reproduced: string,
   branch: string,
@@ -555,22 +595,31 @@ function linesBeyondVersions(
       only?.version ?? "",
     );
   }
+  const byPrev = new Map<string, string[]>();
+  for (const { previous, version } of versions) {
+    if (!previous) continue;
+    const list = byPrev.get(previous) ?? [];
+    if (!list.includes(version)) list.push(version);
+    byPrev.set(previous, list);
+  }
+  if (!byPrev.size) return linesBeyondVersion(reproduced, branch, "", "");
+  const escaped = [...byPrev.keys()]
+    .toSorted((x, y) => y.length - x.length)
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const wholeAny = new RegExp(
+    `(?<![0-9A-Za-z.+-])(?:${escaped.join("|")})(?![0-9A-Za-z.+-])`,
+    "g",
+  );
   const a = reproduced.split("\n");
   const b = branch.split("\n");
   const applyAll = (line: string) =>
-    versions.reduce(
-      (cur, pair) => withVersion(cur, pair.previous, pair.version),
-      line,
-    );
+    line.replace(wholeAny, (m) => byPrev.get(m)?.[0] ?? m);
   if (a.length !== b.length) return changedLines(a.map(applyAll), b);
   return a.flatMap((line, i) => {
     const theirs = b[i] as string;
     if (
       theirs === line ||
-      theirs === applyAll(line) ||
-      versions.some(
-        (pair) => theirs === withVersion(line, pair.previous, pair.version),
-      )
+      matchesSimultaneousVersions(line, theirs, wholeAny, byPrev)
     )
       return [];
     return [`- ${line}`, `+ ${theirs}`];
