@@ -20,7 +20,15 @@ import {
   type Refusal,
   refuse,
 } from "../refusal.ts";
+import { findInstalledPlugin } from "../shared/plugin-version.ts";
+import { installedPlugin } from "./plugin-skills.ts";
 import { runScript, scriptCall, USAGE } from "./run.ts";
+
+// The program was built from a checkout, whose plugin names no release.
+findInstalledPlugin(() => {
+  const plugin = installedPlugin();
+  return plugin.ok ? plugin.value : null;
+});
 
 const refused = (refusal: Refusal): number => {
   process.stderr.write(guidance(refusal));

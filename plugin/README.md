@@ -1089,11 +1089,15 @@ Paths inside the cache change with each release, so never store them.
   that user opens on the machine uses the same release, so releases keep reading older configuration
   files unless [CHANGELOG.md](https://github.com/jig-harness/jig/blob/main/CHANGELOG.md) says otherwise.
 - **What `main` means:** a marketplace added without a ref follows `main`,
-  the source. It receives each version as soon as its release commit lands,
-  before that commit's gates have passed, along with the development files.
-  It is for working on Jig; every other machine follows a
-  [channel](#release-channels). `tools/plugin/setup.ts` says so on a machine
-  that follows `main`.
+  the source, which is no release. Its plugin says version `0.0.0-dev`,
+  whatever it holds, so it can hold changes that no released version has,
+  and it keeps doing so while releases are paused. A tool installs a version
+  only when the number changes, so a machine that follows `main` does not
+  receive later changes either. It is for working on Jig; every other machine
+  follows a [channel](#release-channels). A skill started from `main`'s plugin
+  without the standalone harness stops and names the command that changes to
+  `stable`, and `tools/plugin/setup.ts` says the same on a machine that
+  follows `main`.
 - **Remove**: `claude plugin uninstall jig@jig` and
   `codex plugin remove jig@jig` (add
   `claude plugin marketplace remove jig --scope user` /

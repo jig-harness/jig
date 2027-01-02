@@ -9,6 +9,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  declarePluginVersion,
+  findInstalledPlugin,
   manifestVersion,
   pluginVersion,
 } from "../../../packages/harness/src/shared/plugin-version.ts";
@@ -40,6 +42,24 @@ test("either manifest names it, and a folder with neither names none", () => {
     );
     expect(manifestVersion(dir)).toBe("2.0.0");
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an installed copy's version comes before the one this program was built with", () => {
+  const dir = mkdtempSync(join(tmpdir(), "plugin-version-"));
+  try {
+    declarePluginVersion("0.0.0-dev");
+    findInstalledPlugin(() => dir);
+    expect(pluginVersion()).toBe("0.0.0-dev");
+    mkdirSync(join(dir, ".claude-plugin"));
+    writeFileSync(
+      join(dir, ".claude-plugin", "plugin.json"),
+      JSON.stringify({ version: "0.443.0" }),
+    );
+    expect(pluginVersion()).toBe("0.443.0");
+  } finally {
+    findInstalledPlugin(() => null);
     rmSync(dir, { recursive: true, force: true });
   }
 });

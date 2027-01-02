@@ -176,7 +176,7 @@ test("a marketplace listing another source or a second plugin is a finding", () 
   ]);
 });
 
-test("a version that is not major.minor.patch is a finding", () => {
+test("a version that is neither the development one nor major.minor.patch is a finding", () => {
   const changed = files();
   for (const file of [
     "plugin/.claude-plugin/plugin.json",
@@ -184,8 +184,8 @@ test("a version that is not major.minor.patch is a finding", () => {
   ])
     (changed[file] as Record<string, unknown>).version = "next";
   expect(manifestFindings(changed).map((f) => f.problem)).toEqual([
-    'version "next" is not major.minor.patch',
-    'version "next" is not major.minor.patch',
+    'version "next" is neither 0.0.0-dev nor major.minor.patch',
+    'version "next" is neither 0.0.0-dev nor major.minor.patch',
   ]);
 });
 

@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { cli } from "../lib/cli.ts";
+import { DEVELOPMENT_VERSION } from "../packages/protocol/src/build-identity.ts";
 import { decode, markdownLinks } from "../lib/markdown-links.ts";
 import {
   couldNotCheck,
@@ -35,6 +36,7 @@ import {
 } from "../tools/plugin/artifact.ts";
 import { pluginArtifactImportProblems } from "../tools/packages/artifact-check.ts";
 import { outsidePluginLayout } from "../tools/plugin/layout.ts";
+import { declaredVersionProblem } from "../tools/plugin/declared-version.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 
 const RULE = "plugin-as-installed";
@@ -94,7 +96,7 @@ export function manifestFindings(files: Record<string, Json>): Finding[] {
   ];
 }
 
-/** One plugin manifest: named `jig`, at a `major.minor.patch` version. */
+/** One plugin manifest: named `jig`, at the development version or a `major.minor.patch` one. */
 function pluginManifestFindings(file: string, manifest: Json): Finding[] {
   const out: Finding[] = [];
   if (manifest.name !== NAME)
@@ -105,15 +107,39 @@ function pluginManifestFindings(file: string, manifest: Json): Finding[] {
         `keep "${NAME}": a new name is a new plugin to every machine; a rename goes through the marketplace's \`renames\` map (plugin/AGENTS.md)`,
       ),
     );
-  if (!/^\d+\.\d+\.\d+$/.test(String(manifest.version)))
+  if (
+    manifest.version !== DEVELOPMENT_VERSION &&
+    !/^\d+\.\d+\.\d+$/.test(String(manifest.version))
+  )
     out.push(
       finding(
         file,
-        `version ${JSON.stringify(manifest.version)} is not major.minor.patch`,
-        "the release step writes the version; restore the one on main",
+        `version ${JSON.stringify(manifest.version)} is neither ${DEVELOPMENT_VERSION} nor major.minor.patch`,
+        `a release's build writes its number; keep ${DEVELOPMENT_VERSION}, as on main`,
       ),
     );
   return out;
+}
+
+/** A released number in the manifest names the plugin it was tagged with, and no other. */
+function versionFindings(
+  root: string,
+  files: Record<string, Json>,
+  written: readonly string[],
+): Finding[] {
+  const version = String(files[CLAUDE_MANIFEST]?.version);
+  // Anything else is a finding of its own.
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return [];
+  const problem = declaredVersionProblem(root, version, written);
+  return problem === null
+    ? []
+    : [
+        finding(
+          CLAUDE_MANIFEST,
+          problem,
+          `write ${DEVELOPMENT_VERSION} in both manifests: a release's build gives the plugin its number`,
+        ),
+      ];
 }
 
 /** One marketplace file: named `jig`, listing `jig` at `source` alone. */
@@ -433,6 +459,7 @@ export async function checkPlugin(
       );
     const findings = await charge(() => [
       ...manifestFindings(built.files),
+      ...versionFindings(root, built.files, built.written),
       ...built.written
         .filter((path) => outsidePluginLayout(out, path))
         .map((path) =>
