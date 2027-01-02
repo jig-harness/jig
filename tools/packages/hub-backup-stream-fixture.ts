@@ -31,6 +31,11 @@ export const BACKUPS_TIMEOUT_MS = timeoutMs(BACKUPS);
 /** What the long log had when its Hub took twenty-five backups. The base has no
  * room for the added writes, so eight backups alone would leave too little. */
 export const LONG_LOG_TIMEOUT_MS = timeoutMs(25);
+/** Bun fails a test at its limit, but what the test began runs on beside the
+ * tests after it. So the writes end this long before, which leaves time to stop
+ * the Hub and clean up. On a disk so slow that writes are still missing then,
+ * the backups and restores to come take longer than this. */
+const CLEAN_UP_MS = 5_000;
 
 /** Extra host and work writes added after the first successful backup so the
  * long log grows at least as long as the one that fifty backups leave. */
@@ -47,6 +52,11 @@ export const LONG_LOG = {
   writes: [LONGER_LOG, SEVENTEEN_BACKUPS],
   replaysAtLeast: 1_850,
 };
+
+/** What the Hub with the long log answers after its last backup. */
+const AFTER_BACKUPS = { host: 20, work: 40 };
+/** How many times slower than alone the Hub may answer beside every backup. */
+const SLOWER_BESIDE_BACKUP = 3;
 
 const sumIn = (path: string, column: string, table: string) => {
   using db = new Database(path, { readonly: true });
@@ -66,6 +76,9 @@ export async function backUpBesideWrites(
   backups: number,
   longLog?: typeof LONG_LOG,
 ) {
+  const limit = AbortSignal.timeout(
+    (longLog ? LONG_LOG_TIMEOUT_MS : timeoutMs(backups)) - CLEAN_UP_MS,
+  );
   await withProgram(
     async ({ cwd, config, clock, run, runBeside, serve, enrollment }) => {
       const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
@@ -124,9 +137,17 @@ export async function backUpBesideWrites(
             let writing = true;
             let hostWrites = 0;
             let workWrites = 0;
+            /** How many writes the Hub answers in a millisecond of this. */
+            const measured = async <Result>(during: () => Promise<Result>) => {
+              const from = hostWrites + workWrites;
+              const began = performance.now();
+              const result = await during();
+              const answered = hostWrites + workWrites - from;
+              return { result, pace: answered / (performance.now() - began) };
+            };
             const writerHost = (async () => {
               let seq = 1;
-              while (writing) {
+              while (writing && !limit.aborted) {
                 try {
                   const reply = await signedBy(
                     hostEnrollment,
@@ -155,6 +176,7 @@ export async function backUpBesideWrites(
                         hostEnrollment.authorityGeneration,
                       ),
                     },
+                    { signal: limit },
                   )();
                   if (reply.status === 200) hostWrites++;
                 } catch {
@@ -164,7 +186,7 @@ export async function backUpBesideWrites(
             })();
             const writerWork = (async () => {
               let i = 1;
-              while (writing) {
+              while (writing && !limit.aborted) {
                 try {
                   const reply = await post(
                     new URL(feed),
@@ -185,35 +207,49 @@ export async function backUpBesideWrites(
             })();
 
             try {
+              /** Without a window, only the test's own limit ends the wait. */
               const moreWrites = async (
                 more: typeof LONGER_LOG,
-                windowMs: number,
+                windowMs = Number.POSITIVE_INFINITY,
               ) => {
                 const host = hostWrites + more.host;
                 const work = workWrites + more.work;
                 const until = performance.now() + windowMs;
                 while (
                   (hostWrites < host || workWrites < work) &&
-                  performance.now() < until
+                  performance.now() < until &&
+                  !limit.aborted
                 )
                   await Bun.sleep(20);
-                expect(hostWrites).toBeGreaterThanOrEqual(host);
-                expect(workWrites).toBeGreaterThanOrEqual(work);
+                const missing = `The Hub still owes ${Math.max(0, host - hostWrites)} of ${more.host} host writes and ${Math.max(0, work - workWrites)} of ${more.work} work writes, and ${limit.aborted ? "the limit of the whole test is near" : "their time is over"}.`;
+                expect(hostWrites, missing).toBeGreaterThanOrEqual(host);
+                expect(workWrites, missing).toBeGreaterThanOrEqual(work);
               };
               // Wait until both partitions are actively writing.
               await moreWrites({ host: 5, work: 5 }, 10_000);
 
+              const alone: number[] = [];
+              const beside: number[] = [];
+              let minuteEnds = 0;
               for (let k = 1; k <= backups; k++) {
                 const target = join(cwd, `busy-backup-${k}.sqlite`);
-                const result = await runBeside("backup", { overrides }, [
-                  target,
-                ]);
+                const { result, pace } = await measured(() =>
+                  runBeside("backup", { overrides }, [target]),
+                );
                 if (result.exitCode === 0) {
                   expect(existsSync(target)).toBe(true);
                   succeeded.push(target);
-                  if (succeeded.length === 1)
-                    for (const more of longLog?.writes ?? [])
-                      await moreWrites(more, 60_000);
+                  // A refused backup leaves the Hub alone between its tries.
+                  if (alone.length > 0) beside.push(pace);
+                  if (longLog && succeeded.length === 1) {
+                    // How long these take says how fast the disk is, not
+                    // whether the Hub is well, so they have no window.
+                    const growth = await measured(async () => {
+                      for (const more of longLog.writes) await moreWrites(more);
+                    });
+                    alone.push(growth.pace);
+                    minuteEnds = performance.now() + 60_000;
+                  }
                 } else {
                   expect(result.stderr).toContain("hub-busy");
                   expect(result.stderr).not.toContain("recovery-unsafe");
@@ -223,10 +259,33 @@ export async function backUpBesideWrites(
                   busy.push(result.stderr.trim());
                 }
               }
+              if (alone.length > 0) {
+                expect(
+                  beside.length,
+                  "No backup succeeded after the log had grown, so there is no pace beside one to compare.",
+                ).toBeGreaterThan(0);
+                // The other backups and these writes share one minute.
+                const after = await measured(() =>
+                  moreWrites(AFTER_BACKUPS, minuteEnds - performance.now()),
+                );
+                alone.push(after.pace);
+                // The Hub answered beside the backups too. It is compared with
+                // itself before and after them, as a slow disk slows all three.
+                // One backup is enough, as a runner's disk can stall for seconds.
+                expect(
+                  Math.max(...beside) * SLOWER_BESIDE_BACKUP,
+                ).toBeGreaterThan(Math.min(...alone));
+              }
             } finally {
               writing = false;
               await Promise.all([writerHost, writerWork]);
             }
+            // A Hub that hangs holds a request until then, and the backups, which
+            // do not ask it, can all succeed.
+            expect(
+              limit.aborted,
+              "The Hub left a write without an answer until the limit of the whole test was near.",
+            ).toBe(false);
           },
           { ...start, crash: true },
         );
