@@ -56,6 +56,37 @@ function staysFor(
     : undefined;
 }
 
+/** The installed release stays. What is beside it is repaired, from a new download when its own files are damaged. */
+async function stay(
+  why: string,
+  isInForce: boolean,
+  before: InstallationRecord,
+  { home, caller, running }: InstallPlace,
+  steps: {
+    readonly install: (folder: string) => Promise<Outcome<Changed>>;
+    readonly downloaded: () => Promise<Outcome<Changed>>;
+    readonly follow: () => Promise<Outcome<unknown>> | undefined;
+  },
+): Promise<Outcome<Upgraded>> {
+  await clearDownloads(home);
+  const isWhole =
+    setProblem(before, before.trustedKey, {
+      caller,
+      platform: running.platform,
+    }) === undefined;
+  const again = await (isWhole || !isInForce
+    ? steps.install(dirname(before.manifest.path))
+    : steps.downloaded());
+  if (!again.ok)
+    return isInForce
+      ? again
+      : { ...again, reason: `${why}. Until then: ${again.reason}` };
+  const moved = await steps.follow();
+  return moved?.ok === false
+    ? moved
+    : ok({ did: "stayed", why, changed: again.value });
+}
+
 /** Downloads the release that `request` asks for and has `install` switch to it. The one in force goes through `install` as well, which repairs what is beside it and takes what was asked for it. */
 export async function upgradeFromChannel(
   request: ChannelRequest,
@@ -91,24 +122,8 @@ export async function upgradeFromChannel(
       install,
     );
   if (why !== undefined) {
-    await clearDownloads(home);
-    const isWhole =
-      setProblem(before, before.trustedKey, {
-        caller,
-        platform: running.platform,
-      }) === undefined;
     const isInForce = release.digest === before.manifest.digest;
-    const again = await (isWhole || !isInForce
-      ? install(dirname(before.manifest.path))
-      : downloaded());
-    if (!again.ok)
-      return isInForce
-        ? again
-        : { ...again, reason: `${why}. Until then: ${again.reason}` };
-    const moved = await follow();
-    return moved?.ok === false
-      ? moved
-      : ok({ did: "stayed", why, changed: again.value });
+    return stay(why, isInForce, before, place, { install, downloaded, follow });
   }
   if (release.sequence <= before.sequence) {
     // Read again: a key change may have come with this list.

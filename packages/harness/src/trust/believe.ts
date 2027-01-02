@@ -44,29 +44,38 @@ function withFolder(
   return beside.ok ? learn(known, beside.value, "folder") : beside;
 }
 
+/** What a machine without a list of its own knows: the two keys it is given, or nothing when it follows no channel. */
+function knownAtFirst(
+  { follow }: InstallRequest,
+  key: TrustedKey,
+  isInstalled: boolean,
+): Outcome<Known | undefined> {
+  if (follow === undefined) return ok(undefined);
+  if (isInstalled)
+    return declined(
+      "this installation trusts a key that was made elsewhere and follows no channel. To follow one, run jig uninstall --machine --yes first",
+    );
+  const spare = readKey(follow.spare, "the spare key");
+  if (!spare.ok) return spare;
+  const first = firstDay(
+    { mainKey: key.text, spareKey: spare.value.text },
+    follow.channel,
+  );
+  return first.ok && follow.isFresh ? ok(checked(first.value, now())) : first;
+}
+
 /** What is known before this install: what this machine saw before, or on its first day the two keys it is given. */
 function knownBefore(
-  { follow }: InstallRequest,
+  request: InstallRequest,
   key: TrustedKey,
   at: Here,
 ): Outcome<Known | undefined> {
+  const { follow } = request;
   const record = recordHere(at);
   const stored = readKnown(at.home, at.caller, record);
   if (!stored.ok) return stored;
-  if (stored.value === undefined) {
-    if (follow === undefined) return ok(undefined);
-    if (record !== undefined)
-      return declined(
-        "this installation trusts a key that was made elsewhere and follows no channel. To follow one, run jig uninstall --machine --yes first",
-      );
-    const spare = readKey(follow.spare, "the spare key");
-    if (!spare.ok) return spare;
-    const first = firstDay(
-      { mainKey: key.text, spareKey: spare.value.text },
-      follow.channel,
-    );
-    return first.ok && follow.isFresh ? ok(checked(first.value, now())) : first;
-  }
+  if (stored.value === undefined)
+    return knownAtFirst(request, key, record !== undefined);
   const spare =
     follow === undefined ? undefined : readKey(follow.spare, "the spare key");
   if (spare?.ok === false) return spare;

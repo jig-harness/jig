@@ -35,7 +35,11 @@ import {
   updatable,
   upgradeHarnesses,
 } from "../plugin-tools/harness.ts";
-import { recordPath, type RequestedTool } from "../record.ts";
+import {
+  type InstallationRecord,
+  recordPath,
+  type RequestedTool,
+} from "../record.ts";
 import {
   errorName,
   exitCodeOf,
@@ -305,6 +309,39 @@ function plan(
   say("No scheduled job is installed, and no shell profile is changed.");
 }
 
+/** Whether the person agrees to change what is here already. With nothing to change, nobody is asked. */
+function agreedTo(
+  changes: readonly string[],
+  isAgreed: boolean,
+): Outcome<boolean> {
+  if (changes.length === 0) return ok(true);
+  say("It changes what is here already:");
+  for (const change of changes) say(`  - ${change}`);
+  return isAgreed ? ok(true) : agrees("Go on? [y/N] ");
+}
+
+/** Says what is installed now, and what is left for the person to do. */
+function sayInstalled(
+  { harness, sequence }: InstallationRecord,
+  isWorking: boolean,
+  failed: readonly string[],
+): void {
+  say(
+    isWorking
+      ? `jig ${harness.version} (release ${sequence}) is installed, and its skill code-stats ran.`
+      : `jig ${harness.version} (release ${sequence}) is installed, but its skill code-stats did not run. jig doctor says more.`,
+  );
+  const hint = pathHint();
+  if (hint !== undefined) say(hint);
+  for (const tool of failed)
+    say(
+      `${tool} did not get the plugin; what it said is above. Repair that, then give the plugin's own install command for ${tool}.`,
+    );
+  say(
+    "Before a skill publishes anything, name the owners of your repositories: https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub",
+  );
+}
+
 export async function firstInstall(
   args: readonly string[],
   place: InstallPlace,
@@ -323,16 +360,11 @@ export async function firstInstall(
   const withLink =
     newBun !== undefined && isDefaultHome(place.home) && wantsLink();
   plan(request, tools, place, withLink);
-  const changes = changesTo(tools);
-  if (changes.length > 0) {
-    say("It changes what is here already:");
-    for (const change of changes) say(`  - ${change}`);
-    const agreed = request.isAgreed ? ok(true) : agrees("Go on? [y/N] ");
-    if (!agreed.ok) return refused(agreed);
-    if (!agreed.value) {
-      say("Nothing was changed.");
-      return 1;
-    }
+  const agreed = agreedTo(changesTo(tools), request.isAgreed);
+  if (!agreed.ok) return refused(agreed);
+  if (!agreed.value) {
+    say("Nothing was changed.");
+    return 1;
   }
   const { ready, failed } = addPlugins(tools, channel);
   const kept =
@@ -368,19 +400,6 @@ export async function firstInstall(
   const { printResults } = await import("../machine-files.ts");
   printResults(jobs);
   const isWorking = trySkill(git.value);
-  say(
-    isWorking
-      ? `jig ${record.harness.version} (release ${record.sequence}) is installed, and its skill code-stats ran.`
-      : `jig ${record.harness.version} (release ${record.sequence}) is installed, but its skill code-stats did not run. jig doctor says more.`,
-  );
-  const hint = pathHint();
-  if (hint !== undefined) say(hint);
-  for (const harness of failed)
-    say(
-      `${harness} did not get the plugin; what it said is above. Repair that, then give the plugin's own install command for ${harness}.`,
-    );
-  say(
-    "Before a skill publishes anything, name the owners of your repositories: https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub",
-  );
+  sayInstalled(record, isWorking, failed);
   return isWorking && failed.length === 0 ? 0 : 1;
 }
