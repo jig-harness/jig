@@ -282,6 +282,9 @@
  *   4   a merit reply stands, but its code scanning alert is undismissed: open.
  *   5   a fresh accepted reply to a bot's thread whose file carries a person's
  *       thread, with no `fix-now` arbiter ruling recorded (`lib/person-threads.ts`).
+ *   7   a `rejected` or `wont-fix` answer to a blocker or high finding, in a
+ *       drive, with no agreeing ruling of the review arbiter on record
+ *       (`shared/review-threads/decline-gate.ts`): the thread stays open.
  *   *   whatever `reply-to-thread.ts`, `resolve-thread.ts`, or `drive-state.ts
  *       hold` themselves returned, propagated verbatim — including 11
  *       (another live session holds this tree's drive lease) and 13 (another

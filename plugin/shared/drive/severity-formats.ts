@@ -74,7 +74,7 @@ function declaredFormats(): SeverityFormat[] {
 }
 
 /** The formats in force in this repository, in the order they are tried. */
-function severityFormats(): SeverityFormat[] {
+export function severityFormats(): SeverityFormat[] {
   return [...declaredFormats(), ...jigFormats(configuredReviewerLogins())];
 }
 

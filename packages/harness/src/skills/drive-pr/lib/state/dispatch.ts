@@ -7,6 +7,7 @@ import {
 } from "../../../../../../../plugin/shared/drive/cli.ts";
 import { resolvePr } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { resolveActor } from "./actor.ts";
+import { admitAnswer, freshRulingContext } from "./admit-answer.ts";
 import {
   bumpAttemptCommand,
   clearLeaseCommand,
@@ -87,7 +88,7 @@ const STDIN_COMMANDS = new Map<
   ["claim-advisory-repair", claimAdvisoryRepair],
   ["reverse-decision", decisions.reverseDecision],
   ["record-event", recordEvent],
-  ["rule", recordRuling],
+  ["rule", (store, raw) => recordRuling(store, raw, freshRulingContext)],
   ["record-ladder", recordLadderVerdict],
   ["record-grounds", recordGrounds],
   ["record-summary-answer", recordSummaryAnswerCommand],
@@ -242,6 +243,14 @@ const COMMANDS = new Map<string, CommandHandler>([
     },
   ],
   [
+    "admit-answer",
+    async (store, pr, a) => admitAnswer(store, pr, a, readStdinAll),
+  ],
+  [
+    "check-answer",
+    (store, pr, a) => admitAnswer(store, pr, a, readStdinAll, true),
+  ],
+  [
     "class-parked-keys",
     async (store, _pr, a) => {
       if (a.parkClass === "") fail(2, "class-parked-keys requires --class C");
@@ -364,13 +373,13 @@ export async function executeDriveState(
   const store = await openStore(pr);
   try {
     const admittedLease = await admitAndFenceStore(store, pr, a.cmd);
-    return await dispatchCommand(
-      store,
-      pr,
-      a,
-      admittedLease,
-      opts.env ?? process.env,
-    );
+    const before =
+      a.cmd === "admit-answer" || a.cmd === "rule" ? store.read().raw : null;
+    const env = opts.env ?? process.env;
+    const code = await dispatchCommand(store, pr, a, admittedLease, env);
+    if (before !== null && before !== store.read().raw)
+      await mirrorLedger(pr, store, env);
+    return code;
   } finally {
     store.lock.dispose();
   }

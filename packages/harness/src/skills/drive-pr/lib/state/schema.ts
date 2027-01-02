@@ -51,6 +51,7 @@ import type { UnattendedDecision } from "./decisions.ts";
 import type { DriveEvent } from "./events.ts";
 import type { CiAction } from "./ci-actions.ts";
 import type { ArbiterRuling } from "./rulings.ts";
+import type { SevereDecline } from "./severe-decline-model.ts";
 import type { RoundRecord } from "./round-records.ts";
 import type { RecordedLadderVerdict } from "./ladder-verdict-model.ts";
 import type { SummaryAnswerHistory } from "./summary-answer-model.ts";
@@ -426,6 +427,8 @@ export interface DriveState extends CircuitBreakerState {
   ciActions?: CiAction[];
   /** The review arbiter's ruling per thread (`rulings.ts`). */
   rulings?: ArbiterRuling[];
+  /** The severe findings declined or owed a ruling (`severe-decline-model.ts`). */
+  severeDeclines?: SevereDecline[];
   ladderVerdicts?: RecordedLadderVerdict[];
   /** Per-fingerprint history of fix-dependent summary-finding answers (`summary-answer-model.ts`); absent until recorded. */
   summaryAnswers?: SummaryAnswerHistory;

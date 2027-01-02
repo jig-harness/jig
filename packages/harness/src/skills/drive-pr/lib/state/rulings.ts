@@ -4,7 +4,9 @@
  * agent's claim.
  *
  * `drive-state.ts rule` records one ruling per thread key, read as JSON on
- * stdin (`{ "key", "verdict", "class"?, "humanDecision"?, "contextAt"? }`):
+ * stdin (`{ "key", "verdict", "class"?, "humanDecision"?, "contextAt"?,
+ * "ruledBy"?, "passAnswer"? }`). The key is a thread's node id or a
+ * summary-only finding's fingerprint:
  *
  *  - `escalate` requires a class from `autonomy.park_classes`;
  *  - `humanDecision: true` (the fix would change a value the pull request
@@ -14,7 +16,14 @@
  *  - any other verdict carries no class;
  *  - `contextAt` (ISO 8601) is the time the pass gathered the context it
  *    handed the arbiter, taken before the arbiter runs: a fix-now ruling
- *    without it never lifts the person-thread refusal.
+ *    without it never lifts the person-thread refusal, and no ruling
+ *    without it admits a decline of a severe finding (`decline-ruling.ts`);
+ *  - `ruledBy` says whether the review arbiter ruled (`arbiter`) or the
+ *    calling session did in its place (`session`), and is needed for that
+ *    decline too;
+ *  - `passAnswer` is the outcome the pass would have given, so the
+ *    loop-economy report can count the rulings that went against it. It
+ *    defaults to the outcome of the decline that was refused.
  *
  * `park --kind thread` then refuses a class other than the recorded one, and
  * refuses to park a thread the arbiter ruled on with any verdict but
@@ -24,7 +33,16 @@
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { parkClasses } from "../../../../../../../plugin/shared/autonomy.ts";
 import { layeredConfig } from "../../../../../../../plugin/shared/consumer.ts";
-import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
+import {
+  fail,
+  printCliErr,
+} from "../../../../../../../plugin/shared/drive/cli.ts";
+import { isOutcome, type Outcome } from "../../../../shared/drive/outcome.ts";
+import {
+  isDeclineOutcome,
+  type SevereDecline,
+  settledSevereDecline,
+} from "./severe-decline-model.ts";
 import type { DriveState } from "./schema.ts";
 import type { StateStore } from "./store.ts";
 import {
@@ -53,9 +71,15 @@ export interface ArbiterRuling {
    * person-thread check lifts only for words not newer than this.
    */
   contextAt?: string;
+  /** Who ruled; absent on a ruling that did not say. */
+  ruledBy?: (typeof RULERS)[number];
+  /** The outcome the pass would have given the finding. */
+  passAnswer?: Outcome;
   round: number;
   at: string;
 }
+
+const RULERS = ["arbiter", "session"] as const;
 
 function isRuling(v: unknown): v is ArbiterRuling {
   return (
@@ -116,6 +140,22 @@ function shapeFault(input: Record<string, unknown>): string | null {
     return "class must be a class name when given";
   if (typeof key !== "string" || key === "" || /[\n\r]/.test(key))
     return "key must be one thread node id on one line";
+  return whoFault(input) ?? verdictFault(verdict);
+}
+
+/** Why the fields about the pass and its arbiter are not of their types, or `null`. */
+function whoFault({
+  ruledBy,
+  passAnswer,
+}: Record<string, unknown>): string | null {
+  if (ruledBy !== undefined && !RULERS.some((r) => r === ruledBy))
+    return `ruledBy must be one of ${RULERS.join(", ")} when given`;
+  if (passAnswer !== undefined && !isOutcome(passAnswer))
+    return "passAnswer must be a reply outcome when given";
+  return null;
+}
+
+function verdictFault(verdict: unknown): string | null {
   if (!(ARBITER_VERDICTS as readonly unknown[]).includes(verdict))
     return `verdict must be one of ${ARBITER_VERDICTS.join(", ")}`;
   return null;
@@ -128,10 +168,15 @@ function rulingFrom(
 ): Omit<ArbiterRuling, "round" | "at"> | string {
   const fault = shapeFault(input);
   if (fault !== null) return fault;
-  const contextAt =
-    typeof input.contextAt === "string"
+  const context = {
+    ...(typeof input.contextAt === "string"
       ? { contextAt: isoFromMs(parseMs(input.contextAt)) }
-      : {};
+      : {}),
+    ...(input.ruledBy === undefined
+      ? {}
+      : { ruledBy: input.ruledBy as (typeof RULERS)[number] }),
+    ...(isOutcome(input.passAnswer) ? { passAnswer: input.passAnswer } : {}),
+  };
   const key = input.key as string;
   const verdict = input.verdict as Verdict;
   const humanDecision = input.humanDecision === true;
@@ -143,17 +188,59 @@ function rulingFrom(
   const cls = humanDecision ? HUMAN_DECISION_CLASS : given;
   if (verdict !== "escalate")
     return cls === undefined
-      ? { key, verdict, humanDecision, ...contextAt }
+      ? { key, verdict, humanDecision, ...context }
       : `a ${verdict} ruling carries no class`;
   if (cls === undefined || !classes.includes(cls))
     return `an escalate ruling needs its class, one of: ${classes.join(", ")}`;
-  return { key, verdict: "escalate", class: cls, humanDecision, ...contextAt };
+  return { key, verdict: "escalate", class: cls, humanDecision, ...context };
+}
+
+const owedFor = (state: DriveState, key: string): SevereDecline | undefined =>
+  state.severeDeclines?.find(
+    (entry) => entry.key === key && entry.status === "owed",
+  );
+
+export type ReadRulingContext = (
+  pr: string,
+  owed: SevereDecline,
+  contextAt: string,
+) => Promise<boolean>;
+
+async function settledRefusal(
+  store: StateStore,
+  ruling: Pick<ArbiterRuling, "key" | "ruledBy" | "contextAt">,
+  read?: ReadRulingContext,
+): Promise<SevereDecline | undefined> {
+  if (
+    read === undefined ||
+    ruling.ruledBy === undefined ||
+    ruling.contextAt === undefined
+  )
+    return undefined;
+  const state = store.read().state;
+  const owed = owedFor(state, ruling.key);
+  return owed !== undefined &&
+    (await read(String(state.pr), owed, ruling.contextAt))
+    ? owed
+    : undefined;
+}
+
+function sameRefusal(
+  owed: SevereDecline | undefined,
+  settled: SevereDecline | undefined,
+): boolean {
+  return (
+    settled !== undefined &&
+    owed?.at === settled.at &&
+    owed.outcome === settled.outcome
+  );
 }
 
 /** `rule [PR]`: record the arbiter's ruling on one thread. */
 export async function recordRuling(
   store: StateStore,
   raw: string,
+  read?: ReadRulingContext,
 ): Promise<number> {
   let input: unknown;
   try {
@@ -161,19 +248,40 @@ export async function recordRuling(
   } catch {
     fail(
       2,
-      'rule reads one JSON object on stdin: {"key", "verdict", "class"?, "humanDecision"?, "contextAt"?}',
+      'rule reads one JSON object on stdin: {"key", "verdict", "class"?, "humanDecision"?, "contextAt"?, "ruledBy"?, "passAnswer"?}',
     );
   }
   if (!isRecord(input)) fail(2, "rule: stdin is not a JSON object");
   const ruling = rulingFrom(input, parkClasses(layeredConfig()));
   if (typeof ruling === "string") fail(2, `rule: ${ruling}`);
-  await store.update((s) => ({
-    ...s,
-    rulings: [
-      ...(s.rulings ?? []).filter((r) => r.key !== ruling.key),
-      { ...ruling, round: s.rounds, at: currentIso() },
-    ],
-  }));
+  const settled = await settledRefusal(store, ruling, read);
+  await store.update((s) => {
+    const owed = owedFor(s, ruling.key);
+    const earlier = (s.rulings ?? []).find((r) => r.key === ruling.key);
+    const passAnswer = owed?.outcome ?? earlier?.passAnswer;
+    const next = sameRefusal(owed, settled)
+      ? settledSevereDecline(s, ruling.key)
+      : s;
+    return {
+      ...next,
+      rulings: [
+        ...(s.rulings ?? []).filter((r) => r.key !== ruling.key),
+        {
+          ...(passAnswer === undefined ? {} : { passAnswer }),
+          ...ruling,
+          round: s.rounds,
+          at: currentIso(),
+        },
+      ],
+    };
+  });
+  if (
+    isDeclineOutcome(ruling.verdict) &&
+    (ruling.ruledBy === undefined || ruling.contextAt === undefined)
+  )
+    printCliErr(
+      `rule: recorded, but a ruling without ruledBy and contextAt does not let the drive answer a blocker or high finding '${ruling.verdict}'.`,
+    );
   return 0;
 }
 
@@ -195,6 +303,13 @@ export function parkRefusal(
   unreadablePolicy = false,
 ): string | null {
   if (kind !== "thread") return null;
+  if (
+    parkClass === HUMAN_DECISION_CLASS &&
+    s.severeDeclines?.some(
+      (e) => e.key === key && e.kind === kind && e.status !== "declined",
+    )
+  )
+    return null;
   const ruling = (s.rulings ?? []).find((r) => r.key === key);
   if (ruling === undefined) return null;
   // An unreadable policy parks every decision under `human-decision`,

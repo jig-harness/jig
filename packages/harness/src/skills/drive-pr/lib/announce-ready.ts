@@ -297,11 +297,19 @@ export async function reconcileStanding(
   head: string,
   ids: readonly number[],
   dryRun: boolean,
+  declines?: string,
 ): Promise<number> {
   const standing = dryRun ? [] : ids;
   const current = await readyOrWithdraw(pr, head, standing);
   if (current.rc !== 0) return current.rc;
-  const wording = await reconcileWording(pr, ids, head, current.lane, dryRun);
+  const wording = await reconcileWording(
+    pr,
+    ids,
+    head,
+    current.lane,
+    dryRun,
+    declines,
+  );
   if (wording !== 0) return wording;
   return await laneHolds(pr, head, current.lane, standing);
 }

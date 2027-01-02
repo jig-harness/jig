@@ -2441,7 +2441,9 @@ make, use the entry's term instead.
 - **Review Arbiter** — the judgment-only agent the *comment-resolution loop*
   hands a contested finding to when the triage rubric cannot settle it. It
   reads the code, rules fix now, reject, won't fix, defer or escalate, and
-  never edits; only an escalation reaches a human.
+  never edits; only an escalation reaches a human. In a drive it also rules
+  on every blocker or high finding before the pass may answer it rejected or
+  won't fix.
 - **Standing rejection** — the prepared answer to a review finding that
   contradicts a settled project stance: the finding is closed as *rejected*
   with a link to the one place the stance is written, however small the

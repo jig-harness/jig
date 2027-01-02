@@ -414,17 +414,66 @@ its own records (ledger, lease, mailbox), described below.
   `file-deferred.ts` files the findings a pull request deferred through the
   tracker adapter, reusing an issue already filed for the same entry.
   `converge.ts` repeats passes when no drive runs.
+  In a drive's pass, a `rejected` or `wont-fix` answer to a `high` or
+  `blocker` finding is posted, or its thread resolved, only when the drive
+  state holds a ruling on that finding: with the same verdict, naming who
+  ruled, and on a context gathered after the last word of a person and the
+  last edit of the finding. What Jig itself writes in the conversation, such
+  as the drive's ledger, is no word of a person. A person's own outcome reply
+  on the thread counts as well. At the `wide` autonomy level no provisional
+  `rejected` or `wont-fix` stands in for the ruling: on an escalated severe
+  finding `provisional-reply.ts` posts neither, and the pass can park the
+  finding under `human-decision`, which no re-arm takes from the person. The
+  scripts ask `drive-state.ts admit-answer`, which reads the severity from
+  the finding's own words by the configured formats, never from the pass, and
+  they refuse with exit `7`. A reviewer's finding
+  whose text another login edited counts as severe, in a thread, in the
+  review summary and in a review's body. The ready comment lists every
+  severe finding the drive declined and who ruled on it. If the
+  author, text and edits of a severe finding's source can't all be read, the
+  drive leaves it open. Before a decline is posted or a thread is resolved,
+  the writer checks the finding and ruling again. A change concurrent with
+  the write can still race it because the forge has no conditional write.
+  Before announcing readiness, the drive checks unconfirmed declines against
+  the forge and names attempts it still cannot confirm.
+  The small local loop has no ruling step, so it closes no severe finding as
+  declined. It posts nothing on a thread its decline would resolve, and posts
+  a decline that leaves the thread open. Both end the loop as `HITL_PARKED`.
 - **Reasoned.** The pass (or a person's session) reads each finding and
   chooses its outcome. Findings the rubric and the ladder do not settle go
   to the [review arbiter](agents/review-arbiter.md), which rules
-  (fix now, rejected, won't fix, defer, escalate) and edits nothing.
+  (fix now, rejected, won't fix, defer, escalate) and edits nothing. So does
+  every severe finding a drive's pass wants to decline.
+- **Rests on instructions.** The scripts check the recorded ruling, not
+  where it came from. The pass records it, so nothing stops a pass from
+  recording a ruling no arbiter gave, or from writing `arbiter` where the
+  session ruled itself. The rule also trusts the pass to answer through these
+  scripts with the drive's environment in place, and not to call a severe
+  finding `moot`, `deferred` or `accepted`, or to resolve its thread after a
+  reply posted with `--no-outcome`, in order to avoid the ruling. A finding
+  whose severity no format reads is let through and listed in the ready
+  comment. A reply written by an agent under the signed-in login on another
+  machine may look like a person's reply, because its receipt is only there.
+  A comment that a person types under the signed-in login in exactly the form
+  Jig writes is taken for Jig's. So are a ledger copied whole under any login,
+  words put into the middle of a ledger or of Jig's ready comment, words
+  hidden in HTML comment marks inside one of Jig's comments, and an answer
+  edited within the second it was posted.
+  A person can't decline a summary-only finding with a comment: their word
+  makes the earlier ruling stale, and a new ruling has to weigh it. What a
+  person writes in the body of a review is not read as newer context for a
+  summary-only finding. `dismiss-alert.ts` dismisses a code scanning alert
+  without asking for a ruling, whatever the alert's severity.
+  The person who merges sees the listed declines and weighs them.
 - **Boundary.** A comment counts as a person's answer to a thread or to a
   parked question when the author is the signed-in GitHub credential or
   has verified write access or stronger on the repository
   (`shared/trusted-authors.ts`).
 - **If it fails.** The pass sees the script's non-zero exit and stops or
   parks; `harness:skills/drive-pr/drive.ts` reads the round's outcome. The next pass, or a person on
-  a park, carries it on.
+  a park, carries it on. If a pass cannot obtain a ruling, it can park the open
+  finding under `human-decision`. The answer guides the next pass, which still
+  needs a ruling before posting a severe decline.
 
 ### Review and lenses
 

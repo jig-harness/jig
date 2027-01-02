@@ -78,6 +78,10 @@ import {
   resolvePr,
   run,
 } from "../../../../../plugin/shared/drive/proc.ts";
+import {
+  readDeclinesSection,
+  withDeclines,
+} from "./lib/severe-declines-section.ts";
 import { runDriveState } from "./lib/state/client.ts";
 
 const driveStatus = driveScript("drive-status");
@@ -831,6 +835,8 @@ export async function main(): Promise<number> {
   const forge = await readyOrWithdraw(pr, head, dryRun ? [] : existingIds);
   if (forge.rc !== 0) return forge.rc;
 
+  const declines = await readDeclinesSection(pr);
+
   if (existingIds.length > 0) {
     // Re-confirm at the LAST moment before reporting success — with
     // `checkLiveState`, not `readLiveness`. The liveness read above happened
@@ -857,7 +863,13 @@ export async function main(): Promise<number> {
     const lateFinalCiRc = await confirmFinalCi(existingIds);
     if (lateFinalCiRc !== 0) return lateFinalCiRc;
 
-    const wordingRc = await reconcileStanding(pr, head, existingIds, dryRun);
+    const wordingRc = await reconcileStanding(
+      pr,
+      head,
+      existingIds,
+      dryRun,
+      declines,
+    );
     if (wordingRc !== 0) return wordingRc;
     const reconciledCleanRc = await checkWorktreeClean(head);
     if (reconciledCleanRc !== 0) return reconciledCleanRc;
@@ -924,9 +936,7 @@ approval.`;
 ${followups}`;
   }
 
-  text += `
-
-${marker}`;
+  text = withDeclines(`${text}\n\n${marker}`, marker, declines);
 
   // The merge-readiness predicate: the PR's live state, then the tree, then
   // the final CI proof, each read afresh, and the first that fails answers.
@@ -1107,7 +1117,13 @@ ${marker}`;
     if (raceCleanRc !== 0) return raceCleanRc;
     const raceFinalCiRc = await confirmFinalCi([lowest]);
     if (raceFinalCiRc !== 0) return raceFinalCiRc;
-    const raceWordingRc = await reconcileStanding(pr, head, [lowest], false);
+    const raceWordingRc = await reconcileStanding(
+      pr,
+      head,
+      [lowest],
+      false,
+      declines,
+    );
     if (raceWordingRc !== 0) return raceWordingRc;
     return await checkWorktreeClean(head);
   }

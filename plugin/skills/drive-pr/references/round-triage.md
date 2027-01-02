@@ -167,6 +167,33 @@ comment on that file since; it prints the person's words for the arbiter. On `re
 reply `**rejected**` citing the person's thread; on `escalate`, park the
 thread under its class.
 
+**A severe finding is declined only on a ruling.** Before you answer a `high`
+or `blocker` finding `rejected` or `wont-fix`, inline or summary-only, take
+the time, gather what the arbiter needs, give it the finding with the outcome
+you would choose, and record its verdict with the `rule` operation (§ 4),
+`contextAt`, `ruledBy` and `passAnswer` included. This holds even where the
+rubric, a standing rejection or the decline ladder already settles the
+answer. `reply-to-thread`, `resolve-thread`, `triage-thread` and
+`answer-summary-finding` exit `7` and post nothing when no such ruling stands,
+when it is of another verdict, or when the finding was edited or a person
+wrote on the thread or in the summary finding's conversation after its
+`contextAt`. Severity is read from the finding
+itself, so stating a lower one changes nothing. On exit `7`:
+
+- With no ruling, or a stale one, obtain one now and answer again.
+- With an `escalate` ruling, park the finding: under its class, or at the
+  `wide` autonomy level under `human-decision` when the class is `escalated`.
+- With a ruling of any other verdict, act on that verdict. If a prior thread
+  reply stands, post the new one with `reply-to-thread.ts` before retrying
+  `triage-thread.ts`.
+- Never record a ruling nobody gave, and never pick another outcome to pass
+  the check.
+
+A `deferred` answer, a `medium` or `low` finding and a person's own answer
+need no ruling. If you cannot obtain a ruling, leave the finding open and
+park it under `human-decision`. The answer guides the next pass, which still
+needs a ruling before posting a severe decline.
+
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 Write `.context/scratch/thread-reply.md` with the file editor:
@@ -775,7 +802,13 @@ decision is parked under
 `human-decision`. Record every
 arbiter ruling on a thread as it arrives, its verdict, its `class:` and its
 `human-decision:` answer as one JSON object on stdin
-(`{"key": "PRRT_…", "verdict": "escalate", "class": "scope", "humanDecision": false}`):
+(`{"key": "PRRT_…", "verdict": "escalate", "class": "scope", "humanDecision": false}`).
+`key` is the thread id, or the fingerprint of a summary-only finding. A ruling
+on a severe finding also carries `contextAt`, `ruledBy` (`arbiter` when the
+review arbiter ruled, `session` when this session ruled in its place because
+the harness has no subagents) and `passAnswer`, the outcome you would have
+given before it
+(`{"key": "PRRT_…", "verdict": "rejected", "contextAt": "2026-01-31T09:30:00Z", "ruledBy": "arbiter", "passAnswer": "wont-fix"}`):
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
@@ -786,7 +819,9 @@ bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/ruling.j
 An `escalate` ruling needs its class; one whose `human-decision:` is yes is
 always `human-decision`, and another class is refused. The park of that
 thread then takes the recorded class and no other, and a thread the arbiter
-ruled any other way is not parked.
+ruled any other way is not parked. A severe finding whose decline the
+scripts refused (exit `7`) is the exception: it can be parked under
+`human-decision` whatever the ruling says.
 A decision outside the classes is yours to take: decide it, and record it
 where a person can reverse it (§ 8). A park with no class is refused with
 "decide and record it", at every autonomy level.

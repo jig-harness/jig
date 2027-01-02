@@ -57,7 +57,13 @@ function snapshotOf(input: FrameInput, workId: string): object {
       ...(t.path === undefined ? {} : { path: t.path }),
       ...(t.line === undefined ? {} : { line: t.line }),
       resolved: false,
-      comments: t.comments.slice(0, 50),
+      comments: t.comments
+        .slice(0, 50)
+        .map(({ author, body, createdAtMs }) => ({
+          author,
+          body,
+          createdAtMs,
+        })),
     })),
     failedChecks: view.failedChecks.slice(0, 64),
   };

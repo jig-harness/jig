@@ -121,6 +121,15 @@ if (has("label-config") && endpoint.includes("/contents/.config/jig.yaml?ref="))
   console.log(JSON.stringify({ encoding: "base64", content: Buffer.from(text("label-config")).toString("base64") }));
   process.exit(0);
 }
+const sent = args.join(" ");
+if (endpoint === "graphql" && sent.includes("on IssueComment")) {
+  const c = read("").find((x) => x.node_id !== undefined && args.includes("id=" + x.node_id));
+  if (c === undefined) { process.stderr.write("no such comment\\n"); process.exit(1); }
+  const named = (login) => ({ login: login.replace("[bot]", "") });
+  console.log(JSON.stringify({ data: { node: { author: { ...named(c.user.login), __typename: c.user.type }, body: c.body,
+    lastEditedAt: c.editor === undefined ? null : c.updated_at, editor: c.editor === undefined ? null : named(c.editor) } } }));
+  process.exit(0);
+}
 const input = args.includes("--input") ? JSON.parse(fs.readFileSync(0, "utf8")) : (formBody ?? null);
 if (input !== null && method === "GET") method = "POST";
 const self = has("login") ? text("login").trim() : "drive-bot";
@@ -239,6 +248,10 @@ if (list) {
     process.exit(0);
   }
   process.stdout.write(JSON.stringify([shown]));
+  process.exit(0);
+}
+if (/pulls\\/\\d+\\/comments/.test(endpoint)) {
+  process.stdout.write(args.includes("-i") ? 'HTTP/2.0 200 OK\\r\\nEtag: "none"\\r\\n\\r\\n[]' : "[[]]");
   process.exit(0);
 }
 process.stderr.write("fake gh: unhandled api " + args.join(" ") + "\\n");

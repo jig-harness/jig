@@ -145,6 +145,7 @@ import {
   recordPostedFixAnswers,
   type SummaryAnswerInput,
 } from "./lib/summary-answer-park.ts";
+import { assertFindingsAdmitted } from "../../shared/review-threads/decline-gate.ts";
 import { FORGE_BODY_LIMIT } from "../../shared/records/comment-limit.ts";
 
 import {
@@ -332,6 +333,13 @@ export async function main(): Promise<number> {
     fail(2, "answer-summary-finding.ts: could not resolve a PR number");
   }
   validateBacklogAnswerScope(pr, pushedSha, answers);
+  // Before anything is read or posted for them: a decline of a severe finding
+  // needs a ruling that agrees, and one refused answer refuses the comment.
+  const recheck = await assertFindingsAdmitted(
+    "answer-summary-finding.ts",
+    pr,
+    answers,
+  );
 
   // Enforce the held-batch ordering for the fix-dependent outcomes. The
   // durable ones assert something about the finding's merit that no commit
@@ -717,7 +725,11 @@ export async function main(): Promise<number> {
         "-q",
         ".html_url",
       ],
-      { stdin: JSON.stringify({ body }), stderr: "inherit" },
+      {
+        stdin: JSON.stringify({ body }),
+        stderr: "inherit",
+        ...(recheck === undefined ? {} : { beforeStart: recheck }),
+      },
     );
   } finally {
     if (lockHeartbeat !== null) clearInterval(lockHeartbeat);
@@ -732,6 +744,8 @@ export async function main(): Promise<number> {
   }
   process.stdout.write(post.stdout);
   if (post.code !== 0) return post.code;
+  if (post.stdout.trim() !== "")
+    await assertFindingsAdmitted("answer-summary-finding.ts", pr, toPost, true);
   const recCode = await recordPostedFixAnswers(pr, pushedSha, toPost);
   if (recCode !== 0) return recCode;
   if (toPark.length > 0) {

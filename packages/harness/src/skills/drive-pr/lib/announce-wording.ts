@@ -3,6 +3,7 @@ import { attempt } from "../../../../../../plugin/shared/outcome.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { list } from "../../../shared/records/forge-claims.ts";
 import { MERGE_READY, OPENER, headMarker } from "./announce.ts";
+import { withDeclines } from "./severe-declines-section.ts";
 import type { Lane } from "./merge-ready.ts";
 import {
   ghCall,
@@ -59,6 +60,7 @@ export async function reconcileWording(
   head: string,
   lane: Lane | null,
   dryRun: boolean,
+  declines?: string,
 ): Promise<number> {
   if (dryRun) return 0;
   const read = await list(
@@ -96,7 +98,11 @@ export async function reconcileWording(
       );
       return 1;
     }
-    const body = wordingFor(original, lane);
+    const body = withDeclines(
+      wordingFor(original, lane),
+      headMarker(head),
+      declines,
+    );
     if (body === original) continue;
     const patch = await ghCall(
       [

@@ -402,18 +402,19 @@ export interface ReportDeps {
   write: (s: string) => void;
 }
 
-/** The ladder verdicts this clone holds for the requested PR, when readable. */
-async function durableLadderVerdicts(
+/** The ladder verdicts and rulings this clone holds for the requested PR, when readable. */
+async function durableJudgments(
   pr: string,
-): Promise<Pick<GroundsReplayInput, "ladderVerdicts">> {
+): Promise<Pick<GroundsReplayInput, "ladderVerdicts" | "rulings">> {
   const r = await runDriveState(["get", pr], { stderr: "pipe" });
   if (r.code !== 0) return {};
   try {
     const state: unknown = JSON.parse(r.stdout);
     if (!isUsableState(state, Number.parseInt(pr, 10))) return {};
+    const rulings = state.rulings ?? [];
     return state.ladderVerdicts === undefined
-      ? {}
-      : { ladderVerdicts: state.ladderVerdicts };
+      ? { rulings }
+      : { ladderVerdicts: state.ladderVerdicts, rulings };
   } catch (error) {
     swallow(error, "drive-state.ts get printed no JSON");
     return {};
@@ -434,7 +435,7 @@ async function resolveGroundsReplay(
     head,
   );
   return {
-    ...(await durableLadderVerdicts(pr)),
+    ...(await durableJudgments(pr)),
     ...(summary.report === null
       ? { summaryProblem: summary.failure }
       : { summaryFindings: summary.report.findings }),

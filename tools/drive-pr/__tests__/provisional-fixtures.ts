@@ -95,7 +95,20 @@ if (joined.includes("viewer { login }")) {
   for (const r of replies) {
     comments.push({ author: { login: r.author, __typename: "User" }, authorAssociation: "MEMBER", body: r.body, createdAt: r.createdAt });
   }
-  out(JSON.stringify({ data: { viewer: { login }, node: { id, repository: { nameWithOwner: "example-org/example-repo" }, comments: { nodes: comments, pageInfo: { hasNextPage: false, endCursor: null } } } } }));
+  const repository = { nameWithOwner: "example-org/example-repo" };
+  const node = { id, repository, comments: { nodes: comments, pageInfo: { hasNextPage: false, endCursor: null } } };
+  if (joined.includes("editor { login }")) {
+    const target = has("thread-" + id + "-pr.json") ? JSON.parse(read("thread-" + id + "-pr.json")) : { number: 12, repository };
+    node.pullRequest = { state: "OPEN", ...target };
+    node.isResolved = has("resolved.txt") && read("resolved.txt").split("\\n").includes(id);
+    comments.forEach((c, i) => Object.assign(c, {
+      id: c.id ?? ("PRRC_" + id + "_" + i),
+      url: c.url ?? ("https://example.invalid/" + id + "/comment-" + i),
+      lastEditedAt: c.lastEditedAt ?? null,
+      editor: c.editor ?? null,
+    }));
+  }
+  out(JSON.stringify({ data: { viewer: { login }, node } }));
 }
 if (joined.includes("addPullRequestReviewThreadReply")) {
   const req = JSON.parse(fs.readFileSync(0, "utf8"));

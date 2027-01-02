@@ -53,6 +53,14 @@ The caller provides, for each thread:
   CLI only once would hand you a `reply` baked to their guess instead of your
   ruling.
 
+A drive also sends you every `high` or `blocker` finding its pass wants to
+answer `rejected` or `wont-fix`, even where the rubric seems to settle it:
+its scripts post neither answer without your ruling. The caller then adds the
+outcome it would give and why. Treat that as a claim to test against the
+code, never as evidence. A summary-only finding has no thread: the caller
+gives the finding's text and its fingerprint, which stands in the `thread:`
+line of your answer.
+
 You have no `Bash` and cannot run `triage-ladder.ts` yourself, and you must
 not hand-interpret `.config/review-triage.yaml`'s bands from a `Read` of the
 file: a manually reasoned decline can diverge from the CLI's fail-open
@@ -77,7 +85,9 @@ verdicts and the same output format. This fallback has neither the tool limit
 nor the fresh context above, so it holds the boundary by discipline: the
 session writes every ruling in its output, in the format below, from the
 anchored code and the two ladder verdicts, before it edits, replies to or
-resolves any thread. Information it lacks goes into the verdict, which is
+resolves any thread. A session that rules this way records the ruling with
+`"ruledBy": "session"`, never `"arbiter"`; the ready comment shows the
+difference to the person who merges. Information it lacks goes into the verdict, which is
 `escalate` when the call hinges on it.
 
 ## Procedure (per thread)
@@ -173,7 +183,7 @@ thread: <threadId or url>
 verdict: fix-now | rejected | wont-fix | defer | escalate
 class: <escalate only: the decision class that keeps this call a person's>
 human-decision: <escalate only: yes when the fix would change a value the PR records as a human decision, or a rule inside a human-decided span; else no>
-provisional-draft: <only when the caller says the drive runs at the wide autonomy level, and only on an escalate with class escalated and human-decision no: the reply you would post were the call yours, opening with **rejected**, **wont-fix** or **deferred** — never a fix; omit otherwise>
+provisional-draft: <only when the caller says the drive runs at the wide autonomy level, and only on an escalate with class escalated and human-decision no: the reply you would post were the call yours, opening with **rejected**, **wont-fix** or **deferred** — never a fix, and only **deferred** on a `high` or `blocker` finding; omit otherwise>
 rationale: <ONE sentence, concrete, citing the code/rule/priority that decided it>
 reply-draft: <the reply body, opening with the matching outcome token per
   `/jig:resolve-review-comments` § 3. When the verdict came from a `declined`
@@ -208,20 +218,27 @@ it by these rules, in order:
 The class is your ruling, not the caller's claim: the caller records it with
 the thread's state (`drive-state.ts rule`), whose park then takes that class
 and no other, and `human-decision: yes` forces the class `human-decision`
-there. A call that fits no class is not an escalation; rule it.
+there. The caller records your other verdicts the same way, and on a severe
+finding only the verdict you gave can be posted. A call that fits no class
+is not an escalation; rule it.
 
 At the `wide` autonomy level the caller does not wait for a person on an
 `escalate` with the class `escalated` and `human-decision: no`: it posts your
 `provisional-draft` as a **provisional decision**, which a person reverses by
 commenting. So the draft must stand on its own as a reasoned outcome, and
 it may only decline (`rejected`, `wont-fix`, `deferred`): a provisional
-decision never grows the diff. Every other class still waits for a person,
+decision never grows the diff. On a `high` or `blocker` finding draft only
+`deferred`, or nothing when a deferral would be wrong: the caller's scripts
+refuse a provisional decline there, and it parks the finding for a person.
+Every other class still waits for a person,
 at every level, and gets no draft.
 
 ## When NOT to be invoked
 
 - Findings the rubric already decides (trivial fixes, standing rejections,
-  clear obligations) — invoking you there just adds latency.
+  clear obligations) — invoking you there just adds latency. The exception is
+  a `high` or `blocker` finding a drive's pass wants to answer `rejected` or
+  `wont-fix`: that always needs your ruling.
 - Threads needing a code fix designed — you decide *whether*, not *how*.
 - Human-authored threads where the author explicitly asked for a discussion —
   those are conversations, not dispositions.

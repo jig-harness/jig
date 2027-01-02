@@ -28,6 +28,7 @@ const LEASED_COMMANDS: ReadonlySet<string> = new Set([
   "clear-churn-evidence-lost",
   "park-budget",
   "park-verified-finding",
+  "admit-answer",
   "unpark",
   "record-decision",
   "claim-advisory-repair",

@@ -4,7 +4,10 @@
 // run, and a mailbox hold-push refuses the push.
 import { describe, expect, test } from "bun:test";
 import { isWorkerRefusedReply } from "@jig/protocol/contract";
-import { expectSpawnExitNot } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   existsSync,
   mkdirSync,
@@ -13,7 +16,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import type { ReviewThread } from "../../../packages/harness/src/skills/drive-pr/lib/local/forge.ts";
 import { runLocalLoop } from "../../../packages/harness/src/skills/drive-pr/lib/local/loop.ts";
 import { claudeCommand } from "../../../packages/harness/src/skills/drive-pr/lib/round-tasks/agent.ts";
 import { localRecords } from "../../../packages/harness/src/skills/drive-pr/lib/local/records.ts";
@@ -44,6 +49,68 @@ const thread = {
   line: 1,
   comments: [{ author: "reviewer", body: "Why?", createdAtMs: 1 }],
 };
+
+/** Read a P2 finding whose P1 text another login edited, through the actual forge adapter. */
+async function editedThread(root: string, cwd: string): Promise<ReviewThread> {
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFakeProgram(
+    join(bin, "gh"),
+    `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args[0] === "repo") console.log("example-org/example-repo");
+else if (args[0] === "pr") console.log(JSON.stringify({
+  state: "OPEN", headRefOid: "head", baseRefOid: "base", headRefName: "feature",
+  mergeable: "MERGEABLE", statusCheckRollup: [],
+}));
+else if (args[0] === "api" && args[1] === "graphql") {
+  const edit = args.some((a) => a.includes("lastEditedAt"));
+  const node = {
+    author: { login: "chatgpt-codex-connector[bot]", ...(edit && { __typename: "Bot" }) },
+    body: "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> The token is never checked**",
+    createdAt: "2026-01-01T00:00:00Z",
+    ...(edit && { lastEditedAt: "2026-01-02T00:00:00Z", editor: { login: "driver" } }),
+  };
+  console.log(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
+    pageInfo: { hasNextPage: false },
+    nodes: [{ id: "PRRT_thread1", isResolved: false, comments: { totalCount: 1, nodes: [node] } }],
+  } } } } }));
+} else process.exit(1);
+`,
+  );
+  const forge = new URL(
+    "../../../packages/harness/src/skills/drive-pr/lib/local/gh-forge.ts",
+    import.meta.url,
+  );
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `
+    import { ghForge } from ${JSON.stringify(forge.href)};
+    const result = await (await ghForge()).read(12);
+    if (!result.ok) throw new Error(result.reason);
+    console.log(JSON.stringify(result.view.threads[0]));
+  `,
+    ],
+    {
+      cwd,
+      env: {
+        ...process.env,
+        PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  expectSpawnExit({ stdout, stderr, exitCode }, 0);
+  return JSON.parse(stdout);
+}
 
 async function loopOn(
   root: string,
@@ -166,6 +233,152 @@ describe("drive-local rounds", () => {
       "reply PRRT_thread1",
     ]);
     expect(forge.remaining()).toBe(1);
+  });
+
+  for (const { body, rejected, edited } of [
+    {
+      body: "**rejected** — the caller checks the token first.",
+      rejected: false,
+    },
+    { body: "The caller checks the token first.", rejected: true },
+    {
+      body: "**rejected** — the caller checks the token first.",
+      rejected: false,
+      edited: true,
+    },
+  ])
+    test(`leaves a severe decline for a person before posting a reply (rejected flag ${rejected}, foreign edit ${edited ?? false})`, async () => {
+      const root = scratch("drive-local-high-decline-");
+      const repo = conflictingRepo(root);
+      const high = edited
+        ? await editedThread(root, repo.dir)
+        : {
+            ...thread,
+            comments: [
+              {
+                author: "chatgpt-codex-connector[bot]",
+                body: "**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub> The token is never checked**",
+                createdAtMs: 1,
+                severity: "high" as const,
+                lastEditedAt: null,
+                editor: null,
+              },
+            ],
+          };
+      const agent: AgentRunner = async (req) => {
+        writeFileSync(
+          join(req.outDir, REPLIES_DRAFT),
+          JSON.stringify({
+            replies: [
+              {
+                threadId: high.threadId,
+                threadRevision: 1,
+                body,
+                resolve: true,
+                rejected,
+              },
+            ],
+          }),
+        );
+        return { ok: true, summary: "declined", checksPassed: true };
+      };
+      const after = {
+        ...high,
+        threadRevision: 2,
+        comments: [
+          ...high.comments,
+          { author: "driver", body, createdAtMs: 2 },
+        ],
+      };
+      const { outcome, forge } = await loopOn(
+        root,
+        repo,
+        [
+          { threads: [high] },
+          { threads: [high] },
+          { threads: [after] },
+          {},
+          {},
+        ],
+        agent,
+      );
+      expect(
+        forge.calls.filter((call) => /^(reply|resolve) /.test(call)),
+      ).toEqual([]);
+      expect(outcome.state).toBe("HITL_PARKED");
+      expect(outcome.reason).toContain("severe finding");
+    });
+
+  test("a severe decline left open is posted, one that would resolve is not, and the round's other replies go out", async () => {
+    const root = scratch("drive-local-mixed-decline-");
+    const repo = conflictingRepo(root);
+    const finding = (
+      threadId: string,
+      severity: "high" | "medium",
+      resolve: boolean,
+    ) => ({
+      found: {
+        threadId,
+        threadRevision: 1,
+        comments: [
+          { author: "reviewer", body: "Wrong?", createdAtMs: 1, severity },
+        ],
+      },
+      resolve,
+    });
+    const round = [
+      finding("PRRT_closes", "high", true),
+      finding("PRRT_open", "high", false),
+      finding("PRRT_medium", "medium", true),
+    ];
+    const body = "**rejected** — the caller checks the token first.";
+    const agent: AgentRunner = async (req) => {
+      const replies = round.map(({ found, resolve }) => ({
+        threadId: found.threadId,
+        threadRevision: 1,
+        body,
+        resolve,
+        rejected: true,
+      }));
+      writeFileSync(
+        join(req.outDir, REPLIES_DRAFT),
+        JSON.stringify({ replies }),
+      );
+      return { ok: true, summary: "declined", checksPassed: true };
+    };
+    const threads = round.map(({ found }) => found);
+    const answered = threads.map((t) =>
+      t.threadId === "PRRT_medium"
+        ? {
+            ...t,
+            threadRevision: 2,
+            comments: [
+              ...t.comments,
+              { author: "driver", body, createdAtMs: 2 },
+            ],
+          }
+        : t,
+    );
+    const { outcome, forge } = await loopOn(
+      root,
+      repo,
+      [
+        { threads },
+        { threads },
+        { threads },
+        { threads },
+        { threads: answered },
+      ],
+      agent,
+    );
+    expect(forge.calls.filter((c) => /^(reply|resolve) /.test(c))).toEqual([
+      "reply PRRT_open",
+      "reply PRRT_medium",
+      "resolve PRRT_medium",
+    ]);
+    expect(outcome.state).toBe("HITL_PARKED");
+    expect(outcome.reason).toContain("PRRT_closes (a severe finding");
+    expect(outcome.reason).toContain("PRRT_open (rejected)");
   });
 
   test("a mailbox hold-push refuses the round's push", async () => {

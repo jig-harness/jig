@@ -92,6 +92,10 @@ import {
 } from "./ci-actions.ts";
 import { type ArbiterRuling, isOptionalRulings } from "./rulings.ts";
 import {
+  isOptionalSevereDeclines,
+  type SevereDecline,
+} from "./severe-decline-model.ts";
+import {
   cloneSummaryAnswers,
   isOptionalSummaryAnswers,
   OLDER_SUMMARY_ANSWERS_CUT,
@@ -226,6 +230,8 @@ export interface Ledger
   ciActions?: CiAction[];
   /** The review arbiter's rulings (`rulings.ts`), so a drive recovered in another clone parks under the same boundary; absent in an older ledger, which seeds none over the local ones. */
   rulings?: ArbiterRuling[];
+  /** The severe findings declined or owed a ruling (`severe-decline-model.ts`); absent in an older ledger. */
+  severeDeclines?: SevereDecline[];
   /** Per-fingerprint history of fix-dependent summary-finding answers (`summary-answer-model.ts`); absent in an older ledger. */
   summaryAnswers?: SummaryAnswerHistory;
   /** The resolution receipts of the parks re-arms unparked (`resolution-receipt.ts`); absent in a ledger written before them. */
@@ -302,6 +308,9 @@ export function ledgerFromState(
       detail: boundedCiDetail(redact(action.detail)),
     })),
     rulings: s.rulings ?? [],
+    ...(s.severeDeclines === undefined
+      ? {}
+      : { severeDeclines: s.severeDeclines }),
     ...(s.summaryAnswers === undefined
       ? {}
       : { summaryAnswers: cloneSummaryAnswers(s.summaryAnswers) }),
@@ -514,6 +523,7 @@ function ledgerFault(v: Record<string, unknown>): string {
     events: () => isOptionalEvents(v.events),
     ciActions: () => isOptionalCiActions(v.ciActions),
     rulings: () => isOptionalRulings(v.rulings),
+    severeDeclines: () => isOptionalSevereDeclines(v.severeDeclines),
     summaryAnswers: () => isOptionalSummaryAnswers(v.summaryAnswers),
     resolvedParks: () => isOptionalResolvedParks(v.resolvedParks),
     roundPaths: () => isOptionalLedgerRoundPaths(v.roundPaths, v.round),
@@ -899,6 +909,9 @@ export function seedFromLedger(
     events: l.events ?? local.events ?? [],
     ciActions: l.ciActions ?? local.ciActions ?? [],
     ...(l.rulings === undefined ? {} : { rulings: l.rulings }),
+    ...(l.severeDeclines === undefined
+      ? {}
+      : { severeDeclines: l.severeDeclines }),
     ...(l.resolvedParks === undefined
       ? {}
       : { resolvedParks: l.resolvedParks }),

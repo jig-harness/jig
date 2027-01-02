@@ -42,7 +42,7 @@ import type { ClaimDraft, ClaimKind, ClaimRecord } from "./forge-claims.ts";
 import { sharedReleaseTags } from "../../../../../plugin/shared/records/release-tags.ts";
 import type { ClaimSays } from "./shared.ts";
 
-const FOLLOWUP_MARKER = "<!-- jig-dispatch-followup -->";
+export const FOLLOWUP_MARKER = "<!-- jig-dispatch-followup -->";
 /** The follow-up marker's kind in the records registry. */
 export const FOLLOWUP_KIND = "dispatch-followup";
 /** What a follow-up marker claims: the one follow-up of the pull request it is on. */

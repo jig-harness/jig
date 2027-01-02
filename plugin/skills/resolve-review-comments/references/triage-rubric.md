@@ -612,6 +612,12 @@ sensitivity flags (computed once per round). When the thread contests or would
 reverse an outcome already accepted on this PR, also give it that prior
 accepted reply verbatim (see [Contradictory findings](#contradictory-findings)).
 
+Under a drive the arbiter also rules every `high` or `blocker` finding the
+pass wants to answer `rejected` or `wont-fix`, whatever the rubric or the
+ladder says of it. The reply scripts refuse either answer (exit `7`) until the
+drive state holds the matching ruling
+([drive-pr § 3](../../drive-pr/references/round-triage.md)).
+
 For a thread the arbiter might otherwise rule `fix-now`, run
 [`triage-ladder.ts`](#the-decline-ladder) **yourself** first, **twice** — once
 with `--obligatory`, once without — and give it both printed JSON verdicts,
@@ -643,8 +649,8 @@ draft — the outcome awaits the human, and any interim status reply goes out
 with `--no-outcome` — except under a drive at the `wide` autonomy level,
 where an `escalate` with the class `escalated` and `human-decision: no` comes
 with a `provisional-draft`: the reply outcome the arbiter would choose were
-the call the agent's, `rejected`, `wont-fix` or `deferred`, never a fix. The
-caller posts it with drive-pr's `provisional-reply.ts`, which marks it a
+the call the agent's, `rejected`, `wont-fix` or `deferred`, never a fix, and
+on a `high` or `blocker` finding only `deferred`. The caller posts it with drive-pr's `provisional-reply.ts`, which marks it a
 **provisional decision**: a person reverses it by commenting on the thread,
 and until then reconciliation and triage skip the thread (a different sense
 from the provisional *drafts* above, which are finalized before they post).

@@ -636,6 +636,8 @@
                       "contextAt": {
                         "type": "string"
                       },
+                      "ruledBy": true,
+                      "passAnswer": true,
                       "round": {
                         "type": "number"
                       },
@@ -670,6 +672,8 @@
                       "contextAt": {
                         "type": "string"
                       },
+                      "ruledBy": true,
+                      "passAnswer": true,
                       "round": {
                         "type": "number"
                       },
@@ -708,6 +712,8 @@
                       "contextAt": {
                         "type": "string"
                       },
+                      "ruledBy": true,
+                      "passAnswer": true,
                       "round": {
                         "type": "number"
                       },
@@ -737,6 +743,7 @@
                 ]
               }
             },
+            "severeDeclines": true,
             "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
@@ -1574,6 +1581,8 @@
                       "contextAt": {
                         "type": "string"
                       },
+                      "ruledBy": true,
+                      "passAnswer": true,
                       "round": {
                         "type": "number"
                       },
@@ -1608,6 +1617,8 @@
                       "contextAt": {
                         "type": "string"
                       },
+                      "ruledBy": true,
+                      "passAnswer": true,
                       "round": {
                         "type": "number"
                       },
@@ -1646,6 +1657,8 @@
                       "contextAt": {
                         "type": "string"
                       },
+                      "ruledBy": true,
+                      "passAnswer": true,
                       "round": {
                         "type": "number"
                       },
@@ -1675,6 +1688,7 @@
                 ]
               }
             },
+            "severeDeclines": true,
             "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
@@ -2450,6 +2464,8 @@
                   "contextAt": {
                     "type": "string"
                   },
+                  "ruledBy": true,
+                  "passAnswer": true,
                   "round": {
                     "type": "number"
                   },
@@ -2478,6 +2494,8 @@
                   "contextAt": {
                     "type": "string"
                   },
+                  "ruledBy": true,
+                  "passAnswer": true,
                   "round": {
                     "type": "number"
                   },
@@ -2516,6 +2534,8 @@
                   "contextAt": {
                     "type": "string"
                   },
+                  "ruledBy": true,
+                  "passAnswer": true,
                   "round": {
                     "type": "number"
                   },
@@ -2545,6 +2565,7 @@
             ]
           }
         },
+        "severeDeclines": true,
         "summaryAnswers": true,
         "resolvedParks": {
           "type": "array",
@@ -3316,6 +3337,8 @@
                   "contextAt": {
                     "type": "string"
                   },
+                  "ruledBy": true,
+                  "passAnswer": true,
                   "round": {
                     "type": "number"
                   },
@@ -3344,6 +3367,8 @@
                   "contextAt": {
                     "type": "string"
                   },
+                  "ruledBy": true,
+                  "passAnswer": true,
                   "round": {
                     "type": "number"
                   },
@@ -3382,6 +3407,8 @@
                   "contextAt": {
                     "type": "string"
                   },
+                  "ruledBy": true,
+                  "passAnswer": true,
                   "round": {
                     "type": "number"
                   },
@@ -3411,6 +3438,7 @@
             ]
           }
         },
+        "severeDeclines": true,
         "summaryAnswers": true,
         "resolvedParks": {
           "type": "array",

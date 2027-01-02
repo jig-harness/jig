@@ -251,12 +251,12 @@ decide goes to the [**Review Arbiter**](https://github.com/jig-harness/jig/blob/
 (`jig:review-arbiter`, shipped with the plugin; in Codex, see the
 [Codex notes](../../README.md#codex-notes)); where the harness has no
 subagents, the calling session rules in its own context with the same rubric,
-following [`agents/review-arbiter.md`](../../agents/review-arbiter.md). Only an
-arbiter escalation interrupts the user. An `escalate` ruling carries a `class:`, the decision
-class of the repository's human-in-the-loop registry that keeps the call a
-person's (`human-decision` for a value the pull request records as a person's
-decision, else the registry row, else `escalated`); under a drive it is the
-class the item is parked under (drive-pr § 4). At the `wide` autonomy level a
+following [`agents/review-arbiter.md`](../../agents/review-arbiter.md). In a drive
+it rules every `high` or `blocker` finding before a `rejected` or `wont-fix`. Only an
+arbiter escalation interrupts the user. An `escalate` ruling carries a `class:`,
+the decision class that keeps the call a person's (`human-decision` for a value
+the pull request records as a person's decision, else the human-in-the-loop
+registry row, else `escalated`); a drive parks the item under it. At `wide` a
 drive answers an `escalate` with the class `escalated` and no human decision
 behind it **provisionally** instead: a reply outcome (`rejected`, `wont-fix`
 or `deferred`, never a fix) posted with `**provisional**` after its token by
