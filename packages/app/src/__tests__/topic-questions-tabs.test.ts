@@ -1,6 +1,6 @@
 // Scope: two tabs of one browser on the same question. The card of one never
 // says that nothing came of a press while the press of either is uncertain.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { DecisionPresses, type PendingPress } from "../decision-presses.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
 import { until } from "./dom.ts";
@@ -10,6 +10,7 @@ import {
   hubLists,
   NOW,
   pageOf,
+  receipt,
   said,
 } from "./topic-questions-page.ts";
 
@@ -23,23 +24,29 @@ afterAll(() => {
   else Reflect.deleteProperty(navigator, "locks");
 });
 
+// A page that stays open would go on setting timers under every later test.
+const pages: ReturnType<typeof pageOf>[] = [];
+afterEach(() => {
+  for (const page of pages.splice(0)) page.topics.dispose();
+});
+
 const NOTHING = /\bnot (sent|recorded)\b/;
 const MAYBE = /may be recorded or not/;
 const DAY_MS = 24 * 60 * 60_000;
 
-type Act = "words" | "explain" | "later";
+type Act = "answer" | "words" | "explain" | "later";
 const acts = ["words", "explain", "later"] as const;
 const replies = {
   lost: () => Promise.reject(new ViewerError("no-answer")),
   busy: () => Promise.reject(new ViewerRefusal("hub-busy")),
   offline: () => Promise.reject(new ViewerRefusal("offline")),
   first: () => Promise.reject(new ViewerRefusal("already-consumed")),
-  recorded: () => Promise.resolve({ untilMs: NOW + DAY_MS }),
+  recorded: () => Promise.resolve({ ...receipt, untilMs: NOW + DAY_MS }),
 };
 type Reply = keyof typeof replies;
 
-/** The tabs of one browser, which share its retry records. */
-function device() {
+/** The tabs of one browser, which share its retry records, if it has any. */
+function device(hasDatabase = true) {
   let kept: unknown;
   let isStuck = false;
   let mark: string | undefined = "mark";
@@ -88,8 +95,9 @@ function device() {
           await after;
           return await replies[reply]();
         },
-        new DecisionPresses(records, () => mark),
+        new DecisionPresses(hasDatabase ? records : undefined, () => mark),
       );
+      pages.push(page);
       const read = async () => {
         await page.live();
         await Bun.sleep(0);
@@ -109,7 +117,10 @@ function device() {
         ) {
           Object.assign(next, { reply, after });
           if (act === "words") page.topics.write(askId, words);
-          if (act === "later") await page.topics.later(askId, true);
+          if (act === "answer") {
+            page.topics.pick(askId, "o1");
+            await page.topics.answer(askId);
+          } else if (act === "later") await page.topics.later(askId, true);
           else await page.topics.tell(askId, act);
           // The page reads again after each press.
           await Bun.sleep(0);
@@ -331,5 +342,21 @@ test.each(["words", "explain"] as const)(
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);
     expect(one.says()).not.toMatch(MAYBE);
+  },
+);
+
+test.each(["answer", ...acts] as const)(
+  "without a database %s is sent once, and again with its key when the reply is lost",
+  async (act) => {
+    const one = await device(false).tab();
+    await one.press(act, "lost");
+    expect(one.sent).toHaveLength(1);
+    expect(one.says()).toMatch(MAYBE);
+    await one.press(act, "recorded");
+    expect(one.sent).toHaveLength(2);
+    // The same request: *Later* has no key, and needs none.
+    expect(one.sent[1]).toEqual(one.sent[0]);
+    expect(one.says()).not.toMatch(MAYBE);
+    expect(one.says()).not.toMatch(NOTHING);
   },
 );

@@ -23,6 +23,13 @@ function mark(storage: Flags): void {
   }
 }
 
+/** Whether the browser holds the mark that a kept list needs. Ask it once, as
+ * the page starts: a later sign-out ends keeping in this page only, and another
+ * tab may keep a list after it. */
+export function holdsMark(storage: Flags): boolean {
+  return storage.getItem(ENDED_KEY) !== null;
+}
+
 /** The sign-in this page may keep the list of, while the person lets it and
  * nobody has signed out in any tab since the page opened. Without a mark whose
  * change would tell it so, it keeps nothing. */
@@ -83,15 +90,29 @@ export class DeviceKeep {
   readonly root = h("section", "account-panel");
   readonly #storage: Flags;
   readonly #forget: () => Promise<void>;
+  readonly #canKeep: boolean;
   #said = "";
 
-  constructor(storage: Flags, forget: () => Promise<void>) {
+  constructor(storage: Flags, forget: () => Promise<void>, canKeep: boolean) {
     this.#storage = storage;
     this.#forget = forget;
+    this.#canKeep = canKeep;
     this.update();
   }
 
   update(): void {
+    // Also after "Forget this device": keeping can't be turned on again here.
+    if (!this.#canKeep) {
+      this.root.replaceChildren(
+        h("h2", "", "This device"),
+        h(
+          "p",
+          "",
+          "This browser has no place for the list, so this device keeps none. If it kept one before, clearing this site's data in the browser's settings removes it. Jig reads the whole list each time it opens. Only an open page can retry a question press.",
+        ),
+      );
+      return;
+    }
     const keeps = keepsView(this.#storage);
     const text = keeps
       ? "This device keeps the last list it was shown, so Jig opens at once. It holds the titles of your work, private repositories too, and no token. Nothing in it can be acted on until Jig answers. This device can retry a question press for up to a day. It keeps a mark of the words, without the words themselves."
