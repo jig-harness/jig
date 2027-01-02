@@ -33,15 +33,13 @@ export function workspace(): Snapshot {
   return {
     map: {
       lines: {
-        harness: { tagPrefix: "harness-v", packages: ["@jig/harness"] },
+        harness: {
+          tagPrefix: "harness-v",
+          packages: ["@jig/harness", "@jig/dispatcher"],
+        },
         hub: {
           tagPrefix: "hub-v",
-          packages: [
-            "@jig/hub",
-            "@jig/app",
-            "@jig/dispatcher",
-            "@jig/integration",
-          ],
+          packages: ["@jig/hub", "@jig/app", "@jig/integration"],
         },
         internal: { tagPrefix: null, packages: ["@jig/protocol"] },
       },

@@ -36,8 +36,9 @@ const states = (notes: readonly string[], schema: number) =>
 
 test("the notes of every migrating release state the way back", () => {
   const changes = join(root, "changes");
+  const hubChangelog = join(root, "packages/hub/CHANGELOG.md");
   const notes = [
-    join(root, "CHANGELOG.md"),
+    hubChangelog,
     ...readdirSync(changes)
       .filter((name) => name.endsWith(".md") && name !== "README.md")
       .map((name) => join(changes, name)),

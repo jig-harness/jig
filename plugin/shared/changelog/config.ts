@@ -4,6 +4,13 @@
 // environment variable that sets any of it is refused, never merged, or a
 // person's own settings could switch the skill on, or weaken what it
 // enforces, in a repository that never adopted it.
+import {
+  type ProductConfig,
+  type ResolvedProduct,
+  SINGLE_PRODUCT_ONLY_KEYS,
+  parseProductsSection,
+  resolveProducts,
+} from "./products.ts";
 import { ChangelogError, ConfigurationError } from "./errors.ts";
 import { posix } from "node:path";
 import {
@@ -68,6 +75,8 @@ export interface ChangelogConfig {
   consumerActions: boolean;
   /** Where the release step derives the consumer-actions record; null: no record. */
   consumerActionsRecord: string | null;
+  /** Multi-product configurations when `changelog.products` is set; omitted in single-product mode. */
+  products?: ProductConfig[];
 }
 
 /** Every field of the section, as the schema and CONFIGURATION.md list them. */
@@ -76,6 +85,7 @@ export const FIELDS = [
   "format",
   "notes_dir",
   "version",
+  "products",
   "release_paths",
   "note_paths",
   "placeholders",
@@ -188,8 +198,10 @@ function placeholder(entry: unknown, at: string): Placeholder {
   return { files, from, to };
 }
 
-function placeholders(value: unknown): Placeholder[] {
-  const field = "changelog.placeholders";
+function placeholders(
+  value: unknown,
+  field = "changelog.placeholders",
+): Placeholder[] {
   if (!Array.isArray(value))
     throw new ChangelogError(`${field} must be a list`);
   return value.map((entry: unknown, i) => placeholder(entry, `${field}[${i}]`));
@@ -227,8 +239,10 @@ function versionFile(entry: unknown, at: string): VersionFile {
   return { path, key: entry.key };
 }
 
-function versionSetting(value: unknown): VersionSource {
-  const field = "changelog.version";
+function versionSetting(
+  value: unknown,
+  field = "changelog.version",
+): VersionSource {
   if (!isMapping(value)) throw new ChangelogError(`${field} must be a mapping`);
   onlyKeys(field, value, ["files", "tags"]);
   if ((value.files === undefined) === (value.tags === undefined))
@@ -355,18 +369,25 @@ function flag(field: string, value: unknown, fallback: boolean): boolean {
 
 /** Refuses a key of the section that is not one of its fields. */
 function refuseUnknownKeys(section: Record<string, unknown>): void {
-  const known = [...FIELDS.filter((f) => !f.startsWith("release.")), "release"];
+  const singleProduct =
+    section.file !== undefined && section.products === undefined;
+  const listed = singleProduct
+    ? FIELDS.filter((f) => f !== "products")
+    : FIELDS;
+  const known = [...listed.filter((f) => !f.startsWith("release.")), "release"];
   for (const key of Object.keys(section))
     if (!known.includes(key))
       throw new ChangelogError(
-        `changelog.${key} is not a changelog field (${FIELDS.join(", ")})`,
+        `changelog.${key} is not a changelog field (${listed.join(", ")})`,
       );
 }
 
 /** The consumer-actions record's path; null when unset. Never a workflow, which the release may not write. */
-function recordSetting(value: unknown): string | null {
+function recordSetting(
+  value: unknown,
+  field = "changelog.consumer_actions_record",
+): string | null {
   if (value === undefined || value === null) return null;
-  const field = "changelog.consumer_actions_record";
   const path = place(field, value, "file");
   if (reachesWorkflows(path))
     throw new ChangelogError(
@@ -383,6 +404,54 @@ function commandSetting(value: unknown): string | null {
   return value;
 }
 
+function parseMultiProductConfig(
+  section: Record<string, unknown>,
+  shared: {
+    format: FormatId | null;
+    notesDir: string;
+    afterVersion: string | null;
+    unreleased: "write" | "wait" | null;
+    authors: boolean;
+    consumerActions: boolean;
+    release: ChangelogConfig["release"];
+  },
+): ChangelogConfig {
+  for (const key of SINGLE_PRODUCT_ONLY_KEYS) {
+    if (section[key] !== undefined)
+      throw new ChangelogError(
+        `changelog.${key} cannot be set beside changelog.products: set it on each product under changelog.products`,
+      );
+  }
+  const products = parseProductsSection(section.products, shared, {
+    place,
+    pathList,
+    placeholders,
+    versionSetting,
+    oneOf,
+    text,
+    flag,
+    recordSetting,
+    onlyKeys,
+  });
+  return {
+    file: products[0]?.file ?? "",
+    format: shared.format,
+    notesDir: shared.notesDir,
+    version: null,
+    releasePaths: [],
+    notePaths: [],
+    placeholders: [],
+    afterVersion: shared.afterVersion,
+    unreleased: shared.unreleased,
+    authors: shared.authors,
+    tagPrefix: products[0]?.tagPrefix ?? DEFAULTS.tagPrefix,
+    release: shared.release,
+    consumerActions: shared.consumerActions,
+    consumerActionsRecord: null,
+    products,
+  };
+}
+
 /**
  * The section as a configuration, validated; null when it does not set
  * `file`, which is what turns the skill on. A message opens with the field
@@ -396,8 +465,7 @@ export function parseChangelogSection(
     throw new ChangelogError("changelog must be a mapping");
   refuseUnknownKeys(section);
   const release = releaseSetting(section.release);
-  const config: ChangelogConfig = {
-    file: "",
+  const shared = {
     format:
       section.format === undefined
         ? null
@@ -407,6 +475,22 @@ export function parseChangelogSection(
       section.notes_dir ?? DEFAULTS.notesDir,
       "folder",
     ),
+    afterVersion: commandSetting(section.after_version),
+    unreleased: unreleasedSetting(section.unreleased, release),
+    authors: flag("changelog.authors", section.authors, DEFAULTS.authors),
+    consumerActions: flag(
+      "changelog.consumer_actions",
+      section.consumer_actions,
+      DEFAULTS.consumerActions,
+    ),
+    release,
+  };
+  if (section.products !== undefined && section.products !== null)
+    return parseMultiProductConfig(section, shared);
+  const config: ChangelogConfig = {
+    file: "",
+    format: shared.format,
+    notesDir: shared.notesDir,
     version:
       section.version === undefined ? null : versionSetting(section.version),
     releasePaths: pathList(
@@ -415,9 +499,9 @@ export function parseChangelogSection(
     ),
     notePaths: pathList("changelog.note_paths", section.note_paths ?? []),
     placeholders: placeholders(section.placeholders ?? []),
-    afterVersion: commandSetting(section.after_version),
-    unreleased: unreleasedSetting(section.unreleased, release),
-    authors: flag("changelog.authors", section.authors, DEFAULTS.authors),
+    afterVersion: shared.afterVersion,
+    unreleased: shared.unreleased,
+    authors: shared.authors,
     tagPrefix: text(
       "changelog.tag_prefix",
       section.tag_prefix,
@@ -426,11 +510,7 @@ export function parseChangelogSection(
       "text a tag name may start with",
     ),
     release,
-    consumerActions: flag(
-      "changelog.consumer_actions",
-      section.consumer_actions,
-      DEFAULTS.consumerActions,
-    ),
+    consumerActions: shared.consumerActions,
     consumerActionsRecord: recordSetting(section.consumer_actions_record),
   };
   if (section.file === undefined) return null;
@@ -557,6 +637,7 @@ export function changes(
     before.consumerActionsRecord,
     after.consumerActionsRecord,
   );
+  compare("products", before.products, after.products);
   return out;
 }
 
@@ -565,6 +646,8 @@ export interface Resolved extends NotesConfig {
   config: ChangelogConfig;
   /** Whether a note without a release is written under Unreleased at once, or waits. */
   unreleased: "write" | "wait";
+  /** Resolved products when `changelog.products` is configured; undefined in single-product mode. */
+  products?: ResolvedProduct[];
 }
 
 /**
@@ -620,6 +703,25 @@ export function resolve(
   config: ChangelogConfig,
   read: FileReader,
 ): Resolved {
+  if (config.products !== undefined) {
+    const products = resolveProducts(root, config, read);
+    const first = products[0];
+    if (!first)
+      throw new ChangelogError(
+        "changelog.products must list at least one product",
+      );
+    return {
+      root,
+      config,
+      notes: config.notesDir,
+      changelog: first.changelog,
+      format: first.format,
+      version: first.version,
+      tagPrefix: first.tagPrefix,
+      unreleased: first.unreleased,
+      products,
+    };
+  }
   const text = read(config.file);
   if (text === null)
     throw new ChangelogError(
