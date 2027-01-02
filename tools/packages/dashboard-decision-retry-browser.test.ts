@@ -1,6 +1,7 @@
 // Browser retry records against a whole Hub. The network and the browser store
 // can fail independently, including while another tab has a press in flight.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Browser,
@@ -73,11 +74,15 @@ async function newCard(title: string): Promise<string> {
   return first.askId;
 }
 
-async function visit(options: object, askId: string) {
-  const context = await browser.newContext({
+async function visit(
+  options: object,
+  askId: string,
+  opening: Promise<BrowserContext> = browser.newContext({
     serviceWorkers: "block",
     ...options,
-  });
+  }),
+) {
+  const context = await opening;
   const page = await context.newPage();
   await routeAsAlice(page, opened.hub);
   await page.goto(`${ORIGIN}/#inbox/${askId}`, {
@@ -384,6 +389,160 @@ describe("retry records on the question card", () => {
     },
     30_000,
   );
+
+  const NO_DATABASE =
+    'Object.defineProperty(window, "indexedDB", { value: undefined });';
+
+  async function withoutDatabase() {
+    const context = await browser.newContext({
+      serviceWorkers: "block",
+      ...DESKTOP,
+    });
+    await context.addInitScript(NO_DATABASE);
+    return context;
+  }
+
+  /** Chromium's own setting "sites may store nothing". The database object is
+   * still there then, and only refuses to open. */
+  async function withoutStorage() {
+    const profile = join(scratch.directory, "nothing-stored");
+    mkdirSync(join(profile, "Default"), { recursive: true });
+    writeFileSync(
+      join(profile, "Default", "Preferences"),
+      JSON.stringify({
+        profile: { default_content_setting_values: { cookies: 2 } },
+      }),
+    );
+    return await chromium.launchPersistentContext(profile, {
+      ...launchOptions(),
+      serviceWorkers: "block",
+      ...DESKTOP,
+    });
+  }
+
+  // One topic has all four questions: a person may begin 20 topics an hour.
+  test.each([
+    ["has no database", withoutDatabase, "undefined, local storage"],
+    ["may store nothing", withoutStorage, "refused, no local storage"],
+  ] as const)(
+    "a browser that %s sends each press, and a repeat as the same one",
+    async (name, open, has) => {
+      const { hub } = opened;
+      const topic = await newTopic(hub, agent, { title: `One that ${name}` });
+      const all = ["answer", "words", "explain", "later"] as const;
+      const { asked: cards } = await asked(
+        hub,
+        agent,
+        topic,
+        all.map((id) => question(id)),
+      );
+      await using visited = await visit({}, cards[0]?.askId ?? "", open());
+      const { page } = visited;
+      expect(
+        await page.evaluate<string>(`(async () => {
+          const database = window.indexedDB && await new Promise((resolve) => {
+            const open = indexedDB.open("probe");
+            open.onsuccess = () => resolve("opened");
+            open.onerror = () => resolve("refused");
+          });
+          try {
+            return database + (localStorage ? ", local storage" : "");
+          } catch {
+            return database + ", no local storage";
+          }
+        })()`),
+      ).toBe(has);
+      for (const [index, press] of all.entries()) {
+        await page.goto(`${ORIGIN}/#inbox/${cards[index]?.askId}`, WAIT);
+        await page
+          .locator(".decision-card h2", { hasText: press })
+          .waitFor(WAIT);
+        const sent: unknown[] = [];
+        const endpoint = `**/feed/decisions/${ENDPOINT[press]}`;
+        const repeated = Promise.withResolvers<void>();
+        await page.route(endpoint, async (route) => {
+          sent.push(JSON.parse(route.request().postData() ?? "{}").payload);
+          if (sent.length === 1) {
+            expect((await forwardAsAlice(route, opened.hub)).ok).toBe(true);
+            await route.abort("connectionreset");
+            return;
+          }
+          repeated.resolve();
+          await route.fallback();
+        });
+        // The page doesn't read what became of the press before the repeat.
+        const lists = "**/feed/decisions/list";
+        await page.route(lists, async (route) => {
+          if (sent.length === 1) await repeated.promise;
+          await route.fallback();
+        });
+        await pressCard(page, press, true, false);
+        await says(page, /may be recorded or not/);
+        expect(sent).toHaveLength(1);
+        await pressCard(page, press, true, false);
+        await says(page, /^Recorded|are recorded|is asked|^Put aside until/);
+        expect(sent).toHaveLength(2);
+        expect(sent[1]).toEqual(sent[0]);
+        await page.unroute(endpoint);
+        await page.unroute(lists);
+      }
+      expect(
+        await opened.rows("ask_answer", `ask_id='${cards[0]?.askId}'`),
+      ).toHaveLength(1);
+      for (const { askId } of cards.slice(1, 3))
+        expect(
+          await opened.rows("entry_comment", `entry_id='${askId}'`),
+        ).toHaveLength(1);
+      await page.goto(`${ORIGIN}/#account`, WAIT);
+      const kept = page.locator(".account-panel", { hasText: "This device" });
+      await kept.getByText("keeps none.", { exact: false }).waitFor(WAIT);
+      expect(await kept.allTextContents()).not.toContainEqual(
+        expect.stringMatching(/keeps the last list|for up to a day/),
+      );
+    },
+    60_000,
+  );
+
+  const panel = (of: Page) =>
+    of.locator(".account-panel").filter({
+      has: of.getByRole("heading", { name: "This device", exact: true }),
+    });
+
+  test("a forgotten device that loses its database is not offered to keep the list", async () => {
+    await using visited = await visit({}, "");
+    const { page, context } = visited;
+    await page.goto(`${ORIGIN}/#account`, WAIT);
+    await panel(page).getByText("Forget this device").click(WAIT);
+    await panel(page).getByText("Keep the list on this device").waitFor(WAIT);
+    await context.addInitScript(NO_DATABASE);
+    await page.reload(WAIT);
+    await panel(page).waitFor(WAIT);
+    expect(await panel(page).textContent()).toContain("keeps none.");
+    expect(await panel(page).getByRole("button").count()).toBe(0);
+  }, 30_000);
+
+  test("the Account page still offers to forget the list after a sign-out", async () => {
+    await using signed = await visit({}, await newCard("A sign-out here"));
+    const { page, context } = signed;
+    const other = await context.newPage();
+    await routeAsAlice(other, opened.hub);
+    for (const tab of [page, other]) {
+      await tab.goto(`${ORIGIN}/#account`, WAIT);
+      await panel(tab).getByText("Forget this device").waitFor(WAIT);
+    }
+    await page.getByRole("button", { name: "Sign out" }).click(WAIT);
+    await page.getByText(/^This device gets no more notices/).waitFor(WAIT);
+    // The other tab is used again, and both open the page anew.
+    await other.bringToFront();
+    await other.locator("h1").click(WAIT);
+    for (const tab of [page, other]) {
+      await tab.evaluate('location.hash = "#work"');
+      await tab.locator("h1", { hasText: "All work" }).waitFor(WAIT);
+      await tab.evaluate('location.hash = "#account"');
+      await panel(tab).waitFor(WAIT);
+      expect(await panel(tab).textContent()).toContain("Forget this device");
+    }
+  }, 30_000);
 
   test("a list that another release kept goes without the lost press", async () => {
     const askId = await newCard("Another release beside this one");

@@ -160,8 +160,13 @@ export class DecisionPresses {
   }
 
   scope(authority: LiveState["authority"]): string | undefined {
-    // All current supported browsers provide Web Locks on HTTPS.
-    if (!navigator.locks || authority?.principalKind !== "human")
+    // All current supported browsers provide a database, and Web Locks on
+    // HTTPS. Without either, only the open card remembers a press.
+    if (
+      !this.#records ||
+      !navigator.locks ||
+      authority?.principalKind !== "human"
+    )
       return undefined;
     const mark = this.#signIn();
     const { instanceId, principalId, grantRevision, scopeDigest } = authority;

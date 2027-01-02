@@ -625,8 +625,11 @@ test.concurrent("an open question says when a read may be old without moving its
   expect(await places()).toEqual(before);
 }, 110_000);
 
-test.concurrent.each(["rate-limited", "recovery-paused"] as const)(
-  "a decision list that is %s leaves a visible notice and still lets a press through",
+test.concurrent.each([
+  ["rate-limited", " and still lets a press through"],
+  ["recovery-paused", ""],
+] as const)(
+  "a decision list that is %s leaves a visible notice%s",
   async (code) => {
     const { hub } = opened;
     const topic = await newTopic(hub, alice.agent, { title: "Read again" });

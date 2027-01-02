@@ -11,6 +11,7 @@ import {
   DeviceKeep,
   endedBy,
   endKeeping,
+  holdsMark,
   keepingHere,
   refuseKeeping,
 } from "./device-keep.ts";
@@ -158,6 +159,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const storage = browserStorage();
   const records = given ? undefined : indexedRecords();
   const signIn = given ? undefined : keepingHere(storage);
+  const canKeep = !signIn || (records !== undefined && holdsMark(storage));
   if (!given) discardLegacyPresses(storage);
   const viewer =
     given ??
@@ -190,13 +192,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   });
   const writes = new PersonalWrites(viewer, vault);
   const answers = new SentAnswers(viewer);
-  const presses =
-    signIn &&
-    new DecisionPresses(records, () => {
-      // Surface a browser that blocks this storage when a press needs it.
-      void localStorage;
-      return signIn();
-    });
+  const presses = signIn && new DecisionPresses(records, signIn);
   const topics = new TopicQuestions(viewer, presses);
   const tasks = new TopicTasks(viewer);
   const visits = new PushVisits(viewer);
@@ -478,7 +474,11 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         globalThis.navigator?.locks,
       );
       const card = new AccountCard(endDevice, session);
-      const device = new DeviceKeep(storage, () => viewer.forgetDevice());
+      const device = new DeviceKeep(
+        storage,
+        () => viewer.forgetDevice(),
+        canKeep,
+      );
       refresh = () => {
         card.update(state);
         settings.update(state);
