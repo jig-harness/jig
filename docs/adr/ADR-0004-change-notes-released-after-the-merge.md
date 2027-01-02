@@ -304,8 +304,9 @@ product whose source, dependencies and build did not change is named again with
 the same digests. Releases are signed with a project key in the protected
 `release` environment. The owner keeps a second trusted key offline, which can
 replace the first one. A release is withdrawn by a signed notice that reaches
-both channels at once. CI signs it only after a named person has approved it, in
-an environment of its own, so that the daily release waits for nobody.
+both channels at once. CI signs it with the same key, and only after a named
+person has approved it. That approval has an environment of its own without any
+secret, so that the daily release waits for nobody.
 
 **Channels instead of enrollment artifacts.** Both channels move to the smaller
 plugin, in the order that

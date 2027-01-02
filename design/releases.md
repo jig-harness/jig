@@ -261,8 +261,8 @@ GitHub's own command-line tool. From then on the installed keys decide.
 - **The main key** signs every release. It is a secret of the protected
   `release` environment, which only `main` may use. The job that holds it
   checks nothing out and runs nothing from the repository. It receives finished
-  files and signs the list. A second copy, for withdrawals, lies behind
-  [an approval](#withdrawing-a-release).
+  files and signs the list. A [withdrawal](#withdrawing-a-release) is signed
+  there too, after an approval.
 - **The [spare key](../GLOSSARY.md#spare-signing-key)** signs nothing in normal
   times. The owner keeps it offline.
 
@@ -297,18 +297,22 @@ waiting for a promotion.
 **Default:** GitHub proves the approval. A job can wait until one of the
 reviewers named for its
 [environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
-approves it, and gets the environment's secrets only then. That holds for every
-job of an environment, so in `release` the daily release would wait as well.
-Withdrawals therefore use a second environment, `withdrawal`:
+approves it. That holds for every job of an environment, so in `release` the
+daily release would wait as well. Withdrawals therefore use a second environment,
+`withdrawal`. It holds no secret, only `main` may use it, and administrators
+cannot bypass it. Three jobs follow one another:
 
-- only `main` may use it, and administrators cannot pass its approval by
-- it holds its own copy of the main key, which a key change replaces too
-- an earlier job shows the releases and the reason, so the person sees what they
-  approve
+1. The first shows the releases and the reason.
+2. The second runs in `withdrawal` and does nothing but wait for the approval.
+3. The third needs both. It runs in `release` with the main key and signs exactly
+   what the first one showed.
+
+Without the approval the third job does not start. Repeating it alone signs the
+same approved text again.
 
 This guards against a mistake and against somebody who may start the job but not
 approve it. It does not guard against a changed workflow on `main`, which could
-sign with the copy in `release`. Such a change is
+use the key without asking. Such a change is
 [reserved](../GLOSSARY.md#reserved-change) for the owner's approval.
 
 `jig` reads the notices at each `jig upgrade` and `jig doctor`, and a
