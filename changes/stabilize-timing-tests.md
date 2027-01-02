@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "test-only deadline hook in spec resolver, no user-facing behavior changed"
 ---
 
 ### Changed

@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - Large source-binding registries can write signed checkpoints as multiple

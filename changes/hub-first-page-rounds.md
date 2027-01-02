@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - The dashboard's first page asks the Hub's database less often on a Hub with

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - When a hold or stop blocks dispatch or retry, the dashboard and command

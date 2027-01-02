@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **A webhook delivery whose sender hung up leaves the queue at its deadline

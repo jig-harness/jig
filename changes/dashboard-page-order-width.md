@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - Work offers to restore the chosen order when updates have left its rows in a different order. It also restores that order when the page is opened or safely returns from hidden.

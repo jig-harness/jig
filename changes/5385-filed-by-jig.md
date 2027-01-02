@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Security
 
 - An issue counts as already filed by a follow-up only if the publisher's own

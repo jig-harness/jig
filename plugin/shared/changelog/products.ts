@@ -473,9 +473,22 @@ export function noteRequiresConsumerAction(note: ChangeNote): boolean {
 const EMPTY_MULTI_FRONT_MATTER = {
   release: null as Bump | null,
   products: null as Record<string, Bump> | null,
+  unreleased: null as string | null,
   breaksOlderReaders: false,
   authors: null as string[] | null,
 };
+
+/** Repository-relative path of a product's optional first-release summary. */
+export function productSummaryPath(
+  notesDir: string,
+  productName: string,
+): string {
+  return posix.join(
+    posix.normalize(notesDir).replace(/\/+$/, ""),
+    "summaries",
+    `${productName}.md`,
+  );
+}
 
 function parseReleaseMapping(
   file: string,
@@ -539,6 +552,27 @@ function parseReleaseFrontMatter(
   return { release: null, products: null };
 }
 
+function parseUnreleasedField(
+  file: string,
+  doc: Record<string, unknown>,
+  hasRelease: boolean,
+  errors: string[],
+): string | null {
+  if (!("unreleased" in doc) || doc.unreleased === undefined) return null;
+  let unreleased: string | null = null;
+  if (typeof doc.unreleased !== "string" || !doc.unreleased.trim()) {
+    errors.push(
+      `${file}: \`unreleased\` must be a non-empty reason explaining why no product releases it`,
+    );
+  } else {
+    unreleased = doc.unreleased.trim();
+  }
+  if (unreleased !== null && hasRelease) {
+    errors.push(`${file}: \`unreleased\` cannot be set alongside \`release:\``);
+  }
+  return unreleased;
+}
+
 function parseBreaksOlderReaders(
   file: string,
   doc: Record<string, unknown>,
@@ -593,6 +627,7 @@ export function parseMultiFrontMatter(
 ): {
   release: Bump | null;
   products: Record<string, Bump> | null;
+  unreleased: string | null;
   breaksOlderReaders: boolean;
   authors: string[] | null;
 } {
@@ -611,8 +646,8 @@ export function parseMultiFrontMatter(
     return { ...EMPTY_MULTI_FRONT_MATTER };
   }
   const allowed = format.credits
-    ? ["release", "breaks_older_readers", "authors"]
-    : ["release", "breaks_older_readers"];
+    ? ["release", "unreleased", "breaks_older_readers", "authors"]
+    : ["release", "unreleased", "breaks_older_readers"];
   for (const key of Object.keys(doc)) {
     if (!allowed.includes(key))
       errors.push(
@@ -625,10 +660,12 @@ export function parseMultiFrontMatter(
     productNames,
     errors,
   );
+  const hasRelease = release !== null || products !== null;
+  const unreleased = parseUnreleasedField(file, doc, hasRelease, errors);
   const breaksOlderReaders = parseBreaksOlderReaders(
     file,
     doc,
-    release !== null || products !== null,
+    hasRelease,
     errors,
   );
   const authors = parseAuthorsFrontMatter(
@@ -638,7 +675,7 @@ export function parseMultiFrontMatter(
     parseAuthors,
     errors,
   );
-  return { release, products, breaksOlderReaders, authors };
+  return { release, products, unreleased, breaksOlderReaders, authors };
 }
 
 /**

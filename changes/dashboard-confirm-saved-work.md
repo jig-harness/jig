@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Security
 
 - When the dashboard opens or reconnects online, it waits for the Hub to

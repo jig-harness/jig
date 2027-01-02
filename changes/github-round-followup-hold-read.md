@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - Before a repair round or a follow-up starts an agent, the host now checks the pull request (for repair rounds) or the issue (for follow-ups) against the hold labels configured in `.config/jig.yaml` via `@jig/protocol/hold-labels`, refusing held work with `source-ineligible` and spending no round, follow-up try, or pickup attempt. `review.respond` and follow-ups add no extra GitHub request; `ci.repair` and `conflict.resolve` add one.

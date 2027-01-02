@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The dashboard shows a small mark for the provider beside an AI account's

@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (lib, modules, scripts)"
+---
+
 ### Changed
 
 - The [M2 prose-facts checks](../modules/M2-generated-artifact-freshness/reference/prose-facts/README.md)

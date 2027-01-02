@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A dashboard page opened from the device or returned to after an absence now adopts a newer Hub release reliably even when live feed requests wake the previous service worker during activation or the new worker takes over before page startup finishes.

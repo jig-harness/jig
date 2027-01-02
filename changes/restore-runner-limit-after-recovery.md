@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - A restarted dispatcher restores a runner's limit from a saved refusal, so a

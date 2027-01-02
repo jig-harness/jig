@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A busy repository no longer delays the first full read of another one's pull

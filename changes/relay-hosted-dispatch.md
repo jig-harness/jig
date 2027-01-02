@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Fixed
 
 - Browser operators can dispatch hosted GitHub issues from Relay. Set

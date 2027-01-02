@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (lib, modules, scripts)"
+---
+
 ### Fixed
 
 - The generated-file inventory runner requires a finite `maxConcurrency` of

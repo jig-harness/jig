@@ -30,6 +30,7 @@ import {
 import {
   matchesProductNotePaths,
   matchesProductReleasePaths,
+  productSummaryPath,
   type ResolvedProduct,
 } from "../../../../../plugin/shared/changelog/products.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
@@ -336,6 +337,19 @@ function collectWholeRepoMultiFindings(
   return findings;
 }
 
+function unclassifiedNoteFindings(
+  notes: ChangeNote[],
+  productNames: string[],
+): string[] {
+  return notes.flatMap((n) =>
+    n.release === null && !n.products && !n.unreleased
+      ? [
+          `${n.file}: in a multi-product repository, every note must name at least one product in \`release:\` (${productNames.join(", ")}) or state \`unreleased: <reason>\``,
+        ]
+      : [],
+  );
+}
+
 export function checkMultiNotes(
   resolved: Resolved,
   context: {
@@ -349,6 +363,7 @@ export function checkMultiNotes(
   const read = readNotes(resolved, { products: productNames });
   const findings: string[] = [
     ...read.errors,
+    ...unclassifiedNoteFindings(read.notes, productNames),
     ...collectWholeRepoMultiFindings(resolved.root, products, read.notes),
   ];
   const notices: string[] = [];
@@ -489,6 +504,7 @@ function writtenPathsForMultiRelease(
     if (product.product.consumerActionsRecord !== null)
       writtenSet.add(product.product.consumerActionsRecord);
     const expected = result.products[product.name]?.version ?? null;
+    writtenSet.add(productSummaryPath(resolvedTree.notes, product.name));
     const actual = gained.get(product.name)?.version ?? null;
     if (expected !== actual)
       refuse(

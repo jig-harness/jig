@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Hub closes keep-alive connections promptly on `SIGTERM` instead of waiting

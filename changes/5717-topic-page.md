@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  harness: minor
+  hub: minor
 ---
 
 ### Added

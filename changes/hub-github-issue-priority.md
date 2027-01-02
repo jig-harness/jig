@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Hub Work shows and sorts by GitHub issue priority when the repository configures

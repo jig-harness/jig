@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - A hosted Hub that refuses a person's dispatch or retry with `pull-open` now

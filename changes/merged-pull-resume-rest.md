@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - When a hosted Hub's pull request was merged and its issue is still open, Work

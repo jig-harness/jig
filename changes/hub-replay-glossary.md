@@ -1,3 +1,7 @@
+---
+unreleased: "glossary definitions and formal verification guides only, no shipped product change"
+---
+
 ### Fixed
 
 - The glossary defines the [joined gate](../GLOSSARY.md#joined-gate), the

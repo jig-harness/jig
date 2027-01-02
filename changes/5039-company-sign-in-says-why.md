@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - When the hub refuses a company sign-in, a person can now choose "Sign in as

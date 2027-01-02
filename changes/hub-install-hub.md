@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Create the hub's two system accounts, private secrets, settings, service

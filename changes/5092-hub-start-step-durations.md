@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - A Hub start logs one `hub.start-step` event for every step, with its fixed

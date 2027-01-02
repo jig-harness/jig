@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - The administrator can say whose accounts may pay for a Hub's work. `payer` in

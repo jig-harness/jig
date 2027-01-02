@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The dashboard's Merge pane sometimes never offered **Merge when ready** for a

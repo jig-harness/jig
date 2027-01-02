@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - `take-over <config> <owner>/<repository>#<number>` hands the Hub an open pull

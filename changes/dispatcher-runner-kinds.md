@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - Use Antigravity (`kind: "antigravity"`) as a runner of the hosted Hub's

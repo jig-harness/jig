@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Hub's viewer feed cuts a large change into parts by size as well as by

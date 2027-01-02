@@ -69,11 +69,20 @@ One or two sentences that sum up the release, when it needs them.
   `release: { plugin: patch, harness: minor }` works too). Every pull request
   that changes a product's shipped inputs asks for a release of that product
   (`bun run gates` fails otherwise); tests and documents do not count. Before
-  1.0.0 a breaking change asks for `minor`. Leave the front matter out when no
-  product's shipped inputs change.
-- **`breaks_older_readers: true`** (optional) marks a change that makes the hub
-  write something an older release cannot read. The release step passes this
-  fact on for the signed release list.
+  1.0.0 a breaking change asks for `minor`.
+- **`unreleased: <reason>`** marks a note with no effect for any product's
+  users (such as a tests-only or repository-docs note) and states why; it
+  cannot appear beside `release:`. The release step leaves such notes in
+  `changes/` without writing them into any changelog, and `bun run gates`
+  fails on any note that sets neither `release:` nor `unreleased:`.
+- **`breaks_older_readers: true`** (optional, requires `release:`) marks a
+  change that makes the hub write something an older release cannot read. The
+  release step passes this fact on for the signed release list.
+- **First-release summaries (`changes/summaries/<product>.md`)** are not read
+  as change notes; for Keep a Changelog products, the release step picks up a
+  product's summary on its first release (or its `first_version` transition
+  release while its previous version is lower), refuses any unfilled `[[...]]`
+  placeholder, and removes the summary file when that release runs.
 - **The sections** are
   [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)'s change types,
   each a `###` heading with a list: `Added`, `Changed`, `Deprecated`,
@@ -176,6 +185,9 @@ To see what the release step will write without writing it:
 bun scripts/release.ts --dry-run
 ```
 
-A run writes at most one version: the notes that ask for a release become
-one release, since the tree it releases already holds the code of every merge
-that landed before it ran, and notes that ask for none go under Unreleased.
+A run writes at most one version per unheld product: the notes naming a
+product become one release of that product, since the tree it releases already
+holds the code of every merge that landed before it ran; notes marked
+`unreleased: <reason>` stay in `changes/` without being written into any
+changelog, and notes for a held product wait in `changes/` until it is
+released.

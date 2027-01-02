@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Added
 
 - A hosted dispatcher keeps the input of a failed check or a failed agent run

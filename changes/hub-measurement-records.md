@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - The hosted Hub keeps the facts that a later comparison of delivery, review,

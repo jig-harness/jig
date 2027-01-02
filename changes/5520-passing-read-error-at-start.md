@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **A refusal that one failed read of the disk can cause now says so

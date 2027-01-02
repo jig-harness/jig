@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  hub: minor
 ---
 
 Jig shows when a repository's reviewer has stopped reporting.

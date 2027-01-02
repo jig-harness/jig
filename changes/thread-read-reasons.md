@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - When `drive-pr` cannot read a review thread, its message now says why:

@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - `jig gc` describes a worktree held by an open pull request as a branch only

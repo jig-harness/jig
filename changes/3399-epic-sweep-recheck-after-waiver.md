@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - Closing an epic through the waiver sweep (`epic-sweep --accept`) now re-checks

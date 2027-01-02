@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - A person who uses another GitHub login for some repository owners can merge

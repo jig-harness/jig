@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - A failed run's kept text no longer loses everything that merely names a

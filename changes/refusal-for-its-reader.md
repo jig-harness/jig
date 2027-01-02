@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - When a hosted Hub refuses a dispatch or a retry, the refusal is worded for

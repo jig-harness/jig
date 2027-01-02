@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (AGENTS.md, CONTRIBUTING.md, GLOSSARY.md, design, docs, packages)"
+---
+
 ### Added
 
 - The [glossary](../GLOSSARY.md#early-release) explains the words of Jig's

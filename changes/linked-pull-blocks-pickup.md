@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A hosted Hub no longer offers an issue, or grants it a retry, while a pull

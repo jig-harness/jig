@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 Epics close when their main promise works. What else is left is tracked outside the epic instead of holding it open.

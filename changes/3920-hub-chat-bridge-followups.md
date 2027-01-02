@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Fixed
 
 - **Hosted Hub Slack bridge durability, recovery, and validation.** Chat-originated

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A listed author's merge (`takeOverAuthors`) that names an unread Jira issue

@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "internal test-suite state isolation, no user-facing behavior changed"
 ---
 
 ### Fixed

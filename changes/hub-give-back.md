@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - `give-back <config> <owner>/<repository>` hands a repository from the Hub to

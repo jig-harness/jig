@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A repair round that failed now shows in Work the reason its machine gave,

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - In Work's item details, the review rounds stand above the approval history, for the eye, the keyboard and a screen reader alike. While the rounds are read their room is held, so the approval history does not move when they arrive.

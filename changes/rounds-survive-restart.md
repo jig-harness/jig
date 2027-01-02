@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Changed
 
 - A repair round or a follow-up whose agent had finished survives a restart of

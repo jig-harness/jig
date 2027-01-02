@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - Work rows show the attempt's model, configured account alias, repair rounds

@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  hub: minor
+breaks_older_readers: true
 ---
 
 ### Added

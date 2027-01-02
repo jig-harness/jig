@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Relay opens the last installed dashboard build when the Hub or private connection is slow.

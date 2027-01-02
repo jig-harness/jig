@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Reading Health totals (`health.totals`) now runs in bounded slices inside a

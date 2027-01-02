@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The hosted Hub reads pulls waiting for repair before background reads in

@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "internal code reorganization and repository gate scripts/check-skill-groups.ts, no user-facing behavior changed"
 ---
 
 ### Changed

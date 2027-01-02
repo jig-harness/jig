@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The dashboard loads a long history in a quarter of the requests. It opens

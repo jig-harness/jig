@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Changed
 
 - Pressing Merge on several ready pull requests into one base branch merges

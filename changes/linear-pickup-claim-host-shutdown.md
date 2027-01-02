@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - When a host stops a running Linear pickup, it takes back the claim's state

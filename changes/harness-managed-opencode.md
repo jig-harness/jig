@@ -1,5 +1,6 @@
 ---
-release: minor
+release:
+  harness: minor
 ---
 
 ### Added

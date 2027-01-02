@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Security
 
 - Before a managed agent starts, the check inside its isolation now also asks

@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Build the hub and its companion programs from a local Jig checkout, sign

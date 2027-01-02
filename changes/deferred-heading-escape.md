@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - The `### Finding: …` heading that `file-deferred.ts` writes escapes a comment

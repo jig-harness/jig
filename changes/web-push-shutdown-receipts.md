@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A clean Hub restart preserves Web Push acceptances that arrive during

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **A write error in the recovery log's synchronous copy, followed by a power

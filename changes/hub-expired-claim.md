@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - When a lost claim reply is replayed after its lease expires, the Hub frees

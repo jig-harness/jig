@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - A Hub whose recovery log is a file starts faster, most of all when the log

@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Added
 
 - **Managed Codex.** The standalone harness runs a hosted Hub's work with

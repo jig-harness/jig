@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "repository documentation and internal tooling (.claude, .config, CONTRIBUTING.md, GLOSSARY.md, docs)"
 ---
 
 ### Fixed

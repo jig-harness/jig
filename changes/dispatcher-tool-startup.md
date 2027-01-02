@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - When a coding tool cannot start, the Hub returns the issue's pickup attempt.

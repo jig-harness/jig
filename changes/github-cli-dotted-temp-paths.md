@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "CLI test-double recognition under dotted temp directories only, no user-facing behavior changed"
 ---
 
 ### Fixed

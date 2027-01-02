@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 A drive armed by hand can opt in to a repository's targeted local checks.

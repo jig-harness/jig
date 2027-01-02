@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 Triage now records the four grounds a blocking finding must show, beside

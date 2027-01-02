@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - When GitHub reports a pull request as `CONFLICTING` against an older base commit, the Hub now offers a conflict repair round only to dispatchers that advertise `conflictPrecheck` (`host.feed`), and dispatchers run `git merge-tree` against the current base commit before launching an agent.

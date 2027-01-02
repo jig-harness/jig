@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - Use `jig hub` to watch hosted work, resume from a saved cursor and check

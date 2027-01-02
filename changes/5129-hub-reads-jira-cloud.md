@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - The hosted Hub reads issues from Jira Cloud: `sources.jira` names a site, its

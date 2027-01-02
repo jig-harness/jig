@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Relay's Queue leaves out a Linear issue once an open or draft pull request

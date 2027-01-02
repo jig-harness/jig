@@ -3,7 +3,13 @@
 // untouched, rewrites mixed notes so held products keep their entries, and
 // reports per-product `consumerAction` and `breaksOlderReaders` for the
 // signed release list.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, posix } from "node:path";
 import {
   type Bump,
@@ -23,9 +29,11 @@ import {
 import {
   nextVersionWithFirst,
   noteRequiresConsumerAction,
+  productSummaryPath,
   type ResolvedProduct,
   rewriteNoteForProducts,
 } from "../../../../../plugin/shared/changelog/products.ts";
+import { compareVersions } from "../../../../../plugin/shared/changelog/versions.ts";
 import { errnoCode } from "../../../../../plugin/shared/errors.ts";
 import { banner } from "../../shared/changelog/banner.ts";
 import {
@@ -76,8 +84,48 @@ interface MultiPlan {
   result: MultiReleaseResult;
   writes: Map<string, string>;
   deleted: ChangeNote[];
+  deletedSummaries: string[];
   rewritten: Map<string, string>;
   afterVersion: string | null;
+}
+
+const UNFILLED_SUMMARY_PLACEHOLDER = /\[\[[^\]\n]+\]\]/;
+const PLAIN_VERSION = /^\d+\.\d+\.\d+$/;
+
+function isFirstSummaryRelease(
+  product: ResolvedProduct,
+  changelog: string,
+  previous: string,
+): boolean {
+  if (product.firstVersion !== null)
+    return (
+      PLAIN_VERSION.test(previous) &&
+      compareVersions(previous, product.firstVersion) < 0
+    );
+  return isFirstProductRelease(product, changelog, previous);
+}
+
+function readFirstReleaseSummary(
+  root: string,
+  product: ResolvedProduct,
+  changelog: string,
+  previous: string,
+): { path: string; text: string } | null {
+  if (!isFirstSummaryRelease(product, changelog, previous)) return null;
+  const rel = productSummaryPath(product.notes, product.name);
+  const full = join(root, rel);
+  if (!existsSync(full)) return null;
+  if (product.format.credits)
+    throw new MalformedNotes(
+      `${rel}: first-release summaries are only supported with keep-a-changelog`,
+    );
+  const text = readFileSync(full, "utf8").replace(/\r\n/g, "\n").trim();
+  const placeholder = UNFILLED_SUMMARY_PLACEHOLDER.exec(text);
+  if (placeholder)
+    throw new MalformedNotes(
+      `${rel}: summary still contains unfilled placeholder \`${placeholder[0]}\`; replace it before releasing`,
+    );
+  return text ? { path: rel, text } : null;
 }
 
 function requireHistory(root: string): void {
@@ -124,6 +172,7 @@ function productChangelogWith(
   version: string,
   previous: string,
   date: string,
+  summary: string | null,
 ): string {
   const { format } = product;
   const links = format.credits ? originLinks(product.root) : null;
@@ -149,6 +198,7 @@ function productChangelogWith(
       ...settings,
       previous,
       firstRelease: isFirstProductRelease(product, before, previous),
+      summary,
     });
   requireOneNotice(notesForProduct);
   return applyCommonChangelog(before, toChangelog, {
@@ -195,6 +245,7 @@ function planProductRelease(
   date: string,
   writes: Map<string, string>,
   allStamped: Set<string>,
+  deletedSummaries: string[],
 ): ProductReleaseResult {
   const previous = currentVersionOf(product);
   if (product.held) return emptyProductResult(product, previous);
@@ -214,6 +265,8 @@ function planProductRelease(
     );
   const changelogPath = join(root, product.changelog);
   const before = readFileSync(changelogPath, "utf8");
+  const summary = readFirstReleaseSummary(root, product, before, previous);
+  if (summary) deletedSummaries.push(summary.path);
   const changelog = productChangelogWith(
     product,
     before,
@@ -221,6 +274,7 @@ function planProductRelease(
     version,
     previous,
     date,
+    summary?.text ?? null,
   );
   const computed = new Map<string, string>([
     ...versionFileWrites(
@@ -326,6 +380,7 @@ function planMulti(
   const productResults: Record<string, ProductReleaseResult> = {};
   const allStamped = new Set<string>();
   const releasedProductNames = new Set<string>();
+  const deletedSummaries: string[] = [];
   for (const product of products) {
     const res = planProductRelease(
       options.root,
@@ -334,6 +389,7 @@ function planMulti(
       date,
       writes,
       allStamped,
+      deletedSummaries,
     );
     productResults[product.name] = res;
     if (res.version !== null) releasedProductNames.add(product.name);
@@ -358,6 +414,7 @@ function planMulti(
     },
     writes,
     deleted,
+    deletedSummaries,
     rewritten,
     afterVersion,
   };
@@ -376,6 +433,7 @@ function finalizeNotes(options: ReleaseOptions, planned: MultiPlan): void {
   for (const [rel, text] of planned.rewritten)
     writeFileSync(join(options.root, rel), text);
   for (const note of planned.deleted) rmSync(join(options.root, note.file));
+  for (const rel of planned.deletedSummaries) rmSync(join(options.root, rel));
 }
 
 async function releaseMulti(

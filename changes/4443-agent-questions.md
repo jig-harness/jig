@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - **The Hub can hold an issue for an agent's question.** A dispatcher that

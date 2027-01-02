@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - When a host dispatcher passes the earlier checks and sees a pause at the

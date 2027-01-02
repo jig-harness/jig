@@ -1,3 +1,7 @@
+---
+unreleased: "repository documentation and internal tooling (AGENTS.md, FACTORY.md, FEATURES.md, GLOSSARY.md, README.md, ROADMAP.md, design, docs)"
+---
+
 ### Changed
 
 - Updated the visitor pages and the glossary to describe Jig in two steps: in

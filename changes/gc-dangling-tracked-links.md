@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - Worktree garbage collection now keeps ignored links to tracked files named

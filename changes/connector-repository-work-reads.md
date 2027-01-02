@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Viewer `work.list` and `work.show` include work from repositories that only an

@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "repository documentation and internal tooling (GLOSSARY.md, design, docs)"
 ---
 
 ### Changed

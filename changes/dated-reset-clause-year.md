@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - Dated Claude usage-limit reset clauses with an optional four-digit year

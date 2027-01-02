@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - **The hosted Hub sends each pull request's change areas on its Work row.**

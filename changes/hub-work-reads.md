@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - A viewer can follow the work of the running Hub before any host has joined.

@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - The Hub shows a repository with more than 10,000 open items. The dashboard,

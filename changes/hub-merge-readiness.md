@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The hosted Hub reads merge readiness for pull requests opened by its attempts.

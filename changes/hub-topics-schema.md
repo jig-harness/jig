@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Changed
 
 - The Hub's database gains the tables, constraints, indexes and recovery-log

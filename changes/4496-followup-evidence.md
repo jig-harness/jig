@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Changed
 
 - An agent's proposal that the harness refuses because the evidence changed

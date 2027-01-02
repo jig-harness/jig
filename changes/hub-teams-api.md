@@ -1,9 +1,14 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
-- An administrator's agent can set up teams: `jig hub teams list`, `history`,
-  `create`, `replace` and `remove`, or the calls `teams.*` that the Hub describes.
-  Every write names the revision it changes, can be tried first with `dryRun`,
-  and stays in the history with the person and the token
+- An administrator's agent can set up teams through the `teams.*` calls that
+  the Hub describes. Every write names the revision it changes, can be tried
+  first with `dryRun`, and stays in the history with the person and the token
   ([steps](../docs/runbooks/teams-with-an-agent.md)). It needs the new right
   `teams.configure`, which `allow` gives to one person who sees every machine, and
   a token that names it.

@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - Fleet Health now shows an OpenCode Go account's short, weekly and monthly

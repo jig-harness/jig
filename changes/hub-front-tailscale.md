@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Open the Hub's dashboard, Relay, from a computer or phone on your Tailscale

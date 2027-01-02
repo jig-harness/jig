@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - `jig doctor`'s `gc:last-run` check reports the failure reason when the receipt

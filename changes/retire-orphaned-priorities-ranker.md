@@ -1,5 +1,7 @@
 ---
-release: patch
+release:
+  plugin: patch
+  harness: patch
 ---
 
 ### Removed
@@ -8,4 +10,4 @@ release: patch
 
 ### Changed
 
-- Plugin documentation, skill instructions, and protocol chapters (`followup-claim`, `needs-and-answers`) qualify removed `jig dispatch` subcommands as belonging to `main`'s release.
+- Plugin documentation, skill instructions, and protocol chapters (`followup-claim`, `needs-and-answers`) qualify removed `jig dispatch` subcommands as belonging to `v0.442.6`.

@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Added
 
 - The hosted Hub can offer GitHub issues to its enrolled host without a command.

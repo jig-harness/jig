@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - The configuration audit reports misspelled keys in the dispatch section as

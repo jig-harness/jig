@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Added
 
 - A hosted dispatcher can limit the memory and the number of processes and

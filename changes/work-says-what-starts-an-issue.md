@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Work now says when an open issue waits for a person: "Jig does not start it by

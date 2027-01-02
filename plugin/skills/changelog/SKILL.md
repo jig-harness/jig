@@ -102,7 +102,7 @@ a released section the reviewer reads the diff.
    | Fixes a defect, or changes nothing they can observe | `patch` |
    | Ships in no release: nothing under the released paths changes | leave the front matter out |
 
-   Put it in the front matter between two `---` lines: `release: minor` for one product, or `release: { hub: patch, harness: minor }` when `changelog.products` lists several. Add `breaks_older_readers: true` when a change makes the product write state an older release cannot read. Several notes waiting are one release per product at the largest bump any asks for.
+   Put it in the front matter between two `---` lines: `release: minor` for one product, or `release: { hub: patch, harness: minor }` (or `unreleased: <reason>` when no product ships it) when `changelog.products` lists several. Add `breaks_older_readers: true` when a change makes the product write state an older release cannot read. Several notes waiting are one release per product at the largest bump any asks for.
 
 4. **Write each change as one list item, for the reader of the changelog, not
    the reviewer of the diff.** Say what changed for them and where they meet

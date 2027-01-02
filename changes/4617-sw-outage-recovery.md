@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A dashboard can stay open through a release outage, return to Live on its old build, and reload once the worker serving it confirms the build named by the hub. A slow installation can still take over after the last check. Writing and open dialogs keep their page.

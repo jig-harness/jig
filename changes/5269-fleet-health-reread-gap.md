@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - The fleet-health report of `drive-pr` now names the read that the shared

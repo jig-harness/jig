@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Changed
 
 - A hosted dispatcher prepares one attempt's workspace at a time. The checkout

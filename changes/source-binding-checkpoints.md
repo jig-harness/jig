@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - The hosted Hub's protected [source-binding](../GLOSSARY.md#source-binding)

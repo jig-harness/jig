@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "internal tooling, CI, or website only (.config, .github, scripts)"
 ---
 
 ### Changed

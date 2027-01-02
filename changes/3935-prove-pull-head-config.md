@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Security
 
 - Local runs of the [standalone harness](../GLOSSARY.md#standalone-harness)

@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - The dispatcher saves a finished proposal before reporting the agent's exit

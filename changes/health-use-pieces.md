@@ -1,3 +1,9 @@
+---
+release:
+  hub: patch
+breaks_older_readers: true
+---
+
 ### Fixed
 
 - An open Health page now shows slot-use figures from one moment. A launch or

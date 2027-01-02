@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The dashboard can sign you in to GitHub through the Hub's GitHub App

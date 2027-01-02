@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - `jig gc` no longer fails a run because a scratch directory or worktree was

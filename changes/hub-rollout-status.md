@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Fleet Health shows a [rolling upgrade](../packages/hub/README.md#rolling-upgrades)

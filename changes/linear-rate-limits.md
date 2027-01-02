@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A throttled Linear pickup waits and checks the issue again before writing. When its claim window ends, the Hub can offer the pickup again. A follow-up that the limit keeps from starting costs none of its tries.

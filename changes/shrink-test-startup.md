@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "internal test-harness startup optimization, no user-facing behavior changed"
 ---
 
 ### Changed

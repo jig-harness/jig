@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - When the Antigravity sign-in file is missing or fails the privacy checks,

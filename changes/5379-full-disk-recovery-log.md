@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **A disk that fills up while a Hub makes its recovery log no longer leaves a

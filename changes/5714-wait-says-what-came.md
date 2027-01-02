@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - `jig topic wait` no longer says that your person answered when they only sent a

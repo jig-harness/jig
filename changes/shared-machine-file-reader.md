@@ -1,5 +1,6 @@
 ---
-release: minor
+release:
+  harness: minor
 ---
 
 The machine file is read by one shared reader that skills and tools load without the dispatcher.

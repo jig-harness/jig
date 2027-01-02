@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - A dispatcher of the hosted Hub works on Jira Cloud issues. With `sources.jira`

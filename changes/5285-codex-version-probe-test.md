@@ -1,5 +1,5 @@
 ---
-release: patch
+unreleased: "tests-only, no user-facing behavior changed"
 ---
 
 ### Changed

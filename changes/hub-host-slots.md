@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Added
 
 - Run several agents at once on a host of the hosted Hub. List `runners` with

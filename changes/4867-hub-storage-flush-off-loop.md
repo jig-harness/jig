@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - **The Hub keeps answering while its disk is slow (jig#4867).** On SQLite, a

@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - The running Hub serves the feeds of the Work and Merge views. A viewer takes a

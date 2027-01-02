@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - Updated user-facing copy across the dashboard, installed app manifest,

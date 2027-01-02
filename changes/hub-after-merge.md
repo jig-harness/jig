@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - The hosted Hub settles an issue once its pull request is merged or closed, also

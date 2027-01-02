@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 A drive whose driver died is noticed within minutes, not hours, and a drive

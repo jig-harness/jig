@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Fleet Health shows what the Hub knows instead of "Unknown": the calls it

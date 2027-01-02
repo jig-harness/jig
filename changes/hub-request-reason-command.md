@@ -1,3 +1,8 @@
+---
+release:
+  hub: minor
+---
+
 ### Added
 
 - Added the server-only `reason` Hub administration command (`reason <config>

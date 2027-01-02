@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A GitHub pickup whose issue read after the claim meets a rate limit, a lost connection or a 5xx answer waits and reads again within its claim window, honoring `Retry-After` and `X-RateLimit-Reset`. When the window ends, the Hub offers the pickup again without spending its attempt.

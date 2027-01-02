@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - Dispatching a hosted GitHub issue from Relay now sends `work.dispatch`

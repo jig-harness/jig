@@ -1,3 +1,9 @@
+---
+release:
+  harness: patch
+  hub: patch
+---
+
 ### Fixed
 
 - A dispatcher retries local cleanup when releasing an attempt leaves its

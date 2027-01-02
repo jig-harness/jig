@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Relay keeps the ready-to-merge count on browser tab titles and the app icon

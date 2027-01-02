@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A dashboard snapshot load whose pages shrank after a slow link now asks

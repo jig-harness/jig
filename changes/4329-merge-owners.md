@@ -1,3 +1,8 @@
+---
+release:
+  harness: minor
+---
+
 ### Added
 
 - Merging from the dashboard works when one host serves the repositories of

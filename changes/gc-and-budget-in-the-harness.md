@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 `jig gc` and `jig budget` now run from the installed standalone harness, not the plugin.

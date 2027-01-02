@@ -1,3 +1,7 @@
+---
+unreleased: repository documentation/modules only (GLOSSARY.md)
+---
+
 ### Fixed
 
 - In the [glossary](../GLOSSARY.md#reflection-store), the *Reflection store*

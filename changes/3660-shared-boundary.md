@@ -1,5 +1,7 @@
 ---
-release: patch
+release:
+  plugin: patch
+  harness: patch
 ---
 
 ### Changed

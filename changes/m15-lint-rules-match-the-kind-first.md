@@ -1,3 +1,7 @@
+---
+unreleased: repository documentation/modules only (modules)
+---
+
 ### Changed
 
 - The [M15](../modules/M15-contracts-errors/README.md) reference lint rules

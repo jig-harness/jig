@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Changed
 
 - A dispatcher still claims work at once and prepares one workspace after the

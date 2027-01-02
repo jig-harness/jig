@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - **A refused `jig.policyRemote` says what is wrong with it.** A claim and

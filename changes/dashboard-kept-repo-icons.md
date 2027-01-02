@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - After a reload the dashboard shows each repository's icon at once, from the

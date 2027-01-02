@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Changed
 
 - Turning company sign-in off now ends it: a hub that starts without `oidc` ends

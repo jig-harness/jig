@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 The review and delivery skills' scripts now run from the installed standalone harness, which proves that a repository is not managed by a hub before each write.

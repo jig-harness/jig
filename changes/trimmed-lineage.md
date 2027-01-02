@@ -1,5 +1,7 @@
 ---
-release: patch
+release:
+  hub: patch
+breaks_older_readers: true
 ---
 
 ### Fixed

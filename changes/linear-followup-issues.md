@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Changed
 
 - The follow-up of a merge on Linear files one issue for what the change left

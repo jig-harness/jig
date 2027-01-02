@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - When a Hub tracker read or periodic pull-request mergeability read returns an

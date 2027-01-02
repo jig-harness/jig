@@ -1,5 +1,7 @@
 ---
-release: minor
+release:
+  plugin: minor
+  harness: minor
 ---
 
 ### Added
@@ -27,6 +29,5 @@ release: minor
   Linux, runs managed Claude Code orders on Linux alone, in an isolation it
   checks before each start, refuses managed Codex orders and advertises no
   owner duty without a typed output contract; Windows and other
-  platforms without that walk refuse managed reads. No release of the harness
-  is published yet.
+  platforms without that walk refuse managed reads.
   **Consumer action:** none.

@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - A Claude Code run that ends because its account asks for a new sign-in

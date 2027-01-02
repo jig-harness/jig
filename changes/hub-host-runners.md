@@ -1,3 +1,9 @@
+---
+release:
+  harness: minor
+  hub: minor
+---
+
 ### Added
 
 - Use Codex beside Claude Code on a host of the hosted Hub. Each entry of

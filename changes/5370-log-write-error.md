@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A Hub whose recovery log is a file no longer loses the end of that log when

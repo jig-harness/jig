@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - **`rebuild-log` after a full disk names the right next step (jig#5416).** When

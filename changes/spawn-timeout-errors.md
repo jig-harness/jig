@@ -1,3 +1,8 @@
+---
+release:
+  harness: patch
+---
+
 ### Fixed
 
 - Worktree collection keeps the checkout if extracting its base hooks times

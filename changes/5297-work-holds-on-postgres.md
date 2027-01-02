@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - A Hub that keeps its data in PostgreSQL shows Work again while a person's

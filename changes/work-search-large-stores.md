@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Fixed
 
 - Relay Work search checks titles, issue keys, epic IDs and pull request numbers before

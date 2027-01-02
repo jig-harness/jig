@@ -1,3 +1,9 @@
+---
+release:
+  hub: minor
+breaks_older_readers: true
+---
+
 ### Fixed
 
 - **A stop of the Hub waits only for the flushes that record its end
