@@ -270,13 +270,16 @@ day, so replacing the main key needs no visit to any machine.
 
 **A change of keys is a chain.** When the main key leaks or is retired, the
 owner signs a key change with the spare. **Default:** it withdraws the main
-key, names a new main key and a new spare, and says up to which release number
-the old key still counts. Key changes are numbered without gaps and stay
-published for good, each as `key-change-<number>` and all of them in both
-channels. `jig` and a hub read every key change they have not seen, in order,
-before they read the newest list. A machine that missed several therefore still
-arrives at the right keys. Only the spare can make a key change, so a thief of
-the main key cannot.
+key, names a new main key and a new spare, and names by digest each release
+signed with the old key that still counts. Nothing else signed with the old key
+counts any more, its withdrawal notices included. A release number would not be
+enough, since a thief can sign a forged list with a low one.
+
+Key changes are numbered without gaps and stay published for good, each as
+`key-change-<number>` and all of them in both channels. `jig` and a hub read
+every key change they have not seen, in order, before they read the newest list.
+A machine that missed several therefore still arrives at the right keys. Only
+the spare can make a key change, so a thief of the main key cannot.
 
 A release number that the thief pushed up no longer binds a machine. A machine
 that already installed a forged release is beyond this remedy and is set up
@@ -328,8 +331,11 @@ older one back. So there are two copies with two purposes:
 
 ### Upgrade
 
-`jig upgrade` reads the key changes, the withdrawals and the newest list of the
-channel that the machine follows, and then:
+`jig upgrade` takes the number of a release. Without one, a machine that is
+enrolled at a hub takes the release [its hub names](#how-a-machine-catches-up),
+never the channel's newest, which may be newer than the hub. Any other machine
+takes the newest of the channel it follows. The command reads the key changes,
+the withdrawals and the list of that release, and then:
 
 1. checks the signature, and refuses a withdrawn release or a lower number
 2. downloads what changed beside the running copy, the plugin for hub work
@@ -350,7 +356,8 @@ under it.
 and one command returns to it without a network. This is the only way to a lower
 release number. The agent tool's own copy stays as it is, which the rule for
 sessions covers. The release that was left is not installed again by itself;
-the next one is.
+the next one is. A kept set more than 8 weeks older may be unable to read
+[the work that waits](#work-that-waits-on-the-machine).
 
 **Default:** a whole channel goes back by a new release with a higher number
 that names the earlier parts. Releases with a lower number can no longer be
@@ -359,15 +366,19 @@ promoted after that.
 ### Work that waits on the machine
 
 The dispatcher keeps a journal of what it has written and the results that wait
-to be sent. Both outlive a switch of programs. They follow the same 8 weeks: a
-dispatcher reads what any release up to 8 weeks older wrote, and a newer one
-writes nothing that the release before it cannot read. CI tests both directions
-with files that real releases wrote. Today nothing tests it, and the journal
-does not say which form it has.
+to be sent. Both outlive a switch of programs. They follow the same 8 weeks, in
+both directions: a dispatcher reads what any release up to 8 weeks older wrote,
+and writes nothing that one of those releases cannot read. CI tests this with
+files that real releases wrote. Today nothing tests it, and the journal does not
+say which form it has.
 
 A machine that is further behind may hold work that the new dispatcher cannot
 read. The check in step 3 finds that before anything is switched. `jig` then
-keeps the old set and shows a person what waits.
+keeps the old set and tells a person which release still reads that work.
+
+The way back has the same limit. When the kept set is too old to read the
+journal, `jig` does not switch to it and tells the person which newer release to
+install. In both cases the waiting results stay on the disk.
 
 ## A hub and its machines
 
@@ -451,10 +462,25 @@ that was switched off for a few weeks can come back with an expired key.
 and the hub allows that from then on. A machine in regular use then always has
 about 60 days left, more than the 8 weeks.
 
+**Today a replacement ends the machine's open work.** The first use of the new
+key writes a new revision of the grant, and the hub then refuses every attempt
+that began under the old one. So another change comes first: when nothing but
+the key changed, the grant and its work go on. The old key itself stops at once.
+
 An expired key stays expired. Letting it renew itself would revive any old copy
 of a key that nobody revoked. Such a machine joins again with a person's
 approval, and the person
 [decides what its open work did](../packages/hub/README.md#decide-an-effect-that-nothing-settles).
+
+**Finished work does not survive everywhere:**
+
+- **The machine lost the hub before it could report the result.** The attempt
+  lapses about six minutes after the last contact and is done again, within its
+  limit of tries. On the machine only the patch and its text stay. A result that
+  the hub already knows of does not lapse.
+- **The hub was restored from a backup.** That ends every earlier attempt. On
+  PostgreSQL every way back over a change of the database's form is such a
+  restore.
 
 The dashboard shows each machine's release, which are refused and why, and how
 long the others have left. Today it says `compatible` for every machine.
@@ -475,7 +501,8 @@ first public hub release. It returns to the kept set by itself when the new one
 fails, and reports why.
 
 A machine that was off for months installs the named release in one step. It does
-not walk through the releases in between.
+not walk through the releases in between, unless
+[work that waits](#work-that-waits-on-the-machine) needs one of them.
 
 ### How the protocol stays compatible
 
@@ -522,7 +549,8 @@ One command on the hub's machine:
 
 1. downloads and checks the release, and says what it will do to the database
    and whether there is a way back
-2. stops giving out work and lets running requests end
+2. stops giving out work, lets the machines finish and hand in their results,
+   and shows what still waits, so that a person can go on without it
 3. takes a backup
 4. stops the hub, brings the database forward and switches the programs
 5. starts the new hub, and checks that it is ready and is the release it
@@ -548,7 +576,9 @@ notes.
   log as far as it understands them. Where it does not, the hub goes forward
   with a repaired release.
 - **PostgreSQL:** `provision --schema` is refused. A `pg_dump` from before the
-  upgrade is always the way back, under the same limit.
+  upgrade is always the way back over such a change, under the same limit.
+
+Restoring a backup [ends all earlier attempts](#what-happens-to-the-machines-work).
 
 A restored hub first waits out a
 [quarantine](../packages/hub/README.md#opening-recovered-storage) of at least
@@ -566,8 +596,9 @@ asks for a container wherever
 proof does not hold, which includes every hub with several machines. The image
 ([#4651](https://github.com/jig-harness/jig/issues/4651)) is built from the
 files of the hub's release and has its version. **Default:** it is published
-after the files, and the first hub release does not wait for it. Until the image
-is out, a published hub serves one machine, where that proof holds.
+with every hub release, from the first public one on, and is upgraded and taken
+back by the same commands. Without it a published hub could serve only one
+machine, and the 8 weeks would have little use.
 
 ## How the pause ends
 
@@ -619,8 +650,8 @@ the first publication is a decision of the owner after it.
 6. CI builds and signs every part with a throwaway key, without publishing.
    Two runners have to give the same files.
 7. `jig` downloads, upgrades and goes back. It keeps its own plugin for hub
-   work, follows key changes and reads withdrawals. The install command no
-   longer needs a clone ([#626](https://github.com/jig-harness/jig/issues/626)).
+   work, takes a release number, follows key changes and reads withdrawals. The
+   install command no longer needs a clone ([#626](https://github.com/jig-harness/jig/issues/626)).
 8. The daily release and the weekly promotion, rehearsed on a test channel,
    with one withdrawal and one key change.
 
@@ -629,21 +660,24 @@ the first publication is a decision of the owner after it.
 1. The greeting carries the signed list. The hub accepts a caller by it and by
    its age, follows key changes and withdrawals, and takes a newer list without
    new programs.
-2. Host keys replace themselves after 30 days.
-3. The dispatcher's journal says its form, and CI reads the files of older
-   releases in both directions.
-4. CI runs real older releases against each new hub.
-5. The hub names a release. The dashboard shows each machine's, and the command
-   to run.
-6. Upgrade, way back and removal of a hub, as commands.
-7. The first public hub release, once all of these are proven.
+2. A change of the key alone continues a machine's grant and its work, tested
+   with work that runs and work that waits.
+3. Only then, host keys replace themselves after 30 days.
+4. The dispatcher's journal says its form, and CI reads the files of releases
+   inside the 8 weeks in both directions.
+5. CI runs real older releases against each new hub.
+6. The hub names a release, and `jig upgrade` takes it. The dashboard shows each
+   machine's, and the command to run.
+7. The container image, built, signed and tested with several machines.
+8. Upgrade, way back and removal of a hub, as commands, with and without the
+   container.
+9. The first public hub release, once all of these are proven.
 
 **After it**
 
 1. Machines upgrade themselves.
-2. The container image.
-3. The maintainers' hosts move to published builds.
-4. Homebrew and Windows.
+2. The maintainers' hosts move to published builds.
+3. Homebrew and Windows.
 
 Issues [#3569](https://github.com/jig-harness/jig/issues/3569),
 [#3572](https://github.com/jig-harness/jig/issues/3572) and
@@ -664,7 +698,7 @@ while a machine of an older release worked on, without losing a result.
 - **Identical builds on two machines.** One machine gives the same files twice.
   Two have not been compared, above all for macOS.
 - **The container image in the signed list:** named there by its digest, or
-  signed beside it.
+  signed beside it. The step that builds the image settles it.
 
 ## Left out
 
@@ -689,6 +723,14 @@ commit `be3e593854`. What changed:
   local files follow the same rule
 - the inputs that make a new version are defined, and machines upgrade by a
   person's command first
+
+A second look at commit `f3c91dec30` on the same day led to these changes:
+
+- the key change names by digest the releases that still count
+- the container image comes before the first public hub release
+- replacing a key must not end open work, and that change comes first
+- an enrolled machine takes the release its hub names, the journal is readable
+  across all 8 weeks, and the text says where finished work is lost
 
 Not checked: whether two machines build identical files, whether a macOS program
 built on Linux starts on a Mac, how the agent tools behave when a channel

@@ -419,7 +419,7 @@ observations without a reliable order before relying on them.
   Its named identity exception applies only to the bridge.
 - **Mobile Web Push.** Browser subscriptions, per-hub VAPID keys and governed
   Web Push delivery for the Hub-served PWA are specified in
-  [hub-mobile.md](hub-mobile.md#web-push-notifications-in-hub-10-not-built--design-only).
+  [hub-mobile.md](hub-mobile.md#web-push-notifications-in-hub-10-built).
 
 ## Triggering a workflow elsewhere
 

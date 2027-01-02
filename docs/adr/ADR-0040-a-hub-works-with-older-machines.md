@@ -75,8 +75,13 @@ machine whose release is at most 8 weeks older than the hub's own release.
 - **A machine that is too old gets no new work** and is told which release to
   install. Its finished work is kept until it has upgraded.
 - **A machine that was away for the whole time can come back.** Its key outlives
-  the 8 weeks, and its dispatcher can read and hand in what an older release left
-  on it.
+  the 8 weeks. A change of the key alone continues its grant and its work, while
+  the old key stops at once.
+- **What a dispatcher leaves on the disk is readable across the 8 weeks,** in
+  both directions. For a set older than that there may be no way back: a person
+  is told which release to install, and the waiting results stay on the disk.
+- **An enrolled machine upgrades to the release its hub names,** never to the
+  channel's newest.
 - **The protocol stays compatible in both directions** for as long as a release
   is inside the 8 weeks: a hub may accept more and may not demand more, and it
   does not send an older machine anything that machine would refuse.
@@ -131,7 +136,14 @@ whatever its age.
 - Host keys, valid for 90 days, are replaced after 30 and no longer only in
   their last 14, so that a machine which was switched off still has a valid one.
   Letting an expired key renew itself would be simpler, and would revive any old
-  copy of a key that nobody revoked.
+  copy of a key that nobody revoked. Today a replacement ends the machine's open
+  work, so that has to change before keys are replaced automatically.
+- Some finished work is still lost and done again. An attempt whose result the
+  hub never heard of lapses about six minutes after the machine's last contact,
+  and only its patch and text stay on the machine. Restoring a hub from a backup
+  ends every earlier attempt, and on PostgreSQL every way back over a change of
+  the database's form is a restore. A hub's upgrade therefore lets the machines hand in
+  their results first.
 - A hub that returns to its previous release refuses machines that are already
   newer. They have to go back as well.
 
