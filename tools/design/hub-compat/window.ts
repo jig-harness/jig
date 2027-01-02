@@ -1,6 +1,6 @@
 // Scope: loads stored release snapshots and selects those active within the
 // 8-week (56-day) compatibility window, keeping the baseline until the first
-// release replaces it (ADR-0040).
+// published release replaces it (ADR-0040).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
@@ -10,6 +10,8 @@ import type { ContractSnapshot } from "./types.ts";
 /** Eight weeks in whole calendar days (ADR-0040). */
 export const COMPATIBILITY_WINDOW_DAYS = 56;
 
+const LITERAL_KEYS = new Set(["const", "enum", "default", "examples"]);
+
 /** Parse a YYYY-MM-DD UTC calendar date, or return undefined when invalid. */
 export function parsePlainDate(value: string): Temporal.PlainDate | undefined {
   return isCalendarDate(value)
@@ -18,7 +20,7 @@ export function parsePlainDate(value: string): Temporal.PlainDate | undefined {
 }
 
 /** Whole calendar days elapsed from `releasedAt` to `today`. */
-function releaseAgeDays(
+export function releaseAgeDays(
   releasedAt: string,
   today: Temporal.PlainDate,
 ): number | undefined {
@@ -27,24 +29,47 @@ function releaseAgeDays(
   return today.since(date, { largestUnit: "day" }).days;
 }
 
+/** True when `snapshots` is non-empty and every snapshot is dated after `today`. */
+export function hasOnlyFutureSnapshots(
+  snapshots: readonly ContractSnapshot[],
+  today: Temporal.PlainDate,
+): boolean {
+  if (snapshots.length === 0) return false;
+  return snapshots.every((s) => {
+    const age = releaseAgeDays(s.releasedAt, today);
+    return age !== undefined && age < 0;
+  });
+}
+
 /**
  * Which stored snapshots apply on `today`:
- * - While no `"release"` snapshot exists, every `"baseline"` snapshot stays
- *   active regardless of age (until the first release replaces it).
- * - Once at least one `"release"` snapshot exists, baselines are replaced and
- *   every release snapshot at most 56 whole days old is active.
+ * - Future-dated snapshots (`releasedAt > today`) are excluded before deciding
+ *   whether the baseline has been superseded.
+ * - While no published (`age >= 0`) `"release"` snapshot exists, every
+ *   published `"baseline"` snapshot stays active regardless of age.
+ * - Once at least one published `"release"` snapshot exists, baselines are
+ *   replaced and every published release snapshot at most 56 whole days old is
+ *   active.
  */
 export function activeSnapshots(
   snapshots: readonly ContractSnapshot[],
   today: Temporal.PlainDate,
 ): ContractSnapshot[] {
-  const releases = snapshots.filter((s) => s.kind === "release");
-  if (releases.length === 0) {
+  const publishedReleases = snapshots.filter((s) => {
+    if (s.kind !== "release") return false;
+    const age = releaseAgeDays(s.releasedAt, today);
+    return age !== undefined && age >= 0;
+  });
+  if (publishedReleases.length === 0) {
     return snapshots
-      .filter((s) => s.kind === "baseline")
+      .filter((s) => {
+        if (s.kind !== "baseline") return false;
+        const age = releaseAgeDays(s.releasedAt, today);
+        return age !== undefined && age >= 0;
+      })
       .toSorted((a, b) => a.id.localeCompare(b.id, "en"));
   }
-  return releases
+  return publishedReleases
     .filter((s) => {
       const age = releaseAgeDays(s.releasedAt, today);
       return age !== undefined && age <= COMPATIBILITY_WINDOW_DAYS;
@@ -76,6 +101,65 @@ function validateSnapshotMeta(
   return undefined;
 }
 
+function collectRefs(node: unknown, out: Set<string>): void {
+  if (Array.isArray(node)) {
+    for (const item of node) collectRefs(item, out);
+    return;
+  }
+  if (!isRecord(node)) return;
+  if (typeof node.$ref === "string") out.add(node.$ref);
+  for (const [key, child] of Object.entries(node)) {
+    if (!LITERAL_KEYS.has(key)) collectRefs(child, out);
+  }
+}
+
+function validateRouteEntry(
+  routeKey: string,
+  entry: unknown,
+  file: string,
+): string | undefined {
+  if (!isRecord(entry)) return `${file}: route "${routeKey}" must be an object`;
+  if (typeof entry.name !== "string" || entry.name.trim().length === 0) {
+    return `${file}: route "${routeKey}" missing non-empty name`;
+  }
+  if (
+    typeof entry.version !== "number" ||
+    !Number.isInteger(entry.version) ||
+    entry.version < 1
+  ) {
+    return `${file}: route "${routeKey}" missing positive integer version`;
+  }
+  if (!Array.isArray(entry.endpoints) || entry.endpoints.length === 0) {
+    return `${file}: route "${routeKey}" must have at least one endpoint`;
+  }
+  if (!Array.isArray(entry.replies) || !Array.isArray(entry.deliveries)) {
+    return `${file}: route "${routeKey}" missing replies or deliveries array`;
+  }
+  return undefined;
+}
+
+function validateRoutesAndRefs(
+  routes: Record<string, unknown>,
+  definitions: Record<string, unknown>,
+  file: string,
+): string | undefined {
+  const routeEntries = Object.entries(routes);
+  if (routeEntries.length === 0) return `${file}: routes must not be empty`;
+  const refs = new Set<string>();
+  for (const [key, entry] of routeEntries) {
+    const err = validateRouteEntry(key, entry, file);
+    if (err !== undefined) return err;
+    collectRefs(entry, refs);
+  }
+  collectRefs(definitions, refs);
+  for (const ref of refs) {
+    if (!Object.hasOwn(definitions, ref)) {
+      return `${file}: unresolved $ref "${ref}" in definitions`;
+    }
+  }
+  return undefined;
+}
+
 function validateSnapshotBody(
   raw: Record<string, unknown>,
   file: string,
@@ -90,7 +174,7 @@ function validateSnapshotBody(
   ) {
     return `${file}: missing or invalid gates object`;
   }
-  return undefined;
+  return validateRoutesAndRefs(raw.routes, raw.definitions, file);
 }
 
 export function validateSnapshot(
