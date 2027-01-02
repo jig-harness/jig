@@ -115,6 +115,7 @@ with the review.
 | [Provider accounts and an agent-harness interface, a host's own model providers and a choice of agent program](provider-accounts.md) | 59 |
 | [Blind reading of the diff, and misleading pull request descriptions](blind-reading-study.md) | Backlog: #3316 |
 | [Pre-PR simplification and fresh-reader comprehension, a study before any live lens](pre-pr-simplification-study.md) | Backlog: #3335 |
+| [Reviewing a change before publication, a study before any private review](review-before-publication-study.md) | Backlog: #3591 |
 | [Investigation and repair costs against review finding evidence](review-finding-cost-study.md) | Backlog: #3337 |
 
 ## Starting a design
