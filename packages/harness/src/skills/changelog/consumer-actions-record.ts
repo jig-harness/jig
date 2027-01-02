@@ -292,37 +292,65 @@ export function recordUpdate(
 function runRecord(root: string, mode: "write" | "check"): number {
   console.log(banner("consumer-actions-record"));
   const resolved = loadResolved(root);
-  const path = resolved?.config.consumerActionsRecord ?? null;
-  if (resolved === null || path === null) {
+  const targets =
+    resolved === null
+      ? []
+      : resolved.products !== undefined
+        ? resolved.products.flatMap((p) =>
+            p.product.consumerActionsRecord !== null
+              ? [
+                  {
+                    path: p.product.consumerActionsRecord,
+                    changelog: p.changelog,
+                    format: p.format,
+                  },
+                ]
+              : [],
+          )
+        : resolved.config.consumerActionsRecord !== null
+          ? [
+              {
+                path: resolved.config.consumerActionsRecord,
+                changelog: resolved.changelog,
+                format: resolved.format,
+              },
+            ]
+          : [];
+  if (!targets.length) {
     console.log(
       "consumer-actions record: not configured (no changelog.consumer_actions_record in .config/jig.yaml)",
     );
     return 0;
   }
-  const changelog = readFileSync(join(root, resolved.changelog), "utf8");
-  const update = recordUpdate(root, path, changelog, resolved.format);
-  if (!update.ok) {
-    console.error(update.failure.reason);
-    return 1;
-  }
-  if (update.value === null) {
+  let exit = 0;
+  for (const target of targets) {
+    const changelog = readFileSync(join(root, target.changelog), "utf8");
+    const update = recordUpdate(root, target.path, changelog, target.format);
+    if (!update.ok) {
+      console.error(update.failure.reason);
+      exit = 1;
+      continue;
+    }
+    if (update.value === null) {
+      console.log(
+        `consumer-actions record: ${target.path} is what ${target.changelog} derives`,
+      );
+      continue;
+    }
+    if (mode === "check") {
+      console.error(
+        `${target.path} is not what ${target.changelog} derives: regenerate it with \`jig skill changelog consumer-actions-record --write\`, never by hand`,
+      );
+      exit = 1;
+      continue;
+    }
+    mkdirSync(dirname(join(root, target.path)), { recursive: true });
+    writeFileSync(join(root, target.path), update.value);
     console.log(
-      `consumer-actions record: ${path} is what ${resolved.changelog} derives`,
+      `consumer-actions record: wrote ${target.path} from ${target.changelog}`,
     );
-    return 0;
   }
-  if (mode === "check") {
-    console.error(
-      `${path} is not what ${resolved.changelog} derives: regenerate it with \`jig skill changelog consumer-actions-record --write\`, never by hand`,
-    );
-    return 1;
-  }
-  mkdirSync(dirname(join(root, path)), { recursive: true });
-  writeFileSync(join(root, path), update.value);
-  console.log(
-    `consumer-actions record: wrote ${path} from ${resolved.changelog}`,
-  );
-  return 0;
+  return exit;
 }
 
 export async function main(): Promise<number> {

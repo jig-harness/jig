@@ -26,6 +26,12 @@ import {
   type Bump,
   nextVersion,
 } from "../../../../../plugin/shared/changelog/change-notes.ts";
+import { nextVersionWithFirst } from "../../../../../plugin/shared/changelog/products.ts";
+import {
+  describeMultiStatus,
+  multiStatus,
+  type MultiStatus,
+} from "./multi-status.ts";
 import {
   loadResolved,
   type Resolved,
@@ -122,7 +128,15 @@ function tagPicture(root: string, sources: PlanSources, env: Env): TagPicture {
   }
 }
 
-const UNKNOWN_RUN: ReleaseRun = {
+export function tagPictureOf(
+  root: string,
+  sources: PlanSources,
+  env: Env,
+): TagPicture {
+  return tagPicture(root, sources, env);
+}
+
+export const UNKNOWN_RUN: ReleaseRun = {
   state: "unknown",
   detail:
     "not read: the repository's host has no adapter, or it has no origin remote",
@@ -149,9 +163,11 @@ export function status(
     configured: true,
     format: resolved.format.id,
     current,
-    next: nextVersion(
+    next: nextVersionWithFirst(
       current,
       releasing.map((r) => r.release),
+      resolved.config.firstVersion ?? null,
+      nextVersion,
     ),
     releasing,
     waiting: write ? [] : pending,
@@ -201,7 +217,7 @@ function describe(s: Status): string[] {
 }
 
 /** The lines of the status that say which released versions wait for a tag. */
-function describeTags(tags: Status["tags"]): string[] {
+export function describeTags(tags: Status["tags"]): string[] {
   if (!tags.known) return [`tags: unknown (${tags.detail})`];
   if (tags.untagged.length === 0)
     return ["tags: no released version waits for its tag"];
@@ -258,6 +274,32 @@ export function runStatus(
   if (resolved === null) {
     reportOff(json);
     return 0;
+  }
+  if (resolved.products !== undefined) {
+    let result: MultiStatus;
+    try {
+      result = multiStatus(
+        resolved,
+        hosting === undefined ? hostingFor(root) : hosting,
+        env,
+        tags,
+      );
+    } catch (error) {
+      if (errnoCode(error) !== undefined || error instanceof ConfigurationError)
+        throw error;
+      console.error(error instanceof Error ? error.message : String(error));
+      return 1;
+    }
+    if (json) console.log(JSON.stringify(result));
+    else for (const line of describeMultiStatus(result)) console.log(line);
+    const failedTag =
+      result.tags.known &&
+      result.tags.untagged.some((v) => v.state === "failed");
+    return result.errors.length ||
+      result.releaseRun.state === "failure" ||
+      failedTag
+      ? 1
+      : 0;
   }
   const result = tryStatus(
     resolved,

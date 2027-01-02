@@ -82,6 +82,10 @@ import {
   originLinks,
 } from "../../shared/changelog/history.ts";
 import {
+  checkMultiNotes,
+  checkMultiReleasePullRequest,
+} from "./multi-check.ts";
+import {
   checkReleasePullRequest,
   headRef,
   isReleasePullRequest,
@@ -133,7 +137,7 @@ export interface CheckResult {
 }
 
 /** The branch as the checks read it: what it changed, and each file before and now. */
-interface Branch {
+export interface Branch {
   changed: string[];
   mergeBase: string;
   atBase: FileReader;
@@ -170,7 +174,7 @@ function mergedReleases(
  * The branch against its merge base with `base`; `skipped` on the base
  * itself, `failed` when git cannot make the comparison.
  */
-function readBranch(
+export function readBranch(
   root: string,
   base: string,
   releases: string | null,
@@ -335,7 +339,10 @@ function matchPlaces(was: Placed[], now: Placed[]): number[] | null {
  * changed, removed or added. One pass over each section, so its cost grows
  * with the section's length and no faster.
  */
-function addsUnreleased(before: string | null, after: string | null): boolean {
+export function addsUnreleased(
+  before: string | null,
+  after: string | null,
+): boolean {
   if (before === after) return false;
   if (before === null || after === null) return true;
   return matchPlaces(places(before), places(after)) === null;
@@ -381,11 +388,14 @@ function withoutSharedTail(was: Placed[], now: Placed[]): [Placed[], Placed[]] {
   return [was.slice(0, was.length - end), now.slice(0, now.length - end)];
 }
 
-/** Unreleased entries the branch corrected or removed, named for the reviewer. */
-function correctedUnreleased(options: CheckOptions, branch: Branch): string[] {
-  if (!options.format.hasUnreleased) return [];
-  const before = branch.atRelease(options.changelog);
-  const after = branch.now(options.changelog);
+export function correctedUnreleasedFor(
+  changelog: string,
+  format: CheckOptions["format"],
+  branch: Branch,
+): string[] {
+  if (!format.hasUnreleased) return [];
+  const before = branch.atRelease(changelog);
+  const after = branch.now(changelog);
   if (before === null || after === null) return [];
   const was = unreleasedSection(before);
   const now = unreleasedSection(after);
@@ -403,8 +413,13 @@ function correctedUnreleased(options: CheckOptions, branch: Branch): string[] {
     ...listed("Lines it adds:", added),
   ];
   return [
-    `${options.changelog}: the branch corrects or removes entries under Unreleased; check that it changes only what was wrong. ${lines.join("\n")}`,
+    `${changelog}: the branch corrects or removes entries under Unreleased; check that it changes only what was wrong. ${lines.join("\n")}`,
   ];
+}
+
+/** Unreleased entries the branch corrected or removed, named for the reviewer. */
+function correctedUnreleased(options: CheckOptions, branch: Branch): string[] {
+  return correctedUnreleasedFor(options.changelog, options.format, branch);
 }
 
 /** The notes the branch added or changed that still exist, read. */
@@ -586,14 +601,18 @@ const noteEntries = (note: ChangeNote): NoteEntries => ({
   items: [...note.sections.values()].flat(),
 });
 
-/** Notes of an earlier branch that this one changes or deletes, for the reviewer. */
-function editedNotices(options: CheckOptions, branch: Branch): string[] {
+export function editedNoticesFor(notesDir: string, branch: Branch): string[] {
   return branch.changed
-    .filter((f) => isNoteFile(options.notes, f) && branch.atBase(f) !== null)
+    .filter((f) => isNoteFile(notesDir, f) && branch.atBase(f) !== null)
     .map(
       (f) =>
         `${f} was added by an earlier branch and this one ${branch.now(f) === null ? "deletes" : "changes"} it`,
     );
+}
+
+/** Notes of an earlier branch that this one changes or deletes, for the reviewer. */
+function editedNotices(options: CheckOptions, branch: Branch): string[] {
+  return editedNoticesFor(options.notes, branch);
 }
 
 export function checkNotes(options: CheckOptions): CheckResult {
@@ -799,7 +818,10 @@ export function checkBranch(
     });
   }
   if (isReleasePullRequest(atBase, headRef(root, explicitHead, env))) {
-    const reproduction = checkReleasePullRequest(root, base);
+    const reproduction =
+      resolved.products !== undefined
+        ? checkMultiReleasePullRequest(root, base)
+        : checkReleasePullRequest(root, base);
     return {
       findings: [...findings, ...reproduction.findings],
       notices,
@@ -809,17 +831,23 @@ export function checkBranch(
     };
   }
   try {
-    const result = checkNotes({
-      ...resolved,
-      releasePaths: atBase.releasePaths,
-      notePaths: atBase.notePaths,
-      authors: atBase.authors,
-      squashAuthor: squashAuthor(explicitAuthor, env),
-      base,
-      releases: releaseRef(root, env),
-      consumerActions: atBase.consumerActions,
-      record: atBase.consumerActionsRecord,
-    });
+    const result =
+      resolved.products !== undefined
+        ? checkMultiNotes(resolved, {
+            base,
+            releases: releaseRef(root, env),
+          })
+        : checkNotes({
+            ...resolved,
+            releasePaths: atBase.releasePaths,
+            notePaths: atBase.notePaths,
+            authors: atBase.authors,
+            squashAuthor: squashAuthor(explicitAuthor, env),
+            base,
+            releases: releaseRef(root, env),
+            consumerActions: atBase.consumerActions,
+            record: atBase.consumerActionsRecord,
+          });
     return {
       findings: [...findings, ...result.findings],
       notices: [...notices, ...result.notices],

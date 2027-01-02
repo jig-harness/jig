@@ -94,6 +94,12 @@ import {
   type RequiredCheck,
 } from "../../../../../plugin/shared/changelog/hosting.ts";
 import {
+  describeMultiPlan,
+  isMultiTagPlan,
+  planMultiTags,
+  settleMultiPlan,
+} from "./multi-tag.ts";
+import {
   fileAt,
   readGit as git,
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
@@ -121,6 +127,8 @@ export interface CheckVerdict {
 
 /** A released version origin has no tag for. */
 export interface TagEntry {
+  /** Product name in multi-product repositories; omitted in single-product mode. */
+  product?: string;
   version: string;
   tag: string;
   /** The releasing commit. */
@@ -182,7 +190,7 @@ function refuseShallow(root: string): void {
  * The tag names on origin, read from origin itself, so this clone's tags (one
  * whose push failed among them) count for nothing.
  */
-function originTags(root: string, prefix: string): Set<string> {
+export function originTags(root: string, prefix: string): Set<string> {
   const listing = git(
     root,
     ["ls-remote", "--tags", "origin", ...(prefix ? [`${prefix}*`] : [])],
@@ -203,7 +211,7 @@ function originTags(root: string, prefix: string): Set<string> {
  * file against their first parent can be the first to hold a heading, so only
  * those are read.
  */
-function releasingCommits(
+export function releasingCommits(
   root: string,
   ref: string,
   file: string,
@@ -377,7 +385,7 @@ function stateOf(verdicts: readonly CheckVerdict[]): {
 }
 
 /** The required checks the plan holds a releasing commit to, and where they came from. */
-function requiredChecksFor(
+export function requiredChecksFor(
   root: string,
   branch: string,
   ref: string,
@@ -437,6 +445,8 @@ export function planTags(
   const resolved: Resolved = resolve(root, config, (path) =>
     fileAt(root, ref, path),
   );
+  if (resolved.products !== undefined)
+    return planMultiTags(root, resolved, branch, ref, sources);
   const prefix = resolved.tagPrefix;
   const changelog = fileAt(root, ref, resolved.changelog) ?? "";
   const tagged = (sources.tags ?? originTags)(root, prefix);
@@ -511,9 +521,9 @@ export function planTags(
  * is still `pending` or `rerun`, then list the `ready` tags oldest first.
  * A `failed`, `imported` or `manual` older version holds nothing back.
  */
-function settle(plan: TagPlan): void {
+export function settleEntries(entries: TagEntry[]): ReadyTag[] {
   let waiting: TagEntry | undefined;
-  for (const v of plan.versions) {
+  for (const v of entries) {
     if (v.waitsFor !== undefined) {
       v.state = "ready";
       v.detail = stateOf(v.checks).detail;
@@ -526,9 +536,17 @@ function settle(plan: TagPlan): void {
     } else if (!waiting && (v.state === "pending" || v.state === "rerun"))
       waiting = v;
   }
-  plan.ready = plan.versions
+  return entries
     .filter((v) => v.state === "ready")
     .map((v) => ({ tag: v.tag, commit: v.commit, message: v.tag }));
+}
+
+function settle(plan: TagPlan): void {
+  if (isMultiTagPlan(plan)) {
+    settleMultiPlan(plan);
+    return;
+  }
+  plan.ready = settleEntries(plan.versions);
 }
 
 /** A release version, `x.y.z` with an optional pre-release and build. */
@@ -546,7 +564,7 @@ export function newestTag(tags: Set<string>, prefix: string): string | null {
 /**
  * Every released version without a tag on origin, oldest first.
  */
-function owedVersions(
+export function owedVersions(
   released: readonly string[],
   tagged: Set<string>,
   prefix: string,
@@ -557,7 +575,7 @@ function owedVersions(
 }
 
 /** Reads a commit's checks from `hosting`, each commit once. */
-function commitChecksReader(
+export function commitChecksReader(
   hosting: Hosting | null,
   required: readonly RequiredCheck[],
 ): (commit: string) => CommitCheck[] {
@@ -584,7 +602,7 @@ function commitChecksReader(
  * its heading arrived with others in one commit, else in the state `judge`'s
  * verdicts on the commit's required checks give.
  */
-function entryFor(
+export function entryFor(
   version: string,
   tag: string,
   found: { commit: string; added: number },
@@ -674,6 +692,10 @@ function describePlan(plan: TagPlan): string[] {
   return lines;
 }
 
+export function describeTagEntry(v: TagEntry): string[] {
+  return describeEntry(v);
+}
+
 /** A version's line of the plan, each of its checks that did not pass beneath it. */
 function describeEntry(v: TagEntry): string[] {
   return [
@@ -711,7 +733,11 @@ export async function runTag(
   if (options.rerun && sources.hosting)
     await rerunCancelled(plan, sources.hosting);
   if (options.json) console.log(JSON.stringify(plan));
-  else for (const line of describePlan(plan)) console.log(line);
+  else
+    for (const line of isMultiTagPlan(plan)
+      ? describeMultiPlan(plan)
+      : describePlan(plan))
+      console.log(line);
   return plan.versions.some((v) => v.state === "failed") ? 1 : 0;
 }
 

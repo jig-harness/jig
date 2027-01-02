@@ -48,6 +48,8 @@ import {
   nextVersion,
   rebaseLinks,
 } from "../../../../../plugin/shared/changelog/change-notes.ts";
+import { nextVersionWithFirst } from "../../../../../plugin/shared/changelog/products.ts";
+import { isMultiResolved, runMultiRelease } from "./multi-release.ts";
 import {
   applyCommonChangelog,
   credited,
@@ -147,7 +149,7 @@ export function isCalendarDay(date: string): boolean {
  * The release date: `date` when it is a real calendar day written
  * YYYY-MM-DD, today in UTC when none is given. Throws otherwise.
  */
-function releaseDate(date: string | undefined): string {
+export function releaseDateOf(date: string | undefined): string {
   if (date === undefined) return currentIso().slice(0, 10);
   if (!isCalendarDay(date))
     throw new ChangelogError(
@@ -155,6 +157,8 @@ function releaseDate(date: string | undefined): string {
     );
   return date;
 }
+
+const releaseDate = releaseDateOf;
 
 /** The changelog with `written` in, in the format of the repository. */
 function changelogWith(
@@ -238,9 +242,11 @@ function plan(options: ReleaseOptions, withAfterVersion: boolean): Plan {
       written: [],
       afterVersion: null,
     };
-  const version = nextVersion(
+  const version = nextVersionWithFirst(
     previous,
     written.flatMap((n) => (n.release ? [n.release] : [])),
+    options.config.firstVersion ?? null,
+    nextVersion,
   );
   const afterVersion =
     version && withAfterVersion ? options.config.afterVersion : null;
@@ -423,7 +429,7 @@ const ciMarkers = (env: Env): string[] =>
  * pushes the release included, so it runs there only when the job says it
  * holds none. Its deadline is checked here too, before any file is written.
  */
-function requireAfterVersionAllowed(env: Env = process.env): void {
+export function requireAfterVersionAllowed(env: Env = process.env): void {
   if (ciMarkers(env).length && env[AFTER_VERSION_IN_CI] !== "1")
     throw new ChangelogError(
       `changelog.after_version is a command of the repository's, and this is a CI job (${ciMarkers(env).join(", ")} set), which may hold the key that pushes the release: run the release in a job that holds none and set ${AFTER_VERSION_IN_CI}=1 there, or leave after_version out`,
@@ -442,7 +448,7 @@ function requireAfterVersionAllowed(env: Env = process.env): void {
  * reports. A process that leaves the command's process group (`setsid`) is
  * beyond both, and so is a background process on Windows.
  */
-async function runAfterVersion(
+export async function runAfterVersion(
   root: string,
   command: string,
   env: Env = process.env,
@@ -590,15 +596,15 @@ export async function runReleaseCommand(command: {
       );
     return 0;
   }
-  return runRelease(
-    {
-      ...resolved,
-      date: command.date,
-      dryRun: command.dryRun ?? false,
-      ...(command.env ? { env: command.env } : {}),
-    },
-    command.json ?? false,
-  );
+  const options: ReleaseOptions = {
+    ...resolved,
+    date: command.date,
+    dryRun: command.dryRun ?? false,
+    ...(command.env ? { env: command.env } : {}),
+  };
+  if (isMultiResolved(resolved))
+    return runMultiRelease(options, command.json ?? false);
+  return runRelease(options, command.json ?? false);
 }
 
 /** The sentence a human report ends with. */

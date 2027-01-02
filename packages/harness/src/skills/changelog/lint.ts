@@ -40,6 +40,7 @@ import {
   isSemver,
   readChangelog,
 } from "./lint-structure.ts";
+import { lintMulti, reportMultiLint } from "./multi-lint.ts";
 import { tryGit } from "../../../../../plugin/shared/changelog/notes-dir.ts";
 import {
   currentVersion,
@@ -109,8 +110,8 @@ const UNREAD_TAGS =
  * What coverage compares with, and why part of it could not be read: the
  * tags in the checkout's history, the version files.
  */
-function coverageOf(
-  resolved: Resolved,
+export function coverageOfResolved(
+  resolved: Pick<Resolved, "root" | "tagPrefix" | "version" | "format">,
   read: FileReader,
   changelog: string,
 ): { coverage: Coverage; unchecked: string | null } {
@@ -142,6 +143,14 @@ function coverageOf(
       unchecked: reasons(UNCHECKED_FILES),
     };
   }
+}
+
+function coverageOf(
+  resolved: Resolved,
+  read: FileReader,
+  changelog: string,
+): { coverage: Coverage; unchecked: string | null } {
+  return coverageOfResolved(resolved, read, changelog);
 }
 
 /** Why coverage could not be checked against the version files. */
@@ -277,7 +286,15 @@ function runLint(root: string, json: boolean, env: Env = process.env): number {
     };
   else {
     const read = repositoryReader(root);
-    result = lintResolved(resolveConfig(root, config, read), read);
+    const resolved = resolveConfig(root, config, read);
+    if (resolved.products !== undefined) {
+      const multi = lintMulti(resolved, read);
+      if (json) console.log(JSON.stringify(multi));
+      else reportMultiLint(multi);
+      if (multi.findings.length) return 1;
+      return multi.unchecked ? 2 : 0;
+    }
+    result = lintResolved(resolved, read);
   }
   if (json) console.log(JSON.stringify(result));
   else report(result, env);
