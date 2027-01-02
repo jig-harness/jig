@@ -177,22 +177,21 @@ interface EntryHeader {
   readonly reason: string;
 }
 
-function parseEntryHeader(
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
+function parseHeaderFields(
   raw: Record<string, unknown>,
   label: string,
-  current: ContractSnapshot,
   errors: string[],
-): EntryHeader | undefined {
+): Omit<EntryHeader, "gate"> | undefined {
   const { route, version, message, path, reason } = raw;
   if (!isNonEmptyString(route)) {
     errors.push(`${label}.route must be a non-empty string`);
     return undefined;
   }
-  if (
-    typeof version !== "number" ||
-    !Number.isInteger(version) ||
-    version < 1
-  ) {
+  if (!isPositiveInt(version)) {
     errors.push(`${label}.version must be a positive integer`);
     return undefined;
   }
@@ -208,28 +207,104 @@ function parseEntryHeader(
     errors.push(`${label}.reason must be a non-empty string`);
     return undefined;
   }
-  const gate = parseGate(raw.gate, label, errors);
-  if (gate === undefined) return undefined;
+  return { route, version, message, path, reason };
+}
 
+function verifyTargetMessage(
+  route: string,
+  version: number,
+  message: string,
+  current: ContractSnapshot,
+  label: string,
+  errors: string[],
+): boolean {
   const routeKey = `${route}@v${version}`;
   const targetRoute = current.routes[routeKey];
   if (targetRoute === undefined) {
     errors.push(
       `${label}: route "${routeKey}" does not exist in the current machine contract`,
     );
-    return undefined;
+    return false;
   }
   const hubMessages = [...targetRoute.replies, ...targetRoute.deliveries];
   if (!hubMessages.some((m) => m.kind === message)) {
     errors.push(
       `${label}: route "${routeKey}" has no hub-to-machine reply or delivery with kind "${message}"`,
     );
+    return false;
+  }
+  return true;
+}
+
+function parseEntryHeader(
+  raw: Record<string, unknown>,
+  label: string,
+  current: ContractSnapshot,
+  errors: string[],
+): EntryHeader | undefined {
+  const fields = parseHeaderFields(raw, label, errors);
+  if (fields === undefined) return undefined;
+  const gate = parseGate(raw.gate, label, errors);
+  if (gate === undefined) return undefined;
+  if (
+    !verifyTargetMessage(
+      fields.route,
+      fields.version,
+      fields.message,
+      current,
+      label,
+      errors,
+    )
+  ) {
     return undefined;
   }
-  if (!checkGateExistsInCurrent(gate, route, current, label, errors)) {
+  if (!checkGateExistsInCurrent(gate, fields.route, current, label, errors)) {
     return undefined;
   }
-  return { route, version, message, path, gate, reason };
+  return { ...fields, gate };
+}
+
+function parseFieldChange(
+  raw: Record<string, unknown>,
+  header: EntryHeader,
+  label: string,
+  errors: string[],
+): DeclaredAddition {
+  if (raw.value !== undefined || raw.discriminator !== undefined) {
+    errors.push(`${label}: change "field" must not set value or discriminator`);
+  }
+  return { ...header, change: "field" };
+}
+
+function parseValueChange(
+  raw: Record<string, unknown>,
+  header: EntryHeader,
+  label: string,
+  errors: string[],
+): DeclaredAddition | undefined {
+  if (raw.discriminator !== undefined) {
+    errors.push(`${label}: change "value" must not set discriminator`);
+  }
+  if (!isPrimitive(raw.value)) {
+    errors.push(`${label}.value must be a primitive JSON value`);
+    return undefined;
+  }
+  return { ...header, change: "value", value: raw.value };
+}
+
+function parseVariantChange(
+  raw: Record<string, unknown>,
+  header: EntryHeader,
+  label: string,
+  errors: string[],
+): DeclaredAddition | undefined {
+  if (raw.value !== undefined) {
+    errors.push(`${label}: change "variant" must not set value`);
+  }
+  const discriminator = parseDiscriminator(raw.discriminator, label, errors);
+  return discriminator === undefined
+    ? undefined
+    : { ...header, change: "variant", discriminator };
 }
 
 function parseChangeDetails(
@@ -238,32 +313,12 @@ function parseChangeDetails(
   label: string,
   errors: string[],
 ): DeclaredAddition | undefined {
-  if (raw.change === "field") {
-    if (raw.value !== undefined || raw.discriminator !== undefined) {
-      errors.push(
-        `${label}: change "field" must not set value or discriminator`,
-      );
-    }
-    return { ...header, change: "field" };
-  }
-  if (raw.change === "value") {
-    if (raw.discriminator !== undefined) {
-      errors.push(`${label}: change "value" must not set discriminator`);
-    }
-    if (!isPrimitive(raw.value)) {
-      errors.push(`${label}.value must be a primitive JSON value`);
-      return undefined;
-    }
-    return { ...header, change: "value", value: raw.value };
-  }
+  if (raw.change === "field")
+    return parseFieldChange(raw, header, label, errors);
+  if (raw.change === "value")
+    return parseValueChange(raw, header, label, errors);
   if (raw.change === "variant") {
-    if (raw.value !== undefined) {
-      errors.push(`${label}: change "variant" must not set value`);
-    }
-    const discriminator = parseDiscriminator(raw.discriminator, label, errors);
-    return discriminator === undefined
-      ? undefined
-      : { ...header, change: "variant", discriminator };
+    return parseVariantChange(raw, header, label, errors);
   }
   errors.push(`${label}.change must be "field", "value", or "variant"`);
   return undefined;

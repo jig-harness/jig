@@ -5,26 +5,52 @@
   "commit": "5f77882da9d5645c97576bc5c182a802ee5c865f",
   "releasedAt": "2026-12-31",
   "gates": {
-    "capabilities": [
-      "fleet.admin",
-      "fleet.read",
-      "health.read",
-      "hub.export",
-      "teams.configure",
-      "work.merge",
-      "work.operate",
-      "work.read"
-    ],
+    "capabilities": [],
     "headers": [
+      "x-jig-account-details",
+      "x-jig-account-reasons",
+      "x-jig-account-window-duration",
       "x-jig-active-work",
+      "x-jig-attempt-decline",
+      "x-jig-authority-generation",
+      "x-jig-credential-id",
       "x-jig-cycle-median",
       "x-jig-followup-writes",
+      "x-jig-host-capacity-reason",
+      "x-jig-hub-questions",
+      "x-jig-inbox-replaced",
+      "x-jig-incarnation",
+      "x-jig-instance-id",
+      "x-jig-merge-ask-again",
+      "x-jig-merge-blockers",
+      "x-jig-merge-wait-reason",
+      "x-jig-nonce",
+      "x-jig-op",
+      "x-jig-operate-repositories",
+      "x-jig-partial-machine-metrics",
       "x-jig-paused-lane",
+      "x-jig-public-key",
       "x-jig-pull-standing",
+      "x-jig-recovery-epoch",
       "x-jig-review-open-comments",
+      "x-jig-reviewer-health",
       "x-jig-round-reads",
+      "x-jig-shown-occurrence",
+      "x-jig-signature",
+      "x-jig-source-reads",
       "x-jig-token-agent",
-      "x-jig-work-parent-ref"
+      "x-jig-token-renewals",
+      "x-jig-version",
+      "x-jig-webhook-refusals",
+      "x-jig-work-attempt-contact",
+      "x-jig-work-change-areas",
+      "x-jig-work-identity",
+      "x-jig-work-outside",
+      "x-jig-work-parent-ref",
+      "x-jig-work-ran-on",
+      "x-jig-work-rounds",
+      "x-jig-work-run-facts",
+      "x-jig-write-text"
     ],
     "versions": {
       "api.describe": [1],
@@ -9729,6 +9755,18 @@
       },
       "type": "object"
     },
+    "shared#/$defs/d_10d7e8c4f7e7": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string",
+        "x-jig-min-utf16": 1,
+        "x-jig-max-utf16": 256
+      },
+      "maxItems": 20,
+      "minItems": 0,
+      "type": "array"
+    },
     "shared#/$defs/d_1bda1d560ca2": {
       "additionalProperties": false,
       "properties": {
@@ -9754,63 +9792,6 @@
           "$ref": "shared#/$defs/d_40484b1f55ec"
         }
       },
-      "type": "object"
-    },
-    "shared#/$defs/d_1e9983dfa188": {
-      "additionalProperties": false,
-      "properties": {
-        "groups": {
-          "items": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 200,
-          "minItems": 0,
-          "type": "array"
-        },
-        "hostIds": {
-          "items": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 200,
-          "minItems": 0,
-          "type": "array"
-        },
-        "status": {
-          "enum": ["active", "removed"]
-        },
-        "teamId": {
-          "maxLength": 256,
-          "minLength": 1,
-          "type": "string"
-        },
-        "teamRevision": {
-          "maximum": 9007199254740991,
-          "minimum": 1,
-          "type": "integer"
-        }
-      },
-      "required": ["groups", "hostIds", "status", "teamId", "teamRevision"],
-      "type": "object"
-    },
-    "shared#/$defs/d_252fd6c5b295": {
-      "additionalProperties": false,
-      "properties": {
-        "limit": {
-          "maximum": 200,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "pageCursor": {
-          "maxLength": 4096,
-          "minLength": 1,
-          "type": "string"
-        }
-      },
-      "required": [],
       "type": "object"
     },
     "shared#/$defs/d_29d55a51cbb7": {
@@ -9950,16 +9931,6 @@
         }
       ]
     },
-    "shared#/$defs/d_46ea6fe1cb6d": {
-      "anyOf": [
-        {
-          "$ref": "shared#/$defs/d_71f69ea40672"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "shared#/$defs/d_4a660e53aec6": {
       "anyOf": [
         {
@@ -10006,32 +9977,13 @@
         }
       ]
     },
-    "shared#/$defs/d_71f69ea40672": {
-      "additionalProperties": false,
-      "properties": {
-        "groups": {
-          "items": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 200,
-          "minItems": 0,
-          "type": "array"
-        },
-        "hostIds": {
-          "items": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 200,
-          "minItems": 0,
-          "type": "array"
-        }
+    "shared#/$defs/d_5e9a0acaae5f": {
+      "items": {
+        "$ref": "shared#/$defs/d_b19d47be57e3"
       },
-      "required": ["groups", "hostIds"],
-      "type": "object"
+      "maxItems": 400,
+      "minItems": 0,
+      "type": "array"
     },
     "shared#/$defs/d_777634f28d26": {
       "additionalProperties": false,
@@ -10089,13 +10041,25 @@
       "required": ["atMs", "kind"],
       "type": "object"
     },
-    "shared#/$defs/d_9073d3f8f5fb": {
-      "items": {
-        "$ref": "shared#/$defs/d_baf03a6630bd"
-      },
-      "maxItems": 400,
-      "minItems": 0,
-      "type": "array"
+    "shared#/$defs/d_8b2db75c8119": {
+      "anyOf": [
+        {
+          "$ref": "shared#/$defs/d_cad76d3097e2"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "shared#/$defs/d_91572dcc284b": {
+      "anyOf": [
+        {
+          "$ref": "shared#/$defs/d_e9cacabc67e7"
+        },
+        {
+          "$ref": "shared#/$defs/d_b81e864082c3"
+        }
+      ]
     },
     "shared#/$defs/d_9239abb022c8": {
       "additionalProperties": false,
@@ -10152,19 +10116,6 @@
       "minItems": 1,
       "type": "array"
     },
-    "shared#/$defs/d_a1b32ed8dd0f": {
-      "additionalProperties": false,
-      "properties": {
-        "applied": {
-          "const": true
-        },
-        "team": {
-          "$ref": "shared#/$defs/d_1e9983dfa188"
-        }
-      },
-      "required": ["applied", "team"],
-      "type": "object"
-    },
     "shared#/$defs/d_a31e86ad5755": {
       "additionalProperties": {
         "pattern": "^sha256:[0-9a-f]{64}$",
@@ -10207,6 +10158,26 @@
         }
       ]
     },
+    "shared#/$defs/d_b19d47be57e3": {
+      "additionalProperties": false,
+      "properties": {
+        "gains": {
+          "$ref": "shared#/$defs/d_e61592081ce8"
+        },
+        "group": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string",
+          "x-jig-min-utf16": 1,
+          "x-jig-max-utf16": 256
+        },
+        "loses": {
+          "$ref": "shared#/$defs/d_e61592081ce8"
+        }
+      },
+      "required": ["gains", "group", "loses"],
+      "type": "object"
+    },
     "shared#/$defs/d_b4284c6eee1a": {
       "items": {
         "$ref": "shared#/$defs/d_c9cdb9c5bf56"
@@ -10228,6 +10199,22 @@
       "required": ["count", "kind"],
       "type": "object"
     },
+    "shared#/$defs/d_b81e864082c3": {
+      "additionalProperties": false,
+      "properties": {
+        "applied": {
+          "const": false
+        },
+        "groups": {
+          "$ref": "shared#/$defs/d_5e9a0acaae5f"
+        },
+        "withoutGrant": {
+          "$ref": "shared#/$defs/d_10d7e8c4f7e7"
+        }
+      },
+      "required": ["applied", "groups", "withoutGrant"],
+      "type": "object"
+    },
     "shared#/$defs/d_b8bcfe49da2e": {
       "additionalProperties": false,
       "properties": {
@@ -10245,61 +10232,6 @@
         }
       },
       "required": ["atMs", "id", "reason"],
-      "type": "object"
-    },
-    "shared#/$defs/d_baf03a6630bd": {
-      "additionalProperties": false,
-      "properties": {
-        "gains": {
-          "items": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 400,
-          "minItems": 0,
-          "type": "array"
-        },
-        "group": {
-          "maxLength": 256,
-          "minLength": 1,
-          "type": "string"
-        },
-        "loses": {
-          "items": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 400,
-          "minItems": 0,
-          "type": "array"
-        }
-      },
-      "required": ["gains", "group", "loses"],
-      "type": "object"
-    },
-    "shared#/$defs/d_c27b48ca43b1": {
-      "additionalProperties": false,
-      "properties": {
-        "applied": {
-          "const": false
-        },
-        "groups": {
-          "$ref": "shared#/$defs/d_9073d3f8f5fb"
-        },
-        "withoutGrant": {
-          "items": {
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 20,
-          "minItems": 0,
-          "type": "array"
-        }
-      },
-      "required": ["applied", "groups", "withoutGrant"],
       "type": "object"
     },
     "shared#/$defs/d_c290f8e08c85": {
@@ -10334,6 +10266,18 @@
       "required": ["max", "median", "min"],
       "type": "object"
     },
+    "shared#/$defs/d_c550511c70b7": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string",
+        "x-jig-min-utf16": 1,
+        "x-jig-max-utf16": 256
+      },
+      "maxItems": 200,
+      "minItems": 0,
+      "type": "array"
+    },
     "shared#/$defs/d_c9cdb9c5bf56": {
       "anyOf": [
         {
@@ -10343,6 +10287,19 @@
           "$ref": "shared#/$defs/d_e76dd5f06946"
         }
       ]
+    },
+    "shared#/$defs/d_cad76d3097e2": {
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "$ref": "shared#/$defs/d_c550511c70b7"
+        },
+        "hostIds": {
+          "$ref": "shared#/$defs/d_c550511c70b7"
+        }
+      },
+      "required": ["groups", "hostIds"],
+      "type": "object"
     },
     "shared#/$defs/d_ccf506cd77c7": {
       "additionalProperties": false,
@@ -10459,6 +10416,34 @@
       },
       "type": "object"
     },
+    "shared#/$defs/d_dbff1df53f8a": {
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "$ref": "shared#/$defs/d_c550511c70b7"
+        },
+        "hostIds": {
+          "$ref": "shared#/$defs/d_c550511c70b7"
+        },
+        "status": {
+          "enum": ["active", "removed"]
+        },
+        "teamId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string",
+          "x-jig-min-utf16": 1,
+          "x-jig-max-utf16": 256
+        },
+        "teamRevision": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["groups", "hostIds", "status", "teamId", "teamRevision"],
+      "type": "object"
+    },
     "shared#/$defs/d_dfc1adf0becc": {
       "additionalProperties": false,
       "properties": {
@@ -10480,6 +10465,18 @@
       },
       "required": ["dispatcher", "harness", "plugins"],
       "type": "object"
+    },
+    "shared#/$defs/d_e2cea0375765": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 2,
+        "type": "string",
+        "x-jig-min-utf16": 3,
+        "x-jig-max-utf16": 256
+      },
+      "maxItems": 500,
+      "minItems": 0,
+      "type": "array"
     },
     "shared#/$defs/d_e53fe0ebdf6b": {
       "additionalProperties": false,
@@ -10517,15 +10514,17 @@
       },
       "type": "object"
     },
-    "shared#/$defs/d_e64697002112": {
-      "anyOf": [
-        {
-          "$ref": "shared#/$defs/d_a1b32ed8dd0f"
-        },
-        {
-          "$ref": "shared#/$defs/d_c27b48ca43b1"
-        }
-      ]
+    "shared#/$defs/d_e61592081ce8": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string",
+        "x-jig-min-utf16": 1,
+        "x-jig-max-utf16": 256
+      },
+      "maxItems": 400,
+      "minItems": 0,
+      "type": "array"
     },
     "shared#/$defs/d_e76dd5f06946": {
       "additionalProperties": false,
@@ -10543,6 +10542,19 @@
           "$ref": "shared#/$defs/d_40484b1f55ec"
         }
       },
+      "type": "object"
+    },
+    "shared#/$defs/d_e9cacabc67e7": {
+      "additionalProperties": false,
+      "properties": {
+        "applied": {
+          "const": true
+        },
+        "team": {
+          "$ref": "shared#/$defs/d_dbff1df53f8a"
+        }
+      },
+      "required": ["applied", "team"],
       "type": "object"
     },
     "shared#/$defs/d_ea82a88f80a0": {
@@ -10580,6 +10592,25 @@
           "$ref": "shared#/$defs/d_40484b1f55ec"
         }
       },
+      "type": "object"
+    },
+    "shared#/$defs/d_ee2968bafba0": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pageCursor": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string",
+          "x-jig-min-utf16": 1,
+          "x-jig-max-utf16": 4096
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "shared#/$defs/d_fd03fbaa582d": {
@@ -16686,7 +16717,9 @@
                           "items": {
                             "maxLength": 256,
                             "minLength": 2,
-                            "type": "string"
+                            "type": "string",
+                            "x-jig-min-utf16": 3,
+                            "x-jig-max-utf16": 256
                           },
                           "maxItems": 500,
                           "minItems": 1,
@@ -16894,14 +16927,7 @@
                     "type": "integer"
                   },
                   "covers": {
-                    "items": {
-                      "maxLength": 256,
-                      "minLength": 2,
-                      "type": "string"
-                    },
-                    "maxItems": 500,
-                    "minItems": 0,
-                    "type": "array"
+                    "$ref": "shared#/$defs/d_e2cea0375765"
                   },
                   "days": {
                     "anyOf": [
@@ -16948,7 +16974,9 @@
                         "repo": {
                           "maxLength": 256,
                           "minLength": 2,
-                          "type": "string"
+                          "type": "string",
+                          "x-jig-min-utf16": 3,
+                          "x-jig-max-utf16": 256
                         },
                         "totalTokens": {
                           "anyOf": [
@@ -17142,14 +17170,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "covers": {
-                    "items": {
-                      "maxLength": 256,
-                      "minLength": 2,
-                      "type": "string"
-                    },
-                    "maxItems": 500,
-                    "minItems": 0,
-                    "type": "array"
+                    "$ref": "shared#/$defs/d_e2cea0375765"
                   },
                   "cycleMedian": {
                     "anyOf": [
@@ -17410,14 +17431,18 @@
                         "label": {
                           "maxLength": 128,
                           "minLength": 1,
-                          "type": "string"
+                          "type": "string",
+                          "x-jig-min-utf16": 1,
+                          "x-jig-max-utf16": 128
                         },
                         "limitedBy": {
                           "anyOf": [
                             {
                               "maxLength": 64,
                               "minLength": 1,
-                              "type": "string"
+                              "type": "string",
+                              "x-jig-min-utf16": 1,
+                              "x-jig-max-utf16": 64
                             },
                             {
                               "type": "null"
@@ -17439,7 +17464,9 @@
                                   {
                                     "maxLength": 128,
                                     "minLength": 1,
-                                    "type": "string"
+                                    "type": "string",
+                                    "x-jig-min-utf16": 1,
+                                    "x-jig-max-utf16": 128
                                   },
                                   {
                                     "type": "null"
@@ -18337,7 +18364,9 @@
                             {
                               "maxLength": 256,
                               "minLength": 1,
-                              "type": "string"
+                              "type": "string",
+                              "x-jig-min-utf16": 1,
+                              "x-jig-max-utf16": 256
                             },
                             {
                               "type": "null"
@@ -18371,7 +18400,9 @@
                             {
                               "maxLength": 256,
                               "minLength": 1,
-                              "type": "string"
+                              "type": "string",
+                              "x-jig-min-utf16": 1,
+                              "x-jig-max-utf16": 256
                             },
                             {
                               "type": "null"
@@ -18499,7 +18530,9 @@
                     {
                       "maxLength": 256,
                       "minLength": 1,
-                      "type": "string"
+                      "type": "string",
+                      "x-jig-min-utf16": 1,
+                      "x-jig-max-utf16": 256
                     },
                     {
                       "type": "null"
@@ -18533,7 +18566,9 @@
                     {
                       "maxLength": 256,
                       "minLength": 1,
-                      "type": "string"
+                      "type": "string",
+                      "x-jig-min-utf16": 1,
+                      "x-jig-max-utf16": 256
                     },
                     {
                       "type": "null"
@@ -19286,7 +19321,9 @@
                           "items": {
                             "maxLength": 1000,
                             "minLength": 1,
-                            "type": "string"
+                            "type": "string",
+                            "x-jig-min-utf16": 1,
+                            "x-jig-max-utf16": 1000
                           },
                           "maxItems": 3,
                           "minItems": 1,
@@ -19295,7 +19332,9 @@
                         "repository": {
                           "maxLength": 256,
                           "minLength": 2,
-                          "type": "string"
+                          "type": "string",
+                          "x-jig-min-utf16": 3,
+                          "x-jig-max-utf16": 256
                         }
                       },
                       "required": ["held", "repository"],
@@ -19351,7 +19390,9 @@
                     "items": {
                       "maxLength": 1000,
                       "minLength": 1,
-                      "type": "string"
+                      "type": "string",
+                      "x-jig-min-utf16": 1,
+                      "x-jig-max-utf16": 1000
                     },
                     "maxItems": 100,
                     "minItems": 0,
@@ -19364,7 +19405,9 @@
                         "level": {
                           "maxLength": 1000,
                           "minLength": 1,
-                          "type": "string"
+                          "type": "string",
+                          "x-jig-min-utf16": 1,
+                          "x-jig-max-utf16": 1000
                         },
                         "objectives": {
                           "items": {
@@ -19381,7 +19424,9 @@
                               "name": {
                                 "maxLength": 1000,
                                 "minLength": 1,
-                                "type": "string"
+                                "type": "string",
+                                "x-jig-min-utf16": 1,
+                                "x-jig-max-utf16": 1000
                               },
                               "sharePercent": {
                                 "maximum": 100,
@@ -19394,14 +19439,7 @@
                                 "type": "integer"
                               },
                               "work": {
-                                "items": {
-                                  "maxLength": 256,
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
-                                "maxItems": 20,
-                                "minItems": 0,
-                                "type": "array"
+                                "$ref": "shared#/$defs/d_10d7e8c4f7e7"
                               }
                             },
                             "required": [
@@ -19418,14 +19456,7 @@
                           "type": "array"
                         },
                         "repositories": {
-                          "items": {
-                            "maxLength": 256,
-                            "minLength": 2,
-                            "type": "string"
-                          },
-                          "maxItems": 500,
-                          "minItems": 0,
-                          "type": "array"
+                          "$ref": "shared#/$defs/d_e2cea0375765"
                         },
                         "revision": {
                           "maximum": 9007199254740991,
@@ -19435,7 +19466,9 @@
                         "scope": {
                           "maxLength": 1000,
                           "minLength": 1,
-                          "type": "string"
+                          "type": "string",
+                          "x-jig-min-utf16": 1,
+                          "x-jig-max-utf16": 1000
                         }
                       },
                       "required": [
@@ -19816,7 +19849,7 @@
                 "const": "teams.create"
               },
               "payload": {
-                "$ref": "shared#/$defs/d_e64697002112"
+                "$ref": "shared#/$defs/d_91572dcc284b"
               },
               "replyTo": {
                 "pattern": "^[A-Za-z0-9._:-]{1,128}$",
@@ -19858,7 +19891,7 @@
               "const": "teams.history"
             },
             "payload": {
-              "$ref": "shared#/$defs/d_252fd6c5b295"
+              "$ref": "shared#/$defs/d_ee2968bafba0"
             },
             "v": {
               "const": 1
@@ -19895,7 +19928,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "after": {
-                          "$ref": "shared#/$defs/d_46ea6fe1cb6d"
+                          "$ref": "shared#/$defs/d_8b2db75c8119"
                         },
                         "atMs": {
                           "maximum": 9007199254740991,
@@ -19903,7 +19936,7 @@
                           "type": "integer"
                         },
                         "before": {
-                          "$ref": "shared#/$defs/d_46ea6fe1cb6d"
+                          "$ref": "shared#/$defs/d_8b2db75c8119"
                         },
                         "by": {
                           "anyOf": [
@@ -19915,12 +19948,16 @@
                                     "principalId": {
                                       "maxLength": 512,
                                       "minLength": 1,
-                                      "type": "string"
+                                      "type": "string",
+                                      "x-jig-min-utf16": 1,
+                                      "x-jig-max-utf16": 512
                                     },
                                     "tokenId": {
                                       "maxLength": 128,
                                       "minLength": 1,
-                                      "type": "string"
+                                      "type": "string",
+                                      "x-jig-min-utf16": 1,
+                                      "x-jig-max-utf16": 128
                                     }
                                   },
                                   "required": ["principalId", "tokenId"],
@@ -19932,7 +19969,9 @@
                                     "administrator": {
                                       "maxLength": 512,
                                       "minLength": 1,
-                                      "type": "string"
+                                      "type": "string",
+                                      "x-jig-min-utf16": 1,
+                                      "x-jig-max-utf16": 512
                                     }
                                   },
                                   "required": ["administrator"],
@@ -19951,7 +19990,9 @@
                         "teamId": {
                           "maxLength": 256,
                           "minLength": 1,
-                          "type": "string"
+                          "type": "string",
+                          "x-jig-min-utf16": 1,
+                          "x-jig-max-utf16": 256
                         },
                         "teamRevision": {
                           "maximum": 9007199254740991,
@@ -19979,7 +20020,9 @@
                       {
                         "maxLength": 4096,
                         "minLength": 1,
-                        "type": "string"
+                        "type": "string",
+                        "x-jig-min-utf16": 1,
+                        "x-jig-max-utf16": 4096
                       },
                       {
                         "type": "null"
@@ -20030,7 +20073,7 @@
               "const": "teams.list"
             },
             "payload": {
-              "$ref": "shared#/$defs/d_252fd6c5b295"
+              "$ref": "shared#/$defs/d_ee2968bafba0"
             },
             "v": {
               "const": 1
@@ -20067,7 +20110,9 @@
                       {
                         "maxLength": 4096,
                         "minLength": 1,
-                        "type": "string"
+                        "type": "string",
+                        "x-jig-min-utf16": 1,
+                        "x-jig-max-utf16": 4096
                       },
                       {
                         "type": "null"
@@ -20081,19 +20126,14 @@
                           "additionalProperties": false,
                           "properties": {
                             "hostIds": {
-                              "items": {
-                                "maxLength": 256,
-                                "minLength": 1,
-                                "type": "string"
-                              },
-                              "maxItems": 200,
-                              "minItems": 0,
-                              "type": "array"
+                              "$ref": "shared#/$defs/d_c550511c70b7"
                             },
                             "teamId": {
                               "maxLength": 256,
                               "minLength": 1,
-                              "type": "string"
+                              "type": "string",
+                              "x-jig-min-utf16": 1,
+                              "x-jig-max-utf16": 256
                             }
                           },
                           "required": ["hostIds", "teamId"],
@@ -20103,24 +20143,10 @@
                           "additionalProperties": false,
                           "properties": {
                             "groups": {
-                              "items": {
-                                "maxLength": 256,
-                                "minLength": 1,
-                                "type": "string"
-                              },
-                              "maxItems": 200,
-                              "minItems": 0,
-                              "type": "array"
+                              "$ref": "shared#/$defs/d_c550511c70b7"
                             },
                             "hostIds": {
-                              "items": {
-                                "maxLength": 256,
-                                "minLength": 1,
-                                "type": "string"
-                              },
-                              "maxItems": 200,
-                              "minItems": 0,
-                              "type": "array"
+                              "$ref": "shared#/$defs/d_c550511c70b7"
                             },
                             "status": {
                               "const": "active"
@@ -20128,7 +20154,9 @@
                             "teamId": {
                               "maxLength": 256,
                               "minLength": 1,
-                              "type": "string"
+                              "type": "string",
+                              "x-jig-min-utf16": 1,
+                              "x-jig-max-utf16": 256
                             },
                             "teamRevision": {
                               "maximum": 9007199254740991,
@@ -20154,7 +20182,9 @@
                             "teamId": {
                               "maxLength": 256,
                               "minLength": 1,
-                              "type": "string"
+                              "type": "string",
+                              "x-jig-min-utf16": 1,
+                              "x-jig-max-utf16": 256
                             },
                             "teamRevision": {
                               "maximum": 9007199254740991,
@@ -20265,7 +20295,7 @@
                 "const": "teams.remove"
               },
               "payload": {
-                "$ref": "shared#/$defs/d_e64697002112"
+                "$ref": "shared#/$defs/d_91572dcc284b"
               },
               "replyTo": {
                 "pattern": "^[A-Za-z0-9._:-]{1,128}$",
@@ -20382,7 +20412,7 @@
                 "const": "teams.replace"
               },
               "payload": {
-                "$ref": "shared#/$defs/d_e64697002112"
+                "$ref": "shared#/$defs/d_91572dcc284b"
               },
               "replyTo": {
                 "pattern": "^[A-Za-z0-9._:-]{1,128}$",
@@ -21015,7 +21045,9 @@
                 "workId": {
                   "maxLength": 256,
                   "minLength": 1,
-                  "type": "string"
+                  "type": "string",
+                  "x-jig-min-utf16": 1,
+                  "x-jig-max-utf16": 256
                 }
               },
               "required": ["workId"],
@@ -21052,14 +21084,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "covers": {
-                    "items": {
-                      "maxLength": 256,
-                      "minLength": 2,
-                      "type": "string"
-                    },
-                    "maxItems": 500,
-                    "minItems": 0,
-                    "type": "array"
+                    "$ref": "shared#/$defs/d_e2cea0375765"
                   },
                   "grantExpiresAtMs": {
                     "maximum": 9007199254740991,
@@ -21180,7 +21205,9 @@
                   "workId": {
                     "maxLength": 256,
                     "minLength": 1,
-                    "type": "string"
+                    "type": "string",
+                    "x-jig-min-utf16": 1,
+                    "x-jig-max-utf16": 256
                   }
                 },
                 "required": [

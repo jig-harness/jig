@@ -28,6 +28,22 @@ const USAGE =
   "usage: bun tools/design/hub-compat/record.ts --id <release-id> [--date <YYYY-MM-DD>] [--kind release|baseline] [--commit <rev>] [--out-dir <dir>] [--force]";
 
 const ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const SAFE_REV_RE = /^[A-Za-z0-9._/^~@{}:-]+$/;
+
+function assertSafeGitRev(rev: string): void {
+  if (rev.startsWith("-") || !SAFE_REV_RE.test(rev)) {
+    throw new HubCompatError(`invalid git revision "${rev}"`);
+  }
+}
+
+function assertCleanWorkingTree(root: string): void {
+  const status = gitOutput(root, ["status", "--porcelain"]);
+  if (status.length > 0) {
+    throw new HubCompatError(
+      "working tree has uncommitted changes; commit them first or pass --commit <rev> so the stored copy matches its recorded SHA",
+    );
+  }
+}
 
 export interface RecordOptions {
   readonly id: string;
@@ -38,13 +54,14 @@ export interface RecordOptions {
   readonly force?: boolean;
 }
 
-function formatJsonFile(root: string, filePath: string): void {
-  const manifest = Bun.resolveSync("@biomejs/biome/package.json", root);
+function formatJsonFile(filePath: string): void {
+  const toolRoot = resolve(import.meta.dir, "..", "..", "..");
+  const manifest = Bun.resolveSync("@biomejs/biome/package.json", toolRoot);
   const bin = join(dirname(manifest), "bin", "biome");
   const run = spawnSync(
     process.execPath,
     [bin, "format", "--write", filePath],
-    { cwd: root, encoding: "utf8", timeout: 30_000 },
+    { cwd: toolRoot, encoding: "utf8", timeout: 30_000 },
   );
   if (run.error !== undefined || run.status !== 0) {
     throw new HubCompatError(
@@ -67,12 +84,15 @@ function gitOutput(root: string, args: string[]): string {
 }
 
 function commitInfo(root: string, rev: string): { sha: string; date: string } {
+  assertSafeGitRev(rev);
   const out = gitOutput(root, [
     "show",
     "-s",
     "--format=%H%n%cd",
     "--date=format-local:%Y-%m-%d",
+    "--end-of-options",
     rev,
+    "--",
   ]);
   const [sha, date] = out.split("\n");
   if (!sha || !date) {
@@ -85,6 +105,7 @@ function commitUtcDate(
   root: string,
   rev: string,
 ): { sha: string; date: string } {
+  assertSafeGitRev(rev);
   const run = spawnSync(
     GIT,
     [
@@ -94,7 +115,9 @@ function commitUtcDate(
       "-s",
       "--format=%H%n%cd",
       "--date=format-local:%Y-%m-%d",
+      "--end-of-options",
       rev,
+      "--",
     ],
     { encoding: "utf8", timeout: 60_000, env: { ...process.env, TZ: "UTC" } },
   );
@@ -106,55 +129,101 @@ function commitUtcDate(
   return { sha, date };
 }
 
+function runWorktreeExtractor(
+  root: string,
+  wtDir: string,
+  rev: string,
+  meta: { id: string; kind: SnapshotKind; commit: string; releasedAt: string },
+): ContractSnapshot {
+  const helperPath = join(import.meta.dir, "extract-from-worktree.ts");
+  const run = spawnSync(
+    process.execPath,
+    [
+      helperPath,
+      "--worktree",
+      wtDir,
+      "--id",
+      meta.id,
+      "--kind",
+      meta.kind,
+      "--commit",
+      meta.commit,
+      "--date",
+      meta.releasedAt,
+    ],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 120_000,
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+  if (run.error !== undefined || run.status !== 0) {
+    const detail =
+      run.error?.message ?? (run.stderr || `exit ${run.status}`).trim();
+    throw new HubCompatError(
+      `extracting contract from commit ${rev} failed: ${detail}`,
+    );
+  }
+  const validated = validateSnapshot(JSON.parse(run.stdout), `commit ${rev}`);
+  if (validated.snapshot === undefined) {
+    throw new HubCompatError(
+      validated.error ?? `invalid snapshot from commit ${rev}`,
+    );
+  }
+  return validated.snapshot;
+}
+
+function linkNodeModules(root: string, wtDir: string): void {
+  const rootNodeModules = join(root, "node_modules");
+  const wtNodeModules = join(wtDir, "node_modules");
+  if (existsSync(rootNodeModules) && !existsSync(wtNodeModules)) {
+    symlinkSync(rootNodeModules, wtNodeModules, "dir");
+  }
+}
+
+function prepareWorktreeProtocol(wtDir: string, rev: string): void {
+  const genScript = join(
+    wtDir,
+    "packages",
+    "protocol",
+    "scripts",
+    "generate.ts",
+  );
+  const genEntry = join(
+    wtDir,
+    "packages",
+    "protocol",
+    "generated",
+    "contract",
+    "index.ts",
+  );
+  if (!existsSync(genScript) || existsSync(genEntry)) return;
+  const run = spawnSync(process.execPath, [genScript], {
+    cwd: join(wtDir, "packages", "protocol"),
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  if (run.error !== undefined || run.status !== 0) {
+    const detail =
+      run.error?.message ?? (run.stderr || `exit ${run.status}`).trim();
+    throw new HubCompatError(
+      `generating protocol artifacts in worktree for ${rev} failed: ${detail}`,
+    );
+  }
+}
+
 function extractFromGitCommit(
   root: string,
   rev: string,
   meta: { id: string; kind: SnapshotKind; commit: string; releasedAt: string },
 ): ContractSnapshot {
   const wtDir = mkdtempSync(join(tmpdir(), "jig-hub-compat-git-"));
-  const helperPath = join(import.meta.dir, "extract-from-worktree.ts");
   try {
     gitOutput(root, ["worktree", "add", "--detach", wtDir, rev]);
-    const rootNodeModules = join(root, "node_modules");
-    const wtNodeModules = join(wtDir, "node_modules");
-    if (existsSync(rootNodeModules) && !existsSync(wtNodeModules)) {
-      symlinkSync(rootNodeModules, wtNodeModules, "dir");
-    }
-    const run = spawnSync(
-      process.execPath,
-      [
-        helperPath,
-        "--worktree",
-        wtDir,
-        "--id",
-        meta.id,
-        "--kind",
-        meta.kind,
-        "--commit",
-        meta.commit,
-        "--date",
-        meta.releasedAt,
-      ],
-      {
-        cwd: root,
-        encoding: "utf8",
-        timeout: 120_000,
-        maxBuffer: 64 * 1024 * 1024,
-      },
-    );
-    if (run.error !== undefined || run.status !== 0) {
-      throw new HubCompatError(
-        `extracting contract from commit ${rev} failed: ${run.error?.message ?? (run.stderr || `exit ${run.status}`).trim()}`,
-      );
-    }
-    const parsed: unknown = JSON.parse(run.stdout);
-    const validated = validateSnapshot(parsed, `commit ${rev}`);
-    if (validated.snapshot === undefined) {
-      throw new HubCompatError(
-        validated.error ?? `invalid snapshot from commit ${rev}`,
-      );
-    }
-    return validated.snapshot;
+    linkNodeModules(root, wtDir);
+    prepareWorktreeProtocol(wtDir, rev);
+    return runWorktreeExtractor(root, wtDir, rev, meta);
   } finally {
     spawnSync(GIT, ["-C", root, "worktree", "remove", "--force", wtDir], {
       encoding: "utf8",
@@ -175,6 +244,7 @@ export function recordReleaseSnapshot(
     );
   }
   const kind: SnapshotKind = options.kind ?? "release";
+  if (options.commit === undefined) assertCleanWorkingTree(root);
   const rev = options.commit ?? "HEAD";
   const info = commitUtcDate(root, rev);
   const releasedAt =
@@ -203,11 +273,13 @@ export function recordReleaseSnapshot(
 
   mkdirSync(outDir, { recursive: true });
   writeFileSync(outPath, `${JSON.stringify(snapshot, null, 2)}\n`);
-  formatJsonFile(root, outPath);
+  formatJsonFile(outPath);
   return { path: outPath, snapshot };
 }
 
-function main(): number {
+function parseRecordCli():
+  | { root: string; options: RecordOptions }
+  | undefined {
   const { values } = strictOptions(
     {
       args: process.argv.slice(2),
@@ -225,24 +297,32 @@ function main(): number {
   );
   if (!values.id) {
     console.error(`missing --id\n${USAGE}`);
-    return 2;
+    return undefined;
   }
   const kind = values.kind ?? "release";
   if (kind !== "release" && kind !== "baseline") {
     console.error(`--kind must be "release" or "baseline"\n${USAGE}`);
-    return 2;
+    return undefined;
   }
-  const root = resolve(values.root ?? join(import.meta.dir, "..", "..", ".."));
-  const { path, snapshot } = recordReleaseSnapshot(root, {
-    id: values.id,
-    kind,
-    ...(values.date !== undefined ? { releasedAt: values.date } : {}),
-    ...(values.commit !== undefined ? { commit: values.commit } : {}),
-    ...(values["out-dir"] !== undefined
-      ? { outDir: resolve(values["out-dir"]) }
-      : {}),
-    ...(values.force !== undefined ? { force: values.force } : {}),
-  });
+  return {
+    root: resolve(values.root ?? join(import.meta.dir, "..", "..", "..")),
+    options: {
+      id: values.id,
+      kind,
+      ...(values.date !== undefined ? { releasedAt: values.date } : {}),
+      ...(values.commit !== undefined ? { commit: values.commit } : {}),
+      ...(values["out-dir"] !== undefined
+        ? { outDir: resolve(values["out-dir"]) }
+        : {}),
+      ...(values.force !== undefined ? { force: values.force } : {}),
+    },
+  };
+}
+
+function main(): number {
+  const parsed = parseRecordCli();
+  if (parsed === undefined) return 2;
+  const { path, snapshot } = recordReleaseSnapshot(parsed.root, parsed.options);
   console.log(
     `hub-compat: stored ${snapshot.kind} ${snapshot.id} (${snapshot.releasedAt}, ${snapshot.commit.slice(0, 10)}) — ${Object.keys(snapshot.routes).length} routes, ${Object.keys(snapshot.definitions).length} defs -> ${path}`,
   );

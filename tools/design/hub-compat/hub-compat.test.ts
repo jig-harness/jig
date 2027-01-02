@@ -513,6 +513,7 @@ test("AC6: recordReleaseSnapshot writes a valid release copy and checkHubCompati
       id: "hub-v0.500.0",
       kind: "release",
       releasedAt: "2027-02-01",
+      commit: "HEAD",
       outDir: join(compatDir, "releases"),
     });
     expect(written.path).toEndWith("hub-v0.500.0.json");
@@ -533,6 +534,7 @@ test("AC6: recordReleaseSnapshot writes a valid release copy and checkHubCompati
         id: "hub-v0.500.0",
         kind: "release",
         releasedAt: "2027-02-01",
+        commit: "HEAD",
         outDir: join(compatDir, "releases"),
       }),
     ).toThrow(/already exists/i);
@@ -570,12 +572,39 @@ test("AC4: current contract covers every mounted machine route and passes agains
   expect(routeKeys.has("task.list@v1")).toBe(false);
   expect(routeKeys.has("health.caching@v1")).toBe(false);
 
-  // Baseline from 5f77882da9 exists and passes on main with declared additions.
-  const report = checkHubCompatibility(REPO_ROOT, {
+  // Live repository passes with at least one active stored copy (baseline or release).
+  const live = checkHubCompatibility(REPO_ROOT, {
     today: Temporal.PlainDate.from("2027-01-02"),
   });
-  expect(report.failures).toEqual([]);
-  expect(report.comparedReleases).toEqual(["5f77882da9"]);
+  expect(live.failures).toEqual([]);
+  expect(live.comparedReleases.length).toBeGreaterThanOrEqual(1);
+
+  // Fixture pinning baseline 5f77882da9 stays green even after future releases are recorded.
+  const fixtureDir = mkdtempSync(join(tmpdir(), "jig-hub-compat-ac4-"));
+  try {
+    const compatDir = join(fixtureDir, "compat");
+    mkdirSync(join(compatDir, "releases"), { recursive: true });
+    const repoCompat = join(REPO_ROOT, "packages", "protocol", "compatibility");
+    writeFileSync(
+      join(compatDir, "releases", "baseline-5f77882da9.json"),
+      readFileSync(
+        join(repoCompat, "releases", "baseline-5f77882da9.json"),
+        "utf8",
+      ),
+    );
+    writeFileSync(
+      join(compatDir, "declared-additions.json"),
+      readFileSync(join(repoCompat, "declared-additions.json"), "utf8"),
+    );
+    const report = checkHubCompatibility(REPO_ROOT, {
+      compatDir,
+      today: Temporal.PlainDate.from("2027-01-02"),
+    });
+    expect(report.failures).toEqual([]);
+    expect(report.comparedReleases).toEqual(["5f77882da9"]);
+  } finally {
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
 });
 
 // --- Declaration validation ---
@@ -871,6 +900,8 @@ test("AC6 CLI: bun tools/design/hub-compat/record.ts stores a new release copy",
         "hub-v0.501.0",
         "--date",
         "2027-02-10",
+        "--commit",
+        "HEAD",
         "--out-dir",
         outDir,
       ],

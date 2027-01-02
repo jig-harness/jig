@@ -745,11 +745,13 @@ what the hub sends on an existing message version:
    version `v`, keeping the earlier version unchanged).
 2. Gate the hub so it sends the addition only to machines that announced they
    understand it—through a new message version, a named sign-in capability
-   (registered in `SIGN_IN_CAPABILITIES` in `packages/protocol/src/contract/opt-in.ts`
-   or `viewerCapability`), or an opt-in request header (exported as `*_HEADER`
-   from `packages/protocol/src/`). The check refuses a declaration whose gate
-   does not exist in the current contract, whose gate an active older copy
-   already knows, or that matches no difference against any active copy.
+   (registered in `SIGN_IN_CAPABILITIES` in `packages/protocol/src/contract/opt-in.ts`),
+   or an opt-in request header (exported as `*_HEADER` from `packages/protocol/src/`).
+   The check refuses a declaration whose gate does not exist in the current
+   contract, whose gate an active older copy already knows (including headers
+   already read by the hub or sent by older clients), or that matches no
+   difference against any stored copy. Entries needed only by inactive/lapsed
+   copies print a cleanup note rather than failing builds by the calendar.
 3. Declare the addition in
    [`packages/protocol/compatibility/declared-additions.json`](../../packages/protocol/compatibility/declared-additions.json).
 

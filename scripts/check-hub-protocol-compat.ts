@@ -7,13 +7,22 @@
 import { resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { couldNotCheck } from "../lib/findings.ts";
-import { checkHubCompatibility } from "../tools/design/hub-compat/check.ts";
 
 const RULE = "hub-protocol-compat";
 
-export function checkHubProtocolCompat(root = "."): number {
-  let report: ReturnType<typeof checkHubCompatibility>;
+export async function checkHubProtocolCompat(root = "."): Promise<number> {
+  let report: {
+    comparedReleases: readonly string[];
+    skippedReleases: readonly string[];
+    failures: readonly string[];
+    notes: readonly string[];
+  };
   try {
+    // Load lazily so importing scripts/gates.ts on a fresh checkout succeeds
+    // before the protocol-generation stage creates packages/protocol/generated/.
+    const { checkHubCompatibility } = await import(
+      "../tools/design/hub-compat/check.ts"
+    );
     report = checkHubCompatibility(resolve(root));
   } catch (error) {
     return couldNotCheck(
@@ -25,6 +34,7 @@ export function checkHubProtocolCompat(root = "."): number {
     for (const failure of report.failures) console.error(`${RULE}: ${failure}`);
     return 1;
   }
+  for (const note of report.notes) console.log(`${RULE}: note: ${note}`);
   console.log(
     `${RULE}: OK — compared against [${report.comparedReleases.join(", ") || "none"}]` +
       (report.skippedReleases.length > 0

@@ -795,6 +795,23 @@ make, use the entry's term instead.
   pipeline spends, each with its measurement before and after and its
   *reopen condition*. M13's cost-ledger check fails an entry that lacks
   them or whose after-measurement is past its due date.
+- <a id="release-copy"></a>**Release copy** — a stored, self-contained JSON
+  snapshot of the hosted hub's machine-facing wire contract captured from a
+  released git commit (under `packages/protocol/compatibility/releases/`).
+  The hub compatibility gate compares the current contract against every
+  release copy inside the 8-week compatibility window (or the initial baseline
+  copy until the first release replaces it). See
+  [ADR-0040](docs/adr/ADR-0040-a-hub-works-with-older-machines.md).
+- <a id="gated-addition"></a>**Gated addition** — a new field, enum value, or
+  union variant in a hub-to-machine message that the hub sends only to callers
+  that opted in through a sign-in capability, a new message version, or an
+  opt-in request header unknown to older releases in the 8-week window.
+- <a id="declared-addition"></a>**Declared addition** — an entry in
+  `packages/protocol/compatibility/declared-additions.json` recording a
+  *gated addition* so the hub compatibility gate verifies its gate exists in
+  the current contract, is absent from active older *release copies*, and
+  still matches a real wire difference. See
+  [hub protocol compatibility](design/hub-protocol/README.md#compatibility-across-releases).
 
 ## Process
 

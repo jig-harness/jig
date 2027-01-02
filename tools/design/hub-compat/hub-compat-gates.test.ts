@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,6 +12,7 @@ import { join } from "node:path";
 import { checkHubCompatibility } from "./check.ts";
 import { compareSnapshots } from "./compare.ts";
 import { parseDeclarations } from "./declarations.ts";
+import { recordReleaseSnapshot } from "./record.ts";
 import type {
   ContractSnapshot,
   DeclaredAddition,
@@ -328,4 +330,212 @@ test("declaration that matches no difference against any active release fails as
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("nodes combining oneOf/anyOf with sibling keywords still compare properties, required, additionalProperties and dependentSchemas", () => {
+  const baseNode: JsonSchema = {
+    type: "object",
+    additionalProperties: false,
+    required: ["id", "offset"],
+    properties: {
+      id: { type: "string" },
+      offset: { type: "integer", minimum: 0 },
+    },
+    dependentSchemas: {
+      offset: { type: "object" },
+    },
+    oneOf: [
+      { properties: { offset: { const: 0 } } },
+      { properties: { offset: { type: "integer", minimum: 1 } } },
+    ],
+  };
+  const makeCombined = (
+    reqNode: JsonSchema,
+    repNode: JsonSchema,
+  ): ContractSnapshot => ({
+    schemaVersion: 1,
+    id: "v1",
+    kind: "release",
+    commit: "a".repeat(40),
+    releasedAt: "2027-01-01",
+    gates: { capabilities: [], headers: [], versions: { "work.assign": [1] } },
+    definitions: {},
+    routes: {
+      "work.assign@v1": {
+        name: "work.assign",
+        version: 1,
+        audiences: ["host"],
+        endpoints: [
+          {
+            method: "POST",
+            path: "/v1/work/assign",
+            listener: "host",
+            direction: "client-to-hub",
+          },
+        ],
+        request: { kind: "work.assign", schema: reqNode },
+        replies: [{ kind: "work.assign", schema: repNode }],
+        deliveries: [],
+      },
+    },
+  });
+  const before = makeCombined(baseNode, baseNode);
+  const brokenReq: JsonSchema = {
+    ...baseNode,
+    required: ["id", "offset", "extra"],
+    properties: {
+      ...(baseNode.properties as Record<string, JsonSchema>),
+      extra: { type: "string" },
+    },
+    dependentSchemas: { offset: { type: "object", required: ["id"] } },
+  };
+  const brokenRep: JsonSchema = {
+    ...baseNode,
+    additionalProperties: true,
+    required: ["offset"],
+    properties: {
+      offset: { type: "integer", minimum: 0 },
+      undeclared: { type: "string" },
+    },
+  };
+  const findings = compareSnapshots(
+    before,
+    makeCombined(brokenReq, brokenRep),
+    [],
+  );
+  const reqPaths = findings
+    .filter((f) => f.direction === "machine-to-hub")
+    .map((f) => `${f.path}:${f.problem}`);
+  const repPaths = findings
+    .filter((f) => f.direction === "hub-to-machine")
+    .map((f) => `${f.path}:${f.problem}`);
+  expect(reqPaths.some((s) => s.includes("$.extra"))).toBe(true);
+  expect(reqPaths.some((s) => s.includes("dependentSchemas"))).toBe(true);
+  expect(repPaths.some((s) => s.includes("$.id"))).toBe(true);
+  expect(repPaths.some((s) => s.includes("$.undeclared"))).toBe(true);
+  expect(repPaths.some((s) => s.includes("additionalProperties"))).toBe(true);
+});
+
+test("extract-from-worktree fails loudly when BESIDE_ROUTES, TOKEN_ONLY_ROUTES, or required header modules are missing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-compat-bad-wt-"));
+  const runExtractor = () =>
+    spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dir, "extract-from-worktree.ts"),
+        "--worktree",
+        dir,
+        "--id",
+        "bad",
+        "--kind",
+        "release",
+        "--commit",
+        "a".repeat(40),
+        "--date",
+        "2027-01-02",
+      ],
+      { encoding: "utf8", timeout: 15_000 },
+    );
+  try {
+    mkdirSync(join(dir, "packages", "protocol", "src", "contract"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(dir, "packages", "protocol", "src", "contract", "index.ts"),
+      "export const DOCUMENTS = []; export const registry = { operations: [] };\n",
+    );
+    writeFileSync(
+      join(dir, "packages", "protocol", "src", "token-calls.ts"),
+      "export const NOT_ROUTES = {};\n",
+    );
+    writeFileSync(
+      join(dir, "packages", "protocol", "src", "host-beside-routes.ts"),
+      "export const HOST_BESIDE_ROUTES = []; export const HOST_HELLO_V2_SPEC = { installedSchema: () => ({}), rolloutSchema: () => ({}) };\n",
+    );
+    // 1. Missing opt-in.ts / entry.ts fails loudly.
+    const noOptIn = runExtractor();
+    expect(noOptIn.status).not.toBe(0);
+    expect(noOptIn.stderr).toContain("opt-in.ts");
+
+    // 2. With opt-in.ts present, missing hub/client header sources fail loudly.
+    writeFileSync(
+      join(dir, "packages", "protocol", "src", "contract", "opt-in.ts"),
+      "export const SIGN_IN_CAPABILITIES = [];\n",
+    );
+    const noHeaders = runExtractor();
+    expect(noHeaders.status).not.toBe(0);
+    expect(noHeaders.stderr).toContain("missing required header source file");
+
+    // 3. With hub/client header sources present, missing BESIDE_ROUTES fails loudly.
+    mkdirSync(join(dir, "packages", "hub", "src", "server"), {
+      recursive: true,
+    });
+    mkdirSync(join(dir, "packages", "harness", "src", "hub"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(dir, "packages", "hub", "src", "server", "dispatch.ts"),
+      "export const H = 'x-jig-test';\n",
+    );
+    writeFileSync(
+      join(dir, "packages", "harness", "src", "hub", "client.ts"),
+      "export const C = 'x-jig-test';\n",
+    );
+    const noBeside = runExtractor();
+    expect(noBeside.status).not.toBe(0);
+    expect(noBeside.stderr).toContain("missing required export BESIDE_ROUTES");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("recordReleaseSnapshot refuses a dirty working tree when --commit is omitted and rejects option-like --commit values", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-compat-dirty-"));
+  const outDir = join(dir, "out");
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: dir });
+    spawnSync("git", ["config", "user.email", "test@example.com"], {
+      cwd: dir,
+    });
+    spawnSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    writeFileSync(join(dir, "file.txt"), "clean\n");
+    spawnSync("git", ["add", "file.txt"], { cwd: dir });
+    spawnSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+    writeFileSync(join(dir, "file.txt"), "dirty\n");
+
+    expect(() =>
+      recordReleaseSnapshot(dir, {
+        id: "hub-v0.500.0",
+        releasedAt: "2027-01-02",
+        outDir,
+      }),
+    ).toThrow(/uncommitted|dirty/i);
+
+    expect(() =>
+      recordReleaseSnapshot(dir, {
+        id: "hub-v0.500.0",
+        releasedAt: "2027-01-02",
+        commit: "--exec=id",
+        outDir,
+      }),
+    ).toThrow(/invalid git revision/i);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("packages/hub dispatch imports REVIEW_LOGINS_HEADER instead of hardcoding the literal", () => {
+  const dispatch = readFileSync(
+    join(REPO_ROOT, "packages", "hub", "src", "server", "dispatch.ts"),
+    "utf8",
+  );
+  expect(dispatch).toContain("REVIEW_LOGINS_HEADER");
+  expect(dispatch).not.toContain('"x-jig-review-logins"');
+});
+
+test("GLOSSARY.md defines declared addition, gated addition, and release copy", () => {
+  const glossary = readFileSync(join(REPO_ROOT, "GLOSSARY.md"), "utf8");
+  expect(glossary).toContain("**Declared addition**");
+  expect(glossary).toContain("**Gated addition**");
+  expect(glossary).toContain("**Release copy**");
 });
