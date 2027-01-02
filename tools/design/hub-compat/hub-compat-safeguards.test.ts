@@ -298,6 +298,8 @@ test("W4: header collector reads protocol, dispatch.ts, and client.ts and refuse
     mkdirSync(join(dir, "packages", "harness", "src", "hub"), {
       recursive: true,
     });
+    mkdirSync(join(dir, "packages", "dispatcher", "src"), { recursive: true });
+    mkdirSync(join(dir, "packages", "integration", "src"), { recursive: true });
     writeFileSync(
       join(dir, "packages", "protocol", "src", "custom.ts"),
       'export const CUSTOM_HEADER = "x-jig-only-proto";\n',

@@ -1,26 +1,40 @@
 #!/usr/bin/env bun
 // Scope: checks the current hub-machine wire contract against every active
 // stored release copy inside the 8-week window (or the baseline copy until the
-// first release replaces it).
+// first published release replaces it).
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { cli, strictOptions } from "../../../lib/cli.ts";
+import { verifyAgainstProtectedBase } from "./base-guard.ts";
 import { compareSnapshots, formatFinding } from "./compare.ts";
 import { declarationKey, loadDeclarations } from "./declarations.ts";
-import { extractCurrentSnapshot } from "./snapshot.ts";
+import { extractCurrentSnapshot, type SnapshotMeta } from "./snapshot.ts";
 import type {
   CompatibilityReport,
   CompatFinding,
   ContractSnapshot,
   DeclaredAddition,
 } from "./types.ts";
-import { activeSnapshots, loadSnapshots, parsePlainDate } from "./window.ts";
+import {
+  activeSnapshots,
+  hasOnlyFutureSnapshots,
+  loadSnapshots,
+  parsePlainDate,
+} from "./window.ts";
+import {
+  CHECKOUT_ROOT,
+  extractSnapshotFromWorktree,
+  sameCheckoutRoot,
+} from "./worktree-extract.ts";
 
 const USAGE =
-  "usage: bun tools/design/hub-compat/check.ts [--root <dir>] [--compat-dir <dir>] [--date <YYYY-MM-DD>]";
+  "usage: bun tools/design/hub-compat/check.ts [--root <dir>] [--compat-dir <dir>] [--date <YYYY-MM-DD>] [--base <rev>]";
 
 export interface CheckOptions {
   readonly compatDir?: string;
   readonly today?: Temporal.PlainDate;
+  readonly baseRef?: string;
+  readonly env?: Record<string, string | undefined>;
 }
 
 function classifyUnusedDeclarations(
@@ -55,29 +69,100 @@ function classifyUnusedDeclarations(
   return { unusedErrors, notes };
 }
 
+function extractSnapshotForRoot(
+  resolvedRoot: string,
+  meta: SnapshotMeta,
+): ContractSnapshot {
+  if (sameCheckoutRoot(resolvedRoot, CHECKOUT_ROOT)) {
+    return extractCurrentSnapshot(meta, resolvedRoot);
+  }
+  return extractSnapshotFromWorktree(
+    CHECKOUT_ROOT,
+    resolvedRoot,
+    `root ${resolvedRoot}`,
+    meta,
+  );
+}
+
+function mergeEnforcedSnapshots(
+  enforcedBase: readonly ContractSnapshot[],
+  candidateActive: readonly ContractSnapshot[],
+): ContractSnapshot[] {
+  const byId = new Map<string, ContractSnapshot>();
+  for (const snap of enforcedBase) byId.set(snap.id, snap);
+  for (const snap of candidateActive) {
+    if (!byId.has(snap.id)) byId.set(snap.id, snap);
+  }
+  return [...byId.values()];
+}
+
 export function checkHubCompatibility(
   root: string,
   options: CheckOptions = {},
 ): CompatibilityReport {
+  const resolvedRoot = resolve(root);
   const today = options.today ?? Temporal.Now.plainDateISO("UTC");
   const compatDir =
-    options.compatDir ?? join(root, "packages", "protocol", "compatibility");
+    options.compatDir ??
+    join(resolvedRoot, "packages", "protocol", "compatibility");
   const releasesDir = join(compatDir, "releases");
   const declarationsFile = join(compatDir, "declared-additions.json");
 
-  const current = extractCurrentSnapshot({
+  const { snapshots, errors: loadedSnapshotErrors } =
+    loadSnapshots(releasesDir);
+  if (
+    snapshots.length === 0 &&
+    loadedSnapshotErrors.length > 0 &&
+    !sameCheckoutRoot(resolvedRoot, CHECKOUT_ROOT) &&
+    !existsSync(join(resolvedRoot, "packages", "protocol", "src"))
+  ) {
+    return {
+      comparedReleases: [],
+      skippedReleases: [],
+      declarationErrors: [],
+      snapshotErrors: loadedSnapshotErrors,
+      findings: [],
+      failures: loadedSnapshotErrors.map((e) => `snapshot: ${e}`),
+      notes: [],
+    };
+  }
+
+  const current = extractSnapshotForRoot(resolvedRoot, {
     id: "current",
     kind: "release",
     commit: "0".repeat(40),
     releasedAt: today.toString(),
   });
 
-  const { snapshots, errors: snapshotErrors } = loadSnapshots(releasesDir);
   const { additions, errors: declarationErrors } = loadDeclarations(
     declarationsFile,
     current,
   );
-  const active = activeSnapshots(snapshots, today);
+  const candidateActive = activeSnapshots(snapshots, today);
+  const snapshotErrors = [...loadedSnapshotErrors];
+  if (
+    candidateActive.length === 0 &&
+    hasOnlyFutureSnapshots(snapshots, today)
+  ) {
+    snapshotErrors.push(
+      `only future-dated snapshots exist for ${today.toString()}; no active baseline or published release to compare against`,
+    );
+  }
+
+  const checkBase =
+    options.compatDir === undefined || options.baseRef !== undefined;
+  const baseGuard = checkBase
+    ? verifyAgainstProtectedBase(resolvedRoot, snapshots, today, {
+        ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}),
+        ...(options.env !== undefined ? { env: options.env } : {}),
+      })
+    : { enforcedSnapshots: [], errors: [] };
+  snapshotErrors.push(...baseGuard.errors);
+
+  const active = mergeEnforcedSnapshots(
+    baseGuard.enforcedSnapshots,
+    candidateActive,
+  );
   const activeIds = new Set(active.map((s) => s.id));
   const inactiveSnapshots = snapshots.filter((s) => !activeIds.has(s.id));
   const skippedReleases = inactiveSnapshots.map((s) => s.id);
@@ -158,18 +243,20 @@ function main(): number {
         root: { type: "string" },
         "compat-dir": { type: "string" },
         date: { type: "string" },
+        base: { type: "string" },
       },
     },
     USAGE,
   );
   const parsedDate = parseDateOption(values.date);
   if (!parsedDate.ok) return 2;
-  const root = resolve(values.root ?? join(import.meta.dir, "..", "..", ".."));
+  const root = resolve(values.root ?? CHECKOUT_ROOT);
   const options: CheckOptions = {
     ...(values["compat-dir"]
       ? { compatDir: resolve(values["compat-dir"]) }
       : {}),
     ...(parsedDate.date !== undefined ? { today: parsedDate.date } : {}),
+    ...(values.base !== undefined ? { baseRef: values.base } : {}),
   };
   return reportCheckResult(checkHubCompatibility(root, options));
 }

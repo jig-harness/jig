@@ -460,13 +460,19 @@ test("extract-from-worktree fails loudly when BESIDE_ROUTES, TOKEN_ONLY_ROUTES, 
     mkdirSync(join(dir, "packages", "harness", "src", "hub"), {
       recursive: true,
     });
+    mkdirSync(join(dir, "packages", "dispatcher", "src"), {
+      recursive: true,
+    });
+    mkdirSync(join(dir, "packages", "integration", "src"), {
+      recursive: true,
+    });
     writeFileSync(
       join(dir, "packages", "hub", "src", "server", "dispatch.ts"),
-      "export const H = 'x-jig-test';\n",
+      'export const H_HEADER = "x-jig-test";\n',
     );
     writeFileSync(
       join(dir, "packages", "harness", "src", "hub", "client.ts"),
-      "export const C = 'x-jig-test';\n",
+      'export const C_HEADER = "x-jig-test";\n',
     );
     const noBeside = runExtractor();
     expect(noBeside.status).not.toBe(0);
