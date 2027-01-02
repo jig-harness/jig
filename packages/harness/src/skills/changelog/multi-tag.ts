@@ -2,16 +2,16 @@
 // product, sharing the per-commit check reader across products so a release
 // commit that advances several products queries its required checks once.
 import type { Resolved } from "../../../../../plugin/shared/changelog/config.ts";
-import { ChangelogError } from "../../../../../plugin/shared/changelog/errors.ts";
 import { releasedVersions } from "../../../../../plugin/shared/changelog/formats.ts";
 import { fileAt } from "../../../../../plugin/shared/changelog/notes-dir.ts";
+import type { ResolvedProduct } from "../../../../../plugin/shared/changelog/products.ts";
 import { banner } from "../../shared/changelog/banner.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import {
+  automaticOwedVersions,
+  buildTagEntries,
   commitChecksReader,
   describeTagEntry,
-  entryFor,
-  judgeCheck,
   newestTag,
   originTags,
   owedVersions,
@@ -41,34 +41,41 @@ export function isMultiTagPlan(plan: TagPlan): plan is MultiTagPlan {
   return "products" in plan;
 }
 
-export function planMultiTags(
-  root: string,
-  resolved: Resolved,
-  branch: string,
-  ref: string,
-  sources: PlanSources,
-): MultiTagPlan {
-  const { hosting } = sources;
-  const products = resolved.products ?? [];
-  const productPlans: Record<string, ProductTagPlan> = {};
-  const perProductOwed: {
-    product: (typeof products)[number];
-    newest: string | null;
-    released: string[];
-    owed: string[];
-    automatic: Set<string>;
-  }[] = [];
+interface PendingProductTags {
+  product: ResolvedProduct;
+  newest: string | null;
+  owed: string[];
+  automatic: Set<string>;
+}
 
+function emptyProductPlan(
+  product: ResolvedProduct,
+  newest: string | null,
+): ProductTagPlan {
+  return {
+    tagPrefix: product.tagPrefix,
+    changelog: product.changelog,
+    held: product.held,
+    newestTag: newest === null ? null : `${product.tagPrefix}${newest}`,
+    versions: [],
+    ready: [],
+  };
+}
+
+function collectPendingProductTags(
+  root: string,
+  ref: string,
+  products: readonly ResolvedProduct[],
+  sources: PlanSources,
+): {
+  productPlans: Record<string, ProductTagPlan>;
+  pending: PendingProductTags[];
+} {
+  const productPlans: Record<string, ProductTagPlan> = {};
+  const pending: PendingProductTags[] = [];
   for (const product of products) {
     if (product.held) {
-      productPlans[product.name] = {
-        tagPrefix: product.tagPrefix,
-        changelog: product.changelog,
-        held: true,
-        newestTag: null,
-        versions: [],
-        ready: [],
-      };
+      productPlans[product.name] = emptyProductPlan(product, null);
       continue;
     }
     const prefix = product.tagPrefix;
@@ -77,37 +84,37 @@ export function planMultiTags(
     const newest = newestTag(tagged, prefix);
     const released = releasedVersions(changelog, product.format);
     const owed = owedVersions(released, tagged, prefix);
-    const latest = released.toSorted((a, b) => Bun.semver.order(b, a))[0];
-    const automatic = new Set(
-      owed.filter((version) =>
-        newest === null
-          ? version === latest
-          : Bun.semver.order(version, newest) > 0,
-      ),
-    );
-    perProductOwed.push({ product, newest, released, owed, automatic });
+    const automatic = automaticOwedVersions(released, owed, newest);
+    pending.push({ product, newest, owed, automatic });
   }
+  return { productPlans, pending };
+}
 
-  const needsChecks = perProductOwed.some((item) => item.automatic.size > 0);
+export function planMultiTags(
+  root: string,
+  resolved: Resolved,
+  branch: string,
+  ref: string,
+  sources: PlanSources,
+): MultiTagPlan {
+  const { hosting } = sources;
+  const { productPlans, pending } = collectPendingProductTags(
+    root,
+    ref,
+    resolved.products ?? [],
+    sources,
+  );
+  const needsChecks = pending.some((item) => item.automatic.size > 0);
   const required = needsChecks
     ? requiredChecksFor(root, branch, ref, hosting)
     : null;
   const checksOf = commitChecksReader(hosting, required?.checks ?? []);
-
   const allVersions: TagEntry[] = [];
   const allReady: ReadyTag[] = [];
 
-  for (const { product, newest, owed, automatic } of perProductOwed) {
-    const prefix = product.tagPrefix;
+  for (const { product, newest, owed, automatic } of pending) {
     if (!owed.length) {
-      productPlans[product.name] = {
-        tagPrefix: prefix,
-        changelog: product.changelog,
-        held: false,
-        newestTag: newest === null ? null : `${prefix}${newest}`,
-        versions: [],
-        ready: [],
-      };
+      productPlans[product.name] = emptyProductPlan(product, newest);
       continue;
     }
     const releasing = releasingCommits(
@@ -117,43 +124,20 @@ export function planMultiTags(
       product.format,
       owed,
     );
-    const entries: TagEntry[] = owed.map((version) => {
-      const tag = `${prefix}${version}`;
-      const found = releasing.get(version);
-      if (!found)
-        throw new ChangelogError(
-          `${tag}: no commit on ${ref}'s first-parent line has its heading, which the branch's changelog holds`,
-        );
-      if (!automatic.has(version))
-        return {
-          product: product.name,
-          version,
-          tag,
-          commit: found.commit,
-          state: "manual",
-          detail: "outside automatic tagging eligibility; tag it by hand",
-          checks: [],
-          rerun: [],
-        };
-      return {
-        product: product.name,
-        ...entryFor(version, tag, found, () =>
-          (required?.checks ?? []).map((r) =>
-            judgeCheck(
-              r,
-              checksOf(found.commit),
-              resolved.config.release.rerunFailedGates,
-            ),
-          ),
-        ),
-      };
+    const entries = buildTagEntries({
+      owed,
+      prefix: product.tagPrefix,
+      ref,
+      releasing,
+      automatic,
+      requiredChecks: required?.checks ?? [],
+      checksOf,
+      rerunFailedGates: resolved.config.release.rerunFailedGates,
+      product: product.name,
     });
     const ready = settleEntries(entries);
     productPlans[product.name] = {
-      tagPrefix: prefix,
-      changelog: product.changelog,
-      held: false,
-      newestTag: newest === null ? null : `${prefix}${newest}`,
+      ...emptyProductPlan(product, newest),
       versions: entries,
       ready,
     };

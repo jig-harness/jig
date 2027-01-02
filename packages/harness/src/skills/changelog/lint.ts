@@ -269,40 +269,48 @@ function report(result: LintResult, env: Env): void {
   );
 }
 
+function runMultiLint(
+  resolved: Resolved,
+  read: FileReader,
+  json: boolean,
+): number {
+  const multi = lintMulti(resolved, read, {
+    coverageOfResolved,
+    rules: RULES,
+  });
+  if (json) console.log(JSON.stringify(multi));
+  else reportMultiLint(multi);
+  if (multi.findings.length) return 1;
+  return multi.unchecked ? 2 : 0;
+}
+
 /** Lint the changelog of the repository at `root` and report; the exit status. */
 function runLint(root: string, json: boolean, env: Env = process.env): number {
   // The configuration first, then every file it names through the checked
   // reader: resolving the format and the version files reads them too.
   const config = loadChangelogConfig(root, env);
-  let result: LintResult;
-  if (config === null)
-    result = {
-      plugin: pluginVersion(),
-      configured: false,
-      format: null,
-      file: null,
-      findings: [],
-      unchecked: null,
-    };
-  else {
+  if (config !== null) {
     const read = repositoryReader(root);
     const resolved = resolveConfig(root, config, read);
-    if (resolved.products !== undefined) {
-      const multi = lintMulti(resolved, read, {
-        coverageOfResolved,
-        rules: RULES,
-      });
-      if (json) console.log(JSON.stringify(multi));
-      else reportMultiLint(multi);
-      if (multi.findings.length) return 1;
-      return multi.unchecked ? 2 : 0;
-    }
-    result = lintResolved(resolved, read);
+    if (resolved.products !== undefined)
+      return runMultiLint(resolved, read, json);
+    const result = lintResolved(resolved, read);
+    if (json) console.log(JSON.stringify(result));
+    else report(result, env);
+    if (result.findings.length) return 1;
+    return result.unchecked ? 2 : 0;
   }
+  const result: LintResult = {
+    plugin: pluginVersion(),
+    configured: false,
+    format: null,
+    file: null,
+    findings: [],
+    unchecked: null,
+  };
   if (json) console.log(JSON.stringify(result));
   else report(result, env);
-  if (result.findings.length) return 1;
-  return result.unchecked ? 2 : 0;
+  return 0;
 }
 
 /** The command line's options: the repository's root and whether to print JSON. */

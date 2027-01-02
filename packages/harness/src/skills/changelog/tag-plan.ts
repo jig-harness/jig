@@ -389,7 +389,7 @@ export function commitChecksReader(
 /**
  * The plan's entry for `version`, released by `found.commit`.
  */
-export function entryFor(
+function entryFor(
   version: string,
   tag: string,
   found: { commit: string; added: number },
@@ -436,4 +436,69 @@ export function describeTagEntry(v: TagEntry): string[] {
           `  ${c.name}: ${c.verdict} (${c.detail})${c.url ? ` ${c.url}` : ""}`,
       ),
   ];
+}
+
+/** Versions owed a tag that are eligible for automatic tagging. */
+export function automaticOwedVersions(
+  released: readonly string[],
+  owed: readonly string[],
+  newest: string | null,
+): Set<string> {
+  const latest = released.toSorted((a, b) => Bun.semver.order(b, a))[0];
+  return new Set(
+    owed.filter((version) =>
+      newest === null
+        ? version === latest
+        : Bun.semver.order(version, newest) > 0,
+    ),
+  );
+}
+
+/** Build tag plan entries for every owed version. */
+export function buildTagEntries(options: {
+  owed: readonly string[];
+  prefix: string;
+  ref: string;
+  releasing: ReadonlyMap<string, { commit: string; added: number }>;
+  automatic: ReadonlySet<string>;
+  requiredChecks: readonly RequiredCheck[];
+  checksOf: (commit: string) => CommitCheck[];
+  rerunFailedGates: number;
+  product?: string;
+}): TagEntry[] {
+  const {
+    owed,
+    prefix,
+    ref,
+    releasing,
+    automatic,
+    requiredChecks,
+    checksOf,
+    rerunFailedGates,
+    product,
+  } = options;
+  return owed.map((version) => {
+    const tag = `${prefix}${version}`;
+    const found = releasing.get(version);
+    if (!found)
+      throw new ChangelogError(
+        `${tag}: no commit on ${ref}'s first-parent line has its heading, which the branch's changelog holds`,
+      );
+    const base = automatic.has(version)
+      ? entryFor(version, tag, found, () =>
+          requiredChecks.map((r) =>
+            judgeCheck(r, checksOf(found.commit), rerunFailedGates),
+          ),
+        )
+      : {
+          version,
+          tag,
+          commit: found.commit,
+          state: "manual" as const,
+          detail: "outside automatic tagging eligibility; tag it by hand",
+          checks: [],
+          rerun: [],
+        };
+    return product === undefined ? base : { product, ...base };
+  });
 }
