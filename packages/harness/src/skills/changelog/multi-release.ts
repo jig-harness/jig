@@ -223,7 +223,13 @@ function planProductRelease(
     date,
   );
   const computed = new Map<string, string>([
-    ...versionFileWrites(product.root, product.version, previous, version),
+    ...versionFileWrites(
+      product.root,
+      product.version,
+      previous,
+      version,
+      writes,
+    ),
     [changelogPath, changelog],
     ...productRecordWrite(product, changelog),
   ]);

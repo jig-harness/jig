@@ -162,12 +162,14 @@ export function versionFileWrites(
   versionSource: VersionSource,
   previous: string,
   version: string,
+  existing?: ReadonlyMap<string, string>,
 ): [string, string][] {
   if (versionSource.kind !== "files") return [];
   const texts = new Map<string, string>();
   for (const file of versionSource.files) {
     const path = join(root, file.path);
-    const text = texts.get(path) ?? readFileSync(path, "utf8");
+    const text =
+      texts.get(path) ?? existing?.get(path) ?? readFileSync(path, "utf8");
     texts.set(path, withVersion(file, text, previous, version));
   }
   return [...texts];

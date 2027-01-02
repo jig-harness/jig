@@ -5,14 +5,19 @@
  * - packages/app bundled inputs covered by hub release_paths
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { difference } from "../../../../packages/harness/src/skills/changelog/release-pr.ts";
 import { loadChangelogConfig } from "../../../../plugin/shared/changelog/config.ts";
 import { matchesProductReleasePaths } from "../../../../plugin/shared/changelog/products.ts";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
-import { git, repository, temporary } from "./scratch.ts";
+import { cleanEnv, git, repository, temporary } from "./scratch.ts";
+
+const SCRIPTS = join(
+  import.meta.dir,
+  "../../../../packages/harness/src/skills/changelog",
+);
 
 const PLUGIN_CHANGELOG = `# Changelog
 
@@ -201,5 +206,46 @@ describe("multi-product changelog edge guards (#5883)", () => {
       if (!matchesProductReleasePaths(rel, hub)) missed.push(rel);
     }
     expect(missed).toEqual([]);
+  });
+
+  test("releasing two products with distinct keys in the same version file updates both keys", () => {
+    const root = repository({
+      ".config/jig.yaml": [
+        "changelog:",
+        "  products:",
+        "    alpha:",
+        "      file: alpha/CHANGELOG.md",
+        "      format: keep-a-changelog",
+        "      tag_prefix: alpha-v",
+        "      version: { files: [{ path: versions.json, key: alpha }] }",
+        "    beta:",
+        "      file: beta/CHANGELOG.md",
+        "      format: keep-a-changelog",
+        "      tag_prefix: beta-v",
+        "      version: { files: [{ path: versions.json, key: beta }] }",
+      ].join("\n"),
+      "alpha/CHANGELOG.md": `${EMPTY_CHANGELOG}\n## [0.499.0] - 2026-12-21\n\n### Fixed\n\n- Prior.\n`,
+      "beta/CHANGELOG.md": `${EMPTY_CHANGELOG}\n## [0.500.0] - 2026-12-21\n\n### Fixed\n\n- Prior.\n`,
+      "versions.json": '{"alpha":"0.499.0","beta":"0.500.0"}\n',
+      "changes/both.md":
+        "---\nrelease:\n  alpha: minor\n  beta: minor\n---\n\n### Added\n\n- Both released.\n",
+    });
+    const rel = spawnSync(
+      process.execPath,
+      [
+        join(SCRIPTS, "release.ts"),
+        "--root",
+        root,
+        "--date",
+        "2027-01-05",
+        "--json",
+      ],
+      { env: cleanEnv({ JIG_HOME: temporary("mp-shared-vf-") }) },
+    );
+    expect(rel.status, rel.stderr).toBe(0);
+    const updated = JSON.parse(
+      readFileSync(join(root, "versions.json"), "utf8"),
+    ) as { alpha: string; beta: string };
+    expect(updated).toEqual({ alpha: "0.500.0", beta: "0.501.0" });
   });
 });
