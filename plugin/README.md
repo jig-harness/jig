@@ -125,8 +125,8 @@ The plugin ships no `jig` command. `jig` is the command of the
 it installs, upgrades and checks the tested set of the harness and the plugin
 for each agent tool, and runs the machine tools. `jig install` records the
 set, `jig upgrade` replaces it with the next signed one, `jig uninstall`
-removes what Jig put on the machine except the harness's own folder, and
-`jig doctor` checks it. `jig gc`
+removes what Jig put on the machine, `jig rollback` returns to the release
+before the last upgrade, and `jig doctor` checks it. `jig gc`
 (resource collection) and `jig budget` (what the outbound calls and each
 provider account spent) run from the harness too;
 see [machine resource collection](#machine-resource-collection).
@@ -136,7 +136,9 @@ jig install   --release <folder> --trust-key <file> --git <absolute path>
               [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]...
               [--forge <host>=<api base>]... [--dependencies <name>]...
               [--bun <absolute path>]
-jig upgrade   --release <folder> [--tool <id>=<plugin root>,<program>]... [--bun <absolute path>] [--json]
+jig upgrade   --release <folder> [--tool <id>=<plugin root>,<program>]... [--bun <absolute path>]
+              [--no-tool-update] [--json]
+jig rollback  [--json]
 jig uninstall [--machine] [--yes]
 jig doctor    [--json] [COMPONENT...]
 jig status    [--json] [COMPONENT...]
@@ -159,30 +161,31 @@ one can use `jig`.
   Codex is among the tools. The set is in force by then: a failure there is
   reported on standard error, `jig install` still exits 0 and `jig upgrade`
   exits 1 (`--json` lists it under `jobs`).
-- **`jig upgrade`** installs the signed successor of the installed set. It
-  never updates a plugin. First bring each agent tool to the plugin version
-  the release was tested with (`tools[].pluginVersion` in its
-  `manifest.json`), then name the folder the tool now loads, with one
-  `--tool <id>=<plugin root>,<program>` for each tool. Without `--tool` the
-  recorded folder is checked, which is right only when the plugin did not
-  change. It refuses (exit 4, with how to reinstall) when the installed set does not
-  verify, takes the trusted key and the tools from the installation record,
-  and replaces the record only after the signature, the sequence, the
-  program's digest and every plugin tree match the new manifest. An
-  interruption before the record changes leaves the earlier set. After
-  the record changes, repeat the upgrade with the same release to finish
-  refreshing the machine files. A plugin that a marketplace
-  update changed under it is not the tested one: the upgrade exits 4 and the
-  earlier set stays in force. No timer runs an upgrade; run it by hand.
-- **`jig uninstall --machine`** previews removing the collection job and its
-  entries, the `jig` command with its launcher copies and the Codex hook; add
-  `--yes` to remove them. Run under another `JIG_HOME`, it leaves what the
-  default home installed. The installed harness folder stays, and it is named. To take one repository out of
+- **`jig upgrade`** switches the machine to the signed successor of the
+  installed set: `jig`, the plugin for work from a hub and the dispatcher
+  together ([how, step by step](https://github.com/jig-harness/jig/blob/main/packages/README.md#upgrade-way-back-and-repair)).
+  The trusted key and the tools come from the installation record. It fetches
+  nothing. A release that does not verify is refused and changes nothing. When
+  the new set fails its check, the earlier one comes back. While work waits for
+  another dispatcher, it stops before anything changes and lists what waits.
+  Afterwards it asks Claude Code and Codex to update their own copy of the
+  plugin; `--no-tool-update` leaves those copies alone. No timer runs an
+  upgrade; run it by hand.
+- **`jig rollback`** returns to the release that the last upgrade kept. No
+  other command installs a lower release number.
+- **`jig uninstall --machine`** previews removing everything an install or an
+  upgrade wrote: the collection job and its entries, the agent clients' job, the
+  `jig` command with its launcher copies, the Codex hook and every installed
+  release. Add `--yes` to remove them. It refuses while a program runs from a
+  release. Run under another `JIG_HOME`, it leaves what the
+  default home installed. What an operator wrote there stays and is named. To take one repository out of
   collection, run `jig gc install --uninstall --repo <path> --yes`.
 - **`jig doctor`** checks the installed set and the machine, each check
   passing, failing, warning or skipped with the command that fixes it: the
-  installation record, the signed manifest and the program; each tool's
-  program and plugin, and the active copy where the tool can list it; Claude
+  installation record, the signed manifest and the program; the release's own
+  plugin and dispatcher; each tool's program, and the copy of the plugin it
+  loads. A copy that a marketplace updated passes as long as the release has
+  every operation it needs; Claude
   Code's project- and local-scope installs of the plugin; the wrapper's Bun
   path, without executing it;
   the `jig` command and its launcher copy; the Codex hook's entry and files;
@@ -261,9 +264,8 @@ Set `installed_jig` to the `path` under `harness`, in quotes. Each entry under
 `tools` has the tool's `id`, `pluginRoot` and `program`.
 
 Use the absolute path to the signed successor release. For each listed ID,
-pass one `--tool <id>=<new plugin root>,<program>`. Use the plugin root that
-matches the successor's manifest and keep the recorded plugin copies until
-the upgrade finishes. You can reuse the recorded program path if the
+pass one `--tool <id>=<plugin root>,<program>`, with the plugin root that the
+tool loads now. You can reuse the recorded program path if the
 program is staying in place, as one that `jig clients` updated is.
 
 With only Claude Code installed, for example, set `release`, `claude_plugin`

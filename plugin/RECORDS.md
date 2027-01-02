@@ -284,8 +284,10 @@ directory.
 | `reflection-file-store`                                                                                                                                                                                                                                                                                                                                                                                                                                  | `~/.jig/reflections/<year>-<month>/`                                                                                                                                                                                                                                                                                               | JSONL, `v: 1`                                                                                                                                                                                                                                                                                               | `harness:skills/reflect/filesystem-store.ts`                                                                                                                                                                                                                                      | linked into place; never replaced or edited                                                                                                                                                                                                                                                                                                          |
 | `reflection-notion-cache`                                                                                                                                                                                                                                                                                                                                                                                                                                | `~/.jig/cache/notion/<database>.json`                                                                                                                                                                                                                                                                                              | JSON                                                                                                                                                                                                                                                                                                        | `harness:skills/reflect/lib/notion/store.ts`                                                                                                                                                                                                                                      | renamed into place                                                                                                                                                                                                                                                                                                                                   |
 | `fleet-health-snapshot`                                                                                                                                                                                                                                                                                                                                                                                                                                  | `<fleet_health.snapshot_dir>/fleet-health.json`                                                                                                                                                                                                                                                                                    | JSON, `version: 1`                                                                                                                                                                                                                                                                                          | outside Jig: the repository's own dashboard; read by `harness:skills/drive-pr/lib/fleet-health-advisory.ts`                                                                                                                                                                       | none on Jig's side                                                                                                                                                                                                                                                                                                                                   |
-| `harness-installation` | `~/.jig/harness/installation.json` (`JIG_HOME` moves `~/.jig`) | JSON, `jig-harness-installation/v1` ([its form](#the-standalone-harness-installation)) | outside the plugin: the standalone harness's installer (`jig install`); read by `runtime/standalone-harness-release.ts` | the installer stages it and renames it into place; a reader refuses one that another user could have written or a checkout could hold |
+| `harness-installation` | `~/.jig/harness/installation.json` (`JIG_HOME` moves `~/.jig`) | JSON, `jig-harness-installation/v2` ([its form](#the-standalone-harness-installation)) | outside the plugin: the standalone harness's installer (`jig install`); read by `runtime/standalone-harness-release.ts` | the installer stages it and renames it into place; a reader refuses one that another user could have written or a checkout could hold |
 | `harness-release-manifest` | `~/.jig/harness/<digest>/manifest.json` | JSON, `jig-release-manifest/v2` ([its form](#the-release-list)) | outside the plugin: the standalone harness's installer (`jig install`), as the release signed it; read by `runtime/standalone-harness-release.ts` | the installer renames a release's whole folder into place and never edits it; the record holds the manifest's digest, and the signature is checked again before every start |
+| `harness-upgrade` | `~/.jig/harness/upgrade.json`, while a change is under way | JSON, `jig-upgrade/v1` ([its form](#the-record-of-an-upgrade)) | outside the plugin: `jig install`, `jig upgrade` and `jig rollback`; read by `runtime/standalone-harness-upgrade.ts` and the dispatcher | flushed and renamed into place under the install lock (`install.lock`, which ends with its process), and removed last |
+| `dispatcher-registration` | `~/.jig/harness/dispatchers/<hash of the state folder>.json` | JSON, `jig-dispatcher-registration/v1`: `state`, the dispatcher's state folder | outside the plugin: the dispatcher at its start, when its configuration names the installation record; read by `jig upgrade` and `jig rollback` | each dispatcher writes its own file, renamed into place |
 | `path-command` | `~/.local/bin/jig`, and its launcher copy under `~/.jig/harness/launcher/` | a script carrying the line `jig: written by jig install` | outside the plugin: the standalone harness's installer (`jig install`, `jig upgrade`); the script runs `runtime/standalone-harness.ts` | a file without that line is never replaced |
 
 ### The standalone harness installation
@@ -298,8 +300,15 @@ published yet). Its installer, `jig install`, keeps these files below
 | File | What it is |
 | --- | --- |
 | `<digest>/jig` | The program. Each release has a folder named after its manifest's SHA-256 digest, so one never overwrites another; the one installed before stays beside it |
+| `<digest>/plugin/` | The plugin for work from a hub. Each agent tool keeps a copy of its own for a person's sessions |
+| `<digest>/dispatcher/` | The dispatcher |
 | `<digest>/manifest.json` | The **release manifest**: what one tested release consists of, signed by whoever released it |
 | `installation.json` | The **installation record**: which of the installed releases this machine runs, and with which programs |
+| `upgrade.json` | [The change under way](#the-record-of-an-upgrade), only while there is one |
+| `install.lock` | The lock of an install, upgrade or way back. It is held by its process, so the file alone says nothing |
+| `start.lock` | Held by a dispatcher while it starts, and by a switch to another dispatcher from before it asks what waits until the new release is in force. The file alone says nothing |
+| `dispatcher.js`, `launcher/` | What starts the dispatcher and the `jig` of the release in force |
+| `dispatchers/` | Where each dispatcher of this machine keeps its state |
 | `attempts/` | One record for each managed attempt under way, and in `attempts/ended/` what was ended after a harness was killed ([what they are for](https://github.com/jig-harness/jig/blob/main/packages/README.md#when-the-harness-is-killed)) |
 | `registries.json` | Written by the machine's operator, not the installer: the registry of each owner whose repositories are worked on, and the owners that have none (`ownersWithoutRegistry`). A run of a skill on unmanaged work, and anything a skill's script publishes, is refused without it, and for an owner of whom it says nothing ([how it is used](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)) |
 
@@ -311,11 +320,11 @@ right before it publishes. The trust runs one way: the
 installer checks a release's signature with the key the person gave it, then
 writes the record; from then on the record says what the manifest and the
 program must be. The record's rename activates the new set. A failure before
-that point leaves the previous record in place. A later directory sync or
-cleanup failure can leave the new record active.
+that point leaves the previous record in place. What happens after it is in
+[the record of an upgrade](#the-record-of-an-upgrade).
 
-A release is a folder with `manifest.json` and the program for each platform,
-`jig-<platform>`. The plugin's launcher installs it: it checks the manifest's
+A release is a folder with `manifest.json`, the program for each platform,
+`jig-<platform>`, and the archives of the plugin and the dispatcher. The plugin's launcher installs it: it checks the manifest's
 signature with the key file and this platform's program against the digest the
 manifest signs, and only then starts that program's own installer, which
 checks the same again before it writes anything:
@@ -336,7 +345,7 @@ harness, uses no file below the working directory or in a checkout, and none
 that its group or everyone can write to, nor one below a folder that its group
 or everyone can write to.
 
-Installing the same release again repairs a damaged program or manifest in a
+Installing the same release again repairs a damaged file in a
 separate folder with the digest and a unique suffix. The record switches to it
 after the new copy is durable. An
 install never replaces a record that is itself refused, because that would
@@ -345,17 +354,21 @@ forget the trusted key: a person who knows what happened to it removes
 
 The form of the release manifest is under [the release list](#the-release-list).
 An installation whose manifest has the format from before the first release is
-not upgraded: `jig` and the launcher say which file to remove and to install
-anew. The machine stays enrolled with its hub.
+not upgraded, and neither is one whose record has the first form
+(`jig-harness-installation/v1`): `jig` and the launcher say which file to remove
+and to install anew. The machine stays enrolled with its hub.
 
-**The installation record** (`jig-harness-installation/v1`):
+**The installation record** (`jig-harness-installation/v2`):
 
 ```json
 {
-  "schema": "jig-harness-installation/v1",
+  "schema": "jig-harness-installation/v2",
   "sequence": 3,
   "harness": { "path": "/home/me/.jig/harness/…/jig", "digest": "sha256:…", "version": "0.1.0" },
   "manifest": { "path": "/home/me/.jig/harness/…/manifest.json", "digest": "sha256:…" },
+  "plugin": { "path": "/home/me/.jig/harness/…/plugin", "digest": "sha256:…" },
+  "dispatcher": { "path": "/home/me/.jig/harness/…/dispatcher", "digest": "sha256:…" },
+  "kept": { "sequence": 2, "harness": { … }, "manifest": { … }, "plugin": { … }, "dispatcher": { … } },
   "trustedKey": "…",
   "tools": [{ "id": "claude-code", "pluginRoot": "/…/jig/0.1.0", "program": "/…/claude", "programDigest": "sha256:…" }],
   "programs": { "git": "/usr/bin/git", "gh": "/usr/bin/gh" },
@@ -367,14 +380,17 @@ anew. The machine stays enrolled with its hub.
 | Field | What it says |
 | --- | --- |
 | `harness`, `manifest` | The program and the manifest in use, each by absolute path and digest (the manifest's is of its exact bytes) |
+| `plugin`, `dispatcher` | The release's own plugin and dispatcher, each by its folder and the digest of its tree. Work from a hub starts from these |
+| `kept` | Optional. The release before this one, which `jig rollback` returns to |
+| `left` | Optional. The number of the release that the last way back left |
 | `trustedKey` | The public key releases are checked with, the base64 of its SPKI (SubjectPublicKeyInfo) DER form. The first install sets it; a later one must be signed with the same key |
-| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path, and the digest the program had at the install. Managed work is refused once the plugin copy is not the one the manifest pins or the program's bytes changed, as they do when the tool updates itself; installing again pins the program as it is then. `clientVersion` is optional: the version of a program that `jig clients update` or `rollback` put in use (`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`). An install or upgrade leaves it out again |
+| `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path, and the digest the program had at the install. Managed work is refused once the program's bytes changed, as they do when the tool updates itself. The plugin copy may change: it serves a person's sessions, and a marketplace updates it by itself; installing again pins the program as it is then. `clientVersion` is optional: the version of a program that `jig clients update` or `rollback` put in use (`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`). An install or upgrade leaves it out again |
 | `programs` | Git and, when the install named it, GitHub's `gh`, by absolute path |
 | `forges` | Each code host the harness may read, with the address of its API: `https`, or `http` on the machine's own loopback address |
 | `dependencyDirs` | Optional. Plain directory names (`^[A-Za-z0-9._-]{1,64}$`, each once, never `.`, `..` or `.git` in any letter case) whose installed contents a prepared worktree may hold when git ignores them ([rule](https://github.com/jig-harness/jig/blob/main/packages/README.md#installed-dependencies)). Left out, no directory is accepted. Each `jig install` states it anew with `--dependencies <directory name>` |
 
-Every object in the record is closed: a field this page does not name, or a
-value of another type, is refused. The launcher knows the tools `claude-code`
+Another release may have written the record, so a field this page does not name
+is passed over. A missing field, or a value of another type, is refused. The launcher knows the tools `claude-code`
 and `codex`. In the record and in the release list it passes over another name,
 so a release that was tested with more tools still runs. The name must be lower-case letters and
 digits in words joined by single hyphens, begin with a letter and have at most
@@ -405,6 +421,50 @@ and the folders above it are checked again right before the launcher starts
 it. The installer keeps the harness's own folder, `~/.jig/harness/`, private
 to the user; a folder above it that its group or everyone can write to
 refuses the start until the person closes it.
+
+#### The record of an upgrade
+
+`upgrade.json` (`jig-upgrade/v1`) is on the disk before the switch and goes away
+once the change is done. So whoever comes next can finish a change that was cut
+off: the next `jig` command, or the dispatcher before it starts an agent
+([what they do](https://github.com/jig-harness/jig/blob/main/packages/README.md#upgrade-way-back-and-repair)).
+
+```json
+{
+  "schema": "jig-upgrade/v1",
+  "action": "upgrade",
+  "goal": { "sequence": 4, "manifest": "sha256:…" },
+  "kept": {
+    "sequence": 3,
+    "manifest": "sha256:…",
+    "program": "/home/me/.jig/harness/…/jig",
+    "digest": "sha256:…",
+    "record": "…"
+  },
+  "phase": "switched",
+  "startedAtMs": 1798885920000,
+  "deadlineAtMs": 1798887720000
+}
+```
+
+| Field | What it says |
+| --- | --- |
+| `action` | `upgrade`, or `back` for `jig rollback` |
+| `goal` | The release that the change leads to |
+| `kept` | The release to return to: its number, its list, its program with the digest, which makes the repair, and the exact text of its installation record |
+| `phase` | `prepared`, `switched` or `checked`. Which release is in force is always read from `installation.json`; the phase only says whether the new one passed its check. A phase that the reader does not know counts as not checked |
+| `startedAtMs`, `deadlineAtMs` | When the change began, and until when the check may take. A clock that stands before the start counts as past the deadline |
+| `bun` | Optional. The Bun that the `jig` command is to be written with |
+| `updatesTools` | Optional, `true`: each agent tool is still to be asked to update its own copy of the plugin. A repair says so and leaves it to the next `jig upgrade` |
+
+A field this page does not name is passed over. The launcher reads only
+`schema`, `phase` and the kept program with its digest. It starts that program when
+the digest and the owner of every file hold, and refuses otherwise. A `jig`
+that cannot read the file leaves it alone, says so and changes nothing.
+
+An upgrade that ends a change of which neither release is whole takes over its
+`kept` as it is. So a release in force that is neither `goal` nor `kept` never
+passed its check, and the repair checks it before anything starts from it.
 
 ### The release list
 

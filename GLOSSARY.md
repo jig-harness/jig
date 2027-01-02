@@ -3557,19 +3557,22 @@ make, use the entry's term instead.
 
 - **Installation record** — the file the *standalone harness*'s installer
   leaves in the user's own folder after checking a *release manifest*'s
-  signature. It says where the harness, the manifest, the agent tools and Git
-  are, and which *digests* the harness and the manifest must have. A start
+  signature. It says where the harness, the manifest, its plugin, the
+  *dispatcher*, the agent tools and Git are, which *digests* they must have, and
+  which release was kept for a way back. A start
   that does not match it is refused
   ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
 
 - **Installed set** — what one *installation record* pins together: the
-  *standalone harness*'s program, its *release manifest*, and each agent tool's
-  program and plugin copy. A *signed successor* is a release signed with the
+  *standalone harness*'s program, its *release manifest*, its plugin and
+  *dispatcher*, and each agent tool's program. The *kept set* is the one before
+  it, to which `jig rollback` and a failed upgrade return. A *signed successor* is a release signed with the
   same key and a higher sequence number; `jig upgrade` installs nothing else
   over an installed set.
 - **Harness machine files** — the files outside the *installed set* that name
   its program and that every install and upgrade refreshes: the collection
-  job, the `jig` command with its launcher copy, and the Codex turn-budget
+  job, the agent clients' job, the `jig` command with its launcher copy, the
+  entry that starts the *dispatcher*, and the Codex turn-budget
   hook. Not the [machine file](plugin/CONFIGURATION.md#the-machines-dispatch-file),
   a person's own configuration.
 
