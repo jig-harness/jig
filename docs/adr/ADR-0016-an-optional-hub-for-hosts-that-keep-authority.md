@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.25"
+version: "1.26"
 last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-11-17
@@ -456,6 +456,31 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2027-01-02 · Without a hub, a person's answer is enough (v1.26)
+
+Touches the 2026-12-16 amendment (v1.11): "Require proof of no prior enrollment
+or a drained, authorized removal at a higher generation before allowing local
+publication. Uncertainty blocks action."
+
+For a source without a registry that proof is not required any more. Hardly
+anybody without a hub can give it, and it misses a hub that keeps its
+[bindings in its own store](ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md).
+Instead a person says once, for a named GitHub owner, Linear team or Jira
+project, that no hub works there. An organization's owners can say it for
+everybody. Each write is judged by its own target.
+
+A hub's own record wins over the answer. So that there is one to see, each source
+a hub works in carries a visible sign, and the hub starts nothing new without it.
+Uncertainty still blocks where a registry is silent, a read fails or nobody has
+answered.
+The published paths of managed work do not change.
+
+The price: where a hub shows no sign, a wrong or old answer lets a person's
+session and the hub work on the same item until the hub's first pull request.
+
+None of this is built yet. The first public release waits for it. The design is in
+[design/work-without-a-hub.md](../../design/work-without-a-hub.md).
 
 ### 2027-01-02 · A hub may start an update on a machine that allowed it (v1.25)
 

@@ -1,11 +1,11 @@
 ---
 title: "ADR-0035: A hub keeps its bindings until an owner adds a registry"
 type: adr
-status: approved
+status: amended
 description: "A hub records in its own store which repositories and tracker teams it works, so an owner starts with one command; a protected registry outside the hub is an optional, later tightening that then decides alone"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-12-21
+version: "1.1"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-12-21
 supersedes: ~
@@ -18,7 +18,7 @@ tags: [adr, hub, source-binding, registry, security, onboarding]
 
 # ADR-0035: A hub keeps its bindings until an owner adds a registry
 
-**Status:** Approved · **Date:** 2026-12-21 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-12-21 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -117,3 +117,24 @@ The rules are behaviour, so tests hold them, not a pattern check:
 `tools/packages/hub-store-bindings-program.test.ts` cover a kill at each write,
 the pause after a restore, and a named registry that is never passed over.
 `tools/packages/hub-registry-moves.test.ts` covers the moves in both directions.
+
+## Amendments
+
+### 2027-01-02 · A hub shows its binding at the source (v1.1)
+
+Touches the Costs' "A person's local run cannot see a binding in a hub's store,
+only an open pull request of that hub".
+
+Each repository and tracker project that a hub works in will carry a visible sign,
+the label `jig:managed`. The person who binds the source makes it, and the hub
+offers no new work from a source without it. A person's local run reads it before
+each write and stops. This also makes up for a looser rule: a person without a hub
+only says so, and [proves it no longer](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2027-01-02--without-a-hub-a-persons-answer-is-enough-v126).
+
+The sign is a detection, like the mark on a pull request: anybody who can make a
+label can make or remove it, so it may stop work and never start it. It does not
+exclude a second hub. One place still decides for each owner, and a registry that
+is named is never passed over, for an answer as little as for the hub's store.
+
+None of this is built yet
+([design](../../design/work-without-a-hub.md#how-a-hub-shows-itself)).

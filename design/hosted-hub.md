@@ -499,6 +499,12 @@ disputed proof. Local entry points need the same proof of unmanaged
 status for every affected source. Where a source cannot be managed,
 standalone work requires no hub configuration.
 
+**Proposed for people without a hub:** a source that has no registry then needs
+no proof. A person says once that no hub works there, and each write is judged by
+its own target. Each source a hub works in carries a visible
+[sign](../GLOSSARY.md#hub-sign), which always wins over that answer
+([working without a hub](work-without-a-hub.md)).
+
 To transfer a binding, close admissions in the old work partition
 first. Keep it closed through restart. Drain admitted actions, reconcile
 uncertain sends and fence previous publishers at the sources. Only

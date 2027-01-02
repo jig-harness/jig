@@ -1521,7 +1521,8 @@ missing prerequisites. Once those tools exist, it will check registrations
 and authentication before plugin or profile writes, then install through the
 agent tool's own marketplace, preserving existing sources and pins. Scheduler activation stays
 separate. [Releases](releases.md) designs how the `jig` program itself is
-built, signed, downloaded and upgraded. An own Homebrew tap is a candidate only
+built, signed, downloaded and upgraded. Its first publication waits until people
+and teams [without a hub](work-without-a-hub.md) can keep working with it. An own Homebrew tap is a candidate only
 after this path is validated;
 other catalogs wait for component, identity and update compatibility evidence.
 
