@@ -144,13 +144,11 @@ export const STAGE_MODELS: readonly ModelEntry[] = [
     check: "bun run build",
     source: [
       ...BUILD_ROOTS.map((root) => `${root}/**`),
-      // The replay gate bundles the storage, which imports these bindings, the
-      // files of a rolling upgrade, the name of an attempt's branch and the
-      // records of the earlier dispatcher line.
-      "packages/protocol/src/bindings/**",
-      "packages/protocol/src/rolling-upgrade/**",
-      "packages/protocol/src/attempt-branch.ts",
-      "packages/protocol/src/earlier-line.ts",
+      // The replay gate bundles storage and hub-compat bundles the protocol
+      // sources and generated contract artifacts.
+      "packages/protocol/src/**",
+      "packages/protocol/scripts/contract/**",
+      "packages/protocol/generated/**",
     ],
     outputs: [],
     code: BUILD_ROOTS.map((root) => `${root}/**/*.ts`),

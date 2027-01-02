@@ -54,6 +54,7 @@
     "./bindings/token": "./src/bindings/token.ts",
     "./teams": "./src/teams.ts",
     "./token-calls": "./src/token-calls.ts",
+    "./host-beside-routes": "./src/host-beside-routes.ts",
     "./api-describe": "./src/api-describe.ts",
     "./hub-export": "./src/hub-export.ts",
     "./api-description": "./generated/contract/api-description.ts",

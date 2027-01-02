@@ -57,6 +57,7 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun scripts/check-no-tracker-refs.ts",
     "bun scripts/check-tracker-boundary.ts",
     "bun scripts/check-controller-isolation.ts",
+    "bun scripts/check-hub-protocol-compat.ts",
     "bun scripts/check-skill-groups.ts",
     "bun scripts/check-records-registry.ts",
     "bun scripts/check-throws.ts",
@@ -80,6 +81,57 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun scripts/check-skill-shell-neutrality.ts",
     "bun scripts/check-voice.ts",
   ]);
+});
+
+test("the hub protocol compatibility stage runs the check and blocks on failure", async () => {
+  const { CHECKS } = await import("./gates.ts");
+  const { checkHubProtocolCompat } = await import(
+    "./check-hub-protocol-compat.ts"
+  );
+  const stage = CHECKS.find(
+    ({ name }) => name === "bun scripts/check-hub-protocol-compat.ts",
+  );
+  const runs: unknown = stage && "check" in stage ? stage.check : null;
+  expect(runs).toBe(checkHubProtocolCompat);
+  // On a root lacking any release snapshots, the gate fails closed (exit 1).
+  const empty = mkdtempSync(join(tmpdir(), "jig-hub-compat-gate-"));
+  try {
+    expect(await checkHubProtocolCompat(empty)).toBe(1);
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("gates.ts loads cleanly when packages/protocol/generated/ is absent", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-gates-no-gen-"));
+  try {
+    const preload = join(dir, "block-generated.ts");
+    writeFileSync(
+      preload,
+      `import { plugin } from "bun";
+plugin({
+  name: "block-protocol-generated",
+  setup(build) {
+    build.onResolve({ filter: /generated\\/contract/ }, (args) => {
+      throw new Error("forbidden static import before generate: " + args.path);
+    });
+  },
+});\n`,
+    );
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "--preload",
+        preload,
+        "-e",
+        `await import(${JSON.stringify(join(import.meta.dir, "gates.ts"))});`,
+      ],
+      { cwd: join(import.meta.dir, "..") },
+    );
+    expectSpawnExit(run, 0, "gates.ts without generated");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the changelog stage runs the changelog check on the repository", async () => {

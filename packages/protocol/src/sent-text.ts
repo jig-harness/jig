@@ -7,6 +7,7 @@ import {
   bool,
   boundedString,
   closed,
+  described,
   IDENTIFIER_PATTERN,
   literal,
   nullable,
@@ -25,10 +26,16 @@ const reservationId = text(/^[0-9a-f]{32}$/);
 
 const wellFormed = (min: number, max: number): ShapeReader<string> => {
   const bounded = boundedString(min, max);
-  return (value, at) => {
-    const read = bounded(value, at);
-    return read.ok && read.value.isWellFormed() ? read : { ok: false, at };
-  };
+  return described(
+    (value, at) => {
+      const read = bounded(value, at);
+      return read.ok && read.value.isWellFormed() ? read : { ok: false, at };
+    },
+    () => ({
+      ...(bounded.schema?.() ?? {}),
+      description: `${min} to ${max} well-formed UTF-16 code units`,
+    }),
+  );
 };
 
 export const SENT_TEXT = closed({
@@ -40,7 +47,7 @@ export const SENT_TEXT = closed({
 });
 export type SentText = ReadShape<typeof SENT_TEXT>;
 
-const REQUEST = closed({
+export const SENT_TEXT_REQUEST_SHAPE = closed({
   kind: literal("effect.sent-text"),
   v: literal(1),
   id,
@@ -50,21 +57,21 @@ const REQUEST = closed({
     sent: SENT_TEXT,
   }),
 });
-const REPLY = closed({
+export const SENT_TEXT_REPLY_SHAPE = closed({
   kind: literal("effect.sent-text"),
   v: literal(1),
   id,
   replyTo: id,
   payload: closed({ reservationId, recordedAtMs: safeInt(1) }),
 });
-export type SentTextRequest = ReadShape<typeof REQUEST>;
-export type SentTextReply = ReadShape<typeof REPLY>;
+export type SentTextRequest = ReadShape<typeof SENT_TEXT_REQUEST_SHAPE>;
+export type SentTextReply = ReadShape<typeof SENT_TEXT_REPLY_SHAPE>;
 
 export const isSentTextRequest = (value: unknown): value is SentTextRequest =>
-  REQUEST(value, "effect.sent-text").ok;
+  SENT_TEXT_REQUEST_SHAPE(value, "effect.sent-text").ok;
 
 export const isSentTextReply = (value: unknown): value is SentTextReply =>
-  REPLY(value, "effect.sent-text").ok;
+  SENT_TEXT_REPLY_SHAPE(value, "effect.sent-text").ok;
 
 /** The first `length` characters, without half of a character at the end. */
 const start = (value: string, length: number) =>
