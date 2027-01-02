@@ -98,33 +98,54 @@ function canonical(value: unknown): string {
   );
 }
 
-/** What a later release says of an agent tool this launcher has no name for: it asks for an operation no release here offers. */
-const UNKNOWN_TOOL = {
-  id: "next-tool",
-  pluginVersion: "9.0.0",
-  pluginDigest: sha256("another plugin"),
-  requires: ["next.duty"],
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const PART = {
+  version: "0.1.0",
+  commit: COMMIT,
+  bun: { version: "1.5.0", revision: COMMIT },
+  firstReleased: "2027-01-15",
 };
+const archive = (name: string) => ({
+  name,
+  digest: sha256(name),
+  size: 1024,
+});
+/** What this copy of the plugin needs, which the fixture's harness offers. */
+const NEEDED: string[] = JSON.parse(
+  readFileSync(join(PLUGIN_ROOT, "runtime", "operations.json"), "utf8"),
+).requires;
 
-/** The manifest body of a release whose one build has `digest`; a newer one lists a tool this launcher does not know. */
+/** The body of a release's list whose one harness has `digest`; a newer one lists a tool this launcher does not know. */
 function manifestBody(digest: string, isNewer: boolean) {
   return {
     sequence: 3,
+    date: "2027-01-15",
     protocolVersion: 1,
-    harness: {
-      version: "0.1.0",
-      operations: ["harness.handshake"],
-      builds: [{ platform: PLATFORM, digest }],
+    operations: [...NEEDED],
+    products: {
+      plugin: { version: "0.1.0" },
+      harness: { version: "0.1.0" },
     },
-    tools: [
-      {
-        id: "claude-code",
-        pluginVersion: "0.1.0",
-        pluginDigest: sha256("a plugin"),
+    parts: {
+      plugin: {
+        ...PART,
+        tree: sha256("a plugin"),
+        files: [archive("jig-plugin.tar")],
+        tools: ["claude-code", ...(isNewer ? ["next-tool"] : [])],
         requires: ["harness.handshake"],
       },
-      ...(isNewer ? [UNKNOWN_TOOL] : []),
-    ],
+      jig: {
+        ...PART,
+        files: [
+          { name: `jig-${PLATFORM}`, platform: PLATFORM, digest, size: 1024 },
+        ],
+      },
+      dispatcher: {
+        ...PART,
+        tree: sha256("a dispatcher"),
+        files: [archive("jig-dispatcher.tar")],
+      },
+    },
   };
 }
 export type ManifestBody = ReturnType<typeof manifestBody>;
@@ -135,16 +156,16 @@ export function signedManifest(
   by: Signer = TRUSTED,
   as: Signer = by,
 ): string {
-  const body = Buffer.from(`jig-release-manifest/v1\n${canonical(manifest)}`);
-  return JSON.stringify({
-    schema: "jig-release-manifest/v1",
+  const body = Buffer.from(`jig-release-manifest/v2\n${canonical(manifest)}`);
+  return `${canonical({
+    schema: "jig-release-manifest/v2",
     manifest,
     signature: {
       algorithm: "ed25519",
       keyId: sha256(Buffer.from(as.publicKey, "base64")),
       value: sign(null, body, by.privateKey).toString("base64"),
     },
-  });
+  })}\n`;
 }
 
 /** An installation record for the fixture's files. */

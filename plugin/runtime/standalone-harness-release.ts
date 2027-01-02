@@ -1,7 +1,7 @@
 /**
- * Which standalone harness may run: the installation record, the signed
- * release manifest, and what each must say before the launcher starts
- * anything. Both formats are described in
+ * Which standalone harness may run: what the installation record and the
+ * signed release list (`standalone-harness-list.ts`) must say before the
+ * launcher starts anything. The record is described in
  * [RECORDS.md](../RECORDS.md#the-standalone-harness-installation).
  *
  * The installer checks a release's signature before it writes the record, so
@@ -9,13 +9,7 @@
  * against it, and the manifest's signature against the key it names, again
  * before every start. Nothing here uses the network.
  */
-import {
-  createHash,
-  createPublicKey,
-  type KeyObject,
-  verify,
-} from "node:crypto";
-import { realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   CLAUDE_CODE_RUNTIME,
@@ -25,21 +19,27 @@ import { jigHome } from "../shared/jig-home.ts";
 import { attempt, failed, ok, type Outcome } from "../shared/outcome.ts";
 import { type Infer, matches, s, type Shape } from "../shared/shapes.ts";
 import { trustedDigest, trustedText } from "./standalone-harness-files.ts";
+import {
+  DIGEST,
+  isBeforeReleases,
+  OPERATION,
+  readKey,
+  readList,
+  type ReleaseList,
+} from "./standalone-harness-list.ts";
+
+export { DIGEST, OPERATION } from "./standalone-harness-list.ts";
 
 /** The version of the messages this launcher and the harness exchange. */
 export const PROTOCOL_VERSION = 1;
-export const DIGEST = /^sha256:[a-f0-9]{64}$/;
-export const OPERATION = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
 /** What the launcher itself asks of any harness. */
 const HANDSHAKE = "harness.handshake";
-const MANIFEST_SCHEMA = "jig-release-manifest/v1";
 const RECORD_SCHEMA = "jig-harness-installation/v1";
 
 const CLOSED = { additionalProperties: false } as const;
 /** No list in either file comes near this length. */
 const MOST = { maxItems: 64 } as const;
 const digest = s.string({ pattern: DIGEST.source });
-const operation = s.string({ pattern: OPERATION.source, maxLength: 64 });
 const label = s.string({ minLength: 1, maxLength: 128 });
 /** A path, or the name or address of a forge. */
 const location = s.string({ minLength: 1, maxLength: 4096 });
@@ -66,55 +66,6 @@ const toolName = s.string({
 });
 const isKnown = (tool: { id: string }): boolean =>
   KNOWN_TOOLS.includes(tool.id);
-
-const MANIFEST = s.object(
-  {
-    schema: s.literal(MANIFEST_SCHEMA),
-    manifest: s.object(
-      {
-        sequence,
-        protocolVersion: s.integer({ minimum: 1 }),
-        harness: s.object(
-          {
-            version: label,
-            operations: s.array(operation, {
-              ...MOST,
-              minItems: 1,
-              uniqueItems: true,
-            }),
-            builds: s.array(s.object({ platform: label, digest }, CLOSED), {
-              ...MOST,
-              minItems: 1,
-            }),
-          },
-          CLOSED,
-        ),
-        tools: s.array(
-          s.object(
-            {
-              id: toolName,
-              pluginVersion: label,
-              pluginDigest: digest,
-              requires: s.array(operation, MOST),
-            },
-            CLOSED,
-          ),
-          MOST,
-        ),
-      },
-      CLOSED,
-    ),
-    signature: s.object(
-      {
-        algorithm: s.literal("ed25519"),
-        keyId: digest,
-        value: s.string({ minLength: 1, maxLength: 128 }),
-      },
-      CLOSED,
-    ),
-  },
-  CLOSED,
-);
 
 /** The installation record. A test holds its fields to those the harness reads and writes. */
 export const INSTALLATION_RECORD = s.object(
@@ -149,8 +100,6 @@ export const INSTALLATION_RECORD = s.object(
   CLOSED,
 );
 
-type Signed = Infer<typeof MANIFEST>;
-type Manifest = Signed["manifest"];
 type InstallationRecord = Infer<typeof INSTALLATION_RECORD>;
 
 type Checked<T> = Outcome<T, "version-incompatible">;
@@ -203,6 +152,37 @@ function readShape<S extends Shape>(
     : refused(`${what} ${path} is not in the form this launcher reads`);
 }
 
+/** The version both plugin manifests carry on `main`; every build writes its own in. */
+export const SOURCE_VERSION = "0.0.0-dev";
+const REPOSITORY = "https://github.com/jig-harness/jig.git";
+
+/**
+ * Said at the first skill of a plugin that was installed from `main`, where
+ * nothing else tells the person that it is not a published one, or `null`:
+ * a harness is installed here, or this copy is a build.
+ */
+export function developmentAdvice(
+  env: NodeJS.ProcessEnv,
+  pluginRoot = join(import.meta.dir, ".."),
+): string | null {
+  const record = attempt("missing", "the installation record", () =>
+    lstatSync(recordPath(env), { throwIfNoEntry: false }),
+  );
+  // One that cannot be looked for is the next reading's to name.
+  if (!record.ok || record.value !== undefined) return null;
+  const manifest = attempt("missing", "the plugin's manifest", (): unknown =>
+    JSON.parse(
+      readFileSync(join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"),
+    ),
+  );
+  const version = manifest.ok
+    ? (manifest.value as { version?: unknown } | null)?.version
+    : undefined;
+  return version === SOURCE_VERSION
+    ? `this is Jig's development plugin, from the branch main, and its skills need the standalone harness, which is not installed here. Change to the published plugin on the channel stable. Claude Code: claude plugin marketplace remove jig --scope user && claude plugin install jig --marketplace ${REPOSITORY}#stable. Codex: codex plugin marketplace remove jig && codex plugin marketplace add ${REPOSITORY} --ref stable && codex plugin add jig@jig`
+    : null;
+}
+
 /** The harness the installation record names. */
 function recorded(env: NodeJS.ProcessEnv, cwd: string): Checked<Expected> {
   const read = readShape(
@@ -222,96 +202,22 @@ function recorded(env: NodeJS.ProcessEnv, cwd: string): Checked<Expected> {
   });
 }
 
-/** JSON with every object's keys sorted and no whitespace: the form that is signed. */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  const fields = value as Record<string, unknown>;
-  const body = Object.keys(fields)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(fields[key])}`);
-  return `{${body.join(",")}}`;
-}
+const PLATFORM = `${process.platform}-${process.arch}`;
 
-/** The bytes a canonical base64 text holds, or `null` for any other text. */
-function fromBase64(text: string): Buffer | null {
-  const bytes = Buffer.from(text, "base64");
-  return bytes.toString("base64") === text ? bytes : null;
-}
-
-/** The key releases are checked with, and the digest a signature names it by. */
-interface TrustedKey {
-  key: KeyObject;
-  keyId: string;
-}
-
-/** The Ed25519 public key in its base64 SPKI DER form, or why it is none. */
-function readKey(text: string): Checked<TrustedKey> {
-  const der = fromBase64(text);
-  if (der === null) return refused("the trusted key is not base64");
-  const read = attempt("invalid", "the trusted key", () =>
-    createPublicKey({ key: der, format: "der", type: "spki" }),
-  );
-  if (!read.ok)
-    return refused(
-      "the trusted key cannot be read as a public key",
-      read.failure.cause,
-    );
-  return read.value.asymmetricKeyType === "ed25519"
-    ? ok({
-        key: read.value,
-        keyId: `sha256:${createHash("sha256").update(der).digest("hex")}`,
-      })
-    : refused("the trusted key is not an Ed25519 key");
-}
-
-/** Why the manifest does not count as signed with the trusted key, or `null`. */
-function signatureProblem(
-  signed: Signed,
-  { key, keyId }: TrustedKey,
-): string | null {
-  if (signed.signature.keyId !== keyId)
-    return "the release manifest is signed with a key this machine does not trust";
-  const signature = fromBase64(signed.signature.value);
-  const body = `${MANIFEST_SCHEMA}\n${canonicalJson(signed.manifest)}`;
-  return signature !== null &&
-    verify(null, Buffer.from(body, "utf8"), key, signature)
-    ? null
-    : "the release manifest's signature does not verify with the trusted key";
-}
-
-/**
- * Why the manifest is not the release the record was written for, or `null`.
- * For a harness the caller named no record was read here; the harness holds
- * itself to the record at the handshake.
- */
-function recordProblem(
-  manifest: Manifest,
-  manifestDigest: string,
-  record: InstallationRecord | null,
-): string | null {
-  if (record === null) return null;
-  if (manifestDigest !== record.manifest.digest)
-    return `the release manifest ${record.manifest.path} has the digest ${manifestDigest}, and the installation record names ${record.manifest.digest}`;
-  if (
-    manifest.sequence !== record.sequence ||
-    manifest.harness.version !== record.harness.version
-  )
-    return "the installation record and the release manifest name different releases";
-  return null;
-}
+/** The release's harness for this machine. */
+const programOf = ({ parts }: ReleaseList) =>
+  parts.jig.files.find((file) => file.platform === PLATFORM);
 
 /** Why the manifest has no tested build for this machine with that digest, or `null`. */
-function buildProblem(manifest: Manifest, digest: string): string | null {
+function buildProblem(manifest: ReleaseList, digest: string): string | null {
   if (manifest.protocolVersion !== PROTOCOL_VERSION)
     return `the installed harness speaks protocol version ${manifest.protocolVersion}, and this plugin speaks ${PROTOCOL_VERSION}`;
-  const platform = `${process.platform}-${process.arch}`;
-  const builds = manifest.harness.builds.filter((b) => b.platform === platform);
-  if (builds.length !== 1)
-    return `the release manifest does not name one harness build for ${platform}`;
-  return builds[0]?.digest === digest
+  const build = programOf(manifest);
+  if (build === undefined)
+    return `the release manifest names no harness build for ${PLATFORM}`;
+  return build.digest === digest
     ? null
-    : `the release manifest names another harness build for ${platform} than the one expected`;
+    : `the release manifest names another harness build for ${PLATFORM} than the one expected`;
 }
 
 /**
@@ -339,35 +245,79 @@ function toolProblem({ tools }: InstallationRecord): string | null {
     : `the harness was installed for ${tools.map((tool) => tool.id).join(" and ")}, and this launcher knows only ${KNOWN_TOOLS.join(" and ")}`;
 }
 
+const NEEDS = s.object(
+  { requires: s.array(s.string({ pattern: OPERATION.source })) },
+  CLOSED,
+);
+
+/**
+ * What this copy of the plugin needs, in its own words: an agent tool may have
+ * updated the plugin past the release that is installed. The private copy of
+ * this launcher that the `jig` command runs is no plugin and says nothing.
+ */
+function ownNeeds(): Checked<readonly string[]> {
+  const path = join(import.meta.dir, "operations.json");
+  const read = attempt("invalid", path, (): unknown =>
+    JSON.parse(readFileSync(path, "utf8")),
+  );
+  if (!read.ok)
+    return (read.failure.cause as NodeJS.ErrnoException | undefined)?.code ===
+      "ENOENT"
+      ? ok([])
+      : refused(`${path} cannot be read`, read.failure.cause);
+  return matches(NEEDS, read.value)
+    ? ok((read.value as Infer<typeof NEEDS>).requires)
+    : refused(`${path} is not in the form this launcher reads`);
+}
+
 /**
  * Why the harness does not offer every operation this start needs, or `null`:
- * the handshake, what the caller names, and what the manifest says this
- * plugin needs. A copy the record does not know is held to what the plugin of
- * every known tool in the manifest needs, which can only ask for more.
+ * the handshake, what the caller names and what this copy of the plugin needs.
  */
 function operationsProblem(
-  manifest: Manifest,
+  { operations, parts }: ReleaseList,
   own: readonly string[],
   required: readonly string[],
 ): string | null {
-  const pinned = manifest.tools
-    .filter(isKnown)
-    .filter((tool) => own.length === 0 || own.includes(tool.id));
-  const unpinned = own.filter((id) => !pinned.some((tool) => tool.id === id));
+  const unpinned = own.filter((id) => !parts.plugin.tools.includes(id));
   if (unpinned.length > 0)
     return `the release manifest pins no plugin for ${unpinned.join(" and ")}`;
-  const needed = new Set([
-    HANDSHAKE,
-    ...required,
-    ...pinned.flatMap((tool) => tool.requires),
-  ]);
-  const missing = [...needed].filter(
-    (operation) => !manifest.harness.operations.includes(operation),
+  const needs = ownNeeds();
+  if (!needs.ok) return needs.failure.reason;
+  const offered = new Set(operations);
+  const missing = [...new Set([HANDSHAKE, ...required, ...needs.value])].filter(
+    (operation) => !offered.has(operation),
   );
   return missing.length === 0
     ? null
     : `the installed harness does not offer ${missing.join(", ")}`;
 }
+
+/** The release list at `path`, when the key `keyText` signed it, with the digest of its bytes. */
+function readRelease(
+  path: string,
+  cwd: string,
+  keyText: string,
+  problemOf: (file: { text: string; digest: string }) => string | null = () =>
+    null,
+): Checked<{ list: ReleaseList; digest: string }> {
+  const file = trustedText("the release manifest", path, cwd);
+  if (!file.ok) return refused(file.failure.reason, file.failure.cause);
+  const problem = problemOf(file.value);
+  if (problem !== null) return refused(problem);
+  const key = readKey(keyText);
+  if (!key.ok) return key;
+  const list = readList(
+    `the release manifest ${path}`,
+    file.value.text,
+    key.value,
+  );
+  return list.ok ? ok({ list: list.value, digest: file.value.digest }) : list;
+}
+
+/** Said of an installation from before the first release, whose key no release was signed with. */
+const installAnew = (record: string): string =>
+  `this installation was made before Jig's first published release, so it cannot be upgraded: remove ${record} and install jig anew. The machine stays enrolled with its hub`;
 
 /**
  * The harness this start may use: the one the caller names, else the one the
@@ -394,19 +344,28 @@ export function verifyHarness(
       named.trustedKey !== trustedKey)
   )
     return refused("the named harness does not match the installation record");
-  const read = readShape("the release manifest", manifestPath, cwd, MANIFEST);
+  const read = readRelease(manifestPath, cwd, trustedKey, (file) =>
+    file.digest !== record.manifest.digest
+      ? `the release manifest ${manifestPath} has the digest ${file.digest}, and the installation record names ${record.manifest.digest}`
+      : isBeforeReleases(file.text)
+        ? installAnew(recordPath(env))
+        : null,
+  );
   if (!read.ok) return read;
-  const { value: signed, digest: manifestDigest } = read.value;
-  const key = readKey(trustedKey);
-  if (!key.ok) return key;
+  const { list, digest: manifestDigest } = read.value;
+  if (
+    list.sequence !== record.sequence ||
+    list.parts.jig.version !== record.harness.version
+  )
+    return refused(
+      "the installation record and the release manifest name different releases",
+    );
   const pluginRoot = realpathSync(join(import.meta.dir, ".."));
   const own = ownTools(record, pluginRoot);
   const problem =
-    recordProblem(signed.manifest, manifestDigest, record) ??
-    signatureProblem(signed, key.value) ??
-    buildProblem(signed.manifest, digest) ??
+    buildProblem(list, digest) ??
     toolProblem(record) ??
-    operationsProblem(signed.manifest, own, required);
+    operationsProblem(list, own, required);
   if (problem !== null) return refused(problem);
   const binary = trustedDigest("the harness", path, cwd);
   if (!binary.ok) return refused(binary.failure.reason, binary.failure.cause);
@@ -443,24 +402,23 @@ export function verifyRelease(
   const keyText = trustedText("the release's key file", keyFile, cwd);
   if (!keyText.ok)
     return refused(keyText.failure.reason, keyText.failure.cause);
-  const key = readKey(keyText.value.text.trim());
-  if (!key.ok) return key;
-  const read = readShape(
-    "the release manifest",
+  const read = readRelease(
     join(folder, "manifest.json"),
     cwd,
-    MANIFEST,
+    keyText.value.text,
   );
   if (!read.ok) return read;
-  const { value: signed, digest: manifestDigest } = read.value;
-  const platform = `${process.platform}-${process.arch}`;
-  const path = join(folder, `jig-${platform}`);
+  const { list, digest: manifestDigest } = read.value;
+  const program = programOf(list);
+  if (program === undefined)
+    return refused(
+      `the release manifest names no harness build for ${PLATFORM}`,
+    );
+  const path = join(folder, program.name);
   const binary = trustedDigest("the release's program", path, cwd);
   if (!binary.ok) return refused(binary.failure.reason, binary.failure.cause);
   const problem =
-    signatureProblem(signed, key.value) ??
-    buildProblem(signed.manifest, binary.value) ??
-    operationsProblem(signed.manifest, [], required);
+    buildProblem(list, binary.value) ?? operationsProblem(list, [], required);
   return problem === null
     ? ok({ path, digest: binary.value, manifestDigest })
     : refused(problem);

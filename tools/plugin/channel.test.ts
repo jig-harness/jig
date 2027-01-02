@@ -329,9 +329,9 @@ function writeVersion(version: string): void {
   writeFileSync(join(work, "plugin/skills/x/SKILL.md"), `x ${version}\n`);
 }
 
-/** Commit, tag `v<version>` at `date` and push both to the origin. */
-function release(version: string, date: string): void {
-  writeVersion(version);
+/** Commit manifests that name `declared`, tag `v<version>` at `date` and push both to the origin. */
+function release(version: string, date: string, declared = version): void {
+  writeVersion(declared);
   const dates = { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
   sh(work, ["add", "-A"]);
   sh(work, ["commit", "-q", "-m", `release ${version}`], dates);
@@ -707,4 +707,22 @@ test.skipIf(process.platform === "win32")(
       "did not finish within 0.2 seconds",
     );
   },
+);
+
+test.skipIf(process.platform === "win32")(
+  "the push job refuses a tag whose manifests name a build from a checkout",
+  () => {
+    const tip = sh(origin, ["rev-parse", "latest"]);
+    release("0.9.0", currentIso(), "0.0.0-dev");
+    const bundle = join(scratch, "development.bundle");
+    const { status, outputs } = channel(["latest", "--bundle", bundle]);
+    expect(status).toBe(0);
+    const refused = push(outputs, bundle, { command: "latest" });
+    expectSpawnExit({ ...refused, exitCode: refused.status }, 1);
+    expect(refused.stdout).toContain(
+      "v0.9.0's manifest does not carry version 0.9.0",
+    );
+    expect(sh(origin, ["rev-parse", "latest"])).toBe(tip);
+  },
+  60_000,
 );

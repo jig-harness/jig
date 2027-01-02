@@ -7,7 +7,6 @@ import {
   accessSync,
   chmodSync,
   constants,
-  copyFileSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -86,14 +85,21 @@ beforeAll(() => {
   installed = join(packageDir, "a".repeat(40));
   const root = resolve(import.meta.dir, "../..");
   const plugin = join(installed, "plugin-package", "plugin");
-  for (const dir of [".claude-plugin", "hooks"])
-    mkdirSync(join(plugin, dir), { recursive: true, mode: 0o755 });
-  for (const file of [
-    ".claude-plugin/plugin.json",
-    "hooks/codex-shim.ts",
-    "hooks/turn-budget-guard.ts",
-  ])
-    copyFileSync(join(root, "plugin", file), join(plugin, file));
+  const env = { HOME: packageDir, TMPDIR: packageDir };
+  expectSpawnExit(
+    Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--no-install",
+        join(root, "tools/packages/release/plugin.ts"),
+        join(installed, "plugin-package"),
+      ],
+      { cwd: root, env, timeout: 30_000 },
+    ),
+    0,
+    "build the plugin",
+  );
   const key = join(packageDir, "release.key");
   writeFileSync(
     key,
@@ -116,14 +122,12 @@ beforeAll(() => {
         key,
         "--sequence",
         "1",
-        "--tool",
-        `claude-code=${plugin}`,
-        "--tool",
-        `codex=${plugin}`,
+        "--plugin",
+        plugin,
       ],
       {
         cwd: root,
-        env: { HOME: packageDir, TMPDIR: packageDir },
+        env,
         timeout: 55_000,
       },
     ),

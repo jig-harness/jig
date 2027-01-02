@@ -47,6 +47,7 @@ const read = { askId, revision: 1, digest: DIGEST };
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
   "api.describe": () => [{}],
+  "hub.version": () => [{}],
   "export.start": () => [{}, { collections: ["work"] }],
   // The places it hands out are asked in hub-export.test.ts.
   "export.page": ({ cursor }) => [{ cursor }],

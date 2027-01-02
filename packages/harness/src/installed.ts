@@ -5,7 +5,10 @@ import { closeSync, statSync } from "node:fs";
 import { openRegularFile } from "./bounded.ts";
 import { digestOf, digestOfOpen } from "./digest.ts";
 import {
-  buildDigest,
+  fitProblem,
+  installAnew,
+  isBeforeReleases,
+  programFile,
   readManifest,
   type ReleaseManifest,
   trustedKey,
@@ -110,7 +113,7 @@ function harnessProblem(
 /** The manifest the record names, when its bytes and signature are the recorded ones. */
 function recordedManifest(
   record: InstallationRecord,
-  caller: Caller,
+  { caller, recordPath }: Place,
 ): Outcome<ReleaseManifest> {
   const bytes = readTrusted(
     record.manifest.path,
@@ -120,6 +123,8 @@ function recordedManifest(
   if (!bytes.ok) return bytes;
   if (digestOf(bytes.value) !== record.manifest.digest)
     return incompatible("the release manifest was changed after the install");
+  if (isBeforeReleases(bytes.value))
+    return incompatible(installAnew(recordPath));
   const key = trustedKey(record.trustedKey);
   return key.ok ? readManifest(bytes.value, key.value) : key;
 }
@@ -151,16 +156,18 @@ export function stillRecordedRevision(
 export function readInstalled(at: Place): Outcome<Installed> {
   const record = readRecord(at.recordPath, at.caller);
   if (!record.ok) return record;
-  const manifest = recordedManifest(record.value, at.caller);
+  const manifest = recordedManifest(record.value, at);
   if (!manifest.ok) return manifest;
   if (
     manifest.value.sequence !== record.value.sequence ||
-    manifest.value.harness.version !== record.value.harness.version
+    manifest.value.parts.jig.version !== record.value.harness.version
   )
     return incompatible("the installation record names another release");
-  const build = buildDigest(manifest.value, at.running.platform);
+  const build = programFile(manifest.value, at.running.platform);
   if (!build.ok) return build;
-  const problem = harnessProblem(record.value, build.value, at);
+  const problem =
+    harnessProblem(record.value, build.value.digest, at) ??
+    fitProblem(manifest.value);
   return problem ?? ok({ record: record.value, manifest: manifest.value });
 }
 
@@ -170,12 +177,12 @@ export function toolDrift(
   tool: RequestedTool,
   checkpoint?: Checkpoint,
 ): Refusal | undefined {
-  const locked = manifest.tools.find((entry) => entry.id === tool.id);
-  if (locked === undefined)
+  const { plugin } = manifest.parts;
+  if (!plugin.tools.includes(tool.id))
     return incompatible(`the release did not test the ${tool.id} plugin`);
   const found = pluginTreeDigest(tool.pluginRoot, checkpoint);
   if (!found.ok) return found;
-  return found.value === locked.pluginDigest
+  return found.value === plugin.tree
     ? undefined
     : incompatible(
         `the ${tool.id} plugin at ${tool.pluginRoot} is not the one tested with this harness`,

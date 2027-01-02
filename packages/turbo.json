@@ -31,6 +31,7 @@
     "lib/record.ts",
     "lib/retry/**",
     "lib/tree-root.ts",
+    "packages/protocol/src/build-identity.ts",
     "lib/bounded-shell.ts",
     "plugin/shared/guards.ts",
     "plugin/shared/outcome.ts",

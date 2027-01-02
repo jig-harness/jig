@@ -17,11 +17,16 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { type LaunchRequest, launch } from "../standalone-harness.ts";
+import {
+  developmentAdvice,
+  SOURCE_VERSION,
+} from "../standalone-harness-release.ts";
 import { harnessEnvironment } from "../standalone-harness-session.ts";
 import {
   type Installation,
   type InstallOptions,
   install as installWith,
+  type ManifestBody,
   ON_WINDOWS,
   PLATFORM,
   READY,
@@ -206,7 +211,13 @@ inEachRelease("a file the harness is started from", (install) => {
   test.each(FILES)("%s that is missing is refused", async (what, file) => {
     const home = install();
     rmSync(home[file]);
-    await expectRefusal(home, new RegExp(`${what} .* does not exist`));
+    await expectRefusal(
+      home,
+      // Without the record nothing is installed, and this is the plugin of `main`.
+      file === "recordPath"
+        ? /development plugin.* channel stable/
+        : new RegExp(`${what} .* does not exist`),
+    );
   });
 
   test.each(FILES)(
@@ -371,20 +382,25 @@ inEachRelease("a file the harness is started from", (install) => {
 
 inEachRelease("a release manifest", (install) => {
   const stranger = signer();
-  const withHarness = (change: object) => (body: { harness: object }) => ({
+  /** The list with its harness's files changed. */
+  const withFiles = (files: object[]) => (body: ManifestBody) => ({
     ...body,
-    harness: { ...body.harness, ...change },
+    parts: { ...body.parts, jig: { ...body.parts.jig, files } },
+  });
+  const file = (name: string, platform: string) => ({
+    name,
+    platform,
+    digest: sha256(name),
+    size: 1024,
   });
 
   test.each<[string, RegExp, InstallOptions]>([
     [
       "altered under its old signature",
-      /signature does not verify/,
+      /signature that does not verify/,
       {
         signed: (body) =>
-          signedManifest(body)
-            .replace('"0.1.0","operations"', '"0.1.0" ,"operations"')
-            .replace('"sequence":3', '"sequence":4'),
+          signedManifest(body).replace('"sequence":3', '"sequence":4'),
         record: (body) => ({ ...body, sequence: 4 }),
       },
     ],
@@ -395,13 +411,13 @@ inEachRelease("a release manifest", (install) => {
     ],
     [
       "signed with another key in the trusted key's name",
-      /signature does not verify/,
+      /signature that does not verify/,
       { signed: (body) => signedManifest(body, stranger, TRUSTED) },
     ],
-    ...["AAAA", "!", "A".repeat(128)].map(
+    ...["AAAA", "!", "A".repeat(128), `${"A".repeat(86)}==`].map(
       (value): [string, RegExp, InstallOptions] => [
         `whose signature is ${value.length} other characters`,
-        /signature does not verify/,
+        /signature that does not verify|not in the form/,
         {
           signed: (body) =>
             signedManifest(body).replace(
@@ -413,33 +429,20 @@ inEachRelease("a release manifest", (install) => {
     ),
     [
       "without a build for this platform",
-      /does not name one harness build for/,
-      {
-        manifest: withHarness({
-          builds: [{ platform: "plan9-mips", digest: sha256("x") }],
-        }),
-      },
+      /names no harness build for/,
+      { manifest: withFiles([file("jig-plan9-mips", "plan9-mips")]) },
     ],
     [
       "with two builds for this platform",
-      /does not name one harness build for/,
+      /does not name the files of the jig once each/,
       {
-        manifest: withHarness({
-          builds: [sha256("x"), sha256("y")].map((digest) => ({
-            platform: PLATFORM,
-            digest,
-          })),
-        }),
+        manifest: withFiles([file("x", PLATFORM), file("y", PLATFORM)]),
       },
     ],
     [
       "whose build is another program",
       /names another harness build/,
-      {
-        manifest: withHarness({
-          builds: [{ platform: PLATFORM, digest: sha256("x") }],
-        }),
-      },
+      { manifest: withFiles([file("x", PLATFORM)]) },
     ],
     [
       "of another protocol version",
@@ -452,11 +455,6 @@ inEachRelease("a release manifest", (install) => {
       { manifest: (body) => ({ ...body, sequence: 4 }) },
     ],
     [
-      "with a field this launcher does not know",
-      /manifest .* is not in the form/,
-      { manifest: (body) => ({ ...body, extra: true }) },
-    ],
-    [
       "numbered zero",
       /manifest .* is not in the form/,
       { manifest: (body) => ({ ...body, sequence: 0 }) },
@@ -467,15 +465,29 @@ inEachRelease("a release manifest", (install) => {
       { signed: () => "sequence: 3" },
     ],
     [
-      "without an operation the plugin needs",
-      /does not offer review\.respond/,
+      "without an operation its plugin needs",
+      /its plugin needs review\.respond, which its harness does not offer/,
       {
         manifest: (body) => ({
           ...body,
-          tools: body.tools.map((tool) => ({
-            ...tool,
-            requires: ["review.respond"],
-          })),
+          operations: body.operations.filter((n) => n !== "review.respond"),
+          parts: {
+            ...body.parts,
+            plugin: { ...body.parts.plugin, requires: ["review.respond"] },
+          },
+        }),
+      },
+    ],
+    [
+      // A skill's own text starts it, and no code of the plugin names it.
+      "without a script that this copy's skills start",
+      /does not offer skill\.resolve-review-comments\.resolve-thread$/,
+      {
+        manifest: (body) => ({
+          ...body,
+          operations: body.operations.filter(
+            (name) => name !== "skill.resolve-review-comments.resolve-thread",
+          ),
         }),
       },
     ],
@@ -485,7 +497,10 @@ inEachRelease("a release manifest", (install) => {
       {
         manifest: (body) => ({
           ...body,
-          tools: body.tools.filter((tool) => tool.id !== "claude-code"),
+          parts: {
+            ...body.parts,
+            plugin: { ...body.parts.plugin, tools: ["codex"] },
+          },
         }),
       },
     ],
@@ -498,58 +513,81 @@ inEachRelease("a release manifest", (install) => {
     await expectRefusal(install(), /does not offer ci\.repair/, [], request);
   });
 
-  const codexToo = (body: { tools: { id: string; requires: string[] }[] }) => ({
-    ...body,
-    tools: body.tools.flatMap((tool) =>
-      tool.id === "claude-code"
-        ? [tool, { ...tool, id: "codex", requires: ["owner.duty"] }]
-        : [tool],
-    ),
-  });
-
-  test("asks of this copy only what its own tool needs", async () => {
-    const home = install({ manifest: codexToo });
-    expect(await launch(RUN, home.place)).toMatchObject({ ok: true });
-  });
-
-  test("may pin a plugin that needs no operation of its own", async () => {
+  test("with a field this launcher does not know, signed with the rest, starts the harness", async () => {
     const home = install({
-      manifest: (body) => ({
-        ...body,
-        tools: body.tools.map((tool) => ({ ...tool, requires: [] })),
-      }),
+      manifest: (body) => ({ ...body, extra: { of: ["a later release"] } }),
     });
     expect(await launch(RUN, home.place)).toMatchObject({ ok: true });
-  });
-
-  test("asks of a copy the record does not know what every tool needs", async () => {
-    const home = install({
-      manifest: codexToo,
-      record: (body) => ({
-        ...body,
-        tools: [
-          {
-            id: "claude-code",
-            pluginRoot: "/gone",
-            program: "/x",
-            programDigest: sha256("x"),
-          },
-        ],
-      }),
-    });
-    await expectRefusal(home, /does not offer owner\.duty$/);
   });
 });
 
-describe.skipIf(ON_WINDOWS)("a tool this launcher does not know", () => {
-  const entry = {
-    id: "claude-code",
-    pluginVersion: "0.1.0",
-    pluginDigest: sha256("a plugin"),
-    requires: ["harness.handshake"],
+describe.skipIf(ON_WINDOWS)("a plugin with no harness installed", () => {
+  /** What a copy of the plugin that says `version` tells this person. */
+  const told = (home: Installation, version: string): string | null => {
+    const plugin = join(home.root, "plugin");
+    mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(plugin, ".claude-plugin", "plugin.json"),
+      JSON.stringify({ name: "jig", version }),
+    );
+    return developmentAdvice(home.place.env, plugin);
   };
-  const listing = (...tools: object[]) =>
-    installWith({ manifest: (body) => ({ ...body, tools }) });
+
+  test("is told apart by its version: only the one on main names the way to stable", () => {
+    const home = installWith();
+    rmSync(home.recordPath);
+    const advice = told(home, SOURCE_VERSION);
+    expect(advice).toContain(
+      "claude plugin install jig --marketplace https://github.com/jig-harness/jig.git#stable",
+    );
+    expect(advice).toContain(
+      "codex plugin marketplace add https://github.com/jig-harness/jig.git --ref stable",
+    );
+    for (const version of ["0.500.0", `${SOURCE_VERSION}.g${"a".repeat(40)}`])
+      expect(told(home, version)).toBeNull();
+  });
+
+  test("leaves a record that cannot be looked for to the reading that says why", async () => {
+    const home = installWith();
+    const jigHome = join(home.recordPath, "..", "..");
+    rmSync(jigHome, { recursive: true });
+    writeFileSync(jigHome, "a file where a folder belongs");
+    expect(told(home, SOURCE_VERSION)).toBeNull();
+    await expectRefusal(home, /cannot be read \(ENOTDIR\)/);
+  });
+
+  test("says nothing once a harness is installed", () => {
+    expect(told(installWith(), SOURCE_VERSION)).toBeNull();
+  });
+});
+
+describe.skipIf(ON_WINDOWS)(
+  "an installation from before the first release",
+  () => {
+    test("is told to install anew, and that the enrollment stays", async () => {
+      const home = installWith({
+        signed: (body) =>
+          JSON.stringify({
+            schema: "jig-release-manifest/v1",
+            manifest: { sequence: body.sequence },
+          }),
+      });
+      await expectRefusal(
+        home,
+        /^this installation was made before .* remove .*installation\.json and install jig anew\. The machine stays enrolled with its hub$/,
+      );
+    });
+  },
+);
+
+describe.skipIf(ON_WINDOWS)("a tool this launcher does not know", () => {
+  const listing = (...tools: unknown[]) =>
+    installWith({
+      manifest: (body) => ({
+        ...body,
+        parts: { ...body.parts, plugin: { ...body.parts.plugin, tools } },
+      }),
+    });
   const recorded = (id: string, change: object = {}) =>
     installWith({
       isNewer: true,
@@ -562,10 +600,9 @@ describe.skipIf(ON_WINDOWS)("a tool this launcher does not know", () => {
   test.each(["x", "next-tool", "tool2-next", "a".repeat(64)])(
     "is passed over by the name %s, before and after the known one",
     async (id) => {
-      const unknown = { ...entry, id, requires: ["next.duty"] };
       for (const tools of [
-        [unknown, entry],
-        [entry, unknown],
+        [id, "claude-code"],
+        ["claude-code", id],
       ])
         expect(await launch(RUN, listing(...tools).place)).toEqual({
           ok: true,
@@ -588,35 +625,18 @@ describe.skipIf(ON_WINDOWS)("a tool this launcher does not know", () => {
     "next--tool",
     "next\n",
     "n\u0435xt",
-    "a".repeat(65),
     7,
     null,
+    "claude-code",
   ])("with %j for a name is refused", async (id) => {
     await expectRefusal(
-      listing(entry, { ...entry, id }),
+      listing("claude-code", id),
       /manifest .* is not in the form/,
     );
   });
 
-  const { requires: _, ...withoutNeeds } = entry;
-  const damage: [string, object][] = [
-    ["no list of what it needs", withoutNeeds],
-    ["a digest that is none", { ...entry, pluginDigest: "sha256:1" }],
-    ["no version", { ...entry, pluginVersion: "" }],
-    ["a need that is no operation", { ...entry, requires: ["RUN"] }],
-    ["a field of its own", { ...entry, program: "/bin/sh" }],
-  ];
-  test.each(
-    damage.flatMap(([what, damaged]): [string, string, object[]][] => [
-      ["the known tool", what, [damaged, { ...entry, id: "next-tool" }]],
-      ["it", what, [entry, { ...damaged, id: "next-tool" }]],
-    ]),
-  )("changes nothing for an entry of %s with %s", async (_of, _what, tools) => {
-    await expectRefusal(listing(...tools), /manifest .* is not in the form/);
-  });
-
   test("does not stand in for the one the record names", async () => {
-    const home = listing({ ...entry, id: "claude-code-next" });
+    const home = listing("claude-code-next");
     await expectRefusal(home, /pins no plugin for claude-code$/);
   });
 

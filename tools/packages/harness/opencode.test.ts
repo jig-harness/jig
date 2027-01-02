@@ -20,7 +20,6 @@ import {
   OPENCODE_PLACEHOLDER_KEY,
 } from "../../../packages/harness/src/opencode.ts";
 import { skipsIsolation } from "./isolated-host.ts";
-import { lockedTool } from "./release.ts";
 import {
   conflictPlan,
   Dispatcher,
@@ -37,6 +36,7 @@ import {
   runProgram,
   startSuite,
   type Suite,
+  testedWith,
 } from "./suite.ts";
 
 const FAKE_KEY = "test-opencode-key-never-real-98765";
@@ -123,10 +123,9 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
 
   beforeAll(async () => {
     suite = await startSuite({ managed: true });
-    const release = releaseWith(suite, "with-opencode", (manifest) => ({
-      ...manifest,
-      tools: [...manifest.tools, lockedTool("opencode", suite.pluginRoot)],
-    }));
+    const release = releaseWith(suite, "with-opencode", (manifest) =>
+      testedWith(manifest, [...manifest.parts.plugin.tools, "opencode"]),
+    );
     const made = await installInto(suite, "opencode", release, {
       tools: ["claude-code", "opencode"],
     });

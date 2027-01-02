@@ -795,6 +795,23 @@ make, use the entry's term instead.
   pipeline spends, each with its measurement before and after and its
   *reopen condition*. M13's cost-ledger check fails an entry that lacks
   them or whose after-measurement is past its due date.
+- <a id="release-copy"></a>**Release copy** — a stored, self-contained JSON
+  snapshot of the hosted hub's machine-facing wire contract captured from a
+  released git commit (under `packages/protocol/compatibility/releases/`).
+  The hub compatibility gate compares the current contract against every
+  release copy inside the 8-week compatibility window (or the initial baseline
+  copy until the first release replaces it). See
+  [ADR-0040](docs/adr/ADR-0040-a-hub-works-with-older-machines.md).
+- <a id="gated-addition"></a>**Gated addition** — a new field, enum value, or
+  union variant in a hub-to-machine message that the hub sends only to callers
+  that opted in through a sign-in capability, a new message version, or an
+  opt-in request header unknown to older releases in the 8-week window.
+- <a id="declared-addition"></a>**Declared addition** — an entry in
+  `packages/protocol/compatibility/declared-additions.json` recording a
+  *gated addition* so the hub compatibility gate verifies its gate exists in
+  the current contract, is absent from active older *release copies*, and
+  still matches a real wire difference. See
+  [hub protocol compatibility](design/hub-protocol/README.md#compatibility-across-releases).
 
 ## Process
 
@@ -3527,12 +3544,14 @@ make, use the entry's term instead.
 
 <a id="release-manifest"></a>
 
-- **Release manifest** — the signed file that says what one tested release
-  consists of: the *digest* of the *standalone harness* for each platform, the
-  operations it offers, and the one *plugin* version each agent tool was tested
-  with. The signature proves who released it and that nothing in it changed
-  since. Unrelated to a *workspace manifest* or a plugin's own manifest
-  ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
+- **Release manifest** — the signed file, also called the release list, that
+  names every part of one tested release: the *plugin*, the *standalone
+  harness* for each platform, the *dispatcher*, and the hub's parts when the
+  release has a *hub*, each with its version, source commit and *digest*. It
+  also lists the operations the harness offers. The signature proves who
+  released it and that nothing in it changed since. Unrelated to a *workspace
+  manifest* or a plugin's own manifest
+  ([its form](plugin/RECORDS.md#the-release-list)).
 
 <a id="installation-record"></a>
 
@@ -3575,7 +3594,7 @@ make, use the entry's term instead.
   the standard binary form of a public key: its algorithm, then the key. The
   *installation record* keeps the release key in it, written as base64. A PEM
   file (`-----BEGIN PUBLIC KEY-----`) holds the same bytes between its first
-  and last lines.
+  and last lines; `jig install` takes the base64 alone.
 - **Spend cap** — the amount of money per day against which the
   *dispatcher* admits a *provider account*'s launches, with an optional
   ceiling for one run. A launch the day's remaining amount does not cover

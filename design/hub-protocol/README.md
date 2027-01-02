@@ -358,7 +358,7 @@ forges, trackers and third-party readers already depend on:
 
 | Capability | Scope | Operations | Notes |
 | --- | --- | --- | --- |
-| Four-listener isolated hub (`webhooks`, `host`, `feed`, `auth` skeleton) with embedded SQLite and CSRF on browser `feed`/`auth` writes | `cutover` | `OP-ID-01`–`OP-ID-14` | `auth.mode: front` is default; `host` requires `RFC 9421` + `recoveryEpoch`; `POST /v1/epoch` uses a bounded lane |
+| Four-listener isolated hub (`webhooks`, `host`, `feed`, `auth` skeleton) with embedded SQLite and CSRF on browser `feed`/`auth` writes | `cutover` | `OP-ID-01`–`OP-ID-15` | `auth.mode: front` is default; `host` requires `RFC 9421` + `recoveryEpoch`; `POST /v1/epoch` uses a bounded lane |
 | Unauthenticated hub-signed `POST /v1/epoch`, manual enrollment with dual-fingerprint confirmation, clean restart incarnation advance, 90-day rotation, signed post-revocation `POST /v1/leave`, CLI/MCP viewer tokens | `cutover` | `OP-ID-01`–`OP-ID-14` | Retires bearer-only `/v1/*` and offline `OwnerReleaseProof` |
 | Inbound GitHub & Linear webhooks + private integration runtime batch intake and Hub-bounded inventory scans on `host` (`integration` grant) | `cutover` | `OP-SRC-01`–`OP-SRC-08` | Separate `sourceRevision` vs hub `evidenceRevision`; unverified connector facts are hints/display-only |
 | Dashboard Work, Merge, Inbox, Health REST snapshots & 30-second viewer feed + `jig hub` CLI (`--json`/`--jsonl`/`--cursor-file`) + private MCP (`/mcp`) on `feed` | `cutover` | `OP-VIEW-01`–`OP-VIEW-15` | Includes `work.retry`, `work.hold`, `work.release`, `work.stop`, `capabilities[]` read/mutate split, `scopeDigest` cursors, `serverTimeMs`, direct browser personal writes and host capacity |
@@ -622,9 +622,15 @@ scope:
    strings or unauthorized viewer tiers.
 9. **Incompatible versions and tested package sets.** `harness.handshake`
    verifies the signed release manifest's exact package digests on one
-   machine. `host.hello` and `viewer.hello` verify that the caller's package
-   is one the hub works with, and all of them verify supported message
-   versions (`v`) and required capabilities. Today the hub's configuration
+   machine and checks supported workflows for the requested order. `host.hello`
+   requires the caller to name its package and verifies that the hub works with
+   it; `viewer.hello` checks the caller's package when named, and may leave it
+   out, in which case only supported protocol versions are checked. All three
+   greetings verify supported protocol versions (`v`). None checks a required
+   sign-in capability list yet: `host.hello` checks enrollment claims against
+   the host record, and `viewer.hello` checks that the authenticated viewer
+   grant carries at least one capability (individual routes enforce their
+   required viewer capabilities). Today the hub's configuration
    names those packages. [Releases up to 8 weeks older](../releases.md#a-hub-and-its-machines)
    will be accepted by their signature. Any mismatch fails closed with
    `426 version-incompatible` (or
@@ -711,6 +717,91 @@ closed lowercase decline reasons `no-capacity`, `account-wall`,
 `bundle-unavailable` (a pinned `contextBundles[]` commit or digest could not be
 verified locally), or `connector-unapproved` (a requested `requiredConnectors[]`
 profile is not present in the host's local approval table).
+
+## Compatibility across releases
+
+A hub works with every machine whose release is at most 8 weeks (56 whole days)
+older than its own ([ADR-0040](../../docs/adr/ADR-0040-a-hub-works-with-older-machines.md),
+[How the protocol stays compatible](../releases.md#how-the-protocol-stays-compatible)).
+Machines are everything that talks to the hub over the network: the dispatcher,
+the integration runtime, and the `jig hub` command (its Model Context Protocol
+tool client included). Local messages between `jig` and the dispatcher on one
+machine are excluded because they are replaced together, and browser-only
+dashboard calls are excluded because an open page reloads itself.
+
+Every pull request compares the whole machine contract—both
+`packages/protocol/src/contract/` and the routes beside the frozen contract in
+`packages/protocol/src/` (such as topics, tasks, teams, exports, health reads,
+and host-beside calls)—against every stored release copy still inside the 8
+weeks under `packages/protocol/compatibility/releases/`. Until the first public
+release is recorded, the baseline copy from commit `5f77882da9`
+(`baseline-5f77882da9.json`) stays in use; the first recorded release replaces
+it, and each release copy lapses once it is more than 56 whole days old.
+
+The direction of a message decides what may change:
+
+| | What a machine sends (`machine-to-hub`) | What the hub sends (`hub-to-machine`) |
+| --- | --- | --- |
+| Passes | A new optional field, a wider value, or a new route/message | A new optional field, value, or union variant that is declared, or a new route/message version |
+| Fails | A new required field, a removed field, a narrower value, or a removed route | A field removed, made optional or changed, a widened bound, or an undeclared new field, value, or variant |
+
+### Declaring a gated addition
+
+Jig's messages are closed (`additionalProperties: false`), so an older machine
+refuses any field, enum value, or union variant it does not know. To add one to
+what the hub sends on an existing message version:
+
+1. Make the new field optional in the schema (or introduce a new message
+   version `v`, keeping the earlier version unchanged).
+2. Gate the hub so it sends the addition only to machines that announced they
+   understand it—through a new message version, a named sign-in capability
+   (registered in `SIGN_IN_CAPABILITIES` in `packages/protocol/src/contract/opt-in.ts`),
+   or an opt-in request header (exported as `*_HEADER` from `packages/protocol/src/`).
+   The check refuses a declaration whose gate does not exist in the current
+   contract, whose gate an active older copy already knows (including headers
+   already read by the hub or sent by older clients), or that matches no
+   difference against any stored copy. Entries needed only by inactive/lapsed
+   copies print a cleanup note rather than failing builds by the calendar.
+3. Declare the addition in
+   [`packages/protocol/compatibility/declared-additions.json`](../../packages/protocol/compatibility/declared-additions.json).
+
+Example of a declared optional field:
+
+```json
+{
+  "route": "viewer.hello",
+  "version": 1,
+  "message": "viewer.hello",
+  "path": "$.payload.reviewLogins",
+  "change": "field",
+  "gate": {
+    "kind": "header",
+    "name": "x-jig-review-logins",
+    "value": "1"
+  },
+  "reason": "Sent only when the caller opts in with x-jig-review-logins: 1."
+}
+```
+
+Use `"change": "value"` with `"value"` to declare a new enum value (for
+example, a new history kind at `$.payload[view="history"].entries[].what`), and
+`"change": "variant"` with `"discriminator": { "field": "...", "value": "..." }`
+to declare a new union branch (for example, a new event kind in `host.batch`).
+
+### Running the check and storing a release copy
+
+Run the compatibility check locally:
+
+```sh
+bun tools/design/hub-compat/check.ts
+```
+
+Store the contract copy of a new release (from the checked-out commit, or from
+a specific git revision with `--commit`, never from a running hub):
+
+```sh
+bun tools/design/hub-compat/record.ts --id <release-id> --date <YYYY-MM-DD> [--commit <rev>]
+```
 
 ## Review
 

@@ -33,6 +33,10 @@ jig hub call health.totals --payload '{"days":7}' --json
 
 A Hub from before this call answers `not-found`.
 
+`jig hub version` prints which release the Hub is and the source commit it was
+built from, for anybody signed in to it. A Hub built from a checkout has a commit
+and no release. An older Hub answers `not-found`.
+
 `jig hub teams list`, `history`, `create`, `replace` and `remove` read and set up
 the [teams](../hub/README.md#teams) of the Hub, for a token that names
 `teams.configure`. The [steps](../../docs/runbooks/teams-with-an-agent.md) show each

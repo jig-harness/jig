@@ -37,10 +37,12 @@ interface Installation {
 }
 interface Release {
   readonly manifest: {
-    readonly tools: readonly {
-      readonly id: string;
-      readonly pluginDigest: string;
-    }[];
+    readonly parts: {
+      readonly plugin: {
+        readonly tools: readonly string[];
+        readonly tree: string;
+      };
+    };
   };
 }
 
@@ -65,10 +67,12 @@ export function measureInstalled(
         "The harness's release manifest",
       ),
     ) as Release;
+    // A release has one plugin, tested with each tool it names.
+    const { plugin } = manifest.parts;
     const plugins = record.tools.map(({ id }) => {
-      const tool = manifest.tools.find((listed) => listed.id === id);
-      if (!tool) throw wrong(`The harness's release lists no plugin for ${id}`);
-      return [id, tool.pluginDigest] as const;
+      if (!plugin.tools.includes(id))
+        throw wrong(`The harness's release lists no plugin for ${id}`);
+      return [id, plugin.tree] as const;
     });
     return {
       platform: `${process.platform}-${process.arch}`,

@@ -38,32 +38,28 @@ export const sourceHref = (path: string): string =>
 export const versionOf = (path: string): string | undefined =>
   refOf(repository, path) === "main" ? undefined : installable().version;
 
-/** The version in the checkout's plugin manifest. */
-function checkoutVersion(): string {
-  const manifest: unknown = JSON.parse(
-    read("plugin/.claude-plugin/plugin.json"),
-  );
-  return typeof manifest === "object" &&
-    manifest !== null &&
-    "version" in manifest
-    ? String(manifest.version)
-    : "";
-}
-
 export interface Release {
   version: string;
   date: string;
 }
 
-/** The version the pages describe, and the date it was released: the checkout's own when a build is asked for none. */
-export function installable(): Release {
-  const version = repository.installable?.version ?? checkoutVersion();
+/**
+ * The newest release a changelog has a heading for, or the release of
+ * `version` when it is given. The checkout's plugin manifest can't say: the
+ * source names no release.
+ */
+export function releaseIn(changelog: string, version?: string): Release {
+  const named = version?.replace(/\./g, "\\.") ?? "\\d+\\.\\d+\\.\\d+";
   const heading = new RegExp(
-    `^## \\[${version.replace(/\./g, "\\.")}\\] - (\\d{4}-\\d{2}-\\d{2})`,
+    `^## \\[(${named})\\] - (\\d{4}-\\d{2}-\\d{2})`,
     "m",
-  );
-  return { version, date: heading.exec(read("CHANGELOG.md"))?.[1] ?? "" };
+  ).exec(changelog);
+  return { version: heading?.[1] ?? version ?? "", date: heading?.[2] ?? "" };
 }
+
+/** The version the pages describe, and the date it was released: the newest one when a build is asked for none. */
+export const installable = (): Release =>
+  releaseIn(read("CHANGELOG.md"), repository.installable?.version);
 
 export interface NavLink {
   label: string;

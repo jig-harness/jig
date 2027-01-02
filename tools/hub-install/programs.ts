@@ -5,31 +5,39 @@ import { join } from "node:path";
 import { cli } from "../../lib/cli.ts";
 import { TOOL_IDS } from "../../packages/harness/src/tools.ts";
 import { buildPackage } from "../packages/build-package.ts";
-import { lockedTool, makeRelease } from "../packages/harness/release.ts";
-import { writeWorkingArtifact } from "../plugin/artifact.ts";
+import { makeRelease } from "../packages/harness/release.ts";
+import { checkoutBuild } from "../packages/release/identity.ts";
+import { buildPlugin } from "../packages/release/plugin.ts";
 import { HubInstallError } from "./staging.ts";
 
 if (import.meta.main)
   cli(async () => {
-    const [out, keyFile] = process.argv.slice(2);
-    if (out === undefined || keyFile === undefined)
+    const given = process.argv.slice(2).filter((word) => word !== "");
+    if (given.length !== 4)
       throw new HubInstallError(
-        "The build needs an output directory and a signing key",
+        "The build needs an output directory, a signing key, its number and its day",
       );
+    const [out, keyFile, sequence, date] = given as [
+      string,
+      string,
+      string,
+      string,
+    ];
 
     const root = process.cwd();
-    const plugin = join(out, "plugin-package");
-    writeWorkingArtifact(root, plugin);
-    const pluginRoot = join(plugin, "plugin");
+    const build = checkoutBuild(root);
+    const plugin = buildPlugin(root, join(out, "plugin-package"), build);
     // This also generates the workspace protocol used by the other packages.
     await makeRelease({
       root,
       out: join(out, "harness"),
       key: createPrivateKey(readFileSync(keyFile)),
-      sequence: 1,
-      tools: TOOL_IDS.map((id) => lockedTool(id, pluginRoot)),
+      sequence: Number(sequence),
+      date,
+      plugin,
+      tools: TOOL_IDS,
     });
     for (const name of ["hub", "front", "dispatcher", "app"])
-      await buildPackage(root, `packages/${name}`, join(out, name));
+      await buildPackage(root, `packages/${name}`, join(out, name), build);
     return 0;
   });

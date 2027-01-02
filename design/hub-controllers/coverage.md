@@ -73,6 +73,7 @@ How to read the columns:
 | `OP-ID-13` | `viewer.token.list @ POST /feed/tokens/list` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/list` `auth client-to-hub POST /feed/tokens/list` | hub | A6 | R | `token-list-omits-storage-secrets` | owed | owed |
 | `OP-ID-14` | `admin.stop-release` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | K | n/a | owed | owed |
 | `OP-ID-14` | `admin.release @ admin-cli` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | K | n/a | owed | owed |
+| `OP-ID-15` | `hub.version` | 1 | hub | cutover | `feed client-to-hub POST /feed/version` `auth client-to-hub POST /feed/version` | hub | A6 | R | `hub-version-names-the-build` | not required | owed |
 | `OP-SRC-01` | `webhook.github` | 1 | hub | cutover | `webhooks source-to-hub POST /webhooks/github` | hub | L1 | S | `github-header-is-not-authentication` | owed | owed |
 | `OP-SRC-02` | `webhook.linear` | 1 | hub | cutover | `webhooks source-to-hub POST /webhooks/linear` | hub | L1 | S | `linear-stale-signed-body` | owed | owed |
 | `OP-SRC-03` | `source.github.read` | 1 | outbound | cutover | `outbound hub-to-source outbound` | hub | L1 | R | n/a | owed | owed |

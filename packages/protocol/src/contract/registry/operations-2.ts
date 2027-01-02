@@ -3,6 +3,51 @@ import type { OperationEntry } from "./entry.ts";
 
 export const operationsPart2: readonly OperationEntry[] = [
   {
+    opId: "OP-VIEW-13",
+    kind: "request.show",
+    route: "POST /feed/requests/show",
+    audience: "feed",
+    direction: "client-to-hub",
+    version: 1,
+    scope: "cutover",
+    idempotencyClass: "read-idempotent",
+    requestKind: "request.show",
+    requestSchemaRef: "viewer.schema.json#/$defs/requestShowRequest",
+    replyKind: "request.status",
+    replySchemaRef: "viewer.schema.json#/$defs/requestStatusReply",
+    bindings: [
+      {
+        route: "POST /feed/requests/show",
+        audience: "feed",
+        direction: "client-to-hub",
+        version: 1,
+      },
+      {
+        route: "POST /feed/requests/show",
+        audience: "auth",
+        direction: "client-to-hub",
+        version: 1,
+      },
+      {
+        route: "POST /mcp",
+        audience: "feed",
+        direction: "client-to-hub",
+        version: 1,
+        mcpTool: "hub_request_show",
+      },
+    ],
+  },
+  {
+    opId: "OP-VIEW-14",
+    kind: "browser.personal.write",
+    route: "outbound",
+    audience: "outbound",
+    direction: "client-to-source",
+    version: 1,
+    scope: "cutover",
+    idempotencyClass: "at-most-once-no-retry",
+  },
+  {
     opId: "OP-VIEW-15",
     kind: "host.capacity",
     route: "POST /feed/fleet/hosts",

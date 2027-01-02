@@ -19,6 +19,7 @@ import { runTransfer } from "./program/transfer.ts";
 // package checks.
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
+import { buildLine } from "@jig/protocol/build-identity";
 import { admin } from "@jig/protocol/bindings/admin";
 import { browser } from "@jig/protocol/bindings/browser";
 import { cli } from "@jig/protocol/bindings/cli";
@@ -169,7 +170,9 @@ const bindings = { admin, browser, cli, host, integration, mcp };
 if (import.meta.main) {
   const guard = guardHubExit();
   const steps = process.argv[2];
-  if (basename(process.argv[1] ?? "") === "bind-source")
+  if (steps === "--version")
+    console.log(buildLine("jig-hub", PROTOCOL_VERSION));
+  else if (basename(process.argv[1] ?? "") === "bind-source")
     await runBindSource(process.argv.slice(2));
   else if (steps === "bind-source") await runBindSource(process.argv.slice(3));
   else if (steps === "provision" && process.argv[4] === "--schema")

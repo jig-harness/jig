@@ -205,12 +205,9 @@ describe.skipIf(
     test("a release without the operation", async () => {
       const release = releaseWith(suite, "narrow", (m) => ({
         ...m,
-        harness: {
-          ...m.harness,
-          operations: m.harness.operations.filter(
-            (operation) => operation !== "conflict.resolve",
-          ),
-        },
+        operations: m.operations.filter(
+          (operation) => operation !== "conflict.resolve",
+        ),
       }));
       const home = await spare("narrow", release);
       planAgent(suite, conflictPlan());

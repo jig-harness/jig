@@ -78,6 +78,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-ID-12` | `health.check` | `retained` | `cutover` | `read-idempotent` | Viewer / CLI / Host → Hub | `GET /health` (`feed`/`auth`), `POST /v1/health` (`host`) |
 | `OP-ID-13` | `viewer.token.manage` | `new` | `cutover` | `at-most-once-no-retry` | Viewer / Operator → Hub | `POST /feed/tokens/{issue,refresh,revoke,list}` (`feed`/`auth`) & admin CLI |
 | `OP-ID-14` | `admin.stop-release` | `new` | `cutover` | `keyed-replay` | Operator → Hub server CLI | Local server admin CLI (`admin.stop`, `admin.release`) |
+| `OP-ID-15` | `hub.version` | `new` | `cutover` | `read-idempotent` | Viewer / CLI → Hub | `POST /feed/version` (`feed`/`auth`) |
 
 ### Boundary 2: Source systems and hub
 

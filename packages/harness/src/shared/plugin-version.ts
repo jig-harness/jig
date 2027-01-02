@@ -25,12 +25,23 @@ export function declarePluginVersion(version: string): void {
   declared = version;
 }
 
+let installedRoot: () => string | null = () => null;
+
+/** Says how to find the installed plugin's folder: a release writes its version in there. */
+export function findInstalledPlugin(root: () => string | null): void {
+  installedRoot = root;
+}
+
 /**
- * The version of the plugin this code belongs to: the declared one, else its
- * checkout manifest's version, or `null` when there is no manifest.
+ * The version of the plugin this code belongs to: the installed copy's, else
+ * the declared one, else its checkout manifest's version, or `null` when there
+ * is no manifest.
  */
 export function pluginVersion(): string | null {
+  const installed = installedRoot();
   return (
-    declared ?? manifestVersion(join(import.meta.dir, "../../../../plugin"))
+    (installed === null ? null : manifestVersion(installed)) ??
+    declared ??
+    manifestVersion(join(import.meta.dir, "../../../../plugin"))
   );
 }

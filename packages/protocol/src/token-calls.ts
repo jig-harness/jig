@@ -54,6 +54,7 @@ export type Named<Calls> = string extends keyof Calls
 const DECISIONS = {
   "api.describe": "any-token",
   "viewer.hello": "any-token",
+  "hub.version": "any-token",
   "viewer.token.list": "any-token",
   "viewer.token.revoke": "any-token",
   "viewer.token.issue": "never",

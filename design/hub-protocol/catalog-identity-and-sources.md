@@ -298,6 +298,20 @@ incompatible shape, including added fields rejected by closed readers.
 - **Limits, Timeouts & Retries:** Idempotent by `idempotencyKey`
 - **Coded failure modes:** `invalid-request`, `not-found`, `key-reused`, `recovery-paused`, `internal-defect`
 
+### `OP-ID-15` — `hub.version` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Viewer / CLI → Hub · `feed`, `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · the running hub program
+- **Permission:** Any valid viewer session or token, with no capability of its own. A caller who is not signed in learns nothing: the refusal, `GET /health` and the files that the dashboard serves name no version
+- **Preconditions:** Authenticated caller with valid `grantRevision`
+- **State transition / Durable decision point:** None. The answer is what the build wrote into the program: `version`, a release's number or `null` for a build from a checkout, `commit`, its source commit or `null` where the build recorded none, and `uncommittedChanges`, whether that checkout held changes which the commit does not
+- **Allowed effects:** Display only; no caller decides compatibility by it ([ADR-0040](../../docs/adr/ADR-0040-a-hub-works-with-older-machines.md))
+- **Transport / Route & Proof:** `POST /feed/version` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** 2s deadline; safe idempotent retry. A hub older than this message answers `404`
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `grant-stale`, `rate-limited`, `internal-defect`
+
 ## Boundary 2: Source systems and hub
 
 ### `OP-SRC-01` — `webhook.github` (`v: 1`)

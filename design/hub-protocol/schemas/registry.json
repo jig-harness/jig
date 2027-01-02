@@ -317,6 +317,34 @@
       ]
     },
     {
+      "opId": "OP-ID-15",
+      "kind": "hub.version",
+      "route": "POST /feed/version",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "cutover",
+      "idempotencyClass": "read-idempotent",
+      "requestKind": "hub.version",
+      "requestSchemaRef": "identity.schema.json#/$defs/hubVersionRequest",
+      "replyKind": "hub.version",
+      "replySchemaRef": "identity.schema.json#/$defs/hubVersionReply",
+      "bindings": [
+        {
+          "route": "POST /feed/version",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/version",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
       "opId": "OP-SRC-01",
       "kind": "webhook.github",
       "route": "POST /webhooks/github",

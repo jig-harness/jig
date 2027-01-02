@@ -130,7 +130,7 @@ of it is published yet.
 | `jig budget` | What the outbound calls and each provider account spent. |
 | `jig models [<model>] [--json]` | Shows the [model profiles](#model-profiles): what each language model takes, costs and is good at. |
 | `jig clients <update, rollback, prune, status, install-timer, uninstall-timer>` | [Keeps the agent clients current](#agent-clients-update-themselves), each one checked before it is used. Nothing runs by itself until `install-timer --yes`. |
-| `jig version` | Its version and protocol. |
+| `jig version`, `jig --version` | Its version, source commit and protocol. A build from a checkout says its commit and no number. |
 
 `jig gc` and `jig budget` are host-local commands: they run on one machine,
 need no hub, plugin or network, and do not check the installed set on each
@@ -174,10 +174,10 @@ the new set is in force and a machine file still needs to be refreshed.
 
 ### What it trusts
 
-A release is a directory with the executable for each platform and
-`manifest.json`, the [release manifest](../GLOSSARY.md#release-manifest): the
-digest of every executable and the lockfile of the agent plugins tested with
-it, signed with an Ed25519 key. The plugin's launcher checks the signature,
+A release is a directory with the files of its parts and `manifest.json`, the
+[release manifest](../GLOSSARY.md#release-manifest): the version, source commit
+and digest of every part that was tested together, the plugin included, signed
+with an Ed25519 key. The plugin's launcher checks the signature,
 the program's digest and every folder above them before it starts a release's
 own installer
 ([how](../plugin/RECORDS.md#the-standalone-harness-installation)), so a
@@ -193,7 +193,8 @@ number, or one signed with another key; installing the same release again
 stages repairs in a separate directory before switching the record. A record that cannot be read is never
 replaced: a person removes it to start over. The last two releases stay on
 disk. [plugin/RECORDS.md](../plugin/RECORDS.md#the-standalone-harness-installation)
-has the form of both files.
+has the form of the record, and
+[the release list](../plugin/RECORDS.md#the-release-list) that of the manifest.
 
 Every start of the work-order commands checks the set again, offline: the record and the manifest are
 the user's own regular files (or root's) that nobody else can write to,
@@ -205,7 +206,7 @@ has the digest the manifest gives for this platform. The program's digest and th
 folders above it are checked again right before the launcher starts it.
 So the harness does not start from the home directory itself, because the
 record is below it. Managed work also needs every installed agent plugin to
-have the digest in the lockfile; one that differs refuses the order. The
+have the digest in the manifest; one that differs refuses the order. The
 harness never looks a program up on `PATH`: the record names each agent tool,
 git and gh by absolute path. It refuses to start with `NODE_OPTIONS` or any
 variable whose name begins with `BUN_` set to something, because these change
@@ -232,7 +233,7 @@ One session carries one order:
    through bounded non-blocking regular-file reads that stop at a
    cancellation or the order's deadline. In one synchronous step right
    before the agent starts, it compares the order's tool and plugin with the
-   lockfile once more and rechecks that the checkout is still the one it
+   manifest once more and rechecks that the checkout is still the one it
    verified. A stale, foreign or changed checkout launches nothing; a tool or
    plugin that changed since the handshake also refuses the order, and ends
    the session with exit code 4. The worktree holds no file the commit does
@@ -1158,23 +1159,39 @@ pinned ref and no installed harness, and its writes are the release App's.
 ### Making a release
 
 ```sh
-bun tools/plugin/artifact.ts <artifact>
+bun tools/packages/release/plugin.ts <new directory>
 bun tools/packages/harness/release.ts --key <private key file> --sequence <n> \
-  --out <directory> --tool codex=<artifact>/plugin \
-  --tool claude-code=<artifact>/plugin
+  --out <directory> --plugin <new directory>/plugin [--tool <id>]...
 ```
 
-The first command writes the plugin as a machine installs it. The repository's
-own `plugin/` directory is refused, because it also holds the tests, which no
-installed plugin has. The sequence is a whole number from 1, higher than that
-of every release before it. The second command writes into a new or empty
-folder only, and refuses any other, so it never replaces or removes a file; it
-bundles the harness in a temporary folder of its own. It generates the
-protocol's code first, so it also works in a fresh checkout. It compiles the
-harness for this platform, reads no `.env` or `bunfig.toml`
-at run time, writes the signed manifest and the public key, and publishes
+The first command writes the plugin as a machine installs it, with this
+build's version and commit in it. The repository's own `plugin/` directory is
+refused, because it also holds the tests, which no installed plugin has. The
+sequence is a whole number from 1, higher than that of every release before
+it. The second command builds the harness for this platform and the dispatcher
+and writes them, the plugin, the signed
+[release list](../plugin/RECORDS.md#the-release-list) and the public key into a
+new or empty folder only. It refuses any other, so it never replaces or removes
+a file. It bundles the harness in a temporary folder of its own. It generates
+the protocol's code first, so it also works in a fresh checkout. `--tool` names
+an agent tool the release was tested with, every one of them when left out. The
+harness reads no `.env` or `bunfig.toml` at run time. The command publishes
 nothing. [Releases](../design/releases.md) says where the release key will be
 kept and how a release will be published.
+
+A release made this way is a build from a checkout: each part says its commit
+and no version number. Two builds of one commit on one machine, with one Bun,
+give the same parts, whatever folder they are built in. The list is the same
+too when the number, the day and the key are: it holds the day on which each
+part was first released.
+
+`tools/packages/release/` holds what a numbered release adds. `inputs.ts` says
+what goes into each part: the modules its bundle reaches in the commit, its
+dependencies from the lockfile, Bun and the builder itself. So a change to a
+test or a document asks for no new version, and another Bun for a new version
+of every product built with it. `plan.ts` names an unchanged part again from
+the list before, with its version, commit and digests. A product that is given
+a version though nothing of it changed is built again whole.
 
 ### Its tests
 

@@ -4,6 +4,7 @@
 // one built-in work order for the artifact checks (packages/README.md).
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION, type WorkOrder } from "@jig/protocol";
+import { buildLine } from "@jig/protocol/build-identity";
 import { enroll, isEnrollment } from "./enrollment/cli.ts";
 import { ghWrapper } from "./gh-wrapper.ts";
 import {
@@ -68,7 +69,9 @@ function runAntigravityFixtureFlag(fixturePath: string | undefined): void {
   );
 }
 
-if (isEnrollment(steps)) await enroll(steps, process.argv.slice(3));
+if (steps === "--version")
+  console.log(buildLine("jig-dispatcher", PROTOCOL_VERSION));
+else if (isEnrollment(steps)) await enroll(steps, process.argv.slice(3));
 else if (isPublication(steps)) publication(steps, process.argv.slice(3));
 else if (isHostCommand(steps)) await host(steps, process.argv.slice(3));
 else if (steps === "switch") await switchPackages(process.argv.slice(3));

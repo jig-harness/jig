@@ -298,12 +298,17 @@ changelog:
       tag_prefix: v
       version: { tags: true }
       first_version: "0.500.0"
-      release_paths: [plugin/]
+      release_paths:
+        - plugin/
+        - packages/harness/src/archive.ts
+        - tools/packages/release/plugin.ts
+        - tools/plugin/artifact.ts
       exclude_paths:
         - "**/__tests__/**"
         - "**/*.test.ts"
         - "plugin/AGENTS.md"
         - "plugin/CLAUDE.md"
+        - "plugin/**/README.md"
       consumer_actions_record: plugin/consumer-actions.json
       placeholders:
         - files:
@@ -331,11 +336,18 @@ changelog:
         - packages/hub/src/core/eligibility/
         - packages/hub/src/core/source-bindings/
         - packages/hub/src/adapters/source-bindings/
+        - packages/hub/package.json
+        - packages/hub/tsconfig.json
+        - packages/tsconfig.base.json
+        - tools/packages/build-package.ts
+        - tools/packages/harness/compile.ts
         - bun.lock
         - package.json
         - mise.toml
+        - tsconfig.json
       exclude_paths:
         - "packages/**/*.md"
+        - "plugin/**/README.md"
         - "**/__tests__/**"
         - "**/*.test.ts"
         - "**/*.test.tsx"
@@ -352,9 +364,13 @@ changelog:
         - packages/integration/
         - packages/protocol/
         - plugin/shared/
+        - packages/harness/src/archive.ts
+        - packages/tsconfig.base.json
+        - tools/packages/build-package.ts
         - bun.lock
         - package.json
         - mise.toml
+        - tsconfig.json
       exclude_paths:
         - "packages/**/*.md"
         - "plugin/shared/**/*.md"

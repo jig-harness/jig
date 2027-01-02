@@ -141,7 +141,10 @@ export const listedCommands = {
     "verify",
     message`Check the installed set again; --managed also checks that managed work may start.`,
   ),
-  version: listed("version", message`Print the harness's version.`),
+  version: listed(
+    "version",
+    message`Print the harness's version and source commit, as jig --version does.`,
+  ),
   run: listed(
     "run",
     message`Run a skill on work no hub manages: [--tool ID] do-item|drive-pr|followup [arguments], or --request with one JSON request on standard input.`,

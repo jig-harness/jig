@@ -51,7 +51,9 @@ not ruled on by itself; it holds until somebody changes it here.
   [`latest` and `stable` channels](../plugin/README.md#release-channels) both
   carry that version: the full plugin, with the dispatcher and the other
   programs inside. The plugin on `main` is smaller and needs the separate
-  `jig` program, which has no release.
+  `jig` program, which has no release. It says `0.0.0-dev` for its version, and
+  the gates refuse a released version there unless the files are the tagged
+  ones.
 - **The release lines are on paper.** The
   [boundary map](../GLOSSARY.md#boundary-map) gives the plugin `v`, the
   harness `harness-v`, and the hub, dashboard, dispatcher, front and
@@ -60,14 +62,14 @@ not ruled on by itself; it holds until somebody changes it here.
   [#233](https://github.com/jig-harness/jig/issues/233)).
 - **Builds come from a checkout.** The packages build into self-contained
   bundles, and `jig` into one executable for the machine that builds it. Every
-  package says `0.0.0`. `jig version` prints that, and `jig --version` is not
-  understood. The hub names the digest of its configured manifest in each
-  sign-in answer, and no version.
-- **The signed list covers one machine, in part.** The
-  [release manifest](../GLOSSARY.md#release-manifest) names `jig`'s builds and
-  the plugin for each agent tool. Its format is closed: it has no place for
-  the hub, the dashboard, the front, the dispatcher or the source commit. An
-  installation trusts one key, accepts a list signed with no other, and
+  part says its version and source commit, `jig --version` for example. A build
+  from a checkout says its commit and no number, and every build is one today.
+  A signed-in caller can ask the hub which version it is.
+- **The signed list names every part.** The
+  [release manifest](../GLOSSARY.md#release-manifest) has a place for the
+  plugin, `jig`, the dispatcher and the hub's parts
+  ([its form](../plugin/RECORDS.md#the-release-list)). No release has been
+  published with it. An installation trusts one key, accepts a list signed with no other, and
   accepts only a higher release number, apart from a repair of the same
   release. So it can neither change its key nor go back.
 - **Hub work runs from the plugin folder that the installation records.** `jig`

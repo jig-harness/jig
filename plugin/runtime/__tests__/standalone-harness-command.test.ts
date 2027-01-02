@@ -139,15 +139,36 @@ describe.skipIf(ON_WINDOWS)("the command", () => {
     expect(result.stderr.toString()).toBe("a diagnostic\n");
   });
 
-  test("exits 4 with the reason and how to reinstall when nothing is installed", () => {
+  test("names the channel stable and the way to it when a skill of the plugin on main finds no harness", () => {
     const home = install();
     rmSync(home.recordPath);
+    const result = command(home, [
+      "--",
+      "skill",
+      "do-item",
+      "tracker",
+      "labels",
+    ]);
+    expectSpawnExit(result, 4);
+    expect(result.stdout.toString()).toBe("");
+    const lines = result.stderr.toString().trimEnd().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("on the channel stable");
+    expect(lines[0]).toContain("jig.git#stable");
+    // There is no release folder to reinstall from.
+    expect(lines[0]).not.toContain("--release");
+    expect(home.starts).toEqual([]);
+  });
+
+  test("exits 4 with the reason and how to reinstall when a file of the installation is gone", () => {
+    const home = install();
+    rmSync(home.manifestPath);
     const result = command(home, ["--", "run", "say"]);
     expectSpawnExit(result, 4);
     expect(result.stdout.toString()).toBe("");
     const [reason, repair, ...rest] = result.stderr.toString().split("\n");
     expect(reason).toMatch(
-      /^jig: version-incompatible: the installation record .* does not exist$/,
+      /^jig: version-incompatible: the release manifest .* does not exist$/,
     );
     expect(repair).toMatch(/^jig: .*reinstall the tested set/);
     expect(repair).toContain(
@@ -301,6 +322,7 @@ console.error("handshake waiting");
       const files = [
         "runtime/standalone-harness.ts",
         "runtime/standalone-harness-files.ts",
+        "runtime/standalone-harness-list.ts",
         "runtime/standalone-harness-release.ts",
         "runtime/standalone-harness-session.ts",
         "shared/agent-harness/port.ts",

@@ -105,6 +105,13 @@ The signing key lives in a dedicated private directory outside the clone.
 The installer creates the Ed25519 key on first use and reuses it on later
 runs. Keep it private and retain it with the machine's installation state.
 
+Beside the key, `release.key.sequence` holds the number of the last harness
+build, with the commit, the Bun and the day it was built with. Each build from
+another commit, or with another Bun, gets the next number, because a machine
+takes only a higher one. Keep and back up both files together. If this file is
+lost, the count starts at 2 again, and the harness refuses each new build until
+its number is higher than the installed one.
+
 The final copy uses `sudo` and places the programs in the root-owned
 `/opt/jig/<commit>` directory by renaming a complete staging directory. This
 directory holds the hub, front, dispatcher, dashboard app, plugin package,

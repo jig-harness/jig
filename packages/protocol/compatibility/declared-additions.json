@@ -1,0 +1,19 @@
+{
+  "$comment": "Declared additions to hub-to-machine messages. Each entry names the route, version, reply or delivery kind, JSON path, and addition (field, value, or variant), together with the gate by which a machine opts in so older releases inside the 8-week window never receive it.",
+  "version": 1,
+  "additions": [
+    {
+      "route": "viewer.hello",
+      "version": 1,
+      "message": "viewer.hello",
+      "path": "$.payload.reviewLogins",
+      "change": "field",
+      "gate": {
+        "kind": "header",
+        "name": "x-jig-review-logins",
+        "value": "1"
+      },
+      "reason": "The hub sends reviewLogins only when the caller opts in with x-jig-review-logins: 1 (packages/hub/src/server/dispatch.ts and viewer-handlers.ts), so machines from baseline 5f77882da9 never receive it."
+    }
+  ]
+}

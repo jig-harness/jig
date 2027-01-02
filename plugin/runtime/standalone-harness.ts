@@ -51,6 +51,7 @@ import {
 import { SKILL_PLUGIN_ROOT } from "../shared/skill-plugin-root.ts";
 import { errorName } from "./standalone-harness-files.ts";
 import {
+  developmentAdvice,
   DIGEST,
   type NamedHarness,
   OPERATION,
@@ -142,6 +143,16 @@ export async function launch(
     const checked = verifyRelease(release, place.cwd, required);
     return checked.ok ? invoke(checked.value, args, session) : checked;
   }
+  const advice = developmentAdvice(place.env);
+  if (advice !== null)
+    return {
+      ok: false,
+      failure: {
+        code: "version-incompatible",
+        reason: advice,
+        isRepairGiven: true,
+      },
+    };
   const harness = verifyHarness(named, required, place.env, place.cwd);
   if (!harness.ok) return harness;
   const installedCommand =

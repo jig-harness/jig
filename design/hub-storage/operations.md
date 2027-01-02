@@ -40,6 +40,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-ID-13` | `viewer.token.list @ POST /feed/tokens/list` | R | Owner and live scope | Page own metadata to locate orphaned tokens, omit secrets |
 | `OP-ID-14` | `admin.stop-release` | K | Local admin, directory and work locks | Work stop, invalidate offers and emit host events |
 | `OP-ID-14` | `admin.release @ admin-cli` | K | Matching stop, scope and administrator | Work release under directory and work locks, invalidate offers and emit change once |
+| `OP-ID-15` | `hub.version` | R | None beyond the caller's grant | Return the version and source commit the build wrote into the program; no store is read |
 | `OP-SRC-01` | `webhook.github` | S | Verified forge delivery and digest | Repository delivery, facts or reread obligation and source fence |
 | `OP-SRC-02` | `webhook.linear` | S | Verified tracker event and digest | Tracker delivery, facts or reread obligation and source fence |
 | `OP-SRC-03` | `source.github.read` | R | Budget, forge validators and comparison commits | Refresh newer confirmed families including review events and decisions under the source fence |

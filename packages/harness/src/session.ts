@@ -71,7 +71,7 @@ function verifiedSet(
 /** What the installed release can be asked to do, by its protocol names. */
 const workflowsOf = ({ manifest }: Installed): string[] =>
   Object.entries(ORDER_KINDS).flatMap(([operation, { workflow }]) =>
-    manifest.harness.operations.includes(operation) ? [workflow] : [],
+    manifest.operations.includes(operation) ? [workflow] : [],
   );
 
 /** Answers with the protocol's error envelope and tells the person why; returns the exit code. */

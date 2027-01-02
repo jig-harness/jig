@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
+import { buildLine } from "@jig/protocol/build-identity";
 import { integration, runSteps } from "@jig/protocol/bindings/integration";
 
 export type { PollClock, PollTimeout } from "./clock.ts";
@@ -40,6 +41,8 @@ if (import.meta.main) {
         messages: MESSAGE_KINDS.length,
       }),
     );
+  } else if (steps === "--version") {
+    console.log(buildLine("jig-integration", PROTOCOL_VERSION));
   } else {
     console.log(
       JSON.stringify({

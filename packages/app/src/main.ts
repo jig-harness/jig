@@ -2,6 +2,7 @@
 // The browser entry point is relay.ts.
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
+import { buildLine } from "@jig/protocol/build-identity";
 import { heading } from "./display.ts";
 import { browser, runSteps } from "@jig/protocol/bindings/browser";
 
@@ -19,6 +20,8 @@ if (steps === undefined)
       heading: heading(MESSAGE_KINDS.length),
     }),
   );
+else if (steps === "--version")
+  console.log(buildLine("jig-dashboard", PROTOCOL_VERSION));
 else
   console.log(
     JSON.stringify({

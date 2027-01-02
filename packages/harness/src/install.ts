@@ -32,8 +32,13 @@ import {
   toolDrift,
 } from "./installed.ts";
 import {
-  buildDigest,
+  fitProblem,
+  installAnew,
+  isBeforeReleases,
+  programFile,
   readManifest,
+  RELEASE_TEXT_MAX,
+  type ReleasedFile,
   type ReleaseManifest,
   type TrustedKey,
   trustedKey,
@@ -75,17 +80,15 @@ export interface InstallPlace {
 interface Verified {
   readonly bytes: Buffer;
   readonly digest: string;
-  readonly build: string;
+  readonly build: ReleasedFile;
   readonly manifest: ReleaseManifest;
   readonly key: TrustedKey;
 }
 
-/** How large a release's manifest or key file may be. */
-const RELEASE_FILE_MAX = 4 * 1024 * 1024;
 const RELEASE_PROGRAM_MAX = 512 * 1024 * 1024;
 
 function releaseFile(path: string, what: string): Outcome<Buffer> {
-  const read = readRegularSync(path, what, RELEASE_FILE_MAX, true);
+  const read = readRegularSync(path, what, RELEASE_TEXT_MAX, true);
   return read.ok ? ok(read.bytes) : incompatible(read.problem);
 }
 
@@ -111,7 +114,9 @@ function verifiedRelease(
   if (!bytes.ok) return bytes;
   const manifest = readManifest(bytes.value, key.value);
   if (!manifest.ok) return manifest;
-  const build = buildDigest(manifest.value, running.platform);
+  const problem = fitProblem(manifest.value);
+  if (problem !== undefined) return problem;
+  const build = programFile(manifest.value, running.platform);
   if (!build.ok) return build;
   return ok({
     bytes: bytes.value,
@@ -148,11 +153,16 @@ function pinnedTools(
 function successionProblem(
   before: InstallationRecord,
   release: Verified,
+  { caller, home }: InstallPlace,
 ): Refusal | undefined {
-  if (before.trustedKey !== release.key.text)
+  if (before.trustedKey !== release.key.text) {
+    const list = readTrusted(before.manifest.path, "-", caller);
     return incompatible(
-      "the release is not signed by the key this machine trusts",
+      list.ok && isBeforeReleases(list.value)
+        ? installAnew(recordPath(home))
+        : "the release is not signed by the key this machine trusts",
     );
+  }
   const { sequence } = release.manifest;
   const isRepair =
     sequence === before.sequence && release.digest === before.manifest.digest;
@@ -177,13 +187,12 @@ function syncFile(path: string): void {
 function stage(
   dir: string,
   request: InstallRequest,
-  release: Verified,
-  platform: string,
+  { build, bytes }: Verified,
 ): Outcome<string> {
-  const source = join(resolve(request.release), `jig-${platform}`);
+  const source = join(resolve(request.release), build.name);
   const opened = openRegularFile(
     source,
-    `the release's jig-${platform}`,
+    `the release's ${build.name}`,
     RELEASE_PROGRAM_MAX,
     true,
   );
@@ -210,27 +219,27 @@ function stage(
       }
       if (total !== opened.stat.size) {
         rmSync(staged, { recursive: true, force: true });
-        return incompatible(`the release's jig-${platform} changed while read`);
+        return incompatible(`the release's ${build.name} changed while read`);
       }
       fsyncSync(out);
     } finally {
       closeSync(out);
     }
     chmodSync(program, 0o555);
-    writeFileSync(join(staged, "manifest.json"), release.bytes);
+    writeFileSync(join(staged, "manifest.json"), bytes);
     chmodSync(join(staged, "manifest.json"), 0o444);
     const fd = openSync(program, "r");
     const digest = digestOfOpen(fd);
     fsyncSync(fd);
     closeSync(fd);
     syncFile(join(staged, "manifest.json"));
-    if (digest === release.build) {
+    if (digest === build.digest) {
       syncFile(staged);
       return ok(staged);
     }
     rmSync(staged, { recursive: true, force: true });
     return incompatible(
-      `the release's jig-${platform} is not the build it signs`,
+      `the release's ${build.name} is not the build it signs`,
     );
   } finally {
     closeSync(opened.fd);
@@ -251,7 +260,7 @@ function holdsRelease(
     manifest.ok &&
     manifest.value.equals(release.bytes) &&
     program.ok &&
-    program.value === release.build
+    program.value === release.build.digest
   );
 }
 
@@ -320,9 +329,9 @@ function replaceInstalled(
   const problem =
     before.value === undefined
       ? undefined
-      : successionProblem(before.value, release);
+      : successionProblem(before.value, release, at);
   if (problem !== undefined) return problem;
-  const staged = stage(dir, request, release, at.running.platform);
+  const staged = stage(dir, request, release);
   if (!staged.ok) return staged;
   const canonical = join(dir, hexOf(release.digest));
   const installed = before.value?.manifest;
@@ -339,8 +348,8 @@ function replaceInstalled(
       sequence: release.manifest.sequence,
       harness: {
         path: join(target, "jig"),
-        digest: release.build,
-        version: release.manifest.harness.version,
+        digest: release.build.digest,
+        version: release.manifest.parts.jig.version,
       },
       manifest: { path: join(target, "manifest.json"), digest: release.digest },
       trustedKey: release.key.text,

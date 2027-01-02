@@ -1,6 +1,7 @@
 // Scope: the trusted front as a program. `start <front.json>` serves Relay to
 // the person Tailscale names, until SIGTERM or Ctrl+C.
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
+import { buildLine } from "@jig/protocol/build-identity";
 import { privateSocket, readConfig } from "./config.ts";
 import { createFront } from "./front.ts";
 import { createOwnNameFront, privateAddress } from "./own-name.ts";
@@ -47,6 +48,8 @@ if (command === undefined)
       messages: MESSAGE_KINDS.length,
     }),
   );
+else if (command === "--version")
+  console.log(buildLine("jig-front", PROTOCOL_VERSION));
 else if (command !== "start" || file === undefined)
   refuse("usage: main.js start <front.json>", 2);
 else

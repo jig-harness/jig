@@ -891,6 +891,55 @@
         "effects": [],
         "forbidden": []
       }
+    },
+    {
+      "id": "hub-version-names-the-build",
+      "title": "A signed-in viewer without any special capability learns the hub's version and source commit.",
+      "operation": {
+        "opId": "OP-ID-15",
+        "kind": "hub.version",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["cli:hub"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-15--hubversion-v-1",
+      "catches": [],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "hub.version",
+          "v": 1,
+          "id": "hub-version-names-the-build",
+          "payload": {}
+        },
+        "route": "POST /feed/version"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "hub.version",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "hub-version-names-the-build",
+          "payload": {
+            "version": null,
+            "commit": null,
+            "uncommittedChanges": false
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["authorization-log.append", "token.issue"]
+      }
     }
   ]
 }

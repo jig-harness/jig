@@ -22,15 +22,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { readInstalled } from "../../../packages/harness/src/installed.ts";
-import { OPERATIONS } from "../../../packages/harness/src/manifest.ts";
 import { pluginTreeDigest } from "../../../packages/harness/src/plugin-tree.ts";
 import {
   type InstallationRecord,
   recordPath,
 } from "../../../packages/harness/src/record.ts";
 import { type DrivenUpdate, STEP, TORN } from "./interrupted-upgrade-driver.ts";
+import { sampleList } from "../release/list-fixture.ts";
 import { signedManifest } from "./release.ts";
 
 const PLATFORM = "test-x64";
@@ -62,23 +61,12 @@ describe.skipIf(
     writeFileSync(
       join(dir, "manifest.json"),
       signedManifest(
-        {
+        sampleList({
           sequence,
-          protocolVersion: 1,
-          harness: {
-            version: `0.${sequence}.0`,
-            operations: [...OPERATIONS],
-            builds: [{ platform: PLATFORM, digest: digestOf(harness) }],
-          },
-          tools: [
-            {
-              id: "claude-code",
-              pluginVersion: "1.0.0",
-              pluginDigest: tree.value,
-              requires: ["harness.handshake"],
-            },
-          ],
-        },
+          platform: PLATFORM,
+          program: harness,
+          tree: tree.value,
+        }),
         privateKey,
       ),
     );

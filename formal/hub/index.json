@@ -2306,11 +2306,24 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "ad3435fe63e339460732d50160c59fc77287d9ac7843edbdf75df53967d51a30",
+      "specSha256": "e72a63e98f33c0981d4e8379402b1e7ab72f42d95bb38502c469ed9f8c57cc05",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "The operation and its text are as before. Its section in the catalog now ends where the next operation starts."
+    },
+    {
+      "id": "OP-ID-15",
+      "kind": "hub.version",
+      "version": 1,
+      "risk": "C",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "9967fd70e5f5047fbc5a1ca8b53308b49b70585e67f0a0020e476e56b283b1a1",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "A read of two facts that the build wrote into the program: no state and no authority; the matrix requires a test of who is answered, not a model.",
+      "unchangedReason": "No model covers this read: it returns what the build wrote into the program."
     },
     {
       "id": "OP-SRC-01",

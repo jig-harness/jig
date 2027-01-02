@@ -118,7 +118,7 @@ describe("the journal", () => {
     expect(noted.session.skills).toEqual(["drive-pr"]);
     expect(noted.session.model).toBe("a-model");
     expect(noted.session.stated).toEqual(["model"]);
-    expect(noted.session.jig_version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(noted.session.jig_version).toMatch(/^\d+\.\d+\.\d+(-dev)?$/);
     expect(journal(repo)).toContain(
       join(".git", "jig", "reflection-journal.jsonl"),
     );
