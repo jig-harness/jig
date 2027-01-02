@@ -208,18 +208,29 @@ const namedParts = ({ parts }: ReleaseManifest) =>
     return part === undefined ? [] : [{ name, part }];
   });
 
+/** Why a part does not have one program for each platform, or one archive, or undefined. */
+function platformsProblem(
+  name: PartName,
+  files: readonly ReleasedFile[],
+): string | undefined {
+  const platforms = files.flatMap(({ platform }) => platform ?? []);
+  if (name !== "jig")
+    return files.length === 1 && platforms.length === 0
+      ? undefined
+      : `the release manifest does not name one archive of the ${name}`;
+  if (platforms.length < files.length)
+    return "the release manifest names a jig program without its platform";
+  return hasRepeats(platforms)
+    ? "the release manifest names a platform twice"
+    : undefined;
+}
+
 /** Why the files of the list's parts do not make a release, or undefined. */
 function filesProblem(manifest: ReleaseManifest): string | undefined {
   const named = namedParts(manifest);
   for (const { name, part } of named) {
-    const platforms = part.files.map((file) => file.platform);
-    const anywhere = platforms.filter((platform) => platform === undefined);
-    if (name === "jig" && anywhere.length > 0)
-      return "the release manifest names a jig program without its platform";
-    if (name === "jig" && hasRepeats(platforms as string[]))
-      return "the release manifest names a platform twice";
-    if (name !== "jig" && (anywhere.length !== 1 || platforms.length !== 1))
-      return `the release manifest does not name one archive of the ${name}`;
+    const problem = platformsProblem(name, part.files);
+    if (problem !== undefined) return problem;
     if (part.firstReleased > manifest.date)
       return `the release manifest is older than its ${name}`;
   }

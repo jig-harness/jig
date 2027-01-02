@@ -66,6 +66,21 @@ export interface Plan {
   readonly versions: Versions;
 }
 
+/** `given`, when it can follow the published `before`. */
+function versionAbove(
+  product: ProductName,
+  given: string,
+  before: string,
+): string {
+  if (!isReleased(given))
+    throw new PlanError(
+      `the ${product}'s ${given} is a build from a checkout, and ${before} is released`,
+    );
+  if (compareVersions(given, before) <= 0)
+    throw new PlanError(`the ${product}'s ${given} is not above ${before}`);
+  return given;
+}
+
 /** A product's version in this release, held to whether a part of it changed. */
 function versionOfProduct(
   product: ProductName,
@@ -78,15 +93,7 @@ function versionOfProduct(
       throw new PlanError(`the ${product}'s first release needs a version`);
     return given;
   }
-  if (given !== undefined) {
-    if (!isReleased(given))
-      throw new PlanError(
-        `the ${product}'s ${given} is a build from a checkout, and ${before} is released`,
-      );
-    if (compareVersions(given, before) <= 0)
-      throw new PlanError(`the ${product}'s ${given} is not above ${before}`);
-    return given;
-  }
+  if (given !== undefined) return versionAbove(product, given, before);
   if (changed.length > 0)
     throw new PlanError(
       `the ${product} needs a version above ${before}: ${changed.slice(0, 5).join(", ")} changed`,

@@ -201,25 +201,48 @@ function isAddress(url: string): boolean {
   );
 }
 
+type Part = ReleaseList["parts"]["jig"];
+
+/** Whether a part has one file for each platform, or one for all when it is no program. */
+function isWhole(name: string, { files }: Part): boolean {
+  const platforms = files.map((file) => file.platform);
+  return name === "jig"
+    ? !platforms.includes(undefined) && !hasRepeats(platforms)
+    : platforms.length === 1 && platforms[0] === undefined;
+}
+
+/** Why the files of one part belong to no release of this day, or `null`. */
+function partProblem(name: string, part: Part, date: string): string | null {
+  if (!isWhole(name, part))
+    return `it does not name the files of the ${name} once each`;
+  if (!isDay(part.firstReleased) || part.firstReleased > date)
+    return `it is older than its ${name}`;
+  return part.files.some(({ url }) => url !== undefined && !isAddress(url))
+    ? `it names an address of the ${name} that no file is fetched from`
+    : null;
+}
+
+const KNOWN_PARTS: readonly string[] = [
+  "plugin",
+  "jig",
+  "dispatcher",
+  ...HUB_PARTS,
+];
+
 /** Why the files of the list's parts make no release, or `null`. */
 function filesProblem({ parts, date }: ReleaseList): string | null {
-  const names: string[] = [];
-  for (const [name, part] of Object.entries(parts)) {
-    const known = name === "jig" || name === "plugin" || name === "dispatcher";
-    if (!known && !(HUB_PARTS as readonly string[]).includes(name)) continue;
-    const platforms = part.files.map((file) => file.platform);
-    const isWhole =
-      name === "jig"
-        ? !platforms.includes(undefined) && !hasRepeats(platforms)
-        : platforms.length === 1 && platforms[0] === undefined;
-    if (!isWhole) return `it does not name the files of the ${name} once each`;
-    if (!isDay(part.firstReleased) || part.firstReleased > date)
-      return `it is older than its ${name}`;
-    if (part.files.some(({ url }) => url !== undefined && !isAddress(url)))
-      return `it names an address of the ${name} that no file is fetched from`;
-    names.push(...part.files.map((file) => file.name));
+  const known = Object.entries(parts).filter(([name]) =>
+    KNOWN_PARTS.includes(name),
+  );
+  for (const [name, part] of known) {
+    const problem = partProblem(name, part, date);
+    if (problem !== null) return problem;
   }
-  return hasRepeats(names) ? "it names a file twice" : null;
+  return hasRepeats(
+    known.flatMap(([, part]) => part.files.map((file) => file.name)),
+  )
+    ? "it names a file twice"
+    : null;
 }
 
 /** Why what the list says of a hub is incomplete, or `null`: all of it, or nothing. */

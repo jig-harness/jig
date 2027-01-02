@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { isRecord } from "../../lib/record.ts";
 import { HubInstallError } from "./staging.ts";
 
 /** What decides a build's content: the source, the Bun that compiles it and the day the list names. */
@@ -28,16 +29,16 @@ export interface Numbered {
 const SHA = /^[0-9a-f]{40}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-const isNumbered = (value: unknown): value is Numbered => {
-  const { sequence, commit, bun, date } = (value ?? {}) as Partial<Numbered>;
-  return (
-    Number.isSafeInteger(sequence) &&
-    (sequence ?? 0) >= 2 &&
-    SHA.test(commit ?? "") &&
-    SHA.test(bun ?? "") &&
-    DAY.test(date ?? "")
-  );
-};
+const matches = (pattern: RegExp, value: unknown): boolean =>
+  typeof value === "string" && pattern.test(value);
+
+const isNumbered = (value: unknown): value is Numbered =>
+  isRecord(value) &&
+  Number.isSafeInteger(value.sequence) &&
+  Number(value.sequence) >= 2 &&
+  matches(SHA, value.commit) &&
+  matches(SHA, value.bun) &&
+  matches(DAY, value.date);
 
 /** The file beside the signing key at `key`. */
 export const sequenceFile = (key: string): string => `${key}.sequence`;

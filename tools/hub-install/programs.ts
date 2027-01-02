@@ -12,11 +12,17 @@ import { HubInstallError } from "./staging.ts";
 
 if (import.meta.main)
   cli(async () => {
-    const [out, keyFile, sequence, date] = process.argv.slice(2);
-    if (!out || !keyFile || !sequence || !date)
+    const given = process.argv.slice(2).filter((word) => word !== "");
+    if (given.length !== 4)
       throw new HubInstallError(
         "The build needs an output directory, a signing key, its number and its day",
       );
+    const [out, keyFile, sequence, date] = given as [
+      string,
+      string,
+      string,
+      string,
+    ];
 
     const root = process.cwd();
     const build = checkoutBuild(root);

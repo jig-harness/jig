@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createPublicKey } from "node:crypto";
 import {
@@ -17,6 +17,7 @@ import {
   expectSpawnExit,
   expectSpawnExitNot,
 } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { Defect } from "../../plugin/shared/outcome.ts";
 import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { TOOL_IDS } from "../../packages/harness/src/tools.ts";
 import { buildAndInstall } from "../hub-install/build.ts";
@@ -196,106 +197,121 @@ function commitIn(checkout: string, message: string) {
   ]);
 }
 
+const scratch = realpathSync(
+  mkdtempSync(join(tmpdir(), "jig-hub-install-test-")),
+);
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+/** What the first test installed, and how the next commit is built after it. */
+let earlier:
+  | { readonly installed: string; readonly build: () => Promise<string> }
+  | undefined;
+
 test.skipIf(process.platform !== "linux")(
   "build, sign and install the same checkout twice, recovering interrupted stages",
   async () => {
-    const scratch = realpathSync(
-      mkdtempSync(join(tmpdir(), "jig-hub-install-test-")),
+    const uid = lstatSync(scratch).uid;
+    const checkout = join(scratch, "checkout");
+    git(scratch, ["clone", "--shared", "--quiet", source, checkout]);
+    const deps = Bun.spawnSync([
+      "cp",
+      "-a",
+      "--reflink=auto",
+      join(source, "node_modules"),
+      checkout,
+    ]);
+    expectSpawnExit(deps, 0, "copy the installed build dependencies");
+    // The committed builder, not the one beside the running installer, builds.
+    const builder = join(checkout, "tools/hub-install/programs.ts");
+    writeFileSync(
+      builder,
+      `import { mkdirSync as markDir, writeFileSync as mark } from "node:fs";\nmarkDir(process.argv[2] ?? "", { recursive: true });\nmark(\`\${process.argv[2]}/builder-mark\`, "committed builder\\n");\n${readFileSync(builder, "utf8")}`,
     );
-    try {
-      const uid = lstatSync(scratch).uid;
-      const checkout = join(scratch, "checkout");
-      git(scratch, ["clone", "--shared", "--quiet", source, checkout]);
-      const deps = Bun.spawnSync([
-        "cp",
-        "-a",
-        "--reflink=auto",
-        join(source, "node_modules"),
-        checkout,
-      ]);
-      expectSpawnExit(deps, 0, "copy the installed build dependencies");
-      // The committed builder, not the one beside the running installer, builds.
-      const builder = join(checkout, "tools/hub-install/programs.ts");
-      writeFileSync(
-        builder,
-        `import { mkdirSync as markDir, writeFileSync as mark } from "node:fs";\nmarkDir(process.argv[2] ?? "", { recursive: true });\nmark(\`\${process.argv[2]}/builder-mark\`, "committed builder\\n");\n${readFileSync(builder, "utf8")}`,
-      );
-      git(checkout, ["add", "tools/hub-install/programs.ts"]);
-      commitIn(checkout, "Mark the committed builder");
-      const commit = git(checkout, ["rev-parse", "HEAD"]).trim();
+    git(checkout, ["add", "tools/hub-install/programs.ts"]);
+    commitIn(checkout, "Mark the committed builder");
+    const commit = git(checkout, ["rev-parse", "HEAD"]).trim();
 
-      const keys = join(scratch, "state");
-      mkdirSync(keys, { mode: 0o700 });
-      const keyFile = join(keys, "release.key");
-      const buildLeft = join(keys, ".jig-build-ABC123");
-      const first = join(scratch, "first");
-      mkdirSync(first);
-      const copyLeft = join(first, ".jig-copy-ABC123");
-      for (const dir of [buildLeft, copyLeft]) {
-        mkdirSync(dir);
-        writeFileSync(join(dir, "partial"), "unfinished");
-      }
-      const run = (root: string) =>
-        buildAndInstall(checkout, keyFile, root, (_fd, revision, built) =>
-          installPrograms(root, uid, revision, built),
-        );
-
-      const installed = await run(first);
-      expect(installed).toBe(join(first, commit));
-      expect(existsSync(buildLeft)).toBe(false);
-      expect(existsSync(copyLeft)).toBe(false);
-      expect(lstatSync(keyFile).mode & 0o777).toBe(0o600);
-      expect(existsSync(join(installed, "release.key"))).toBe(false);
-      expect(lstatSync(join(installed, "hub/main.js")).uid).toBe(uid);
-      expect(lstatSync(join(installed, "hub/main.js")).mode & 0o022).toBe(0);
-      expect(readFileSync(join(installed, "builder-mark"), "utf8")).toBe(
-        "committed builder\n",
-      );
-      useInstalledPrograms(installed, scratch);
-
-      const signer = readFileSync(keyFile);
-      expect(
-        readFileSync(join(installed, "harness/release.pub"), "utf8").trim(),
-      ).toBe(
-        createPublicKey(signer)
-          .export({ type: "spki", format: "der" })
-          .toString("base64"),
-      );
-      writeFileSync(
-        join(checkout, "packages/hub/src/main.ts"),
-        "uncommitted source",
-      );
-      const second = await run(join(scratch, "second"));
-      expect(readFileSync(keyFile)).toEqual(signer);
-      for (const component of [
-        "hub",
-        "front",
-        "dispatcher",
-        "app",
-        "harness",
-        "plugin-package",
-      ])
-        expect(artifactDigest(join(second, component))).toBe(
-          artifactDigest(join(installed, component)),
-        );
-
-      const original = artifactDigest(installed);
-      expect(await run(first)).toBe(installed);
-      commitIn(checkout, "Another revision");
-      await expect(run(first)).rejects.toThrow(
-        "A different commit is already installed",
-      );
-      const other = git(checkout, ["rev-parse", "HEAD"]).trim();
-      await expect(installPrograms(first, uid, other)).rejects.toThrow(
-        "A different commit is already installed",
-      );
-      const third = await run(join(scratch, "third"));
-      expect([installed, second, third].map(sequenceOf)).toEqual([2, 2, 3]);
-      replaceInstalled(installed, third, scratch);
-      expect(artifactDigest(installed)).toBe(original);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
+    const keys = join(scratch, "state");
+    mkdirSync(keys, { mode: 0o700 });
+    const keyFile = join(keys, "release.key");
+    const buildLeft = join(keys, ".jig-build-ABC123");
+    const first = join(scratch, "first");
+    mkdirSync(first);
+    const copyLeft = join(first, ".jig-copy-ABC123");
+    for (const dir of [buildLeft, copyLeft]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "partial"), "unfinished");
     }
+    const run = (root: string) =>
+      buildAndInstall(checkout, keyFile, root, (_fd, revision, built) =>
+        installPrograms(root, uid, revision, built),
+      );
+
+    const installed = await run(first);
+    expect(installed).toBe(join(first, commit));
+    expect(existsSync(buildLeft)).toBe(false);
+    expect(existsSync(copyLeft)).toBe(false);
+    expect(lstatSync(keyFile).mode & 0o777).toBe(0o600);
+    expect(existsSync(join(installed, "release.key"))).toBe(false);
+    expect(lstatSync(join(installed, "hub/main.js")).uid).toBe(uid);
+    expect(lstatSync(join(installed, "hub/main.js")).mode & 0o022).toBe(0);
+    expect(readFileSync(join(installed, "builder-mark"), "utf8")).toBe(
+      "committed builder\n",
+    );
+    useInstalledPrograms(installed, scratch);
+
+    const signer = readFileSync(keyFile);
+    expect(
+      readFileSync(join(installed, "harness/release.pub"), "utf8").trim(),
+    ).toBe(
+      createPublicKey(signer)
+        .export({ type: "spki", format: "der" })
+        .toString("base64"),
+    );
+    writeFileSync(
+      join(checkout, "packages/hub/src/main.ts"),
+      "uncommitted source",
+    );
+    const second = await run(join(scratch, "second"));
+    expect(readFileSync(keyFile)).toEqual(signer);
+    for (const component of [
+      "hub",
+      "front",
+      "dispatcher",
+      "app",
+      "harness",
+      "plugin-package",
+    ])
+      expect(artifactDigest(join(second, component))).toBe(
+        artifactDigest(join(installed, component)),
+      );
+
+    const original = artifactDigest(installed);
+    expect(await run(first)).toBe(installed);
+    commitIn(checkout, "Another revision");
+    await expect(run(first)).rejects.toThrow(
+      "A different commit is already installed",
+    );
+    const other = git(checkout, ["rev-parse", "HEAD"]).trim();
+    await expect(installPrograms(first, uid, other)).rejects.toThrow(
+      "A different commit is already installed",
+    );
+    expect([installed, second].map(sequenceOf)).toEqual([2, 2]);
+    expect(artifactDigest(installed)).toBe(original);
+    earlier = { installed, build: () => run(join(scratch, "third")) };
+  },
+  120_000,
+);
+
+test.skipIf(process.platform !== "linux")(
+  "the build of the next commit replaces the one before it, and never the other way",
+  async () => {
+    if (earlier === undefined) throw new Defect("there is no earlier build");
+    const { installed, build } = earlier;
+    const original = artifactDigest(installed);
+    const next = await build();
+    expect(sequenceOf(next)).toBe(3);
+    replaceInstalled(installed, next, scratch);
+    expect(artifactDigest(installed)).toBe(original);
   },
   120_000,
 );

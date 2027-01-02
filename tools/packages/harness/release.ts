@@ -331,16 +331,15 @@ function keepFiles(
   { kept }: Plan,
   previous: Earlier | undefined,
 ): void {
-  for (const part of Object.values(kept))
-    for (const file of part?.files ?? []) {
-      const from = join(previous?.folder ?? "", file.name);
-      if (!existsSync(from) && file.url !== undefined) continue;
-      const placed = place(work, file.name, readFileSync(from));
-      if (placed.digest !== file.digest)
-        throw new ReleaseError(`${from} is not the file its release names`);
-      if (file.platform !== undefined)
-        chmodSync(join(work.staged, file.name), 0o755);
-    }
+  for (const file of Object.values(kept).flatMap(({ files }) => files)) {
+    const from = join(previous?.folder ?? "", file.name);
+    if (!existsSync(from) && file.url !== undefined) continue;
+    const placed = place(work, file.name, readFileSync(from));
+    if (placed.digest !== file.digest)
+      throw new ReleaseError(`${from} is not the file its release names`);
+    if (file.platform !== undefined)
+      chmodSync(join(work.staged, file.name), 0o755);
+  }
 }
 
 type FolderPart = ReleaseManifest["parts"]["dispatcher"];
@@ -408,6 +407,17 @@ function hubOf(
   };
 }
 
+/** Refuses to build `jig` anew here when the release before has it for other platforms, which this one would lose. */
+function checkPlatforms({ sequence, parts }: ReleaseManifest): void {
+  const others = parts.jig.files
+    .map(({ platform }) => platform)
+    .filter((platform) => platform !== hostPlatform());
+  if (others.length > 0)
+    throw new ReleaseError(
+      `release ${sequence} has jig for ${others.join(" and ")}, and this machine builds it for ${hostPlatform()} alone`,
+    );
+}
+
 /** What is built: everything in a checkout, and in a numbered release what changed. */
 function planOf(request: ReleaseRequest, checkout: Build): Plan {
   const { root, numbered, sequence } = request;
@@ -441,15 +451,8 @@ function planOf(request: ReleaseRequest, checkout: Build): Plan {
     versions,
     previous?.manifest,
   );
-  const left = plan.built.includes("jig")
-    ? (previous?.manifest.parts.jig.files ?? [])
-        .map(({ platform }) => platform)
-        .filter((platform) => platform !== hostPlatform())
-    : [];
-  if (left.length > 0)
-    throw new ReleaseError(
-      `release ${previous?.manifest.sequence} has jig for ${left.join(" and ")}, and this machine builds it for ${hostPlatform()} alone`,
-    );
+  if (previous !== undefined && plan.built.includes("jig"))
+    checkPlatforms(previous.manifest);
   return plan;
 }
 
