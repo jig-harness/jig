@@ -153,7 +153,7 @@ const M = {
     removeLabelsFromLabelable(input: { labelableId: $id, labelIds: $labelIds }) { clientMutationId }
   }`,
   create: `mutation TrackerCreate($input: CreateIssueInput!) {
-    createIssue(input: $input) { issue { number url } }
+    createIssue(input: $input) { issue { id number url } }
   }`,
   update: `mutation TrackerUpdate($input: UpdateIssueInput!) {
     updateIssue(input: $input) { issue { id } }
@@ -801,9 +801,15 @@ export function gitHubTracker(client: Client): Tracker {
         throw new GitHubApiError(
           "createIssue.issue.number: expected a number; the issue may have been filed",
         );
+      const url = typeof created.url === "string" ? created.url : null;
+      const at = url === null ? null : parseRef(url, home);
       return {
         identifier: `#${number}`,
-        url: typeof created.url === "string" ? created.url : null,
+        url,
+        seen: {
+          id: typeof created.id === "string" ? created.id : null,
+          key: at === null ? null : keyOf(at, home),
+        },
       };
     },
 

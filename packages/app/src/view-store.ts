@@ -82,6 +82,9 @@ export interface KeptRecords {
   ): Promise<boolean>;
   /** Removes the rows of every generation but `gen`. */
   sweep(gen: string): Promise<void>;
+  /** Removes the list, and leaves what else the browser keeps. */
+  dropList(): Promise<void>;
+  /** Removes all that the browser keeps for this person. */
   clear(): Promise<void>;
   /** Runs `task` while no other page of this origin writes. */
   exclusive<T>(task: () => Promise<T>): Promise<T>;
@@ -409,7 +412,11 @@ export class ViewStore {
         read.head.signIn === signIn
           ? keptView(read.head, read.rows, this.#now())
           : undefined;
-      if (!kept) void this.clear().catch(() => undefined);
+      // A list that is only too old says nothing of a question's lost press.
+      if (!kept) {
+        const isOwn = read.head.signIn === signIn;
+        void this.#remove(isOwn ? "dropList" : "clear").catch(() => undefined);
+      }
       return kept;
     } catch (error) {
       void error;
@@ -445,6 +452,10 @@ export class ViewStore {
   /** Removes the kept list, after any write already under way. Fails when the
    * browser would not remove it. */
   clear(): Promise<void> {
+    return this.#remove("clear");
+  }
+
+  #remove(what: "clear" | "dropList"): Promise<void> {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#pending = undefined;
@@ -457,7 +468,7 @@ export class ViewStore {
       timer = setTimeout(() => reject(new Error("blocked")), this.#clearMs);
     });
     const removed = this.#queue.then(() =>
-      records.exclusive(() => records.clear()),
+      records.exclusive(() => records[what]()),
     );
     const cleared = Promise.race([removed, late])
       .finally(() => clearTimeout(timer))
@@ -485,7 +496,7 @@ export class ViewStore {
       void error;
       this.#broken = true;
       this.#written = undefined;
-      await records.clear().catch(() => this.#refuse());
+      await records.dropList().catch(() => this.#refuse());
     }
   }
 

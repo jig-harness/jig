@@ -317,6 +317,12 @@ export function lockRow(stateDir: string, name: string): LockRow | null {
   return readLockRow(driveDb(stateDir), name);
 }
 
+/** Whether lock `name` has a pass on record that runs: its group is saved. */
+export function runningPassRecorded(stateDir: string, name: string): boolean {
+  const detail = JSON.parse(lockRow(stateDir, name)?.detail ?? "{}");
+  return detail.pendingPass?.pgid !== undefined;
+}
+
 /** Remove lock `name`, whoever holds it. */
 export function removeLock(stateDir: string, name: string): void {
   const drive = driveDb(stateDir);

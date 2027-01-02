@@ -84,7 +84,7 @@ with the review.
 | [Rolling upgrades after Hub activation](hub-rolling-upgrades.md) | 49, proposed extension |
 | [Installing the hub on one machine with one command](hub-install.md) | 64, proposed extension |
 | [Releases: versions, builds and upgrades](releases.md) of the plugin, `jig` and the hub | 21, 45 and 64, proposed |
-| [Working without a hub](work-without-a-hub.md): what `jig` asks a person who has none, and how a hub shows itself | 45 and 64, proposed |
+| [Working without a hub](work-without-a-hub.md): how `jig` looks for a hub before each write, and how a hub shows itself | 45 and 64, proposed |
 | [Hosted hub technology choices and experiments](hub-stack/README.md) covering [observability](hub-observability.md), [resilience](hub-resilience.md) and [application boundaries](hub-application.md) | 33, 42, 49, proposed extension |
 | [Mobile access and notifications for the hosted Hub](hub-mobile.md) | 33, 42, 49 and 63, PWA shell built; Web Push proposed |
 | [Delivery Units and delivery economics](hub-delivery-units.md) | 49, proposed measurement study |

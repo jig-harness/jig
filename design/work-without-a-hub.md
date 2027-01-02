@@ -3,289 +3,259 @@
 **What problem this solves.** Most people who use Jig have no
 [hub](../GLOSSARY.md#hub), the optional server that hands out work. The next
 release moves the skills' scripts into the `jig` program, and that program
-writes to GitHub or a tracker only after it has proven that no hub manages the
-target. Almost nobody without a hub can give that proof. An organization would
-need a protected [registry](../GLOSSARY.md#binding-registry) with a record for
-each repository, and for Linear and Jira no proof exists at all. The published
-plugin, `v0.442.6`, has no such check, so the next release would stop work that
-goes on today.
+writes only after a proof that no hub manages the target. Almost nobody without
+a hub can give that proof. An organization would need a protected
+[registry](../GLOSSARY.md#binding-registry) with a record for each repository,
+and for Linear and Jira no proof exists. The published plugin, `v0.442.6`, has no
+such check, so the next release would stop work that goes on today.
 
-With this design a person says once that no hub hands out their work, and `jig`
-then works as the published plugin does. A hub's own record still wins over that
-answer. The [first publication](releases.md#build-order) waits for it. It belongs
-to [item 45 of the plan](plan.md#45-distribution-a-common-setup-entry-point).
+**The rule.** Before every write, `jig` looks for a hub on each target of that
+write. If it finds one, it refuses. If it cannot check, it refuses. If it finds
+none, and the check has provably seen the target, it writes. There is no question
+and no setup.
 
-The owner decided on 2027-01-02 that the release waits, that the question is
-asked once, and that a hub's record wins. A sentence marked **Default** is a
-choice the owner has not ruled on by itself. Nothing here is built.
+**The accepted limit.** A hub that shows no sign cannot be detected. The likely
+harm is duplicate work: a person's session and the hub work on the same item.
 
-## What is refused today
-
-[Without a hub](../packages/README.md#without-a-hub) describes the check in full.
-For somebody who has no hub it comes to this:
-
-| Where they work | Today |
-| --- | --- |
-| Their own GitHub account, with their own token of the whole `repo` scope | Works, once they have written the operator's file by hand |
-| An organization's repository, somebody else's repository as a collaborator, a fork of either, or any repository with a narrower token | Refused, unless the owner keeps a registry with an explicit `unmanaged` record |
-| Linear, Jira, or a GitHub project board | Every write is refused. Naming one in the configuration also refuses each GitHub write and push from that checkout |
-| Reflections kept in Notion or by a command of the repository's own | Every write to the store is refused |
-| A checkout with a remote that is not on github.com, such as a mirror or a local folder | Everything is refused |
-| A machine without `~/.jig/harness/registries.json` | Everything is refused. Neither the installer nor `jig doctor` says so |
-
-The check is also weaker than it looks. An owner with a hub and no registry is
-[the normal case](../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md),
-and nobody outside can read such a hub's store. Only an open pull request the
-hub made shows it. So the strict proof stops many people who have no hub, and
-does not find every hub.
+The owner decided this rule on 2027-01-02, and that the
+[first publication](releases.md#build-order) waits for it. A sentence marked
+**Default** is a choice the owner has not ruled on by itself. Nothing here is
+built, except that an agent may
+[file issues](#filing-issues-beside-a-hub) in a repository that a hub manages. The
+design belongs to
+[item 45 of the plan](plan.md#45-distribution-a-common-setup-entry-point).
 
 ## What a person meets
 
-**Installing.** At a terminal, `jig install` asks whether a hub hands out work
-for the account that is signed in and its organizations. Inside a checkout it
-also asks about the owners and the tracker that the checkout works with. It lists
-them by name, and the person can strike any of them out.
+| Where they work | Today on `main` | With the first publication |
+| --- | --- | --- |
+| Their own account on github.com | Works after they write `~/.jig/harness/registries.json` by hand | Works |
+| A repository of an organization or of somebody else, or a fork | Refused, unless the owner's registry says `unmanaged` | Works |
+| A Linear team their credential can see | Refused, and it also stops every GitHub write from that checkout | Works |
+| Reflections in Notion or through the repository's own store command | Refused | Works (**Default**) |
+| A Jira project | Refused, as Linear is | Refused, until [its own step](#build-order). GitHub writes from that checkout work |
+| A GitHub project board | Refused, as Linear is | Refused, until later (**Default**). GitHub writes from that checkout work |
+| GitHub Enterprise and every other host | Refused | Refused |
+| A repository or team where a hub shows itself | Refused, except for filing issues on GitHub | The same |
 
-- **No:** `jig` records it for exactly those names and works.
-- **Yes:** `jig` records that too. It writes nothing there and says that the work
-  goes through the hub.
-- **I don't know:** nothing is recorded, and the question says whom to ask:
-  whoever set Jig up for the team.
+A job in continuous integration and a container work in the same way, with the
+credential they have. `jig doctor` shows for the current checkout what the check
+finds, so a person can see it before the first write.
 
-**On GitHub** a person works with every repository of an owner they answered for:
-the organization's, a colleague's, a fork. A contributor is asked about the
-original's owner only when a write goes there, such as opening the pull request.
-**On Linear** the answer is for one team of one workspace, **on Jira** for one
-project of one site. Creating, moving and commenting on issues there then works as
-before.
+A refusal names the target and the reason: a hub is there, something could not be
+read, or `jig` cannot yet write there. For a missing permission it names the
+permission.
 
-**Something new later.** When a write meets an owner or a project nobody was asked
-about, `jig` collects every such name of the checkout into one question and says
-where it found each: a remote, or the configuration. In a terminal `jig` asks by
-itself. In an agent's session the script refuses and hands the skill the
-question. The skill puts it to the person and runs the command with their answer.
+## The check
 
-**Nobody there to ask.** `jig` refuses, writes nothing, and prints the one command:
+Each target of a write is judged on fresh reads, right before the write is sent.
+Any one of these shows a hub:
 
-```sh
-jig no-hub github.com/acme linear.app/acme/ENG acme.atlassian.net/APP
-```
+1. **A registry.** One that the organization's property
+   `jig_authority_registry` names, the owner's `.jig-hub-authority`, or one that
+   this machine's `registries.json` names. It is
+   [judged as today](../packages/README.md#without-a-hub): a record that says
+   `managed` refuses, and so does a registry that is broken or cannot be read.
+2. **The sign:** the label `jig:managed`
+   ([where it is](#how-a-hub-shows-itself)).
+3. **A hub's mark** on one of the newest 100 open pull requests of a repository.
 
-Arming a drive asks beforehand about everything the drive will write to, so that
-it does not stop at night. **Default:** the command is called `jig no-hub`.
-`--list` shows the answers and prints the one command that gives the same answers
-on another machine. `--forget` takes one back. `jig doctor` shows for the current
-checkout what is answered, what is open, and where a hub was found.
+**A named registry is never passed over.** When the property has a value, `jig`
+must be able to read the registry, and to see that only the organization's owners
+may set the property. A collaborator, or the token of a CI job, often can do
+neither, and is then refused. When the property itself cannot be read, that
+refuses too.
 
-**For a whole team on GitHub,** an organization's owner can answer for everybody,
-and then nobody is asked. They set the property `jig_authority_registry`, which
-`jig` reads already, to `no hub` for all repositories. It counts only when the
-organization's owners alone may change it, as today. Only members can see who may,
-so for everybody else the value counts as not set, and they answer for themselves.
-A space cannot be part of a repository's name, so it never means a registry.
-Linear and Jira have nothing that every member can read and only an owner can set.
-There a team pastes the command into its setup notes.
+**No setup.** `registries.json` is optional. It only names a registry that nothing
+at the forge names, and a file that is there but cannot be trusted or read
+refuses. A list `ownersWithoutRegistry` in it has no effect.
 
-**In continuous integration and in containers** the same command is a step before
-the first write. It asks nothing and needs the credential the job already has,
-which it uses to look the names up. An image can also bring the file along.
-**Default:** no environment variable gives the answer, because a checkout's agent
-settings can set one.
+**"No sign" must not mean "cannot see".** GitHub gives the same `404` for a label
+that does not exist and for a repository that the credential may not see. So:
 
-## How a write is judged
+- The check reads with the credential that will write. A push can use a key
+  that reads nothing, so there it uses the person's GitHub credential.
+- One answer holds both the target itself, by its stable ID, and the label or its
+  absence. On GitHub that is one GraphQL request for the repository and its label.
+  On Linear it is one for the team and its labels.
+- An answer without the target, with any error in it, or cut short, refuses.
+  Linear shows an application's token the public teams only, so a write to a
+  private team with such a token is refused.
 
-Each write is judged by its own target, on fresh reads, right before it is sent.
-The first line that applies decides:
+A conventional registry that GitHub answers with `404` counts as not there. It may
+be one that this credential cannot see. An owner with such a registry sets the
+property, which everybody who can read the repository sees, and the sign shows the
+hub as well.
 
-1. **A registry is there:** it decides alone, as today. Its `managed` record
-   refuses, its `unmanaged` record allows. One that is named and cannot be read,
-   or that says nothing of the target, refuses. For a tracker it is a registry
-   that the operator's file names for that workspace or site.
-2. **A hub's sign is there:** refused. This is [the sign](#how-a-hub-shows-itself)
-   or, in a repository, a hub's mark on an open pull request.
-3. **A read fails:** refused for now, and nothing is concluded from it. The
-   refusal names a permission that is missing. A conventional registry that
-   GitHub answers with `404` is not a failed read.
-4. **The organization's property says `no hub`, or this machine's answer does for
-   this very target:** sent.
-5. **There is no answer:** asked or refused, as above.
+`jig run` checks every target it can name before it starts, the tracker included,
+and each write again. A hub's own agents publish nothing by themselves, as today.
 
-So a hub's own record, in a registry or as a sign, wins over every answer.
+### Filing issues beside a hub
 
-| Write | Its target |
+This comes before the check for a sign. In a repository on GitHub that a hub
+manages, `do-item tracker create` may
+[file one issue](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2027-01-02--an-agent-may-file-issues-where-a-hub-manages-the-repository-v126)
+within the limits that are built
+([#5891](https://github.com/jig-harness/jig/issues/5891)). So a registry's record,
+a sign or a mark does not stop that one act. It only brings in those limits. When
+the check fails, nothing is filed. The same for Linear and Jira is
+[later work](#left-out).
+
+**Default:** a bug report to Jig itself also goes ahead. It is the one issue that
+the person has read and confirmed, in Jig's own repository, where a hub works.
+
+## What a write's targets are
+
+Nothing in a text may choose the target. Today `jig` reads a command line without
+knowing which words are values. It takes an address that is the value of `--body`
+for a target, and also a title such as `--repo=me/free`. That is harmless only
+while the checkout's own repository is always checked too.
+
+| Write | Its targets |
 | --- | --- |
-| A GitHub call or a push that says where it goes | The repositories it names, or the remote it pushes to |
-| One that does not say | Every GitHub remote of the checkout, and the original of a fork |
-| A Linear or Jira call | The team or project of the issue it changes, read from the tracker, or the one it creates the issue in |
-| A GitHub project board | The board's owner, and the repository of the item it moves |
-| A reflection to Notion or to a command | The checkout's GitHub repositories. No hub takes work from such a store |
-| A bug report to Jig itself | None: `jig` files the one issue that the person has read and confirmed, in Jig's own repository |
+| A `gh` command with an explicit `--repo`, a REST call with the repository in its path, or a GraphQL call with node IDs | Every repository that it names or that its IDs belong to. Only these three leave out the checkout's repository |
+| Any other `gh` command | Every remote of the checkout, the original of a fork, the repository `GH_REPO` names, and any address given in place of a number |
+| `git push` | The same, and the remote or address it pushes to |
+| A Linear call | The team of every issue, comment, relation and attachment it names, and every team it names itself |
+| A reflection to Notion or to a store command | The checkout's repositories. No hub takes work from such a store |
 
-So a Linear team in the configuration no longer stops a push to GitHub, and
-neither does a remote that the write does not go to. A write whose target `jig`
-cannot name, and a push to a host other than github.com, are refused.
+**Command lines are read by a table.** It lists each `gh` command that may write,
+its flags, and which of them take a value. A flag's value is never read as a flag or
+a target. A command or a flag outside the table refuses, and so does a request whose
+targets cannot be read.
 
-`jig run` judges every target of a run before it starts, the tracker included, and
-each write again. A run that would stop halfway at its tracker had better not
-begin.
+**Refused by name,** because their second target is easy to miss:
 
-## Where the answer is kept
+- `gh issue transfer`;
+- every write to a project board: `gh project`, a flag such as `--project` or
+  `--add-project`, and the GraphQL calls for boards;
+- a push that also pushes submodules, by its option or by git's settings
+  (`push.recurseSubmodules`, `submodule.recurse`).
 
-The answers live in the file that the
-[operator's statement](../packages/README.md#without-a-hub) is in today,
-`~/.jig/harness/registries.json`, under the same rules: it belongs to the user,
-nobody else can write to it, and it is in no checkout and not below the current
-directory. Nothing in `.config/jig.yaml` or anywhere else in a checkout can give
-or change an answer. A missing file now means that nobody was asked yet
-([#3933](https://github.com/jig-harness/jig/issues/3933)).
-
-Each answer names one target by the stable ID its system gives, with the readable
-name beside it: a GitHub owner or a single repository, a Linear organization and
-team, or a Jira site and project. So a renamed target keeps its answer, and a new
-one that takes over an old name does not get it. **Default:** there is no answer
-for everything, and none for a whole workspace or site, because a large company can
-have a hub for one project only. An entry of today's `ownersWithoutRegistry` counts as the same
-answer. **Default:** an answer does not expire. The next section ends it when a
-hub arrives. `jig` changes the file under a lock and replaces it in one step.
-
-`jig no-hub` refuses in a session that Jig started by itself, such as a drive's
-pass or dispatched work, as the
-[blocker override](../plugin/skills/do-item/references/claim-and-delegation.md#blocker-override)
-does for the latter. In any other session `jig` cannot tell whether a person or
-their agent typed the command ([what follows from that](#what-can-go-wrong)).
+**A tracker write can touch two teams.** A relation touches the teams of both
+issues, a parent the teams of parent and child, and a move the old team and the new
+one. Each is checked. Some calls carry only the ID of a comment, a relation or an
+attachment. Linear is then asked first which issues and teams it belongs to. If
+it does not say so for every ID, the write is refused. An upload names the issue it
+is for, or is refused.
 
 ## How a hub shows itself
 
-A mark on an open pull request comes late, and a hub's claim of a GitHub issue
-leaves nothing on the issue. So each source a hub works in carries a standing
-[sign](../GLOSSARY.md#hub-sign), where everybody who can read the source sees it:
+A hub may keep its bindings
+[in its own store](../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md),
+which nobody else can read, and its mark on a pull request comes late. So each
+source that a hub works in carries a standing [sign](../GLOSSARY.md#hub-sign),
+where everybody who can read the source sees it:
 
 | Source | The sign |
 | --- | --- |
 | GitHub repository | The label `jig:managed` exists in the repository |
-| Linear team | The label `jig:managed` exists in the team. One of the whole workspace does not count, because it would stop every team |
-| Jira project | One issue that everybody in the project can see has the label `jig:managed` and says that a hub hands out work here. Jira's labels do not exist by themselves, and a project property needs an administrator |
+| Linear team | The label `jig:managed` exists in the team itself. A label of the whole workspace is no sign |
+| Jira project | To be settled by [its test](#build-order). Jira has no labels without an issue, so one issue that everybody in the project can see would carry it |
 
-- **A person makes it when they bind the source. Default.** `bind-source` prints
-  the command or the page for it. So neither the hub nor the dispatcher needs a
-  new right, and the hub still writes nothing on Jira.
-- **No sign, no work.** The hub offers nothing new from a source until its own read
-  shows the sign, also after somebody deleted it. What runs goes on, and Health
-  says what is missing.
-- **On the issue too.** A local write to a Jira issue is also refused while a hub's
-  [claim marker](hub-jira.md#claiming) is on it. A local pickup already refuses an
-  issue that is in progress or somebody else's.
-- **At the end** the person who gives the source back deletes the sign, after the
-  last work there. The same helps when a hub is gone for good, and the refusal says
-  so.
+- **A person makes it,** when they bind the source (**Default**). So the hub needs
+  no new right.
+- **No sign, no work.** From the first public hub release on, a hub offers nothing
+  new from a source until its own read shows the sign, also after somebody deleted
+  it. What runs goes on, and Health says what is missing.
+- **At the end** the person who takes the source away from the hub deletes the sign,
+  after the last work there. The same helps when a hub is gone for good, and the
+  refusal says so.
 
-A sign may stop work and never start it, like the
-[mark](hosted-hub.md#who-may-publish). Anybody who can make a label can make one,
-and its absence proves nothing.
+Like the [mark](hosted-hub.md#who-may-publish), a sign may stop work and never
+start it. Anybody who can make a label can make one or remove it.
 
-**When a hub arrives later,** the next local write to that source finds the sign
-and is refused. `jig` writes down that the old answer has ended there, for this
-team, project or single repository, and the owner's other repositories keep
-theirs. Once the sign is gone, the person is asked again. Where `jig` cannot
-change the file, as in an image, and where a job gives the answer at each start,
-only the sign itself stops the write. A session in the middle of work keeps its
-commits and files, and the refusal says that the work now goes through the hub.
-
-**What shows no sign.** The hub and the dispatcher inside the published `v0.442.6`
-have none, nor has a hub built from `main` before step 7. The mark finds the latter
-once a pull request of it is open. Towards the former a session is as careful as
-that release's own sessions are: both heed the claims on an issue and a drive's
-ledger on a pull request.
+**Hubs that already run show no sign.** So nobody uses the new `jig` on a source of
+a running hub before the label is there. That is
+[a step of its own](#build-order), with a check.
 
 ## Which rules this relaxes
 
 | Rule | Today | With this design |
 | --- | --- | --- |
-| [`OP-ID-11`](hub-protocol/catalog-identity-and-sources.md#op-id-11--modeverify-v-1) | Work is local only after one of three proofs, and a `404` on the registry proves nothing | For a target without a registry, a person's answer and no visible sign of a hub are enough. That is no proof, and the text says so |
-| The same, for a target's surroundings | Every remote of the checkout, the configured repositories and a fork's original must be proven for each write | Only what the write itself reaches, and nothing for a bug report to Jig |
-| [`OP-WORK-09`](hub-protocol/catalog-host-and-worker.md#op-work-09--localunmanagedrun-v-1) | A local run needs such a proof | It accepts the answer too |
-| [Who may publish](hosted-hub.md#who-may-publish) | Local entry points need the proof "for every affected source" | Each write needs it, or the answer, for its own target |
-| [ADR-0016, v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--hosted-application-and-managed-mode-v111) | "Uncertainty blocks action" | It blocks where a registry is silent, a read fails or nobody answered. It no longer blocks where a person answered |
-| [The registry](../packages/hub/src/core/source-bindings/README.md#the-registry) | A tracker project needs an explicit record | Unchanged inside a registry. Without one, the answer counts |
+| [`OP-ID-11`](hub-protocol/catalog-identity-and-sources.md#op-id-11--modeverify-v-1) | Work is local only after one of three proofs | Without a registry it is enough that the check saw the target and found no hub. That is no proof, and the text says so |
+| The same, for a missing conventional registry | Its `404` proves nothing | It counts as not there. A registry that the property names still refuses |
+| [`OP-WORK-09`](hub-protocol/catalog-host-and-worker.md#op-work-09--localunmanagedrun-v-1) | A local run needs such a proof, for every remote and every repository in the configuration | It needs the check, for the targets of each write |
+| [Who may publish](hosted-hub.md#who-may-publish) | Local entry points need the proof "for every affected source" | They need the check for it |
+| [ADR-0016, v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--hosted-application-and-managed-mode-v111) | "Uncertainty blocks action" | A check that fails blocks. That a hub might be there without a sign does not |
+| [The registry](../packages/hub/src/core/source-bindings/README.md#the-registry) | A tracker project needs an explicit record | Only where a registry for that tracker is named |
 
-Not relaxed: a managed worker publishes nothing, a registry that is named decides
-alone ([ADR-0035](../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)),
-every write is checked again, and one hub still does not exclude a second
-([#4697](https://github.com/jig-harness/jig/issues/4697),
-[#3769](https://github.com/jig-harness/jig/issues/3769)). The third proof, from
-the forge's installation data
-([#3784](https://github.com/jig-harness/jig/issues/3784)), is no longer needed
-for a team without a hub.
+Not relaxed: a managed worker publishes nothing, every write is checked again, and
+nothing here excludes a second hub
+([#4697](https://github.com/jig-harness/jig/issues/4697)). The proof from the
+forge's installation data ([#3784](https://github.com/jig-harness/jig/issues/3784))
+is no longer needed for a team without a hub.
 
 ## What can go wrong
 
 The check keeps a hub and a person's session from doing the same work twice. It is
 no wall against an attacker: the agent holds the person's own credentials and can
-call `gh` without `jig`, today as well.
+call `gh` without `jig`, today as well. Without a hub the first two rows cannot
+happen.
 
-| What | Without a hub | With a hub |
-| --- | --- | --- |
-| **Two sessions on one item** | As likely as with the published plugin. The [claim](../plugin/skills/do-item/references/claim-and-delegation.md) guards against it, and this changes nothing | Possible where a hub shows no sign, and in the seconds between the check and the write. On Jira a new sign can take minutes to show in a search, so the hub waits until its own search finds it. Costs a second branch and pull request or a doubled comment. Until now an organization and a tracker were safe from this because everything was refused |
-| **A wrong answer** | Harmless | With the sign, the first write is refused. Without one it lasts until the hub has a pull request open, and comments on a tracker go on even then. Likely in a large company, where a member may not know |
-| **An old answer** | Harmless | The same, until the next write reads the sign. Work that is not published yet may be done twice |
-| **A registry this person may not read** | Does not happen | `404` no longer refuses. The sign still shows the hub. An owner with a registry also sets the property to its name, and then `404` refuses |
-| **A hostile checkout** | Its remotes or configuration can name a target the person answered for earlier, and a skill then writes there. New for organizations and trackers. The write shows in the person's name. A Notion page or a command that it names as its store is not checked at all, as in `v0.442.6` | The same. It cannot give an answer. A variable in its agent settings can move `~/.jig`, but `jig` starts only from a place that holds a whole installation |
-| **An agent that answers by itself,** on its own or because a text told it to | Harmless | The agent could have written with `gh` anyway. The sign still refuses. The skills forbid it, and `--list` shows when each answer was given |
-| **A shared machine** | Each account of the system has its own file. People who share one account share its answers | The same |
-| **A false or a deleted sign** | Somebody with write access can stop their colleagues' `jig` in one repository or team, and each is asked again after the sign is deleted | Deleting it keeps the hub from new work there until it is back |
+| What | How likely, and what it costs |
+| --- | --- |
+| **A hub shows no sign** | Possible for a hub built from `main` whose operator left out the label, for the hub and the dispatcher inside `v0.442.6`, and after somebody deleted the label. It costs a second branch and pull request, or a doubled comment. The [claim](../plugin/skills/do-item/references/claim-and-delegation.md) on an issue often stops the second session earlier |
+| **The sign appears between the check and the write** | Seconds. One write goes through, and the next one is refused |
+| **A registry that is hidden from this person,** with no property and no sign | Rare, and then the hub is not found |
+| **A hostile checkout** | Its remotes can lead a write without an explicit repository to any place the person may write to, and its configuration can name a Notion page or a command as its store. New for organizations and trackers. The write shows in the person's name |
+| **A false sign** | Somebody who may make labels can stop their colleagues' `jig` in one repository or team, until the label is deleted |
+| **A narrow token** | More refusals than necessary, each with the permission that is missing |
 
 ## Build order
 
-One pull request for each step. Steps 1 to 6 come before the
-[first publication](releases.md#build-order), and no released `jig` holds only a
-part of them.
+**Before the first publication**
 
-1. **`jig` reads the signs.** Their names live in the protocol package, for the
-   hub and `jig` alike. A test for each system shows that a sign refuses whatever
-   the person answered. Each read's cost is measured.
-2. **The answer for GitHub.** The file's new form, its lock, `jig no-hub`, the
-   organization's property, and answers that end. The texts and change notes that
-   describe the strict check are corrected here.
-3. **Each write names its own target.** The Linear, Jira, board and reflection
-   calls say what they write to. GitHub calls and pushes are judged by where they
-   go. Trackers, boards and stores stay refused until step 4.
-4. **The answer for Linear, Jira, boards and reflections,** in single writes and in
-   `jig run`.
-5. **Asking.** The installer, the terminal, the skills' texts, arming a drive and
-   `jig doctor`.
-6. **A rehearsal on clean machines:** a member and an owner of an organization, a
-   collaborator, a fork, a token with few rights, Linear, Jira, a board, a CI job
-   and a container. Each skill runs once. An independent security review of the
-   code goes with it, with a hostile checkout and a false answer.
-7. **The hub works only where its sign is,** before the
-   [first public hub release](releases.md#build-order). Each source that is bound
-   already needs its sign before the upgrade, or its new work waits.
+1. **Targets of each write** (one pull request). The table for command lines, the
+   three refusals by name, and the teams of a Linear call. Until step 3 the
+   checkout's repository is always checked too, so nothing is allowed yet that is
+   refused today.
+2. **The label on every source of a running hub** (no pull request). Whoever
+   operates a hub does this, for the maintainers' own hub that is the owner. They take the
+   list from `bind-source … list`, make the label in each repository and team,
+   and read each one back with a credential that is not the hub's. Done when no
+   source on the list is without it. Step 3 merges only after this, because the
+   maintainers also run builds from `main`.
+3. **The check** (two pull requests: GitHub, then Linear with Notion and the store
+   command). One shared name for the label, `jig doctor`'s line, and each read's
+   cost. They correct `packages/README.md`, the skills' texts and the waiting change
+   notes that describe the strict proof. The release note tells whoever runs a hub to
+   make the label before anybody there installs `jig`.
+4. **A rehearsal and a security review** (no pull request, except for repairs). On
+   clean machines: a member of an organization, a collaborator, a fork, a token with few
+   rights, Linear with a person's key and with an application's token, a CI job and a
+   container. `jig doctor` has to show the hub for every source from step 2, and one
+   write for each kind of source is tried there and refused. An independent reviewer reads the code, with a hostile
+   checkout and hostile texts.
 
-Done when a person without a hub installs `jig`, answers once, and then works in
-an organization with Linear or Jira as with `v0.442.6`, and when a hub that is
-bound to the same project stops that person's next write.
+**Before the [first public hub release](releases.md#build-order)**
 
-## Open questions
+5. **No sign, no work** (one pull request). `bind-source` prints how to make the
+   sign, and the hub offers nothing new without it.
 
-- **Dropping the question.** Once every supported hub shows the sign, `jig` could
-  work without asking wherever it can read that no sign is there. That would end
-  the question for everybody and trust the sign alone. To decide after the first
-  public hub release.
+**Later**
+
+6. **Jira** (one pull request, after a test). An account with few rights has to see
+   either the sign or an error, and never an empty answer for a project that is
+   hidden from it. The test also measures how soon Jira's search shows a new sign.
+7. **Project boards** (one pull request).
+
+Done when a person without a hub installs `jig` and works in an organization on
+github.com and with Linear without any setup, and when a session of theirs is
+refused in every source that a hub works in.
 
 ## Left out
 
-- **An answer that the repository carries.** A fork or a pull request could then
-  give it.
+- **Agents that file issues in a Linear or Jira project that a hub manages.**
 - **Registries for trackers** that every participant can find. That stays with
   [#4697](https://github.com/jig-harness/jig/issues/4697).
-- **Outside contributors to a repository a hub manages.** They can push to their
-  own fork. Opening the pull request through `jig` stays refused, as today.
+- **Outside contributors to a repository that a hub manages.** From a checkout whose
+  remotes include it, a push or a pull request through `jig` stays refused, as
+  today.
 
 ## Review
 
-Reviewed on 2027-01-02 by an independent agent with fresh context, which looked
-for ways past a hub's record and compared the text with the code at
-`90a28b6413`. It read the draft before its first commit, `a7eb38669f`, which
-already holds the result. Not checked: how Linear and Jira show the sign to
-accounts with few rights, and how fast Jira's search finds a new one. The code
-needs [a review of its own](#build-order).
+An independent security review on 2027-01-02 compared this design with the code.
+The text holds its findings. Not checked: how Linear shows the label to each kind of
+credential, and everything about Jira. The code needs
+[a review of its own](#build-order).

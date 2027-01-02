@@ -10,7 +10,7 @@ import {
   type DriveLock,
 } from "./driver/locks.ts";
 import { driveDb, inTransaction } from "./state/db.ts";
-import { readLockRow } from "./state/lock.ts";
+import { type LockRow, readLockRow } from "./state/lock.ts";
 
 interface Acquisition {
   started: string;
@@ -26,6 +26,7 @@ export async function reserveDeadDriver(
   record: Acquisition,
   recover: () => Promise<void>,
   witness = false,
+  checked?: LockRow,
 ): Promise<boolean> {
   const drive = driveDb(stateDir);
   const name = prLockName(pr);
@@ -99,7 +100,7 @@ export async function reserveDeadDriver(
       );
     if (!isRecord(current) || (!witness && current.released !== 1))
       return false;
-    if (!acquireObservedLock(guard, seen?.token ?? null)) return false;
+    if (!acquireObservedLock(guard, seen?.token ?? null, checked)) return false;
     if (witness) {
       // The slot and witness commit together. A killed helper leaves both or neither.
       drive.db.run(

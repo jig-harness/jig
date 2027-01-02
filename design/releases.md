@@ -467,11 +467,9 @@ protects little. Their patches stay on the machines.
 One command downloads `jig` for the platform, checks the list and every file,
 and installs the program. It then has the agent tool add the plugin from the
 channel, and runs one skill to show that both work. It asks before it changes
-anything that was there, and installs no scheduler by itself. It also asks
-[whether a hub hands out the person's work](work-without-a-hub.md#what-a-person-meets).
-This replaces the clone that [the common setup](distribution.md) needs today.
-`jig uninstall` removes all of it, and the program's folder too, which it leaves
-today.
+anything that was there, and installs no scheduler by itself. This replaces
+the clone that [the common setup](distribution.md) needs today. `jig uninstall`
+removes all of it, and the program's folder too, which it leaves today.
 
 ### Two copies of the plugin
 
@@ -1023,18 +1021,23 @@ the first publication is a decision of the owner after it, made by
    use is deleted, and the dispatcher reads the digests from the installation
    record. The install command no longer needs a clone
    ([#626](https://github.com/jig-harness/jig/issues/626)).
-8. The daily release and the weekly promotion, rehearsed with a throwaway key on
+8. People and teams without a hub can keep working on github.com and with Linear:
+   the steps "before the first publication" of
+   [working without a hub](work-without-a-hub.md#build-order). Until then `jig`
+   refuses most of their writes, which the published plugin does not. One of these
+   steps is no pull request: whoever operates a running hub puts the label
+   `jig:managed` on every source it works in, and checks it. They do not depend on
+   the steps above and can go first.
+9. The daily release and the weekly promotion, rehearsed with a throwaway key on
    a test channel. Before the merge that covers a release, a promotion, a
    withdrawal without its approval, and a key change. The environments accept
    only `main`, so the real approval of a withdrawal is rehearsed after the
    merge, while the daily run is still off. Every file gets its build record from
    the first publication on. The record names the commit at which its run started,
    so the build runs in a run that starts at the release's commit.
-9. People and teams without a hub can keep working: steps 1 to 6 of
-   [working without a hub](work-without-a-hub.md#build-order). Until then `jig`
-   refuses most of their writes. The published plugin refuses none of them. These
-   steps do not depend on the ones above and can go first. **The first publication waits for
-   this one.**
+   **This step waits for step 8**
+   ([#5890](https://github.com/jig-harness/jig/issues/5890)), and the daily run
+   stays off until the rehearsal and the security review in step 8 are done.
 
 **Then: the first public hub release**
 
@@ -1062,8 +1065,8 @@ the first publication is a decision of the owner after it, made by
     two machines, once with a check that fails and once cut off in each phase,
     on SQLite and on PostgreSQL. No attempt may end, and the hub is ready within
     2 minutes, with a recovery log as large as the largest we run.
-11. Each repository and tracker project that a hub works in carries a visible sign,
-    so that `jig` stops a person's own session there
+11. A hub offers new work only from a repository or tracker project that carries its
+    visible sign, so that `jig` stops a person's own session there
     ([how](work-without-a-hub.md#how-a-hub-shows-itself)).
 12. The first public hub release, once all of these are proven.
 

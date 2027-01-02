@@ -287,6 +287,7 @@ test("work.show serves ranOn for shared hosts, nulls personal hosts for users, o
           "content-type": "application/json",
           "x-forwarded-host": "relay.example.test",
           "tailscale-user-login": "user@example.com",
+          "x-forwarded-for": "192.0.2.7",
           "x-jig-work-ran-on": "1",
         },
         body: JSON.stringify(frame("work.show", { workId: ISSUE })),

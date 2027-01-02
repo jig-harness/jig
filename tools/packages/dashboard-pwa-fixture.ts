@@ -155,6 +155,7 @@ export async function openServeProxy(
     }
     trackFeed(isFeed, incoming.socket, reply);
     headers["x-forwarded-host"] = incoming.headers.host ?? "";
+    headers["x-forwarded-for"] = "192.0.2.7";
     headers["tailscale-user-login"] =
       options.gatewayViewer?.() ?? "alice@example.com";
     const out = httpRequest(

@@ -1,7 +1,7 @@
 /**
  * drive-pr suite: a process group counts as the pass's only while its number
  * can still be the pass's. A stranger that got the pass's pid is never
- * signalled.
+ * signalled. A process that cannot be read is a stranger only with proof.
  */
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import {
@@ -269,4 +269,195 @@ describe.skipIf(!linux)("a pass's process group once it was seen empty", () => {
     mkdirSync(join(root, "91", "environ"));
     expect(await pendingTasks(pass)).toEqual({ tasks: [] });
   });
+});
+
+describe.skipIf(!linux)("an unreadable process below a shared daemon", () => {
+  const OWN = process.getuid?.() ?? 0;
+  const OTHER = OWN + 1;
+  const [DAEMON, RUNNER, LOGIN, BETWEEN] = [50, 90, 91, 92];
+  const pass = {
+    token: "fixture",
+    pgid: 77,
+    start: 5,
+    ancestors: [70, 60, DAEMON, 1],
+    cgroup: "/user/login-1",
+    cgroupNamespace: linux ? readlinkSync("/proc/self/ns/cgroup") : "",
+  };
+  let root = "";
+  const before = process.env.DRIVE_PR_PROC_ROOT;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "shared-daemon-"));
+    process.env.DRIVE_PR_PROC_ROOT = root;
+  });
+  afterEach(() => {
+    if (before === undefined) delete process.env.DRIVE_PR_PROC_ROOT;
+    else process.env.DRIVE_PR_PROC_ROOT = before;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  interface Entry {
+    parent: number;
+    start: number;
+    uid: number;
+    cgroup: string;
+  }
+  const statLine = (pid: number, { parent, start }: Entry): string =>
+    `${pid} (login) S ${parent} ${pid} ${[...Array<string>(16).fill("0"), String(start)].join(" ")}\n`;
+  function writeEntry(pid: number, entry: Entry): void {
+    const dir = join(root, String(pid));
+    // A folder in place of the environment fails to read for every user.
+    mkdirSync(join(dir, "environ"), { recursive: true });
+    writeFileSync(join(dir, "stat"), statLine(pid, entry));
+    writeFileSync(join(dir, "cgroup"), `0::${entry.cgroup}\n`);
+    const uids = Array<number>(4).fill(entry.uid).join("\t");
+    writeFileSync(join(dir, "status"), `Uid:\t${uids}\n`);
+  }
+  /** The daemon, its own process for one login, and that login's process. */
+  function branch(changes: Record<number, Partial<Entry>> = {}): void {
+    const entries: Record<number, Entry> = {
+      [DAEMON]: { parent: 1, start: 1, uid: OTHER, cgroup: "/system/remote" },
+      [RUNNER]: {
+        parent: DAEMON,
+        start: 8,
+        uid: OTHER,
+        cgroup: "/system/remote",
+      },
+      [LOGIN]: { parent: RUNNER, start: 9, uid: OWN, cgroup: "/user/login-2" },
+    };
+    for (const [key, base] of Object.entries(entries)) {
+      const pid = Number(key);
+      writeEntry(pid, { ...base, ...changes[pid] });
+    }
+  }
+  const unknown = { unknown: expect.stringContaining(`pid ${LOGIN} `) };
+
+  it("is no process of the pass when the daemon runs it for another login", async () => {
+    branch();
+    expect(await pendingTasks(pass)).toEqual({ tasks: [] });
+  });
+
+  it.each<[string, Record<number, Partial<Entry>>]>([
+    ["the daemon is this user's", { [DAEMON]: { uid: OWN } }],
+    ["the daemon's child is this user's", { [RUNNER]: { uid: OWN } }],
+    [
+      "the whole branch is this user's",
+      { [DAEMON]: { uid: OWN }, [RUNNER]: { uid: OWN } },
+    ],
+    ["the daemon began with the pass", { [DAEMON]: { start: 5 } }],
+    ["the daemon adopted it", { [LOGIN]: { parent: DAEMON } }],
+    ["init adopted it", { [LOGIN]: { parent: 1 } }],
+    ["init adopted the daemon's child", { [RUNNER]: { parent: 1 } }],
+    ["the driver's own login adopted it", { [LOGIN]: { parent: 60 } }],
+    [
+      "the daemon's child is in another cgroup",
+      { [RUNNER]: { cgroup: "/user/login-2" } },
+    ],
+    ["it is in the pass's cgroup", { [LOGIN]: { cgroup: "/user/login-1" } }],
+    [
+      "the daemon is in the pass's cgroup",
+      {
+        [DAEMON]: { cgroup: "/user/login-1" },
+        [RUNNER]: { cgroup: "/user/login-1" },
+      },
+    ],
+    [
+      "it is in this user's service manager",
+      { [LOGIN]: { cgroup: `/user/user@${OWN}.service/app` } },
+    ],
+    ["its cgroup cannot be compared", { [LOGIN]: { cgroup: "/../login-2" } }],
+  ])("stays unknown when %s", async (_, changes) => {
+    branch(changes);
+    expect(await pendingTasks(pass)).toEqual(unknown);
+  });
+
+  it.each([
+    ["the daemon's user", DAEMON, "status"],
+    ["the user of the daemon's child", RUNNER, "status"],
+    ["its own user", LOGIN, "status"],
+    ["the daemon's cgroup", DAEMON, "cgroup"],
+    ["its own cgroup", LOGIN, "cgroup"],
+    ["the daemon's child", RUNNER, "stat"],
+    ["the daemon", DAEMON, "stat"],
+  ])("stays unknown when %s cannot be read", async (_, pid, file) => {
+    branch();
+    rmSync(join(root, String(pid), file));
+    expect(await pendingTasks(pass)).toEqual(unknown);
+  });
+
+  it.each([
+    ["is no process of the pass", "can", { tasks: [] }],
+    ["stays unknown", "cannot", unknown],
+  ])(
+    "%s when the user of a process between it and the daemon's child %s be read",
+    async (_, read, expected) => {
+      branch({ [LOGIN]: { parent: BETWEEN } });
+      const between = { parent: RUNNER, start: 8, uid: OWN };
+      writeEntry(BETWEEN, { ...between, cgroup: "/user/login-2" });
+      if (read === "cannot") rmSync(join(root, String(BETWEEN), "status"));
+      expect(await pendingTasks(pass)).toEqual(expected);
+    },
+  );
+
+  it("stays unknown when a younger process has the daemon's number", async () => {
+    branch({ [DAEMON]: { start: 6 } });
+    const environ = join(root, String(DAEMON), "environ");
+    rmSync(environ, { recursive: true });
+    writeFileSync(environ, "OTHER=value\0");
+    expect(await pendingTasks(pass)).toEqual(unknown);
+  });
+
+  it("stays unknown when the pass's cgroup is not known", async () => {
+    branch();
+    const { cgroup: _, ...unplaced } = pass;
+    expect(await pendingTasks(unplaced)).toEqual(unknown);
+  });
+
+  it.each<[string, string, Partial<Entry>]>([
+    ["parent", "stat", { parent: 1 }],
+    ["pid, used again,", "stat", { parent: 1, start: 12 }],
+    ["cgroup", "cgroup", { cgroup: "/user/login-1" }],
+  ])(
+    "stays unknown when its %s changes during the look",
+    async (_, file, change) => {
+      branch();
+      // The look waits at the pipe that stands for the login's cgroup, after it
+      // has followed the parents; the change is made before the pipe answers.
+      const dir = join(root, String(LOGIN));
+      const pipe = join(dir, "cgroup");
+      const old = readFileSync(pipe, "utf8");
+      rmSync(pipe);
+      const made = Bun.spawnSync(["mkfifo", pipe]);
+      expectSpawnExit(
+        {
+          exitCode: made.exitCode,
+          stdout: null,
+          stderr: made.stderr.toString(),
+        },
+        0,
+      );
+      const next: Entry = {
+        parent: RUNNER,
+        start: 9,
+        uid: OWN,
+        cgroup: "/user/login-2",
+        ...change,
+      };
+      const text =
+        file === "stat" ? statLine(LOGIN, next) : `0::${next.cgroup}\n`;
+      const writer = Bun.spawn([
+        "sh",
+        "-c",
+        'exec 3>"$1"; rm "$1"; printf "%s" "$2" >"$1"; printf "%s" "$4" >"$3"; printf "%s" "$2" >&3',
+        "sh",
+        pipe,
+        old,
+        join(dir, file),
+        text,
+      ]);
+      const scan = await pendingTasks(pass);
+      await writer.exited;
+      expect(scan).toEqual(unknown);
+    },
+    30_000,
+  );
 });

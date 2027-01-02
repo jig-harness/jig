@@ -2269,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "fdc79aeb071ddcec3ea426305b486cf6f5f0e27153ca8c6ba69585cf9c293acb",
+      "specSha256": "a7ecfbf27ed310bc664d6c5b0d93bb81b3dbae6b6564263e11556dfa5d7da402",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The operation is as before. The text now also names a proposed rule, which is not built: a person's recorded answer for a source without a registry."
+      "unchangedReason": "The operation is as before, and so is the filing that a confirmed managed status leaves to a local run. The text now also names a proposed rule, which is not built: without a registry, a check that saw the source and found no hub is enough."
     },
     {
       "id": "OP-ID-12",
@@ -2745,10 +2745,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "990a7f95c375171c62142070522365dc44a254db58f8a8bb37f41600949e2b31",
+      "specSha256": "41a044a993d3166d3325935229994a7021376e2748e6e1646d2eba44c8287080",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The operation is as before. The text now also names a proposed rule, which is not built: a person's recorded answer for the write's own target."
+      "unchangedReason": "The operation is as before, and so is the one filing it allows beside a hub. The text now also names a proposed rule, which is not built: without a registry, a check that saw each target of the write and found no hub is enough."
     },
     {
       "id": "OP-WORK-10",

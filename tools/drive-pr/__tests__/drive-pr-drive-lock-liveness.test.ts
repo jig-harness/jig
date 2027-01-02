@@ -38,7 +38,7 @@ import {
   spawnDriveIn,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
-import { lockRow, putLock } from "./state-rows.ts";
+import { lockRow, putLock, runningPassRecorded } from "./state-rows.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -151,12 +151,13 @@ it.skipIf(process.platform !== "linux")(
       "drive-pr-push-held-finish-fixtures.ts",
     );
     const ready = join(dir, "retention-ready");
+    const started = `${ready}-started`;
     const args = [
       "--no-head-sync",
       "--",
       "sh",
       "-c",
-      `: pass for 999; n=0; while [ ! -e '${ready}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done; '${process.execPath}' '${writer}' || exit 70; exit 17`,
+      `: pass for 999; : > '${started}'; n=0; while [ ! -e '${ready}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done; '${process.execPath}' '${writer}' || exit 70; exit 17`,
     ];
     const settings = {
       env: {
@@ -167,10 +168,11 @@ it.skipIf(process.platform !== "linux")(
       },
     };
     const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
-    const allowDetail = refuseWrites(stateDir, "locks", {}, ["detail"]);
     const running = spawnDriveIn(dir, stateDir, args, tree, settings);
     const row = await pollUntil(
       () =>
+        existsSync(started) &&
+        runningPassRecorded(stateDir, locks.pr.name) &&
         lockRow(stateDir, locks.pr.name) &&
         lockRow(stateDir, locks.worktree.name)
           ? lockRow(stateDir, locks.pr.name)
@@ -178,7 +180,8 @@ it.skipIf(process.platform !== "linux")(
       1200,
     );
     if (row === undefined || row === null)
-      throw new Error("the drive never took its locks");
+      throw new Error("the drive never started its pass");
+    const allowDetail = refuseWrites(stateDir, "locks", {}, ["detail"]);
     for (const slot of [locks.pr, locks.worktree]) {
       const held = lockRow(stateDir, slot.name);
       if (held === null) throw new Error("a driver lock vanished");
@@ -243,6 +246,7 @@ it
       tree,
     );
     const ready = join(tmpRoot, `${name}-ready`);
+    const started = `${ready}-started`;
     const args = [
       "--no-head-sync",
       "--max-rounds",
@@ -250,23 +254,26 @@ it
       "--",
       "sh",
       "-c",
-      `: pass for 999; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; exit 0`,
+      `: pass for 999; : > '${started}'; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; exit 0`,
     ];
     const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+    const running = runDriveIn(dir, stateDir, args, tree, {
+      env: { DRIVE_PR_PROC_ROOT: procRoot },
+    });
+    const row = await pollUntil(
+      () =>
+        existsSync(started) && runningPassRecorded(stateDir, locks.pr.name)
+          ? (lockRow(stateDir, locks.pr.name) ?? undefined)
+          : undefined,
+      1200,
+    );
+    if (row === undefined) throw new Error("the drive never started its pass");
     const allowWrites = refuseWrites(
       stateDir,
       "locks",
       { name: locks.pr.name },
       ["detail"],
     );
-    const running = runDriveIn(dir, stateDir, args, tree, {
-      env: { DRIVE_PR_PROC_ROOT: procRoot },
-    });
-    const row = await pollUntil(
-      () => lockRow(stateDir, locks.pr.name) ?? undefined,
-      1200,
-    );
-    if (row === undefined) throw new Error("the drive never took its lock");
     mkdirSync(join(stateDir, `pending-pass-${row.token}.json.${row.pid}.tmp`));
     writeFileSync(ready, "");
     const log = join(stateDir, "drive-pr-999.log");
@@ -287,7 +294,10 @@ it
     const ended = await running;
     allowWrites();
     const stopped = ending === "driver is stopped";
-    expectSpawnExit({ ...ended, stdout: null }, stopped ? 143 : 6);
+    // The next pass cannot be recorded either, so it does not start.
+    expectSpawnExit({ ...ended, stdout: null }, stopped ? 143 : 1);
+    if (!stopped)
+      expect(ended.stderr).toContain("not starting the pass: it could not");
     expect(ended.stderr).toContain(
       stopped ? "NOT releasing the locks" : "They are gone now.",
     );

@@ -492,6 +492,18 @@ export interface NewIssue {
   project?: string;
 }
 
+/** An issue that was just filed. */
+export interface CreatedIssue {
+  identifier: string;
+  url: string | null;
+  /**
+   * The issue as the answer itself names it, for a caller that goes on writing
+   * to it: its own ID, and the key its address gives. Null where the answer
+   * does not say; absent for a tracker that reports neither.
+   */
+  seen?: { id: string | null; key: string | null };
+}
+
 /**
  * A change to an existing issue; an absent field stays as it is. `parent:
  * null` removes the parent, and `type: null` or `size: null` the facet's
@@ -867,9 +879,7 @@ export interface Tracker
    * resource, the priority is not an integer from 0 to 4, or a type or size
    * is no value of its facet or names nothing in the facet's store.
    */
-  createIssue(
-    issue: NewIssue,
-  ): Promise<{ identifier: string; url: string | null }>;
+  createIssue(issue: NewIssue): Promise<CreatedIssue>;
   /**
    * What `createIssue` would file `issue` as: its labels and the native issue
    * type it is written with, resolved the way the write resolves them and

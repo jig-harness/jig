@@ -1415,24 +1415,13 @@ is left:
 Done when the reference set's recorded results are checked by a test, and
 an audit sheet cites code-stats figures as evidence.
 
-### 21. `changelog` skill: several artifacts
-
-[Releases](releases.md) needs this first: the plugin, `jig` and the hub each
-get their own number.
+### 21. `changelog` skill: other CI providers' templates
 
 The [`changelog` skill](../plugin/skills/changelog/README.md) is the
-runnable form of [M16](../modules/M16-releases-versions/README.md) for a
-repository with one released artifact. What is left:
+runnable form of [M16](../modules/M16-releases-versions/README.md) for one or
+several released artifacts in one repository, with a GitHub Action and workflow
+template. What is left:
 
-- **Several released artifacts in one repository**, each with its own
-  changelog, version, tag prefix and release paths: a `changelog` section
-  that lists artifacts, a note's front matter naming the artifacts it
-  reaches and the bump for each, a release run that releases each artifact
-  whose notes wait as one version of that artifact, and tags that carry the
-  artifact's name. A note reaching no artifact stays the repository's
-  choice (Unreleased, or none). Done when a monorepo with two packages
-  releases them independently through the action, and the single-artifact
-  configuration keeps working unchanged.
 - **Other CI providers' templates** beside GitHub's workflow template, when
   a repository needs one.
 
@@ -1522,7 +1511,8 @@ and authentication before plugin or profile writes, then install through the
 agent tool's own marketplace, preserving existing sources and pins. Scheduler activation stays
 separate. [Releases](releases.md) designs how the `jig` program itself is
 built, signed, downloaded and upgraded. Its first publication waits until people
-and teams [without a hub](work-without-a-hub.md) can keep working with it. An own Homebrew tap is a candidate only
+and teams [without a hub](work-without-a-hub.md) can keep working with it. An own
+Homebrew tap is a candidate only
 after this path is validated;
 other catalogs wait for component, identity and update compatibility evidence.
 

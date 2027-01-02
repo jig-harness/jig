@@ -2,6 +2,7 @@
 // Each step is one transaction, so a page that ends in the middle of one
 // leaves nothing of it behind.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { PressRecords } from "./decision-presses.ts";
 import type { KeptHead, KeptRecords } from "./view-store.ts";
 
 const DB_NAME = "jig-relay-view";
@@ -9,10 +10,13 @@ const DB_VERSION = 1;
 const HEADS = "head";
 const ROWS = "rows";
 const HEAD_KEY = "view";
+const PRESS_KEY = "question-presses";
 /** A database that does not open by then is treated as none. */
 const OPEN_MS = 1_500;
 /** A start waits less: one that hangs must not hold back the first list. */
 const READ_OPEN_MS = 500;
+/** A press waits no longer than this for its retry record. */
+const PRESS_MS = 5_000;
 
 function finished(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -69,7 +73,7 @@ function ownFactory(): IDBFactory | undefined {
 export function indexedRecords(
   factory: IDBFactory | undefined = ownFactory(),
   locks: LockManager | undefined = globalThis.navigator?.locks,
-): KeptRecords | undefined {
+): (KeptRecords & PressRecords) | undefined {
   // Without a lock across tabs, two could write at once: keep nothing.
   if (!factory || !locks) return undefined;
   let opened: Promise<IDBDatabase> | undefined;
@@ -109,6 +113,30 @@ export function indexedRecords(
     }
   }
   return {
+    editPresses(change) {
+      let isLate = false;
+      const edited = step("readwrite", (tx) => {
+        // The kept view clears this store on sign-out, even from an older tab.
+        const store = tx.objectStore(HEADS);
+        const asked = store.get(PRESS_KEY);
+        asked.onsuccess = () => {
+          try {
+            const kept: unknown = asked.result;
+            // Its press has been refused by now.
+            const next = isLate ? kept : change(kept);
+            if (next === kept) return;
+            if (next === undefined) store.delete(PRESS_KEY);
+            else store.put(next, PRESS_KEY);
+          } catch {
+            tx.abort();
+          }
+        };
+      });
+      return within(edited, PRESS_MS).catch((error: unknown) => {
+        isLate = true;
+        throw error;
+      });
+    },
     async read() {
       let head: KeptHead | undefined;
       let rows: ViewerRowUpdate[] = [];
@@ -157,6 +185,11 @@ export function indexedRecords(
         const rows = tx.objectStore(ROWS);
         rows.delete(IDBKeyRange.upperBound([gen], true));
         rows.delete(IDBKeyRange.lowerBound([gen, []], true));
+      }),
+    dropList: () =>
+      step("readwrite", (tx) => {
+        tx.objectStore(HEADS).delete(HEAD_KEY);
+        tx.objectStore(ROWS).clear();
       }),
     clear: () =>
       step("readwrite", (tx) => {

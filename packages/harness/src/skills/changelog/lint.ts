@@ -40,6 +40,7 @@ import {
   isSemver,
   readChangelog,
 } from "./lint-structure.ts";
+import { lintMulti, reportMultiLint } from "./multi-lint.ts";
 import { tryGit } from "../../../../../plugin/shared/changelog/notes-dir.ts";
 import {
   currentVersion,
@@ -109,8 +110,8 @@ const UNREAD_TAGS =
  * What coverage compares with, and why part of it could not be read: the
  * tags in the checkout's history, the version files.
  */
-function coverageOf(
-  resolved: Resolved,
+function coverageOfResolved(
+  resolved: Pick<Resolved, "root" | "tagPrefix" | "version" | "format">,
   read: FileReader,
   changelog: string,
 ): { coverage: Coverage; unchecked: string | null } {
@@ -142,6 +143,14 @@ function coverageOf(
       unchecked: reasons(UNCHECKED_FILES),
     };
   }
+}
+
+function coverageOf(
+  resolved: Resolved,
+  read: FileReader,
+  changelog: string,
+): { coverage: Coverage; unchecked: string | null } {
+  return coverageOfResolved(resolved, read, changelog);
 }
 
 /** Why coverage could not be checked against the version files. */
@@ -260,29 +269,48 @@ function report(result: LintResult, env: Env): void {
   );
 }
 
+function runMultiLint(
+  resolved: Resolved,
+  read: FileReader,
+  json: boolean,
+): number {
+  const multi = lintMulti(resolved, read, {
+    coverageOfResolved,
+    rules: RULES,
+  });
+  if (json) console.log(JSON.stringify(multi));
+  else reportMultiLint(multi);
+  if (multi.findings.length) return 1;
+  return multi.unchecked ? 2 : 0;
+}
+
 /** Lint the changelog of the repository at `root` and report; the exit status. */
 function runLint(root: string, json: boolean, env: Env = process.env): number {
   // The configuration first, then every file it names through the checked
   // reader: resolving the format and the version files reads them too.
   const config = loadChangelogConfig(root, env);
-  let result: LintResult;
-  if (config === null)
-    result = {
-      plugin: pluginVersion(),
-      configured: false,
-      format: null,
-      file: null,
-      findings: [],
-      unchecked: null,
-    };
-  else {
+  if (config !== null) {
     const read = repositoryReader(root);
-    result = lintResolved(resolveConfig(root, config, read), read);
+    const resolved = resolveConfig(root, config, read);
+    if (resolved.products !== undefined)
+      return runMultiLint(resolved, read, json);
+    const result = lintResolved(resolved, read);
+    if (json) console.log(JSON.stringify(result));
+    else report(result, env);
+    if (result.findings.length) return 1;
+    return result.unchecked ? 2 : 0;
   }
+  const result: LintResult = {
+    plugin: pluginVersion(),
+    configured: false,
+    format: null,
+    file: null,
+    findings: [],
+    unchecked: null,
+  };
   if (json) console.log(JSON.stringify(result));
   else report(result, env);
-  if (result.findings.length) return 1;
-  return result.unchecked ? 2 : 0;
+  return 0;
 }
 
 /** The command line's options: the repository's root and whether to print JSON. */

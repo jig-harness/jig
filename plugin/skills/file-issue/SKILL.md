@@ -38,8 +38,11 @@ command runs in the [standalone harness](https://github.com/jig-harness/jig/blob
 exit `4` from its launcher means that no verified harness is installed and
 nothing ran: report it with its remedy. The harness proves authority before
 each write. On `authority-unverified`, stop, report prior writes and leave the
-refused write unsent. For a managed-target `create` refusal, give the person
-the printed checks and the [remaining filing plan](#10-write).
+refused write unsent.
+
+Where a hub manages the repository, `tracker create` is the one write allowed: it
+files the issue and the relations its draft names. An edit, `relate`, a comment,
+a footprint and `start` are refused: give the person that plan to apply.
 
 ### How to read the step markers
 
@@ -170,6 +173,9 @@ level, which the level itself answers.
    whose label the tracker does not carry yet is a person's step, not a
    taxonomy change: the `--check-tracker` refusal names it, so name it to the
    user and stop, and file once they have created it in the tracker.
+   Never draft a label that `issue_tracker.by_hand_labels` lists: only a person
+   sets it, because it starts work. Where a hub manages the repository,
+   `create` refuses it and any label the default branch's taxonomy lacks.
    A label of a `field_only: true` category is a value the tracker keeps in a
    field it reads as labels and does not write through labels (such as Fix
    versions as `fixversion:2.4` via `issue_tracker.jira.field_labels`). Keep
@@ -402,7 +408,7 @@ child is checked under that type; `parentPending` is only for the check; step
 
 When [do-item](../do-item/SKILL.md) identifies a carve-out from a child of a
 planned GitHub epic, validate a standalone issue draft with the `parent`
-field omitted. Carry two `related` entries into confirmation and Step 11,
+field omitted. Carry two `related` entries into confirmation and the draft,
 one for the originating child and one for the epic. This also applies to
 work the epic needs to finish. Report a link failure with the new issue key
 and the missing relation so that the relation can be completed on that issue.
@@ -448,12 +454,14 @@ with `"parent": "<PARENT-KEY>"`, each from its own JSON file:
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill do-item tracker create --input .context/scratch/file-issue/<n>.json
 ```
 
-Each success prints the new issue's key and URL. If exit `3` names something
-the draft lacks, add it, validate again (step 8) and file it.
-On any other failure, stop, report created keys and verify what remains before
-retrying. For a managed-target refusal, preserve the unfiled drafts and give
-the person the remaining confirmed drafts in parent-first order, created keys
-and outstanding parent links and relations.
+Put the relations from steps 4, 7 and 8 into the draft: `"blockedBy"` lists the
+keys that must land first, `"related"` those it is related to (a carve-out's two
+links). File a child that blocks another first, so its key exists.
+
+Each success prints the new issue's key and URL. On exit `3` nothing was filed:
+correct what it names, validate again (step 8) and file it. On exit `13` the
+issue **is filed** and lacks a relation: never file it again; go to step 11. On
+any other failure, stop, report created keys and verify before retrying.
 
 **The filing footprint** (**exact**), only when the issue follows a diff
 in this workspace (the change step 6 resolved from it) or the person filing
@@ -481,31 +489,23 @@ on: the issue stands without its footprint.
 
 ### 11. Record the relations
 
-**exact** — For each relation agreed in step 7, found in step 4 or carried from
-step 8 (a carve-out's two `related` links):
+**exact** — Only what the draft could not hold (it blocks an existing issue, is a
+duplicate) or step 10 named as missing. Where a hub manages, a person adds it.
 
 ```bash
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill do-item tracker relate "<KEY>" <KIND> "<TARGET>"
 ```
 
-`<KIND>` is the agreed relation: `blocks` for a dependency, `related` for a
-carve-out's two links (never `blocks`: the originating child and the epic
-must not wait on the carve-out).
-
-`<KEY> blocks <TARGET>` means `<TARGET>` waits for `<KEY>`; a "blocked by"
-is written from the other side. `<KEY> related <TARGET>` links the two either
-way. `<KEY> duplicate <TARGET>` means `<KEY>` is a duplicate of `<TARGET>`:
-`<KEY>` is the copy and the tracker may close it, `<TARGET>` is the issue
-that stays. Never mark an existing issue as the duplicate of one filed in
-this run. `relations <KEY>` reports each relation from `<KEY>`'s side:
-`blocks`, `blocked_by`, `related`, `duplicate` (`<KEY>` is the duplicate)
-and `duplicated_by` (the other issue is a duplicate of `<KEY>`).
+`<KIND>` is `blocks`, `related` or `duplicate`:
+[references/relations.md](references/relations.md) says which way each goes.
 
 ### 12. Hand it over, when asked
 
 **exact** — Only when the person filing names who takes the work for the
 line: the repository's factory identity (`dispatch.identity`) or a person
 this host serves. Otherwise leave the issue unassigned and skip this step.
+Where a hub manages the repository, skip it too and give the person the keys:
+they start the work with the hub's Dispatch.
 The issue was filed unassigned; never assign it in the creation itself or
 by hand right after it. On a tracker whose history leaves out changes made
 just after an issue's creation (the [creation window](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#creation-window); Linear: its first three minutes), the

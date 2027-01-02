@@ -43,6 +43,7 @@ const PERSON = "Alice@example.com";
 const ALICE = {
   "X-Forwarded-Host": new URL(ORIGIN).host,
   "Tailscale-User-Login": "alice@example.com",
+  "X-Forwarded-For": "192.0.2.7",
 };
 const FIRST_START_MS = 7 * 60_000;
 const STATE = "s".repeat(43);

@@ -953,6 +953,14 @@ outside the pass's process group and cgroup (both known), such as a desktop app'
 during the pass whose sandboxed helpers cannot be read. A pass descendant's
 only adopters are the driver and the driver's own ancestors, so such an
 ancestor is not one, and what it starts inherits its environment.
+One ancestor of the driver can rule a candidate out too: a daemon of another
+user that is older than the pass, such as the remote-access service both the
+driver's login and another login came through. Its child above the candidate
+must run as that same other user in the daemon's own cgroup, and no process of
+that branch may be in the pass's cgroup or in this user's service manager.
+Another login's process that cannot be read then does not hold up a start. A
+login the pass itself opened through that daemon looks the same and is not
+found.
 A same-user process in another cgroup, inside a PID namespace below the
 scan's — a container's — is not that evidence: a helper the pass starts can
 move itself or its child between cgroups and create a PID namespace for its
@@ -966,6 +974,17 @@ clone after its process check clears. The recheck applies the same
 ancestry proof, so it clears such unrelated processes while they are still
 running. If the forge could not record the
 stop, run the driver directly from that clone after the same recheck.
+Each pass is recorded against both locks before its agent starts, in one
+database transaction that also checks that both are still this driver's. A pass
+that cannot be recorded there does not start. A driver killed at any point of a pass
+therefore leaves locks that the next start checks first: it refuses while
+anything it can find of the pass still runs, and goes on by itself once that
+has ended. A process of the same user that the scan can neither read nor rule
+out keeps the refusal standing until that process has ended too. Some starts
+can never see the pass end: in another PID namespace, on macOS when the driver
+was killed before it saved the process group, and on Windows until the host
+restarts. The refusal then names the clone and token of
+the lock row, and what to make sure of before removing that one row.
 Use a Jig version that understands the retained-pass check in each clone
 that can drive the pull request. On other POSIX hosts (macOS) the driver sees
 only that the pass's process group is empty or not: it ends nothing there and

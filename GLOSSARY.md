@@ -4034,14 +4034,9 @@ make, use the entry's term instead.
   optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
 - <a id="hub-sign"></a>**Hub sign** (planned) — the label `jig:managed` on each
   repository and tracker project that a *hub* works in, so that everybody who can
-  read the place sees it. A person's own session then publishes nothing there,
-  whatever they answered before. It can stop that session and never allow a
-  write ([design](design/work-without-a-hub.md#how-a-hub-shows-itself)).
-- <a id="no-hub-answer"></a>**No-hub answer** (planned) — what a person tells
-  `jig` once for a GitHub owner, a Linear team or a Jira project: that no *hub*
-  hands out the work there. It is kept on their machine, and a hub's record or
-  *hub sign* wins over it
-  ([design](design/work-without-a-hub.md#where-the-answer-is-kept)).
+  read the place sees it. `jig` looks for it before a person's own session writes
+  there, and refuses when it finds it. It can stop a write and never allow one
+  ([design](design/work-without-a-hub.md#how-a-hub-shows-itself)).
 - <a id="service-account"></a>**Service account** — an account in a
   tracker's or forge's organization that belongs to no person, so it keeps
   working when people leave. On Jira Cloud it is the second way to sign the

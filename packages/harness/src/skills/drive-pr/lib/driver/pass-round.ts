@@ -31,6 +31,7 @@ import {
   installPassGuardShims,
 } from "../../../../shared/drive-pass-shim.ts";
 import { CLAUDE_CODE_RUNTIME } from "../../../../../../../plugin/shared/agent-harness/port.ts";
+import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 import { runObservedPass } from "../driver-observation.ts";
@@ -41,6 +42,16 @@ import type {
 } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
+import { noteTakeover } from "./lifecycle.ts";
+import type { DriveLock } from "./locks.ts";
+import { type PendingPass, passStartLowerBound } from "./pass-processes.ts";
+import {
+  forgetPendingPass,
+  lostLock,
+  rememberPendingPass,
+  RUNNING,
+} from "./pending-pass-record.ts";
+import { SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";
 import { observeProviderTransport } from "./pass-provider-transport.ts";
 import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
@@ -271,10 +282,24 @@ export function cleanupPreparedPass(prepared: PreparedRoundPass): void {
   if (prepared.ok) prepared.installed.cleanup();
 }
 
+/** Record the pass as far as its spawn has filled it in; a caller that holds no lock records none. */
+function recordPass(held: readonly DriveLock[], pending?: PendingPass) {
+  if (pending === undefined || held.length === 0) return "recorded";
+  const start = pending.start ?? passStartLowerBound();
+  const wrote = rememberPendingPass(held, { ...pending, start }, RUNNING);
+  // Noted here, not by a renewal: the database may take no write any more.
+  if (wrote === "lost") noteTakeover(lostLock(held) ?? { what: "drive" });
+  return wrote;
+}
+
 /** Stamp a pass's round at spawn. */
 export async function runRoundPass(
   prepared: PreparedRoundPass,
-  { round }: { round: number },
+  {
+    round,
+    pending,
+    held = [],
+  }: { round: number; pending?: PendingPass; held?: readonly DriveLock[] },
   options: RunOptions,
 ): Promise<RoundPassResult> {
   if (!prepared.ok) return prepared.result;
@@ -282,6 +307,12 @@ export async function runRoundPass(
   const output = observePassOutput(prepared.harness, options);
   // The prompt states the deadline this spawn runs under, after the cap's cut.
   const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
+  const wrote = recordPass(held, pending);
+  if (wrote !== "recorded")
+    fail(
+      wrote === "lost" ? SINGLE_INSTANCE_LOCK_EXIT : 1,
+      `drive.ts: not starting the pass: ${wrote === "lost" ? "another driver recovered a drive lock" : "it could not be recorded against this drive's locks. Make the drive database writable, then re-arm"}.`,
+    );
   let result: RunResult;
   try {
     result = await runObservedPass(passArgv, {
@@ -299,9 +330,15 @@ export async function runRoundPass(
         driverRuntime.passStartedAt = startedAt;
         driverRuntime.quotaScanTruncated = [];
         options.onSpawn?.(handle);
+        if (recordPass(held, pending) === "recorded") return;
+        console.error("drive.ts: cannot record the started pass; stopping it.");
+        // After a takeover the dispatch waits for this witness before it
+        // gives up the lock that is left.
+        driverRuntime.passStopWitness = handle.stop();
       },
     });
   } finally {
+    if (startedAt === null) forgetPendingPass(held);
     prepared.installed.cleanup();
   }
   if (

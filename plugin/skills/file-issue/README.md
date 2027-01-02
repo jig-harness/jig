@@ -67,10 +67,17 @@ Every tracker read and write goes through the
 skill's tracker scripts, so the skill works with whichever tracker adapter
 the repository configured.
 
-If a hub manages a target, Jig stops the write. A refused creation gives
-you the configured issue repository and the read-only checks to run before
-filing by hand. The handoff includes the remaining confirmed drafts, any
-issue keys already created and the outstanding links.
+Filing works the same where a hub manages the repository, with a narrower
+draft: labels of the taxonomy on the default branch alone, none of them set by
+hand only, no project, and a parent, blockers and related issues in the
+same repository. Before the first filing there, list the labels that only a
+person sets in
+[`issue_tracker.by_hand_labels`](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md),
+above all one that lets the hub pick work up. Until the list is on the default
+branch, an issue takes no label. Nothing else is written there: an edit, a comment or a start
+is refused, and a person starts the work with the hub's Dispatch. If a relation
+could not be recorded, the issue stays filed and the message names what is
+missing.
 
 ## Set it up
 

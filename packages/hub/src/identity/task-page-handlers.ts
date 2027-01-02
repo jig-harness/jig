@@ -157,14 +157,46 @@ export function taskPageHandlers(
     };
   }
 
+  /** The page with only those names in `blocks` that this person may see now. */
+  function withOwnNames(person: string, page: TasksListed): TasksListed {
+    const named = [...page.waiting, ...page.settled].filter(
+      ({ blocks }) => blocks.length,
+    );
+    if (!named.length) return page;
+    const theirs = hub.waitersStill(
+      person,
+      named.map(({ askId }) => askId),
+    );
+    const own = (card: TaskCard): TaskCard => ({
+      ...card,
+      blocks: card.blocks.filter((name) => theirs.get(card.askId)?.has(name)),
+    });
+    return {
+      ...page,
+      waiting: page.waiting.map(own),
+      settled: page.settled.map(own),
+    };
+  }
+
   /** One look at the tasks. Undefined where more wait and all that it read
    * closed to this person meanwhile: a mark names none of those. */
   async function onePage(
     request: HubRequest,
     asked: TaskList,
   ): Promise<TasksListed | undefined> {
+    const caller = await admitted(request);
+    const page = await readPage(request, asked, caller);
+    return page && caller.person !== undefined
+      ? withOwnNames(caller.person, page)
+      : page;
+  }
+
+  async function readPage(
+    request: HubRequest,
+    asked: TaskList,
+    { access, person }: Awaited<ReturnType<typeof admitted>>,
+  ): Promise<TasksListed | undefined> {
     const askId = "askId" in asked ? asked.askId : undefined;
-    const { access, person } = await admitted(request);
     const serverTimeMs = now();
     const found =
       person === undefined

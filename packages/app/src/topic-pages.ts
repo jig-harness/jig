@@ -23,6 +23,12 @@ const AGAIN_MS = 2_000;
 const UNSERVED_MS = 20 * READ_MS;
 /** How many more pages of a part one read takes to find all that is drawn. */
 const MAX_EXTRA_PAGES = 2;
+const EARLIER_ARCHIVE = "Your earlier press may be recorded or not.";
+
+type ArchivePress = {
+  readonly asked: TopicArchive;
+  readonly superseded?: true;
+};
 
 export type TopicLine = TopicsListed["topics"][number];
 /** The two parts of a topic that are read page by page. */
@@ -212,7 +218,7 @@ export class TopicPages {
   /** Counts the whole reads of a topic that were taken. */
   #reads = 0;
   /** Every press whose reply was lost and which the Hub may hold. */
-  #lost: readonly TopicArchive[] = [];
+  #lost: readonly ArchivePress[] = [];
 
   constructor(viewer: Viewer, changed: () => void) {
     this.#viewer = viewer;
@@ -380,27 +386,36 @@ export class TopicPages {
     const { topic } = this;
     if (!topic || this.archiving || topic.role !== "owner") return;
     const { topicId } = topic;
-    const asked = this.#lost.find((one) => one.archived === archived) ?? {
+    const earlier = this.#lost.find(
+      ({ asked, superseded }) => asked.archived === archived && !superseded,
+    );
+    const asked = earlier?.asked ?? {
       topicId,
       archived,
       idempotencyKey: randomHex(16),
     };
     const epoch = this.#scopeEpoch;
     this.archiving = true;
-    this.said = undefined;
+    this.said = this.#lost.length ? EARLIER_ARCHIVE : undefined;
     this.#changed();
     let said: string | undefined;
-    let lost: readonly TopicArchive[] = [];
+    let lost: readonly ArchivePress[];
     try {
       await this.#ask("topic.archive", asked, new AbortController().signal);
+      // A receipt for the opposite state cannot settle the earlier press.
+      // Its old key would only return that old receipt if it did arrive.
+      lost = this.#lost
+        .filter((one) => one.asked.archived !== archived)
+        .map((one) => ({ ...one, superseded: true as const }));
+      if (lost.length) said = EARLIER_ARCHIVE;
     } catch (error) {
       // A refusal says nothing of an earlier press whose reply was lost.
       const isRefused = error instanceof ViewerRefusal;
-      lost = this.#lost.filter((one) => isRefused || one !== asked);
+      lost = this.#lost.filter((one) => isRefused || one !== earlier);
       said = isRefused
         ? refusedWords(error.code, "archive", lost.length ? ["archive"] : [])
         : unknownWords("archive");
-      if (!isRefused) lost = [...lost, asked];
+      if (!isRefused) lost = [...lost, { asked }];
     }
     this.archiving = false;
     if (epoch !== this.#scopeEpoch || topicId !== this.#place.topicId) return;
@@ -560,10 +575,12 @@ export class TopicPages {
 
   #take(page: TopicPage): void {
     const isArchived = page.state === "archived";
-    if (this.#lost.some(({ archived }) => archived === isArchived)) {
+    if (this.#lost.some(({ asked }) => asked.archived === isArchived)) {
       // The state that the lost press asked for is there.
-      this.#lost = this.#lost.filter(({ archived }) => archived !== isArchived);
-      this.said = undefined;
+      this.#lost = this.#lost.filter(
+        ({ asked }) => asked.archived !== isArchived,
+      );
+      this.said = this.#lost.length ? EARLIER_ARCHIVE : undefined;
     }
     this.#reads += 1;
     this.topic = this.#heldBack(page) ?? page;

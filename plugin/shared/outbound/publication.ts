@@ -16,7 +16,11 @@
 import { failed, type Failure, JigError } from "../outcome.ts";
 import { currentMs } from "../time.ts";
 import { apiRoute } from "./gh-route.ts";
-import { githubMutationTargets } from "./github-mutation-targets.ts";
+import {
+  type GithubMutation,
+  githubMutation,
+  githubMutationTargets,
+} from "./github-mutation-targets.ts";
 import { writesOrStreams } from "./graphql-document.ts";
 
 /** What is about to be published, as far as the request itself says. */
@@ -29,6 +33,8 @@ export interface Publication {
   readonly repositories: readonly string[];
   /** The GraphQL node IDs it writes to, whose repository only the forge knows. */
   readonly nodes: readonly string[];
+  /** The mutation a GraphQL request sends, when it has a form that can be read. */
+  readonly mutation?: GithubMutation;
   /** Where a push goes, as git was told: a remote's name or an address; the branch's own when absent. */
   readonly destination?: string;
   /** Why the request cannot be read, so nothing can say what it writes to. */
@@ -183,9 +189,11 @@ export function graphqlPublication(
 ): Publication | null {
   if (!writesOrStreams(document)) return null;
   const nodes = githubMutationTargets(document, variables);
+  const mutation = githubMutation(document, variables);
   return {
     ...about,
     nodes: nodes ?? [],
+    ...(mutation === undefined ? {} : { mutation }),
     ...(nodes === undefined
       ? { unreadable: "its mutation targets cannot all be established" }
       : {}),

@@ -46,6 +46,10 @@ export interface PathSetup {
 export function releaseVersionFiles(root: string): VersionFile[] {
   const config = loadChangelogConfig(root);
   if (config === null) return [];
+  if (config.products !== undefined)
+    return config.products.flatMap((p) =>
+      p.version.kind === "files" ? p.version.files : [],
+    );
   if (config.version?.kind === "tags") return [];
   if (config.version?.kind === "files") return config.version.files;
   return derivedFiles((path) => {

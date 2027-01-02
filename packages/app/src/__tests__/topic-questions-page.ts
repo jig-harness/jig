@@ -7,6 +7,7 @@ import type {
 import { statusWords } from "../decision-words.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import type { ViewerError } from "../protocol.ts";
+import type { DecisionPresses } from "../decision-presses.ts";
 import { TopicQuestions } from "../topic-questions.ts";
 
 export const NOW = Date.UTC(2026, 11, 31, 9);
@@ -90,6 +91,7 @@ export const hubLists = (
 /** A page whose Hub lists `list` and does `press` with each press. */
 export function pageOf(
   press: (kind: string, payload: object) => Promise<object>,
+  presses?: DecisionPresses,
 ) {
   const hub: {
     list: DecisionListed;
@@ -127,7 +129,7 @@ export function pageOf(
       return press(kind, payload);
     },
   } as unknown as LiveViewer;
-  const topics = new TopicQuestions(viewer);
+  const topics = new TopicQuestions(viewer, presses);
   return {
     hub,
     sent,

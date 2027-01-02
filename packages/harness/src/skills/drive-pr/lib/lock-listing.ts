@@ -2,7 +2,7 @@
 import { currentMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 import { type ClaimDiag, ownParentDriver } from "./claim.ts";
 import type { DoctorRow } from "./doctor.ts";
-import { pendingPassFault } from "./driver/pending-pass-record.ts";
+import { pendingPassFault, RUNNING } from "./driver/pending-pass-record.ts";
 import { driveDb } from "./state/db.ts";
 import { readLockRow } from "./state/lock.ts";
 import {
@@ -116,8 +116,9 @@ export function readLock(
     : null;
   row.state = claimAlive(claim) ? "live" : "stale";
   row.holderGone = holderGone(claim);
-  if (claim.pendingPassReason !== null)
-    row.pendingPass = { reason: claim.pendingPassReason };
+  const reason = claim.pendingPassReason;
+  if (reason !== null && (row.state !== "live" || reason !== RUNNING))
+    row.pendingPass = { reason };
   return row;
 }
 
@@ -132,7 +133,7 @@ export async function recheckPendingPass(
     return { ...pending, fault: "the driver lock changed; read it again" };
   const fault =
     row.holderGone === true
-      ? await pendingPassFault(seen)
+      ? await pendingPassFault(seen, row.stateDir)
       : "the driver has not been witnessed gone on this host";
   return { ...pending, fault };
 }

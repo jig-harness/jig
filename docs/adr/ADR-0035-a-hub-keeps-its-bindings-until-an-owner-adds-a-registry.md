@@ -126,16 +126,17 @@ Touches the Costs' "A person's local run cannot see a binding in a hub's store,
 only an open pull request of that hub".
 
 Each repository and tracker project that a hub works in will carry a visible sign,
-the label `jig:managed`. The person who binds the source makes it, and the hub
-offers no new work from a source without it. Where the owner has a registry, that
-decides alone for a person's local run, as it does for the hub. Everywhere else
-the run looks for the sign before each write and stops when it is there. This also makes up for a looser rule: a person without a hub
-only says so, and [proves it no longer](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2027-01-02--without-a-hub-a-persons-answer-is-enough-v126).
+the label `jig:managed`. The person who binds the source makes it. From the first
+public hub release on, a hub offers no new work from a source without it. A
+person's local run looks for it before each write and stops when it is there,
+beside the registry and the mark on a pull request. That is all the run needs where
+there is no registry
+([ADR-0016](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2027-01-02--without-a-registry-a-local-write-needs-a-check-and-no-proof-v127)).
 
-The sign is a detection, like the mark on a pull request: anybody who can make a
-label can make or remove it, so it may stop work and never start it. It does not
-exclude a second hub. One place still decides for each owner, and a registry that
-is named is never passed over, for an answer as little as for the hub's store.
+The sign is a detection, like the mark: anybody who can make a label can make or
+remove it, so it may stop work and never start it. It does not exclude a second
+hub, and a hub that shows no sign is not detected. One place still decides for each
+owner, and a named registry is never passed over.
 
 None of this is built yet
 ([design](../../design/work-without-a-hub.md#how-a-hub-shows-itself)).

@@ -4,7 +4,7 @@
 import type { ApprovalEvidence, DeliveryHistory } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, HubStorageError, type Queries } from "./connection.ts";
-import { keepFact, trimmedEventsOf } from "./measurement/facts.ts";
+import { eventsOf, keepFact } from "./measurement/facts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { SourceTarget } from "./source-model.ts";
 import type { RecordedObservation, SourceObservation } from "./source.ts";
@@ -45,7 +45,8 @@ function decodeKeptEvent(details: string): HistoryEvent {
   return event;
 }
 
-/** Each event kept for a target, at its highest revision. */
+/** Each event kept for a target, at its highest revision. Their names begin with
+ * the target's, so this seeks them past the events of every other target. */
 export function keptEvents(
   tx: Queries,
   { partition, target }: SourceTarget,
@@ -53,7 +54,8 @@ export function keptEvents(
 ) {
   const rows = tx.all<{ details: string }>(
     sql`SELECT details FROM observation
-      WHERE p=${partition} AND binding=${target} AND source=${source} ORDER BY revision`,
+      WHERE ${eventsOf(partition, source, target)} AND binding=${target}
+      ORDER BY revision,event_id`,
   );
   return new Map(
     rows.map(({ details }): [string, HistoryEvent] => {
@@ -78,7 +80,7 @@ const trimmedEvents = (
   tx
     .all<{ id: string }>(
       sql`SELECT DISTINCT json_extract(event_id,'$[1]') AS id FROM trimmed_evidence
-        WHERE ${trimmedEventsOf(partition, source, target)}`,
+        WHERE ${eventsOf(partition, source, target)}`,
     )
     .map(({ id }) => id);
 

@@ -55,6 +55,20 @@
 .topic-said:not(:empty) {
   margin-block-start: 10px;
 }
+.topic-said.topic-card-old {
+  min-block-size: 1.5em;
+  margin-block: 0;
+  line-height: 1.5;
+}
+/* When the topic list carries the same notice, the wide page reads it once. */
+.topic-said.topic-card-old.topic-card-old-by-list {
+  visibility: hidden;
+}
+@media (max-width: 760px), (pointer: coarse) and (hover: none) {
+  .topic-said.topic-card-old.topic-card-old-by-list {
+    visibility: visible;
+  }
+}
 .topic-brief {
   display: grid;
   gap: 4px;

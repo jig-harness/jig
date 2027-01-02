@@ -14,6 +14,7 @@ import {
   type PersonAsk,
   personAsk,
   theirAsks,
+  theirWaiters,
   waitingAsks,
 } from "./topic-asks.ts";
 import { topicLook, type TopicReader } from "./topic-look.ts";
@@ -231,6 +232,12 @@ export function topicTaskReads(
     tasksToTell: (person: string, sinceMs: number, nowMs: number) =>
       readQuery(() =>
         isErased(person) ? [] : newlyOpenTasks(read, person, sinceMs, nowMs),
+      ),
+
+    /** What waits for each of these tasks, as far as this person may see it now. */
+    waitersStill: (person: string, askIds: readonly string[]) =>
+      readQuery(() =>
+        theirWaiters(read, person, isErased(person) ? [] : askIds),
       ),
 
     /** One task as a session reads it, with the last word of the person. */

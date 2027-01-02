@@ -315,6 +315,38 @@ export const newlyOpenTasks = (
     }));
 };
 
+/** Of the open questions and tasks that wait for these tasks, the names of those
+ * that this person may see at this moment, by task. */
+export function theirWaiters(
+  db: Queries,
+  person: string,
+  askIds: readonly string[],
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const named = sql.join(
+    askIds.map((askId) => sql`${askId}`),
+    sql`,`,
+  );
+  const waiters = askIds.length
+    ? db.all<
+        Pick<Raw, "ask_id" | "number"> & { kind: AskKind; task_id: string }
+      >(
+        sql`SELECT l.ask_id AS task_id,a.ask_id,a.kind,a.number FROM ask_link l
+          JOIN ask a ON a.p=l.p AND a.ask_id=l.peer_id AND a.closed_ms IS NULL
+          WHERE l.p='work' AND l.relation='blocks' AND l.ask_id IN (${named})`,
+      )
+    : [];
+  const ids = [...new Set(waiters.map(({ ask_id }) => ask_id))];
+  const questions = theirAsks(db, person, ids);
+  const tasks = theirAsks(db, person, ids, "task");
+  const names = new Map<string, Set<string>>();
+  for (const { task_id, ask_id, kind, number } of waiters) {
+    if (!questions.has(ask_id) && !tasks.has(ask_id)) continue;
+    const ofTask = names.get(task_id) ?? new Set();
+    names.set(task_id, ofTask.add(`${kind === "task" ? "T" : "D"}${number}`));
+  }
+  return names;
+}
+
 /** Whether this person has any role in a topic. An archived topic can come back
  * and a frozen one can thaw, so both count. */
 export const inAnyTopic = (db: Queries, person: string): boolean =>

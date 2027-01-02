@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.26"
+version: "1.27"
 last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-11-17
@@ -457,30 +457,62 @@ host's session is review's to hold.
 
 ## Amendments
 
-### 2027-01-02 · Without a hub, a person's answer is enough (v1.26)
+### 2027-01-02 · Without a registry, a local write needs a check and no proof (v1.27)
 
 Touches the 2026-12-16 amendment (v1.11): "Require proof of no prior enrollment
 or a drained, authorized removal at a higher generation before allowing local
 publication. Uncertainty blocks action."
 
-For a source without a registry that proof is not required any more. Hardly
-anybody without a hub can give it, and it misses a hub that keeps its
+For a source without a registry that proof is no longer required. Hardly anybody
+without a hub can give it, and it misses a hub that keeps its
 [bindings in its own store](ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md).
-Instead a person says once, for a named GitHub owner, Linear team or Jira
-project, that no hub works there. An organization's owners can say it for
-everybody. Each write is judged by its own target.
 
-A hub's own record wins over the answer. So that there is one to see, each source
-a hub works in carries a visible sign, and the hub starts nothing new without it.
-Uncertainty still blocks where a registry is silent, a read fails or nobody has
-answered.
-The published paths of managed work do not change.
+- **Before every write** `jig` looks for a hub on each target of that write: a
+  registry, the hub's visible sign, or its mark on a pull request. Found: refused.
+  Could not check: refused. None found, and the check saw the target itself: sent.
+- **No setup.** Nobody is asked anything.
+- **A named registry is never passed over.** When the organization's property names
+  one that the caller cannot read, the write is refused.
+- **Filing an issue** beside a hub stays allowed as the amendment below (v1.26)
+  says. A sign does not stop it. Managed work publishes as before.
 
-The price: where a hub shows no sign, a wrong or old answer lets a person's
-session and the hub work on the same item until the hub's first pull request.
+The accepted limit: a hub that shows no sign cannot be detected. The likely harm is
+duplicate work. So the sign goes on every source of a running hub before anybody
+there uses the new `jig`, and later a hub starts nothing new without it.
 
-None of this is built yet. The first public release waits for it. The design is in
+None of this is built yet. The first public release waits for it. The design is
 [design/work-without-a-hub.md](../../design/work-without-a-hub.md).
+
+### 2027-01-02 · An agent may file issues where a hub manages the repository (v1.26)
+
+Touches the 2026-12-16 amendment (v1.11), under which a local run publishes
+nothing in a repository that a hub manages. Filing an issue is now allowed
+there, with the person's own sign-in on their own machine. An issue that is
+filed starts nothing: a person still gives it to the hub. Without this, agents
+handed finished drafts to a person, who copied them by hand.
+
+- **One act.** `do-item tracker create` sends the request that creates the issue,
+  then the relations its draft names: the issues that block it and the ones it is
+  related to. Each request is allowed once, one issue for each process, and the
+  relations only on the new issue, as GitHub's own answers show it. Claiming, assigning, starting, closing, commenting, editing, a push and
+  a pull request stay refused, and so does a relation in which the new issue
+  blocks an existing one: it would hold up work that is already planned.
+- **Nothing that starts work.** Labels come from the label taxonomy, those that a
+  type, a priority or a size is written as included, and
+  `issue_tracker.by_hand_labels` lists those that only a person sets. Such a
+  label is refused, and every label while that list is missing or wrong. Where the
+  issues are kept in another repository, its own list and taxonomy count too. So are
+  an assignee, a project and an issue of another repository. The list is in the
+  configuration and not in the taxonomy, because a release that does not know it
+  goes on reading the configuration and would refuse the whole taxonomy.
+- **Policy from the default branch.** The configuration and the taxonomy are read
+  from GitHub's default branch, because whoever files can change the checkout.
+- **Doubt refuses.** The exception needs a proof that a hub manages the
+  repository. When that cannot be told, nothing is filed, as before. An agent
+  working for the hub files nothing itself.
+
+The guard keeps a program to its task. It is no boundary around the person's
+own sign-in.
 
 ### 2027-01-02 · A hub may start an update on a machine that allowed it (v1.25)
 

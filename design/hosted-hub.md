@@ -478,6 +478,13 @@ Only an owner-authorized removal after a drained transfer to a higher
 generation restores local publication. A reverted policy, missing local
 enrollment or uncertain history cannot do so.
 
+One local write is allowed beside the hub: filing a new issue, with its parent,
+its blockers and the issues it is related to. It starts nothing, because a
+person still gives the work to the hub. So it may not carry a label that only a
+person sets, such as one that lets the hub pick an issue up. Every doubt
+about the binding still refuses it
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2027-01-02--an-agent-may-file-issues-where-a-hub-manages-the-repository-v126)).
+
 Apply the same rule to every source that can be shared across
 [instances](hub-data.md#instance-boundaries). The real source repository
 controls its branch writers, even on a pull request opened elsewhere.
@@ -499,10 +506,10 @@ disputed proof. Local entry points need the same proof of unmanaged
 status for every affected source. Where a source cannot be managed,
 standalone work requires no hub configuration.
 
-**Proposed for people without a hub:** a source that has no registry then needs
-no proof. A person says once that no hub works there, and each write is judged by
-its own target. Each source a hub works in carries a visible
-[sign](../GLOSSARY.md#hub-sign), which always wins over that answer
+**Proposed, not built:** a local entry point looks for a hub on each target of a
+write and refuses when it finds one or cannot check. Without a registry it needs no
+proof that there is none. Each source a hub works in carries a visible
+[sign](../GLOSSARY.md#hub-sign) for that. A hub that shows none cannot be detected
 ([working without a hub](work-without-a-hub.md)).
 
 To transfer a binding, close admissions in the old work partition
