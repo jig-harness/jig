@@ -100,7 +100,7 @@ and model-check the following cross-operation invariants before cutover:
 
 ## 3. Operation-by-operation verification matrix
 
-### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-14`)
+### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-15`)
 
 | Operation ID and kind | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
@@ -118,6 +118,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-ID-12` `health.check` | C | Schema + accepted/rejected fixtures | Authenticated grant filtering before truncation and status, no lease disclosures, [probe expiry and hold replacement](../hub-resilience.md) in Health and viewer snapshots and deltas (`health.check`) |
 | `OP-ID-13` `viewer.token.manage` | A | Schema + accepted fixtures (`issue`, `refresh`, `revoke`, `list`) + tuple-level registry check | Token class and `repositories[]` enforcement (`service-read` barred from `work.operate` and human-only `work.release`); `clientCorrelationId` on both `issue` and `refresh` plus bounded `60_000` ms predecessor-token rotation grace window for `viewer.token.list` + `viewer.token.revoke` recovery on lost replies; immediate revocation (`401 token-revoked`) (`viewer.token.manage`) |
 | `OP-ID-14` `admin.stop-release` | A | Schema + accepted fixtures (`admin.stop`, `admin.release`) | Verify `repo` and `hub` wide stops/releases execute exclusively on Server Admin CLI (`admin.stop-release`), emit `work.stopped` on host feeds, and never bind to `/v1/*` or `/feed/*` |
+| `OP-ID-15` `hub.version` | C | Schema + accepted/rejected fixtures (a release, a build from a checkout, a version that is no release's) | Every signed-in audience gets the program's own version and commit; an unauthenticated caller, `GET /health` and the served dashboard files name neither |
 
 ### Boundary 2: Source Systems and Hub (`OP-SRC-01`..`OP-SRC-08`)
 

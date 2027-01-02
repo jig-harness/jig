@@ -721,6 +721,39 @@ export const identity: ContractDocument = {
       },
       { additionalProperties: false },
     ),
+    hubVersionRequest: Type.Object(
+      {
+        kind: Type.Literal("hub.version"),
+        v: Type.Literal(1),
+        id: Type.Ref("common.schema.json#/$defs/idToken"),
+        payload: Type.Object({}, { additionalProperties: false }),
+      },
+      { additionalProperties: false },
+    ),
+    hubVersionReply: Type.Object(
+      {
+        kind: Type.Literal("hub.version"),
+        v: Type.Literal(1),
+        id: Type.Ref("common.schema.json#/$defs/idToken"),
+        replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
+        meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
+        payload: Type.Object(
+          {
+            version: OneOf([
+              Type.String({
+                pattern: "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$",
+                maxLength: 29,
+              }),
+              Type.Null(),
+            ]),
+            commit: Type.Ref("common.schema.json#/$defs/nullableGitSha40"),
+            uncommittedChanges: Type.Boolean(),
+          },
+          { additionalProperties: false },
+        ),
+      },
+      { additionalProperties: false },
+    ),
     adminStopCommand: Type.Object(
       {
         kind: Type.Literal("admin.stop"),

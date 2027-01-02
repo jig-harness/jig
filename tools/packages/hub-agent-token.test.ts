@@ -162,6 +162,7 @@ const NO = "403 outside-scope";
 const NARROW: Readonly<Record<string, readonly [own: string, hidden: string]>> =
   {
     "api.describe": ["200", "200"],
+    "hub.version": ["200", "200"],
     "viewer.token.list": ["200", "200"],
     // It names no token that this one may end.
     "viewer.token.revoke": ["404 not-found", "404 not-found"],

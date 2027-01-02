@@ -219,4 +219,10 @@ export const identityRoutes: Readonly<Record<string, Decision>> = {
   "POST /feed/tokens/refresh": (ctx) => ownedToken(ctx, "refresh"),
   "POST /feed/tokens/revoke": (ctx) => ownedToken(ctx, "revoke"),
   "POST /feed/tokens/list": tokens,
+  "POST /feed/version": (ctx) =>
+    ctx.reply("hub.version", {
+      version: null,
+      commit: null,
+      uncommittedChanges: false,
+    }),
 };

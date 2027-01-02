@@ -358,7 +358,7 @@ forges, trackers and third-party readers already depend on:
 
 | Capability | Scope | Operations | Notes |
 | --- | --- | --- | --- |
-| Four-listener isolated hub (`webhooks`, `host`, `feed`, `auth` skeleton) with embedded SQLite and CSRF on browser `feed`/`auth` writes | `cutover` | `OP-ID-01`–`OP-ID-14` | `auth.mode: front` is default; `host` requires `RFC 9421` + `recoveryEpoch`; `POST /v1/epoch` uses a bounded lane |
+| Four-listener isolated hub (`webhooks`, `host`, `feed`, `auth` skeleton) with embedded SQLite and CSRF on browser `feed`/`auth` writes | `cutover` | `OP-ID-01`–`OP-ID-15` | `auth.mode: front` is default; `host` requires `RFC 9421` + `recoveryEpoch`; `POST /v1/epoch` uses a bounded lane |
 | Unauthenticated hub-signed `POST /v1/epoch`, manual enrollment with dual-fingerprint confirmation, clean restart incarnation advance, 90-day rotation, signed post-revocation `POST /v1/leave`, CLI/MCP viewer tokens | `cutover` | `OP-ID-01`–`OP-ID-14` | Retires bearer-only `/v1/*` and offline `OwnerReleaseProof` |
 | Inbound GitHub & Linear webhooks + private integration runtime batch intake and Hub-bounded inventory scans on `host` (`integration` grant) | `cutover` | `OP-SRC-01`–`OP-SRC-08` | Separate `sourceRevision` vs hub `evidenceRevision`; unverified connector facts are hints/display-only |
 | Dashboard Work, Merge, Inbox, Health REST snapshots & 30-second viewer feed + `jig hub` CLI (`--json`/`--jsonl`/`--cursor-file`) + private MCP (`/mcp`) on `feed` | `cutover` | `OP-VIEW-01`–`OP-VIEW-15` | Includes `work.retry`, `work.hold`, `work.release`, `work.stop`, `capabilities[]` read/mutate split, `scopeDigest` cursors, `serverTimeMs`, direct browser personal writes and host capacity |

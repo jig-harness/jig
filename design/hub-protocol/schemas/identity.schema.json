@@ -1428,6 +1428,78 @@
         }
       }
     },
+    "hubVersionRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "hub.version"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "hubVersionReply": {
+      "type": "object",
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "hub.version"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "required": ["version", "commit", "uncommittedChanges"],
+          "properties": {
+            "version": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$",
+                  "maxLength": 29
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "commit": {
+              "$ref": "common.schema.json#/$defs/nullableGitSha40"
+            },
+            "uncommittedChanges": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "adminStopCommand": {
       "type": "object",
       "additionalProperties": false,

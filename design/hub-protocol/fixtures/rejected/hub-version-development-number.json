@@ -1,0 +1,11 @@
+{
+  "kind": "hub.version",
+  "v": 1,
+  "id": "hub-version-01-rep",
+  "replyTo": "hub-version-01",
+  "payload": {
+    "version": "0.0.0-dev",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "uncommittedChanges": false
+  }
+}

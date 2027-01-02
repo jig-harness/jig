@@ -109,6 +109,7 @@ const revise = {
 const commands: Readonly<Record<string, Command>> = {
   api: { route: "api.describe" },
   hello: { route: "viewer.hello" },
+  version: { route: "hub.version" },
   health: { route: "health.check" },
   snapshot: {
     route: "viewer.snapshot",

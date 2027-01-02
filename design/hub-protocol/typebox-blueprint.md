@@ -1291,6 +1291,30 @@ export const ViewerTokenListReply = ReplyEnvelope(
   ),
 );
 
+export const HubVersionRequest = RequestEnvelope(
+  "hub.version",
+  Type.Object({}, { additionalProperties: false }),
+);
+
+/** What the hub's build wrote into its program (`OP-ID-15`). */
+export const HubVersionReply = ReplyEnvelope(
+  "hub.version",
+  Type.Object(
+    {
+      version: Type.Union([
+        Type.String({
+          pattern: "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}$",
+          maxLength: 29,
+        }),
+        Type.Null(),
+      ]),
+      commit: NullableGitSha40,
+      uncommittedChanges: Type.Boolean(),
+    },
+    { additionalProperties: false },
+  ),
+);
+
 /** Server Admin CLI commands for repo/hub-wide stop and release (`OP-ID-14`). */
 export const AdminStopCommand = RequestEnvelope(
   "admin.stop",

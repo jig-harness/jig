@@ -421,6 +421,7 @@ const SMALL_PATHS: ReadonlySet<string> = new Set([
   TOPIC_ARCHIVE_PATH,
   TASK_LIST_PATH,
   TASK_DONE_PATH,
+  "/feed/version",
   "/feed/merge/withdraw",
   "/feed/work/dispatch",
   "/v1/epoch",

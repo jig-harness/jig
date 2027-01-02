@@ -8,9 +8,7 @@
 // It is read from a commit's own objects, so two commits are compared without
 // a checkout. `buildPackage` is held to it by `unlistedInputs`: a file that a
 // bundle takes in and this misses stops the build.
-import { createHash } from "node:crypto";
 import { posix } from "node:path";
-import { blobSha1 } from "../../../packages/harness/src/digest.ts";
 import type {
   PartName,
   ReleaseManifest,
@@ -65,8 +63,19 @@ export interface Tree {
   read(path: string): string;
 }
 
+/** The trees that were read, by repository and full commit name: neither ever changes. */
+const trees = new Map<string, Tree>();
+
 /** The tree of `commit`, from the repository's objects. */
 export function commitTree(repo: string, commit: string): Tree {
+  if (!/^[0-9a-f]{40}$/.test(commit)) return readTree(repo, commit);
+  const key = `${repo}\0${commit}`;
+  const known = trees.get(key) ?? readTree(repo, commit);
+  trees.set(key, known);
+  return known;
+}
+
+function readTree(repo: string, commit: string): Tree {
   const blobs = new Map<string, string>();
   const listing = git(repo, ["ls-tree", "-r", "-z", "--full-tree", commit]);
   for (const record of listing.split("\0")) {
@@ -117,21 +126,6 @@ function blobTexts(
   return texts;
 }
 
-/** A tree of these texts, for a check of files that are in no commit. */
-export const treeOf = (files: Readonly<Record<string, string>>): Tree => ({
-  blobs: new Map(
-    Object.entries(files).map(([path, text]) => [
-      path,
-      blobSha1(Buffer.from(text)),
-    ]),
-  ),
-  read(path) {
-    const text = files[path];
-    if (text === undefined) throw new InputsError(`there is no ${path}`);
-    return text;
-  },
-});
-
 /** One part's inputs: what each is called, and what it is. */
 export type Inputs = ReadonlyMap<string, string>;
 
@@ -178,12 +172,22 @@ const scanners = {
   tsx: new Bun.Transpiler({ loader: "tsx" }),
 };
 
-/** What the module `text` imports at run time; imports of types alone are left out. */
-const importsOf = (path: string, text: string): string[] =>
-  scanners[path.endsWith("x") ? "tsx" : "ts"]
-    // The scanner takes no first line that names a program.
-    .scanImports(text.replace(/^#!.*/, ""))
-    .map(({ path: specifier }) => specifier);
+/** What each module imports, by its blob's name, as most are the same in two commits. */
+const scanned = new Map<string, readonly string[]>();
+
+/** What the module at `path` imports at run time; imports of types alone are left out. */
+function importsOf(tree: Tree, path: string): readonly string[] {
+  const loader = path.endsWith("x") ? "tsx" : "ts";
+  const key = `${loader} ${tree.blobs.get(path) ?? ""}`;
+  const known =
+    scanned.get(key) ??
+    scanners[loader]
+      // The scanner takes no first line that names a program.
+      .scanImports(tree.read(path).replace(/^#!.*/, ""))
+      .map(({ path: specifier }) => specifier);
+  scanned.set(key, known);
+  return known;
+}
 
 /** The files and the registry packages that the modules `entries` reach. */
 function reached(tree: Tree, entries: readonly string[]) {
@@ -223,8 +227,7 @@ function reached(tree: Tree, entries: readonly string[]) {
     if (files.has(path)) continue;
     files.add(path);
     if (!SOURCE.test(path)) continue;
-    for (const specifier of importsOf(path, tree.read(path)))
-      follow(path, specifier);
+    for (const specifier of importsOf(tree, path)) follow(path, specifier);
   }
   return { files, registry };
 }
@@ -309,12 +312,6 @@ export function inputsOf(
     inputs.set(`bun.lock: ${key}`, JSON.stringify(field(entries, key)));
   return inputs;
 }
-
-/** One digest for all of a part's inputs. */
-export const inputsDigest = (inputs: Inputs): string =>
-  `sha256:${createHash("sha256")
-    .update(JSON.stringify([...inputs].sort(([a], [b]) => (a < b ? -1 : 1))))
-    .digest("hex")}`;
 
 /** The inputs that differ between two states, by name. */
 export const changedInputs = (before: Inputs, now: Inputs): string[] =>

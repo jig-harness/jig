@@ -10,7 +10,11 @@ import type { ApiDescribeRequest } from "@jig/protocol/api-describe";
 import { apiDescription } from "@jig/protocol/api-description";
 import { VIEWER_HELLO_MAX_BYTES } from "@jig/protocol/bindings/browser";
 import { cli } from "@jig/protocol/bindings/cli";
-import type { ViewerHelloRequest } from "@jig/protocol/contract";
+import { BUILD } from "@jig/protocol/build-identity";
+import type {
+  HubVersionRequest,
+  ViewerHelloRequest,
+} from "@jig/protocol/contract";
 import {
   type ViewerAccess,
   type ViewerSession,
@@ -158,6 +162,14 @@ export function viewerHandlers(
       description: apiDescription,
     });
 
+  // Only here, to somebody signed in: what the build wrote into this program.
+  const serveVersion: HubHandler = ({ message }) =>
+    reply(context, message as HubVersionRequest, "hub.version", {
+      version: BUILD.version,
+      commit: BUILD.commit,
+      uncommittedChanges: BUILD.changed,
+    });
+
   const serveToken: HubHandler = async (request) => {
     const message = request.message as TokenMessage;
     const payload = viewerValue(
@@ -205,6 +217,7 @@ export function viewerHandlers(
 
   const feed = {
     "viewer.hello": serveHello,
+    "hub.version": serveVersion,
     ...Object.fromEntries(
       TOKEN_OPERATIONS.map((operation) => [operation, serveToken]),
     ),

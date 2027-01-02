@@ -27,7 +27,10 @@ function linkDependencies(root: string): void {
   mkdirSync(join(to, "@jig"), { recursive: true });
   for (const name of readdirSync(from))
     if (BUNDLED.includes(name))
-      cpSync(join(from, name), join(to, name), { recursive: true });
+      cpSync(join(from, name), join(to, name), {
+        recursive: true,
+        dereference: true,
+      });
     else if (name !== "@jig") symlinkSync(join(from, name), join(to, name));
   for (const name of readdirSync(join(from, "@jig")))
     symlinkSync(readlinkSync(join(from, "@jig", name)), join(to, "@jig", name));

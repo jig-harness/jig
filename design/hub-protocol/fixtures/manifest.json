@@ -1124,6 +1124,34 @@
       "description": "viewer.token.list reply to a client that asked who each token is for: one for an agent, one for a program"
     },
     {
+      "path": "accepted/hub-version.json",
+      "schemaRef": "identity.schema.json#/$defs/hubVersionRequest",
+      "expect": "accept",
+      "description": "hub.version request of a signed-in viewer"
+    },
+    {
+      "path": "accepted/hub-version-reply.json",
+      "schemaRef": "identity.schema.json#/$defs/hubVersionReply",
+      "expect": "accept",
+      "description": "hub.version reply of a released hub: its version and source commit"
+    },
+    {
+      "path": "accepted/hub-version-reply-checkout.json",
+      "schemaRef": "identity.schema.json#/$defs/hubVersionReply",
+      "expect": "accept",
+      "description": "hub.version reply of a hub built from a checkout: its commit and no release number"
+    },
+    {
+      "path": "rejected/hub-version-development-number.json",
+      "schemaRef": "identity.schema.json#/$defs/hubVersionReply",
+      "expect": "reject",
+      "description": "hub.version reply that gives a build from a checkout a version",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/version"
+    },
+    {
       "path": "accepted/effect-reserve-pr-ready.json",
       "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
       "expect": "accept",

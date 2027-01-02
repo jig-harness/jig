@@ -78,6 +78,7 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "host.capacity": "id and name",
   "push.config": "nothing",
   "api.describe": "nothing",
+  "hub.version": "nothing",
   // Nobody here may export. hub-export.test.ts has who may.
   "export.start": "nothing",
   "export.page": "nothing",
