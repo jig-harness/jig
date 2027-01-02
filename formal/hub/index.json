@@ -2269,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "d15e7dd714666533be0492fdde2dad9e8b2a6bea9e8162c1125a5d5dab60b951",
+      "specSha256": "c56a587859a63f4f145cf7aa02b8bf2f9ddadb6fe873341e0db91377d815495c",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The read and its answers are as before. The text now also lets a local run with a person's own credential take the operator's statement about the owner where no registry is found; a hub's own reads never do."
+      "unchangedReason": "The read and its answers are as before. The text now also lets a local run with a person's own credential take the operator's statement about the owner where no registry is found, and says which pull requests a hub's mark counts on; a hub's own reads never take the statement."
     },
     {
       "id": "OP-ID-12",

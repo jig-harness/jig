@@ -219,7 +219,10 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     operator's statement can show a hub that keeps the binding in its own store.
     So a caller that found no registry also reads the newest 100 open pull
     requests of the repository, and fails closed when one carries a hub's mark.
-    No mark is no proof of absence.
+    The mark counts only on a pull request whose branch is in the repository
+    itself and has the name a hub's publisher gives, with the publisher's own
+    comment above the mark. One from a fork or from another branch is passed
+    over, since anybody can copy the comment. No mark is no proof of absence.
   - **Fail-closed on uncertainty:** An HTTP `401`/`403`/`5xx`/timeout, a narrow
     token that cannot prove organization visibility (without the operator's
     statement), an unreadable or corrupt

@@ -197,7 +197,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-WORK-06` `followup.execute` | C | Schema + fixtures | Proposal-only `followup.execute` omits `leaseId`; verifies settled arms evidence |
 | `OP-WORK-07` `owner.duty` | C | Schema + fixtures | Proposal-only `owner.duty` (including `red-base-check`) omits `leaseId` |
 | `OP-WORK-08` `worker.evidence.refresh` | C | Schema + fixtures | Refreshes snapshot or returns `worker.evidence.superseded` cleanly without leaking credentials |
-| `OP-WORK-09` `local.unmanaged.run` | B | Catalog contract + authority registry check | Require one of the verified unmanaged proofs of `OP-ID-11`, or the operator's statement it accepts. Reject bare `404`, limited visibility and unverifiable mode before any local publication |
+| `OP-WORK-09` `local.unmanaged.run` | B | Catalog contract + authority registry check | Require one of the verified unmanaged proofs of `OP-ID-11`, or the operator's statement it accepts. Without that statement, reject a bare `404` and limited visibility. Reject a failed read, an unverifiable mode, and an App installation without one of the proofs in every case, before any local publication |
 | `OP-WORK-10` `worker.cancel` | C | Schema + fixtures | Local `worker.cancel` stdio notice enforces `cleanupDeadlineAtMs` and clean subprocess termination on `work-stopped`/quarantine/outage |
 | `OP-WORK-11` `merge.check` | D | Schema + accepted/rejected fixtures + catalog contract | Bind the verdict to head and base, refuse an answer without findings for `block` or `unsure`, and prove the worker holds neither a write credential nor the network |
 

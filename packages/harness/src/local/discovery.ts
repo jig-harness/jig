@@ -254,6 +254,19 @@ async function registryNamed(
       );
 }
 
+/** Whether what was found stands whatever else the credential may not see. */
+function isSettled(
+  found: ConfiguredRegistry | undefined,
+  conventional: Repository | undefined,
+  { isInstallation }: GitHub,
+): boolean {
+  // GitHub may hide a registry from a person's credential. For an owner of whom
+  // the operator says there is none, their word counts (`silenceProblem`).
+  if (found === undefined) return !isInstallation;
+  // A conventional registry that is not shown may still be there, whichever other registry was found.
+  return conventional !== undefined;
+}
+
 /** The registry that holds `repository`, or undefined when none is found, which proves nothing until the operator says that its owner has none. */
 export async function discoverRegistry(
   github: GitHub,
@@ -291,12 +304,7 @@ export async function discoverRegistry(
     named.push(registryAt(convention.value, "forge-convention"));
   const registry = agreed(named);
   if (!registry.ok) return registry;
-  // A conventional registry that is not shown may still be there, whichever other registry was found.
-  if (registry.value !== undefined && convention.value !== undefined)
-    return registry;
-  // GitHub may hide a registry from a person's credential. For an owner of whom
-  // the operator says there is none, their word counts (`silenceProblem`).
-  if (registry.value === undefined && !github.isInstallation) return registry;
+  if (isSettled(registry.value, convention.value, github)) return registry;
   const blind = await blindness(github, repository, deadlineAt);
   return blind === undefined
     ? registry

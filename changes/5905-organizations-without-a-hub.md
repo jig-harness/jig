@@ -1,3 +1,7 @@
+---
+release: minor
+---
+
 ### Changed
 
 - `jig` also works in an organization without a hub and in another person's
@@ -13,7 +17,8 @@
   owner**, so ask the owner first. `jig` cannot check it: GitHub also answers "not
   found" for a private registry that your token may not see. If a hub does work
   there, your run and the hub can work the same issue and push over each other.
-  A registry that GitHub shows, a record that says `managed` and a hub's mark on
-  an open pull request are still refused, whatever the entry says
+  A registry that GitHub shows, a record that says `managed` and one of the
+  newest 100 open pull requests that a hub opened from a branch of the repository
+  itself are still refused, whatever the entry says
   ([how it works](../packages/README.md#without-a-hub)). **Consumer action:**
   none.

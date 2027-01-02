@@ -143,7 +143,8 @@ account and for the operator's own.
 - **The statement never overrules what is seen.** A registry that GitHub shows, a
   `managed` record, an organization property that names a registry, and a hub's
   mark on one of the newest 100 open pull requests refuse as before. So does an
-  answer that failed.
+  answer that failed. A mark counts only on a pull request that a hub's publisher
+  opened from a branch of the repository itself.
 - **An App installation has no operator** who could have asked, so it is still
   refused.
 - **Nothing changes for a hub.** It never takes a missing registry as proof that

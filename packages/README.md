@@ -955,7 +955,9 @@ these holds:
 - no record of the repository ever existed there, and the owner declared no
   default;
 - no registry was found, the operator's file says that the owner has none, and
-  none of the 100 newest open pull requests carries a hub's mark. This rests on
+  none of the 100 newest open pull requests carries a hub's mark. The mark counts
+  only on a pull request that a hub opened from its own kind of branch in the
+  repository itself, not on one from a fork or from another branch. This rests on
   the operator's word, whoever the owner is and whatever token is used. An App
   installation has no operator, so for its token a missing registry proves
   nothing and the owner's registry needs an explicit `unmanaged` record.
