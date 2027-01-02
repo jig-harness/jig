@@ -220,9 +220,11 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     So a caller that found no registry also reads the newest 100 open pull
     requests of the repository, and fails closed when one carries a hub's mark.
     The mark counts only on a pull request whose branch is in the repository
-    itself and has the name a hub's publisher gives, with the publisher's own
-    comment above the mark. One from a fork or from another branch is passed
-    over, since anybody can copy the comment. No mark is no proof of absence.
+    itself and has the name a hub's publisher gives, with a publication marker
+    directly above the mark. One from a fork or from another branch is passed
+    over, since anybody can copy the text. Who wrote it is not checked, so
+    anybody who may push such a branch can cause a refusal, never an admission.
+    No mark is no proof of absence.
   - **What one local publication must prove:** the sources it writes to. A push
     and a write to a pull request touch a repository only, so they need the proof
     for that repository, and not one for a configured tracker that has none yet

@@ -2269,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e62bb67336f37c931129aba41933d1937380e18bc74561671ebf209ac9c7708d",
+      "specSha256": "775ebbdafcde8f48e3f4280a8852e05c28a0023f6ad04791ff0991351329732e",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The read and its answers are as before. The text now also lets a local run with a person's own credential take the operator's statement about the owner where no registry is found, says which pull requests a hub's mark counts on, and says that one local publication proves the sources it writes to; a hub's own reads never take the statement."
+      "unchangedReason": "Wording only: the mark's check is described as what it reads, a branch name and a marker, and not as proof of who wrote it"
     },
     {
       "id": "OP-ID-12",
