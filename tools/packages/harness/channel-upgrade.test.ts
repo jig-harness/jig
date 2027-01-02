@@ -255,6 +255,8 @@ describe.skipIf(
           "release 3 was withdrawn on 2027-02-01: It loses results\\.",
         );
         await expectRefused(m, "release 3 was withdrawn", "3");
+        // It was refused before anything of it was fetched.
+        expect(m.asked.filter((path) => path.includes("/vthree/"))).toEqual([]);
         await expectRefused(m, "release 3 was withdrawn", "--release", three);
         // The next release is installed as ever.
         m.show("stable", { release: m.publish("four", 4) });

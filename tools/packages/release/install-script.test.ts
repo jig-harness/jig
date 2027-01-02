@@ -364,6 +364,8 @@ describe.skipIf(
         withdrawals: [withdrawal([m.named(two)], m.spare)],
       });
       await expectNoTrace(m, "release 2 was withdrawn on 2027-02-01");
+      // Nothing of it is fetched, so nothing of it can run.
+      expect(m.asked.filter((path) => path.includes("/vtwo/"))).toEqual([]);
     });
 
     test.concurrent("a release by a withdrawn key", async () => {
@@ -522,6 +524,33 @@ describe.skipIf(
       expect((await m.command(["verify"])).stderr).toContain(
         "has never read the channel stable",
       );
+    });
+
+    test.concurrent("a changed program never runs", async () => {
+      using m = newcomer();
+      const two = m.publish("two", 2);
+      const ran = m.at("it-ran");
+      writeFileSync(
+        join(two, `jig-${process.platform}-${process.arch}`),
+        `#!/bin/sh\ntouch '${ran}'\n`,
+      );
+      await expectNoTrace(m, "was changed", ["--from", two]);
+      expect(existsSync(ran)).toBe(false);
+    });
+
+    test.concurrent("the program of a withdrawn release never runs", async () => {
+      using m = newcomer();
+      const two = m.publish("two", 2);
+      writeFileSync(
+        join(two, "withdrawals.jsonl"),
+        withdrawal([m.named(two)], m.main),
+      );
+      const ran = await expectNoTrace(
+        m,
+        "release 2 was withdrawn on 2027-02-01",
+        ["--from", two],
+      );
+      expect(ran.stderr).not.toContain("is not withdrawn");
     });
 
     test.concurrent.each(["manifest.json", "jig-plugin.tar", "the program"])(
