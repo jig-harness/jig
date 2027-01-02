@@ -85,8 +85,8 @@ export function readSignedLine<T>(
 ): Outcome<SignedLine<T>> {
   const invalid = (at: string) =>
     declined(`a ${form.what} is not valid at ${at}`);
-  if (line.length > LINE_MAX)
-    return declined(`a ${form.what} is longer than ${LINE_MAX} characters`);
+  if (Buffer.byteLength(line, "utf8") > LINE_MAX)
+    return declined(`a ${form.what} is longer than ${LINE_MAX} bytes`);
   const json = parseJson(line, fields, form.what);
   if (!json.ok) return invalid(json.at);
   const other = otherNumber(form, json.value);

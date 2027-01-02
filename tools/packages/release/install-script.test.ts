@@ -395,6 +395,33 @@ describe.skipIf(
       await expectNoTrace(m, "only the spare key can sign one");
     });
 
+    test.concurrent.each([
+      ["unset", undefined],
+      ["empty", ""],
+      ["no absolute path", "here"],
+    ])("a HOME that is %s, before anything is asked", async (_how, home) => {
+      using m = newcomer({ hasBun: false });
+      m.show("stable", { release: m.publish("two", 2) });
+      const before = m.contents();
+      const { HOME: _HOME, ...env } = m.env();
+      const ran = await m.run("/usr/bin/env", [
+        "-i",
+        ...Object.entries({
+          ...env,
+          ...(home === undefined ? {} : { HOME: home }),
+        }).map(([name, text]) => `${name}=${text}`),
+        ...[BASH, m.script],
+      ]);
+      expectSpawnExit(ran, 2);
+      expect(ran.stderr).toBe(
+        "jig: HOME is not set to an absolute path. Nothing was installed\n",
+      );
+      expect(m.asked).toEqual([]);
+      expect(existsSync(m.at("curled"))).toBe(false);
+      expect(m.contents()).toEqual(before);
+      expect(m.leftovers()).toEqual([]);
+    });
+
     test.concurrent("a list of another number", async () => {
       using m = newcomer();
       m.show("stable", { release: m.publish("two", 2) });

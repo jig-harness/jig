@@ -3,6 +3,7 @@
 // withdrawn releases. It asks the channel first, unless it is offline.
 import type { DoctorCheck } from "../gc/last-run.ts";
 import type { Installed } from "../installed.ts";
+import type { Refusal } from "../refusal.ts";
 import { now } from "../time.ts";
 import type { Caller } from "../trusted-file.ts";
 import { keyIdOf } from "./believe.ts";
@@ -47,7 +48,7 @@ function countsCheck(
 /** Whether the channel answered now, or else how long ago it last did. */
 function contactCheck(
   known: Known,
-  failure: string | undefined,
+  failure: Refusal | undefined,
   offline: boolean,
 ): DoctorCheck {
   const { channel } = known.seen;
@@ -55,7 +56,7 @@ function contactCheck(
     ? "not asked (--offline)"
     : failure === undefined
       ? undefined
-      : `it did not answer as it should: ${failure}`;
+      : `it did not answer as it should: ${failure.reason}`;
   const old = contactWarning(known, now());
   if (why === undefined)
     return {
@@ -65,8 +66,14 @@ function contactCheck(
     };
   return {
     id: CONTACT,
-    // A short time without a network is nothing to say; a refused answer is.
-    status: old === undefined && offline ? "pass" : "warn",
+    // An answer that is not believed may be an attack; no answer is none. A
+    // short time without a network, asked for, is nothing to say.
+    status:
+      failure?.isOfAnother === true
+        ? "fail"
+        : old === undefined && offline
+          ? "pass"
+          : "warn",
     detail: `the channel ${channel}: ${why}${old === undefined ? "" : `; ${old}`}`,
   };
 }
@@ -100,7 +107,7 @@ export async function trustChecks(
     countsCheck(installed, known),
     contactCheck(
       known,
-      asked === undefined || asked.ok ? undefined : asked.reason,
+      asked === undefined || asked.ok ? undefined : asked,
       offline,
     ),
   ];

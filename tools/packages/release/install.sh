@@ -135,6 +135,8 @@ main() {
   if [ ${#MAIN_KEY} -ne 60 ] || [ ${#SPARE_KEY} -ne 60 ]; then
     stop "Jig has published no release yet, so this script holds no key to trust one by" 4
   fi
+  # Bun would take another home from the system's list of accounts.
+  case "${HOME:-}" in /*) ;; *) stop "HOME is not set to an absolute path" 2 ;; esac
   here=$(platform) || stop "jig runs on Linux and macOS, on x64 and arm64"
   command -v git >/dev/null 2>&1 || stop "jig needs git; install it first"
   local home=${JIG_HOME:-$HOME/.jig}

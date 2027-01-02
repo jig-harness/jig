@@ -835,6 +835,28 @@ describe.skipIf(
       expect(m.seen().checkedAtMs).toBe(late);
     });
 
+    test.concurrent("a channel that shows less than this machine has seen fails the doctor, and a network that is away does not", async () => {
+      using m = await onTwo();
+      const next = changeFrom(1, m.main, m.spare, [m.named(m.two)]);
+      m.show("stable", { keyChanges: [next.line] });
+      const said = async () => (await m.jig(["doctor"])).stdout;
+      expect(await said()).toContain("pass  trust:channel: ");
+      const other = changeFrom(1, m.main, m.spare, [m.named(m.two)]);
+      for (const [keyChanges, reason] of [
+        [[], "it is an old copy"],
+        [[other.line], "two different key changes with the number 1"],
+      ] as const) {
+        m.show("stable", { keyChanges });
+        expect(await said()).toMatch(
+          new RegExp(`FAIL {2}trust:channel: .*${reason}`),
+        );
+      }
+      m.setFaults([{ path: "withdrawals.jsonl", status: 503 }]);
+      expect(await said()).toMatch(/WARN {2}trust:channel: .*HTTP 503/);
+      // It blocks nothing.
+      expectSpawnExit(await m.jig(["verify"]), 0);
+    });
+
     test.concurrent("a check that lies in the future is not trusted", async () => {
       using m = await onTwo();
       m.rig({ nowMs: at(m, -2) });

@@ -67,7 +67,14 @@ describe("a signed line", () => {
       "a field beside the signed body",
       (l: string) => l.replace("{", '{"a":1,'),
     ],
-    ["its signature", (l: string) => l.replace(/"value":"./, '"value":"/')],
+    [
+      "its signature",
+      (l: string) =>
+        l.replace(
+          /"value":"(.)/,
+          (_all, first) => `"value":"${first === "/" ? "A" : "/"}`,
+        ),
+    ],
     ["the newline at its end", (l: string) => l.trimEnd()],
     ["a carriage return", (l: string) => l.replace("\n", "\r\n")],
     ["a second line in it", (l: string) => `${l}${l}`],
@@ -133,6 +140,33 @@ describe("a signed line", () => {
   });
 });
 
+test("a spare key signs no release, also not one that a key change replaced and whose list the change names", () => {
+  const list = release(3);
+  const trust = value(follow(keyChange(1, main, next, spare, [list])));
+  expect(value(signerOf(trust, { ...list, keyId: main.id })).id).toBe(main.id);
+  for (const { id } of [spare, next.spare])
+    expect(reasonOf(signerOf(trust, { ...list, keyId: id }))).toContain(
+      "signed with the spare key, which signs no release",
+    );
+});
+
+test("a line of up to 1 MiB is read, counted in bytes", () => {
+  const filled = (fill: string, bytes: number) => {
+    const line = (pad: string) => keyChange(1, main, next, spare, [], { pad });
+    const rest = bytes - Buffer.byteLength(line(""));
+    const size = Buffer.byteLength(fill);
+    return line(fill.repeat(Math.floor(rest / size)) + "a".repeat(rest % size));
+  };
+  for (const fill of ["a", "\u20ac"]) {
+    const most = filled(fill, 1024 * 1024);
+    expect(Buffer.byteLength(most)).toBe(1024 * 1024);
+    expect(reasonOf(follow(most))).toBe("accepted");
+    expect(reasonOf(follow(filled(fill, 1024 * 1024 + 1)))).toContain(
+      "longer than 1048576 bytes",
+    );
+  }
+});
+
 describe("what a machine has seen", () => {
   const day1 = (): Known => value(firstDay(FIRST, "stable"));
   const none = { keyChanges: [], withdrawals: [] };
@@ -196,6 +230,7 @@ test("random histories: what counts is what a second account of the rules says",
     let now = { main: keys[0] as Keys, spare: keys[1] as Keys };
     let named: readonly NamedRelease[] = [];
     const used = new Set([now.main.id, now.spare.id]);
+    const mains = new Set([now.main.id]);
     const lines: string[] = [];
     for (let step = 0; step < 4; step++) {
       const isRight = roll(4) > 0;
@@ -231,6 +266,7 @@ test("random histories: what counts is what a second account of the rules says",
       now = to;
       named = counts;
       used.add(to.main.id).add(to.spare.id);
+      mains.add(to.main.id);
     }
     const trust = value(
       trustFrom(
@@ -243,8 +279,8 @@ test("random histories: what counts is what a second account of the rules says",
       const list = release(roll(4) + 1, any(["a", "b"]));
       const counts =
         by.id === now.main.id ||
-        (used.has(by.id) &&
-          by.id !== now.spare.id &&
+        // No spare ever signed a release, also not one that was replaced.
+        (mains.has(by.id) &&
           named.some(
             (one) =>
               one.sequence === list.sequence && one.digest === list.digest,

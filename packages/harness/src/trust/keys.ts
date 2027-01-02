@@ -80,6 +80,8 @@ export interface Trust {
   readonly spare: TrustedKey;
   /** Every key that ever counted, these two included, by its id. */
   readonly everKnown: ReadonlyMap<string, TrustedKey>;
+  /** Those of them that were or are the main key: no other ever signed a release. */
+  readonly everMain: ReadonlyMap<string, TrustedKey>;
   /** The releases signed with an earlier main key that still count. */
   readonly stillCount: readonly NamedRelease[];
   readonly changes: readonly KeyChange[];
@@ -145,6 +147,7 @@ function follow(trust: Trust, line: string): Outcome<Trust> {
     main,
     spare,
     everKnown: withKeys(trust.everKnown, main, spare),
+    everMain: withKeys(trust.everMain, main),
     stillCount: releases,
     changes: [...trust.changes, read.value],
   });
@@ -169,6 +172,7 @@ export function trustFrom(
     main,
     spare,
     everKnown: withKeys(new Map(), main, spare),
+    everMain: withKeys(new Map(), main),
     stillCount: [],
     changes: [],
   };
@@ -232,14 +236,12 @@ export function signerOf(
   { keyId, digest, sequence }: NamedRelease & { readonly keyId: string },
 ): Outcome<TrustedKey> {
   if (keyId === trust.main.id) return ok(trust.main);
-  const key = trust.everKnown.get(keyId);
+  const key = trust.everMain.get(keyId);
   if (key === undefined)
     return declined(
-      "the release is signed by an unknown key, which this machine never trusted",
-    );
-  if (keyId === trust.spare.id)
-    return declined(
-      "the release is signed with the spare key, which signs no release",
+      trust.everKnown.has(keyId)
+        ? "the release is signed with the spare key, which signs no release"
+        : "the release is signed by an unknown key, which this machine never trusted",
     );
   return trust.stillCount.some(
     (each) => each.digest === digest && each.sequence === sequence,
