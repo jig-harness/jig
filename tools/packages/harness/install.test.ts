@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { openEnrollmentState } from "../../../packages/dispatcher/src/enrollment/state.ts";
+import { archiveOf } from "../../../packages/harness/src/archive.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { install } from "../../../packages/harness/src/install.ts";
 import {
@@ -30,6 +31,7 @@ import {
 import {
   driftedTools,
   managedProblem,
+  toolDrift,
   toolSetDrift,
   readInstalled,
 } from "../../../packages/harness/src/installed.ts";
@@ -40,6 +42,7 @@ import type { Outcome } from "../../../packages/harness/src/refusal.ts";
 import type { Enrollment } from "../../../packages/protocol/src/enrollment-file.ts";
 import { programNamed, sampleList } from "../release/list-fixture.ts";
 import { signedManifest } from "./release.ts";
+import { holdElsewhere } from "./switch-fixture.ts";
 
 const PLATFORM = "test-x64";
 /** What a machine keeps of its enrollment with a hub, with no real key in it. */
@@ -77,6 +80,8 @@ describe.skipIf(
     plugin = join(scratch, "plugin");
     mkdirSync(plugin);
     writeFileSync(join(plugin, "skill.md"), "a skill");
+    mkdirSync(join(plugin, "runtime"));
+    writeFileSync(join(plugin, "runtime", "standalone-harness.ts"), "");
     program = join(scratch, "program");
     writeFileSync(program, "#!/bin/sh\n");
     chmodSync(program, 0o755);
@@ -98,14 +103,44 @@ describe.skipIf(
     const dir = join(scratch, `release-${uses++}`);
     mkdirSync(dir);
     writeFileSync(join(dir, `jig-${PLATFORM}`), harness);
-    const manifest = edit(
-      sampleList({
-        sequence,
-        platform: PLATFORM,
-        program: harness,
-        tree: pluginDigest(),
-      }),
-    );
+    const list = sampleList({
+      sequence,
+      platform: PLATFORM,
+      program: harness,
+      tree: pluginDigest(),
+    });
+    /** One folder part with its archive in the release. */
+    const part = (name: string, content: Record<string, string>) => {
+      const archive = archiveOf(
+        new Map(
+          Object.entries(content).map(([at, text]) => [at, Buffer.from(text)]),
+        ),
+      );
+      if (!archive.ok) throw new Error(archive.reason);
+      const file = `jig-${name}.tar`;
+      writeFileSync(join(dir, file), archive.value);
+      const { length: size } = archive.value;
+      return [{ name: file, digest: digestOf(archive.value), size }];
+    };
+    const text = `dispatcher ${sequence}`;
+    const manifest = edit({
+      ...list,
+      parts: {
+        ...list.parts,
+        plugin: {
+          ...list.parts.plugin,
+          files: part("plugin", {
+            "runtime/standalone-harness.ts": "",
+            "skill.md": "a skill",
+          }),
+        },
+        dispatcher: {
+          ...list.parts.dispatcher,
+          tree: digestOf(`main.js\0${digestOf(text).slice(7)}\n`),
+          files: part("dispatcher", { "main.js": text }),
+        },
+      },
+    });
     writeFileSync(join(dir, "manifest.json"), signedManifest(manifest, key));
     const der = publicKey.export({ format: "der", type: "spki" });
     writeFileSync(join(dir, "release.pub"), der.toString("base64"));
@@ -136,7 +171,16 @@ describe.skipIf(
       executable,
     });
     const put = (dir: string, edit: Partial<InstallRequest> = {}) =>
-      install(request(dir, edit), { home, caller, running: running(program) });
+      install(request(dir, edit), {
+        home,
+        caller,
+        running: running(program),
+        // The harness here is a few bytes that no machine runs.
+        ports: {
+          check: () => Promise.resolve({ ok: true, value: undefined }),
+          refresh: () => Promise.resolve([]),
+        },
+      });
     return {
       home,
       path,
@@ -155,13 +199,13 @@ describe.skipIf(
   type TestHome = ReturnType<typeof newHome>;
 
   /** Expects a refusal that leaves `home` with exactly the verified set it had. */
-  function expectKept(
+  async function expectKept(
     home: TestHome,
-    act: () => Outcome<unknown>,
+    act: () => Promise<Outcome<unknown>>,
     reason: string,
   ) {
     const before = readFileSync(home.path, "utf8");
-    expect(reasonOf(act())).toContain(reason);
+    expect(reasonOf(await act())).toContain(reason);
     expect(readFileSync(home.path, "utf8")).toBe(before);
     expect(reasonOf(home.read())).toBe("accepted");
     expect(
@@ -169,9 +213,9 @@ describe.skipIf(
     ).toEqual([]);
   }
 
-  test("leaves a set that verifies, which nobody else can write", () => {
+  test("leaves a set that verifies, which nobody else can write", async () => {
     const home = newHome();
-    const outcome = home.install(release(3));
+    const outcome = await home.install(release(3));
     expect(reasonOf(outcome)).toBe("accepted");
     const installed = home.read();
     expect(reasonOf(installed)).toBe("accepted");
@@ -183,24 +227,23 @@ describe.skipIf(
     expect(statSync(home.path).mode & 0o777).toBe(0o600);
   });
 
-  test("a newer release replaces it; the one before stays until the next", () => {
+  test("a newer release replaces it; the one before stays until the next", async () => {
     const home = newHome();
     for (const sequence of [3, 4, 5]) {
-      expect(reasonOf(home.install(release(sequence)))).toBe("accepted");
+      expect(reasonOf(await home.install(release(sequence)))).toBe("accepted");
       const installed = home.read();
       expect(installed.ok && installed.value.record.sequence).toBe(sequence);
     }
     const releases = () =>
       readdirSync(dirname(home.path)).filter((name) => name.length === 64);
     expect(releases()).toHaveLength(2);
-    expect(readdirSync(dirname(home.path))).not.toContain("install.lock");
   });
 
-  test("a stale upgrade cannot overwrite a same-release record update", () => {
+  test("a stale upgrade cannot overwrite a same-release record update", async () => {
     const home = newHome();
     const current = release(3);
     const next = release(4);
-    expect(reasonOf(home.install(current))).toBe("accepted");
+    expect(reasonOf(await home.install(current))).toBe("accepted");
     const installed = home.read();
     expect(installed.ok).toBe(true);
     if (!installed.ok) return;
@@ -209,47 +252,48 @@ describe.skipIf(
       tools: [],
     });
     expect(
-      reasonOf(home.install(next, { dependencyDirs: ["node_modules"] })),
+      reasonOf(await home.install(next, { dependencyDirs: ["node_modules"] })),
     ).toBe("accepted");
-    expectKept(home, () => home.install(next, stale), "changed");
+    await expectKept(home, () => home.install(next, stale), "changed");
   });
 
-  test("the release in force installed again keeps the one before it", () => {
+  test("the release in force installed again keeps the one before it", async () => {
     const home = newHome();
     const newest = release(4);
     for (const dir of [release(3), newest, newest])
-      expect(reasonOf(home.install(dir))).toBe("accepted");
+      expect(reasonOf(await home.install(dir))).toBe("accepted");
     const kept = readdirSync(dirname(home.path));
     expect(kept.filter((name) => name.length === 64)).toHaveLength(2);
   });
 
-  test("a failure after the record changed says that the new release is in force", () => {
+  test("a release that cannot be removed stands in no upgrade's way", async () => {
     const home = newHome();
     const dir = dirname(home.path);
     for (const sequence of [3, 4])
-      expect(reasonOf(home.install(release(sequence)))).toBe("accepted");
+      expect(reasonOf(await home.install(release(sequence)))).toBe("accepted");
+    const latest = home.read();
     // The release that should go cannot: a directory in it refuses deletion.
     const oldest = readdirSync(dir)
       .filter((name) => name.length === 64)
       .map((name) => join(dir, name))
-      .find((at) => !readFileSync(home.path, "utf8").includes(at)) as string;
+      .find(
+        (at) => !(latest.ok && latest.value.record.harness.path.startsWith(at)),
+      ) as string;
     mkdirSync(join(oldest, "stuck"));
     writeFileSync(join(oldest, "stuck", "file"), "");
     chmodSync(join(oldest, "stuck"), 0o555);
     try {
-      const told = reasonOf(home.install(release(5)));
-      expect(told).toContain("the release is in force, but");
-      expect(told).not.toContain("set installed before");
+      expect(reasonOf(await home.install(release(5)))).toBe("accepted");
       expect(JSON.parse(readFileSync(home.path, "utf8")).sequence).toBe(5);
-      expect(readdirSync(dir)).not.toContain("install.lock");
+      expect(existsSync(oldest)).toBe(true);
     } finally {
       chmodSync(join(oldest, "stuck"), 0o755);
     }
   });
 
-  test("a clean-up that fails hides neither the first failure nor the lock's end", () => {
+  test("a clean-up that fails hides neither the first failure nor the lock's end", async () => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     const dir = dirname(home.path);
     const stuck = join(dir, ".staging-stuck");
     mkdirSync(stuck);
@@ -258,31 +302,33 @@ describe.skipIf(
     const lost = release(4);
     rmSync(join(lost, `jig-${PLATFORM}`));
     try {
-      expect(reasonOf(home.install(lost))).toContain("(ENOENT)");
-      expect(readdirSync(dir)).not.toContain("install.lock");
+      expect(reasonOf(await home.install(lost))).toContain("(ENOENT)");
+      expect(reasonOf(await home.install(release(5)))).toBe("accepted");
     } finally {
       chmodSync(stuck, 0o755);
     }
   });
 
-  test("a record that is a link to nothing is no first install", () => {
+  test("a record that is a link to nothing is no first install", async () => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     rmSync(home.path);
     symlinkSync(join(scratch, "nowhere"), home.path);
-    expect(reasonOf(home.install(release(4)))).toContain("is a symbolic link");
+    expect(reasonOf(await home.install(release(4)))).toContain(
+      "is a symbolic link",
+    );
   });
 
-  test("a directory others could enter is closed to them", () => {
+  test("a directory others could enter is closed to them", async () => {
     const home = newHome();
     const dir = dirname(home.path);
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o777);
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     expect(statSync(dir).mode & 0o777).toBe(0o700);
   });
 
-  test.each<[string, (home: TestHome) => Outcome<unknown>, string]>([
+  test.each<[string, (home: TestHome) => Promise<Outcome<unknown>>, string]>([
     [
       "an older release",
       (h) => h.install(release(2)),
@@ -366,26 +412,25 @@ describe.skipIf(
     ],
     [
       "another install under way",
-      (h) => {
-        const lock = join(dirname(h.path), "install.lock");
-        writeFileSync(lock, "");
-        const outcome = h.install(release(4));
-        rmSync(lock);
+      async (h) => {
+        const lock = await holdElsewhere(dirname(h.path));
+        const outcome = await h.install(release(4));
+        await lock.release();
         return outcome;
       },
-      "another install is running, or one was interrupted",
+      "another install, upgrade or way back is running",
     ],
-  ])("%s is refused and changes nothing", (_name, act, reason) => {
+  ])("%s is refused and changes nothing", async (_name, act, reason) => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
-    expectKept(home, () => act(home), reason);
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
+    await expectKept(home, () => act(home), reason);
   });
 
   describe("over an installation from before the first release", () => {
     /** A machine whose list is in the format that no published release had. */
-    function oldHome() {
+    async function oldHome() {
       const home = newHome();
-      expect(reasonOf(home.install(release(3)))).toBe("accepted");
+      expect(reasonOf(await home.install(release(3)))).toBe("accepted");
       const record = JSON.parse(readFileSync(home.path, "utf8"));
       const list = JSON.stringify({
         schema: "jig-release-manifest/v1",
@@ -408,8 +453,8 @@ describe.skipIf(
     const anew = (home: TestHome) =>
       `remove ${home.path} and install jig anew. The machine stays enrolled with its hub`;
 
-    test("says to install anew, and then the machine is still enrolled", () => {
-      const home = oldHome();
+    test("says to install anew, and then the machine is still enrolled", async () => {
+      const home = await oldHome();
       const enrollment = openEnrollmentState(
         join(home.home, "dispatcher"),
         "hub-a",
@@ -418,69 +463,69 @@ describe.skipIf(
       expect(reasonOf(home.read())).toContain(anew(home));
       const first = firstRelease(1);
       const before = readFileSync(home.path, "utf8");
-      expect(reasonOf(home.install(first))).toContain(anew(home));
+      expect(reasonOf(await home.install(first))).toContain(anew(home));
       expect(readFileSync(home.path, "utf8")).toBe(before);
 
       rmSync(home.path);
-      expect(reasonOf(home.install(first))).toBe("accepted");
+      expect(reasonOf(await home.install(first))).toBe("accepted");
       expect(reasonOf(home.read())).toBe("accepted");
       expect(enrollment.current()).toEqual(enrolled);
     });
 
-    test("takes a newer one of the same key, as the hub's installer makes them", () => {
-      const home = oldHome();
-      expect(reasonOf(home.install(release(4)))).toBe("accepted");
+    test("takes a newer one of the same key, as the hub's installer makes them", async () => {
+      const home = await oldHome();
+      expect(reasonOf(await home.install(release(4)))).toBe("accepted");
       expect(reasonOf(home.read())).toBe("accepted");
     });
   });
 
-  test("an install interrupted before the record changed is as if it never ran", () => {
+  test("an install interrupted before the record changed is as if it never ran", async () => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     // What a kill between copying and the record's rename leaves behind.
     const dir = dirname(home.path);
     mkdirSync(join(dir, ".staging-killed"));
     writeFileSync(join(dir, ".staging-killed", "jig"), "half a har");
     writeFileSync(join(dir, ".staging-record-1"), "{");
     expect(reasonOf(home.read())).toBe("accepted");
-    expect(reasonOf(home.install(release(4)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(4)))).toBe("accepted");
     expect(readdirSync(dir).filter((n) => n.startsWith("."))).toEqual([]);
   });
 
-  test("the same release again repairs a damaged copy", () => {
+  test("the same release again repairs a damaged copy", async () => {
     const home = newHome();
     const dir = release(3);
-    expect(reasonOf(home.install(dir))).toBe("accepted");
+    expect(reasonOf(await home.install(dir))).toBe("accepted");
     const { harness } = JSON.parse(readFileSync(home.path, "utf8"));
     chmodSync(harness.path, 0o755);
     writeFileSync(harness.path, "swapped");
     expect(reasonOf(home.read())).toContain("the running harness is not");
-    expect(reasonOf(home.install(dir))).toBe("accepted");
+    expect(reasonOf(await home.install(dir))).toBe("accepted");
     expect(reasonOf(home.read())).toBe("accepted");
   });
 
-  test("a damaged record is never replaced, so the trusted key cannot be forgotten that way", () => {
+  test("a damaged record is never replaced, so the trusted key cannot be forgotten that way", async () => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     writeFileSync(home.path, "{}");
-    const told = reasonOf(home.install(release(4)));
+    const told = reasonOf(await home.install(release(4)));
     expect(told).toContain("is not valid at");
     expect(told).toContain("to start over, remove /");
     expect(readFileSync(home.path, "utf8")).toBe("{}");
   });
 
-  test("nothing is installed inside a checkout", () => {
+  test("nothing is installed inside a checkout", async () => {
     const home = newHome();
     mkdirSync(join(home.home, ".git"), { recursive: true });
-    expect(reasonOf(home.install(release(3)))).toContain(
+    expect(reasonOf(await home.install(release(3)))).toContain(
       "is inside a repository checkout",
     );
     expect(existsSync(home.path)).toBe(false);
   });
 
-  test("a copy that runs from elsewhere is checked as well as the installed one", () => {
+  test("a copy that runs from elsewhere is checked as well as the installed one", async () => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     const { harness } = JSON.parse(readFileSync(home.path, "utf8"));
     const copy = join(scratch, "copy");
     writeFileSync(copy, readFileSync(harness.path));
@@ -493,36 +538,48 @@ describe.skipIf(
     );
   });
 
-  test("drift is told for each tool, and refuses managed work", () => {
+  test("the agent tool's own copy may move on; a change of jig's refuses managed work", async () => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
-    const extra = join(plugin, "extra.md");
-    writeFileSync(extra, "");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     const installed = home.read();
-    rmSync(extra);
-    // The set itself still verifies: drift is a matter of the plugin alone.
     expect(reasonOf(installed)).toBe("accepted");
     if (!installed.ok) return;
+    const [tool] = installed.value.record.tools;
+    if (tool === undefined) throw new Error("a tool was installed");
+    // What a marketplace's own update does.
+    const extra = join(plugin, "extra.md");
     writeFileSync(extra, "");
+    try {
+      expect(driftedTools(installed.value)).toEqual([]);
+      expect(managedProblem(installed.value)).toBeUndefined();
+      expect(toolSetDrift(installed.value, tool)).toBeUndefined();
+      expect(toolDrift(installed.value.manifest, tool)?.reason).toContain(
+        "is not the one tested with this harness",
+      );
+    } finally {
+      rmSync(extra);
+    }
+    const own = installed.value.record.plugin.path;
+    chmodSync(own, 0o755);
+    writeFileSync(join(own, "extra.md"), "");
     expect(driftedTools(installed.value)).toHaveLength(1);
     expect(managedProblem(installed.value)?.code).toBe("version-incompatible");
-    const selected = installed.value.record.tools[0];
-    if (selected !== undefined)
-      expect(toolSetDrift(installed.value.manifest, selected)?.code).toBe(
-        "version-incompatible",
-      );
-    rmSync(extra);
+    expect(toolSetDrift(installed.value, tool)?.reason).toContain(
+      "was changed after the install",
+    );
     const bare = newHome();
-    expect(reasonOf(bare.install(release(3), { tools: [] }))).toBe("accepted");
+    expect(reasonOf(await bare.install(release(3), { tools: [] }))).toBe(
+      "accepted",
+    );
     const none = bare.read();
     expect(none.ok && managedProblem(none.value)?.reason).toContain(
       "no agent tool",
     );
   });
 
-  test("an agent program changed after the install refuses managed work", () => {
+  test("an agent program changed after the install refuses managed work", async () => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     const before = readFileSync(program);
     const installed = home.read();
     expect(reasonOf(installed)).toBe("accepted");
@@ -539,17 +596,17 @@ describe.skipIf(
       );
       const selected = installed.value.record.tools[0];
       if (selected !== undefined)
-        expect(
-          toolSetDrift(installed.value.manifest, selected)?.reason,
-        ).toContain("changed after the install");
+        expect(toolSetDrift(installed.value, selected)?.reason).toContain(
+          "changed after the install",
+        );
     } finally {
       writeFileSync(program, before);
     }
   });
 
-  test("a missing installed program identifies the tool that blocks managed work", () => {
+  test("a missing installed program identifies the tool that blocks managed work", async () => {
     const home = newHome();
-    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    expect(reasonOf(await home.install(release(3)))).toBe("accepted");
     const installed = home.read();
     expect(reasonOf(installed)).toBe("accepted");
     if (!installed.ok) return;
@@ -583,7 +640,7 @@ describe("the arguments of an install", () => {
     "/usr/bin/git",
   ];
 
-  test("name a release, a key, programs, tools and forges", () => {
+  test("name a release, a key, programs, tools and forges", async () => {
     expect(
       installRequest([
         ...GOOD,
@@ -614,7 +671,7 @@ describe("the arguments of an install", () => {
     ]);
   });
 
-  test("name the dependency directories a worktree may hold, and none by default", () => {
+  test("name the dependency directories a worktree may hold, and none by default", async () => {
     const named = installRequest([
       ...GOOD,
       "--dependencies",
@@ -630,7 +687,7 @@ describe("the arguments of an install", () => {
     expect(plain.ok && "dependencyDirs" in plain.value).toBe(false);
   });
 
-  test("a dependency directory that is not a plain name is named with its option", () => {
+  test("a dependency directory that is not a plain name is named with its option", async () => {
     expect(
       reasonOf(installRequest([...GOOD, "--dependencies", "a/b"])),
     ).toContain('--dependencies "a/b" is not a plain directory name');

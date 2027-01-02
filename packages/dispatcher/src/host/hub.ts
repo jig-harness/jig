@@ -438,6 +438,12 @@ export function hostHub(
       says.add(word);
     },
 
+    /** Another harness is installed, which has to say it anew. */
+    forgetQuestions() {
+      says.delete("questions");
+      says.delete("followupQuestions");
+    },
+
     /** Speak for the process that just became the host's one. */
     speakAs(current: string) {
       incarnation = current;

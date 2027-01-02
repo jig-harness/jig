@@ -29,11 +29,10 @@ export interface InstallRequest {
   readonly forges: readonly Forge[];
   /** Directory names whose installed contents a worktree may hold; none when omitted. */
   readonly dependencyDirs?: readonly string[];
-}
-
-/** An install request plus the Bun the `jig` command should run, when one is asked for. */
-export interface InstallArguments extends InstallRequest {
-  readonly bun?: string;
+  /** The Bun the `jig` command should run, when one is asked for. */
+  readonly bun?: string | undefined;
+  /** Whether each agent tool is asked to update its own copy of the plugin afterwards. */
+  readonly updatesTools?: boolean;
 }
 
 const USAGE =
@@ -114,7 +113,7 @@ function parsedOptions(
 
 export function installRequest(
   args: readonly string[],
-): Outcome<InstallArguments> {
+): Outcome<InstallRequest> {
   const options = parsedOptions(args);
   if (!options.ok) return options;
   const {

@@ -221,6 +221,8 @@ export async function openHub(
     readonly agentQuestions?: () => boolean;
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
+    /** Other dispatchers that the Hub works with as well. */
+    readonly laterHostPackages?: readonly string[];
     readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
     /** When set, the Hub keeps its own store in this PostgreSQL database. */
     readonly postgres?: { readonly url: string };
@@ -501,6 +503,9 @@ export async function openHub(
     };
   }
 
+  const { hostPackage = HOST_PACKAGE, laterHostPackages = [] } = options;
+  const hostPackages = [hostPackage, ...laterHostPackages];
+
   async function start(
     port = 0,
     reason: "reconcile" | "restore" = "reconcile",
@@ -637,7 +642,7 @@ export async function openHub(
           expectedManifestDigest: MANIFEST,
           expectedPackageDigest: HUB_PACKAGE,
           packageDigest: HUB_PACKAGE,
-          compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
+          compatiblePackageDigests: hostPackages,
           schemaVersion: HUB_SCHEMA_VERSION,
           recovery: {
             local: head,

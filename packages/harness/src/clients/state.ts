@@ -38,6 +38,7 @@ import {
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 import { parseJson } from "../shape.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
+import { readPending } from "../switch/pending.ts";
 import { now } from "../time.ts";
 import { isolatedTool, type ToolId } from "../tools.ts";
 import {
@@ -310,6 +311,14 @@ export async function switchInstallationTool(
 > {
   try {
     return await exclusiveInstallLock(async () => {
+      const home = dirname(dirname(place.recordPath));
+      const change = readPending(home, place.caller);
+      if (!change.ok) return change;
+      if (change.value !== undefined)
+        return refuse(
+          "dependency-unavailable",
+          "an upgrade of jig is under way; try again when it has ended",
+        );
       const verifiedLayout = verifyExecutableLayout(toolId, next);
       if (!verifiedLayout.ok) return verifiedLayout;
       const current = readRecord(place.recordPath, place.caller);

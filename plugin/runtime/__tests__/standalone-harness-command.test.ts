@@ -325,6 +325,7 @@ console.error("handshake waiting");
         "runtime/standalone-harness-list.ts",
         "runtime/standalone-harness-release.ts",
         "runtime/standalone-harness-session.ts",
+        "runtime/standalone-harness-upgrade.ts",
         "shared/agent-harness/port.ts",
         "shared/jig-home.ts",
         "shared/outcome.ts",

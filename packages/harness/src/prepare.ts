@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { agentEnv } from "./agent-env.ts";
 import { checkAntigravityPolicy, probeAntigravityCli } from "./antigravity.ts";
 import type { Inbox } from "./inbox.ts";
-import { type Installed, programProblem } from "./installed.ts";
+import { type Installed, programProblem, withOwnPlugin } from "./installed.ts";
 import { operationProblem } from "./manifest.ts";
 import { directoryBelow, emptyDirectoryBelow, overlaps } from "./paths.ts";
 import type { Order } from "./protocol.ts";
@@ -63,7 +63,9 @@ function toolOf(order: Order, installed: Installed): Outcome<InstalledTool> {
       `managed ${tool.id} launch is not available: ${managed.reason}`,
     );
   const unavailable = programProblem(tool.program, tool.id);
-  return unavailable === undefined ? ok(tool) : unavailableTool(unavailable);
+  return unavailable === undefined
+    ? ok(withOwnPlugin(tool, installed.record))
+    : unavailableTool(unavailable);
 }
 
 /** Mounts and connectors are an option of the protocol this harness does not have. */

@@ -3,8 +3,11 @@
 import { execFile } from "node:child_process";
 import { Database, SQLiteError } from "bun:sqlite";
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   rmdirSync,
   writeFileSync,
@@ -321,6 +324,9 @@ export function openGroup(name: string): Group | undefined {
 /** Keep a second dispatcher off this host's files until this is disposed. The
  * file stays empty: what counts is its lock, which ends with the process. */
 export function holdAlone(path: string): Disposable {
+  // Made here, because SQLite would make it readable to others.
+  const { O_RDWR, O_CREAT, O_NOFOLLOW = 0 } = constants;
+  closeSync(openSync(path, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600));
   const lock = new Database(path, { create: true });
   try {
     lock.run("BEGIN EXCLUSIVE");

@@ -515,9 +515,22 @@
         "--source"
       ],
       "result": "the signed successor installed and the machine files refreshed",
-      "failures": ["a plugin is not the one the successor's manifest tests"],
+      "failures": ["work waits for the dispatcher the release would replace"],
       "duties": [],
       "evidence": "local-work: upgrade stays host-local; it replaces the installed set only through the signed successor, never through a marketplace update.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:rollback",
+      "entryPoint": "jig rollback",
+      "inputs": "the installed set and the one the last upgrade kept",
+      "result": "the kept set in force again and the machine files refreshed",
+      "failures": [
+        "no set is kept",
+        "work waits for the dispatcher of the installed release"
+      ],
+      "duties": [],
+      "evidence": "local-work: the way back stays host-local; it puts a set in force that this machine kept and checks, and fetches nothing. tools/packages/harness/release-switch.test.ts holds its behaviour.",
       "cases": ["local-work"]
     },
     {

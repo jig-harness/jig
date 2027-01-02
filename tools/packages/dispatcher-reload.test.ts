@@ -45,7 +45,7 @@ test("reloading a runner routes the next offer while the first attempt runs to c
   write([first, second]);
 
   const host = world.host;
-  const program = host.config.harness.program;
+  const program = host.config.harness?.program ?? "";
   const stub = readFileSync(program, "utf8").replace(
     "#!/bin/sh\n",
     '#!/bin/sh\n[ "$1" = stdio ] || exit 2\n',
@@ -369,7 +369,7 @@ test("reloading runner settings lifts a policy-refused decline on the same boot"
   write([runner]);
 
   const host = world.host;
-  const program = host.config.harness.program;
+  const program = host.config.harness?.program ?? "";
   const stub = readFileSync(program, "utf8").replace(
     "#!/bin/sh\n",
     '#!/bin/sh\n[ "$1" = stdio ] || exit 2\n',

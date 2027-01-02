@@ -221,6 +221,12 @@ export function statusReport(
       harnessProvidesPostgres = true;
       say(skipped);
     },
+    /** Another harness is installed, which has to confirm it anew. */
+    forgetTestPostgres() {
+      if (!harnessProvidesPostgres) return;
+      harnessProvidesPostgres = false;
+      say(skipped);
+    },
     /** Whether the pinned harness confirmed the optional feature this host
      * advertises; an offer is admitted only on the same answer. */
     providesTestPostgres: () => harnessProvidesPostgres,

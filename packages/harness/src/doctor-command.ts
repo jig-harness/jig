@@ -298,7 +298,7 @@ export function hookCheck(
   if (!isDefaultHome(home))
     return check(id, "skip", "another Jig home's installs leave it alone");
   const state = codexHookState({
-    pluginHooks: join(codex.pluginRoot, "hooks"),
+    pluginHooks: join(record.plugin.path, "hooks"),
   });
   if ("kind" in state) return check(id, "skip", "there is no Codex home");
   if (!state.ok)

@@ -481,7 +481,7 @@ inEachRelease("a release manifest", (install) => {
     [
       // A skill's own text starts it, and no code of the plugin names it.
       "without a script that this copy's skills start",
-      /does not offer skill\.resolve-review-comments\.resolve-thread$/,
+      /does not offer skill\.resolve-review-comments\.resolve-thread; run: jig upgrade --release <release folder>$/,
       {
         manifest: (body) => ({
           ...body,
@@ -664,7 +664,6 @@ describe.skipIf(ON_WINDOWS)("a tool this launcher does not know", () => {
   test.each([
     ["a name that is none", "Next Tool", {}],
     ["a digest that is none", "next-tool", { programDigest: "sha256:1" }],
-    ["a field of its own", "next-tool", { note: "x" }],
   ])("in the record with %s is refused", async (_what, id, change) => {
     await expectRefusal(recorded(id, change), /record .* is not in the form/);
   });
@@ -682,10 +681,9 @@ inEachRelease("an installation record", (install) => {
       ]),
     });
   test.each<[string, InstallOptions["record"]]>([
-    ["a field this launcher does not know", (body) => ({ ...body, note: "x" })],
     [
       "another schema",
-      (body) => ({ ...body, schema: "jig-harness-installation/v2" }),
+      (body) => ({ ...body, schema: "jig-harness-installation/v3" }),
     ],
     ["no trusted key", ({ trustedKey: _, ...body }) => body],
     [
@@ -697,20 +695,30 @@ inEachRelease("an installation record", (install) => {
     ["a client version with a space", updated({ clientVersion: "2.1 beta" })],
     ["a client version that is a number", updated({ clientVersion: 2 })],
     ["no client version but the field", updated({ clientVersion: null })],
-    [
-      "a client version and a field this launcher does not know",
-      updated({ clientVersion: "2.1.300", clientDigest: sha256("x") }),
-    ],
-    [
-      "the client version outside a tool's entry",
-      (body) => ({ ...body, clientVersion: "2.1.300" }),
-    ],
   ])("with %s is refused", async (_what, record) => {
     await expectRefusal(
       install(record === undefined ? {} : { record }),
       /record .* is not in the form/,
     );
   });
+
+  // After a way back the record can be the work of a later release.
+  test.each<[string, NonNullable<InstallOptions["record"]>]>([
+    ["of its own", (body) => ({ ...body, note: "x" })],
+    ["in a tool's entry", updated({ clientDigest: sha256("x") })],
+    [
+      "in the program's entry",
+      (body) => ({ ...body, harness: { ...body.harness, builtAt: 1 } }),
+    ],
+  ])(
+    "with a field %s that this launcher does not know starts the harness",
+    async (_what, record) => {
+      expect(await launch(RUN, install({ record }).place)).toEqual({
+        ok: true,
+        value: 7,
+      });
+    },
+  );
 
   test("with the version of an updated client starts the harness", async () => {
     const home = install({ record: updated({ clientVersion: "2.1.300" }) });

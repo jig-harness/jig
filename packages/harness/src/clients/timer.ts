@@ -20,7 +20,7 @@ import {
   snapshotScheduler,
   updateJob,
 } from "../gc/scheduler/scheduler.ts";
-import type { MachineResult } from "../path-command.ts";
+import { isDefaultHome, type MachineResult } from "../path-command.ts";
 import { jigHome } from "../record.ts";
 import { ok, type Outcome, refuse } from "../refusal.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
@@ -107,6 +107,32 @@ export async function manageClientsTimer(options: {
       `Scheduler ${options.remove ? "removed" : "updated"}: ${updated.value}`,
     );
   });
+}
+
+/**
+ * Removes the job when it belongs to `home`. `undefined`: there is none, or it
+ * stays because another Jig home has it.
+ */
+export async function removeClientsJob(
+  home: string,
+  confirm: boolean,
+): Promise<Outcome<string | undefined>> {
+  const scheduler = detectScheduler();
+  if (!scheduler.ok) return ok(undefined);
+  const read = await snapshotScheduler(
+    scheduler.value,
+    clientsJobSpec({ home }),
+    { removal: true },
+  );
+  if (!read.ok) return refuse("dependency-unavailable", read.failure.reason);
+  const installed = readInstalledJob(read.value);
+  if (
+    installed === null
+      ? !jobPresent(read.value) || !isDefaultHome(home)
+      : !sameHome(installed.env, home)
+  )
+    return ok(undefined);
+  return manageClientsTimer({ home, program: "", remove: true, confirm });
 }
 
 /** Status of the host `jig-clients` timer job. */

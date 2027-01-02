@@ -17,6 +17,7 @@ import { pluginTreeDigest } from "./plugin-tree.ts";
 import {
   type InstallationRecord,
   type InstalledTool,
+  isEarlierRecord,
   parseRecord,
   recordText,
   type RequestedTool,
@@ -94,7 +95,9 @@ function harnessProblem(
   const running = runningProgram(at.running.executable);
   if (!running.ok) return running;
   if (running.value.digest !== expected)
-    return incompatible("the running harness is not the installed one");
+    return incompatible(
+      `the running harness is not the installed one: release ${record.sequence} is in force, and when it was switched to just now, running this again starts it`,
+    );
   const recorded = withTrusted(
     record.harness.path,
     "the installed harness",
@@ -134,7 +137,11 @@ export function readRecord(
   caller: Caller,
 ): Outcome<InstallationRecord> {
   const bytes = readTrusted(path, "the installation record", caller);
-  return bytes.ok ? parseRecord(bytes.value.toString("utf8")) : bytes;
+  if (!bytes.ok) return bytes;
+  const body = bytes.value.toString("utf8");
+  return isEarlierRecord(body)
+    ? incompatible(installAnew(path))
+    : parseRecord(body);
 }
 
 /** Identifies the contents of the record for a refresh started by the installer. */
@@ -163,6 +170,14 @@ export function readInstalled(at: Place): Outcome<Installed> {
     manifest.value.parts.jig.version !== record.value.harness.version
   )
     return incompatible("the installation record names another release");
+  const { plugin, dispatcher } = manifest.value.parts;
+  if (
+    plugin.tree !== record.value.plugin.digest ||
+    dispatcher.tree !== record.value.dispatcher.digest
+  )
+    return incompatible(
+      "the installation record names another plugin or dispatcher",
+    );
   const build = programFile(manifest.value, at.running.platform);
   if (!build.ok) return build;
   const problem =
@@ -171,15 +186,28 @@ export function readInstalled(at: Place): Outcome<Installed> {
   return problem ?? ok({ record: record.value, manifest: manifest.value });
 }
 
-/** Why one tool's plugin is not the plugin the release was tested with. */
+/** Why the release may not start this tool, or `undefined`. */
+export const testedProblem = (
+  { parts }: ReleaseManifest,
+  { id }: Pick<RequestedTool, "id">,
+): Refusal | undefined =>
+  parts.plugin.tools.includes(id)
+    ? undefined
+    : incompatible(`the release did not test the ${id} plugin`);
+
+/**
+ * Why the agent tool's own copy of the plugin is not the one the release was
+ * tested with. That copy serves a person's sessions; work from a hub uses
+ * the copy in the release's folder.
+ */
 export function toolDrift(
   manifest: ReleaseManifest,
   tool: RequestedTool,
   checkpoint?: Checkpoint,
 ): Refusal | undefined {
   const { plugin } = manifest.parts;
-  if (!plugin.tools.includes(tool.id))
-    return incompatible(`the release did not test the ${tool.id} plugin`);
+  const untested = testedProblem(manifest, tool);
+  if (untested !== undefined) return untested;
   const found = pluginTreeDigest(tool.pluginRoot, checkpoint);
   if (!found.ok) return found;
   return found.value === plugin.tree
@@ -226,26 +254,56 @@ function programDrift(
       );
 }
 
-/** Why one installed tool is not the pinned program and tested plugin, or `undefined`. */
+/** Why `jig`'s own copy of the plugin is not the one of the release, or `undefined`. */
+export function ownPluginDrift(
+  { record }: Pick<Installed, "record">,
+  checkpoint?: Checkpoint,
+): Refusal | undefined {
+  const { path, digest } = record.plugin;
+  const found = pluginTreeDigest(path, checkpoint);
+  if (!found.ok) return found;
+  return found.value === digest
+    ? undefined
+    : incompatible(`jig's own plugin at ${path} was changed after the install`);
+}
+
+/** The tool as it does work with this release: it loads `jig`'s own copy of the plugin. */
+export const withOwnPlugin = (
+  tool: InstalledTool,
+  { plugin }: Pick<InstallationRecord, "plugin">,
+): InstalledTool => ({ ...tool, pluginRoot: plugin.path });
+
+/** Why one installed tool may not do work: the release did not test it, the plugin for that work changed, or its program did. */
 export function toolSetDrift(
-  manifest: ReleaseManifest,
+  installed: Installed,
   tool: InstalledTool,
   checkpoint?: Checkpoint,
 ): Refusal | undefined {
   return (
-    toolDrift(manifest, tool, checkpoint) ?? programDrift(tool, checkpoint)
+    testedProblem(installed.manifest, tool) ??
+    ownPluginDrift(installed, checkpoint) ??
+    programDrift(tool, checkpoint)
   );
 }
 
-/** Every way the installed tools drifted from the release's lockfile and from the programs the install pinned. */
-export const driftedTools = (
+/** Every reason why an installed tool's own program may not do work. */
+export const driftedPrograms = (
   { record, manifest }: Installed,
   checkpoint?: Checkpoint,
 ): Refusal[] =>
-  record.tools.flatMap((tool) => {
-    const drift = toolSetDrift(manifest, tool, checkpoint);
-    return drift ?? [];
-  });
+  record.tools.flatMap(
+    (tool) =>
+      testedProblem(manifest, tool) ?? programDrift(tool, checkpoint) ?? [],
+  );
+
+/** Every reason why an installed tool may not do work. */
+export const driftedTools = (
+  installed: Installed,
+  checkpoint?: Checkpoint,
+): Refusal[] => [
+  ...[ownPluginDrift(installed, checkpoint) ?? []].flat(),
+  ...driftedPrograms(installed, checkpoint),
+];
 
 /** Managed work needs at least one tool, and each installed one exactly as tested and pinned. */
 export function managedProblem(

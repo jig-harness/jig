@@ -1,8 +1,7 @@
 // Scope: what `jig status`, `jig receipts` and `jig uninstall` do from the
 // compiled harness, installed outside this checkout. The first two print what
 // the frozen plugin prints on the same machine; uninstall previews, then
-// removes the gc job, the command and the Codex hook, and leaves the
-// installed set.
+// removes the gc job, the command, the Codex hook and the installed set.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -118,19 +117,22 @@ describe.skipIf(
     }
   }, 120_000);
 
-  test("a step that cannot take the install lock fails, and the others are still tried", async () => {
+  test("an uninstall that cannot take the lock on the machine files changes nothing", async () => {
     const locks = join(m.home, ".local", "state", "jig", "gc-locks", "install");
     const writer = join(locks, "writer");
     mkdirSync(locks, { recursive: true });
     // This test's own process holds it, in the form that names a bare pid.
     writeFileSync(writer, String(process.pid));
     try {
+      const jobs = readFileSync(m.crontab, "utf8");
       const ran = await run(["uninstall", "--machine", "--yes"]);
       expectSpawnExit(ran, 1, "an uninstall while an install holds the lock");
-      expect(ran.stderr).toContain("the jig command was not removed");
-      expect(ran.stderr).toContain("the Codex hook was not removed");
-      expect(ran.stdout).toContain("The installed harness stays in");
+      expect(ran.stderr).toContain("cannot be taken out of force");
+      expect(ran.stderr).toContain("another collection holds");
+      expect(ran.stdout).toBe("");
       expect(existsSync(m.command)).toBe(true);
+      expect(readFileSync(m.crontab, "utf8")).toBe(jobs);
+      expectSpawnExit(await run(["verify"]), 0, "jig verify afterwards");
     } finally {
       rmSync(writer, { force: true });
     }
@@ -152,7 +154,7 @@ describe.skipIf(
     expect(existsSync(bare.command)).toBe(false);
   }, 120_000);
 
-  test("uninstall previews, then removes the job, the command and the hook and leaves the installed set", async () => {
+  test("uninstall previews, then removes the job, the command, the hook and the installed set", async () => {
     const hook = join(m.codexHome, "hooks.json");
     const program = programOf(m);
     const job = () => readFileSync(m.crontab, "utf8");
@@ -177,7 +179,6 @@ describe.skipIf(
       existsSync(hook) && readFileSync(hook, "utf8").includes(HOOK_SHIM),
     ).toBe(false);
 
-    const verified = await run(["verify"]);
-    expectSpawnExit(verified, 0, "the installed set stays and verifies");
+    expect(existsSync(join(m.jigHome, "harness"))).toBe(false);
   }, 120_000);
 });

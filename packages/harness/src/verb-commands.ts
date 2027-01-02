@@ -1,5 +1,5 @@
 // Scope: the command definitions of the harness's own verbs (`uninstall`,
-// `upgrade`, `doctor`, `status`, `receipts`), and the commands listed in help
+// `upgrade`, `rollback`, `doctor`, `status`, `receipts`), and the commands listed in help
 // that run their own argument reading (`install`, `verify`, `version`, `run`,
 // `stdio`, `hub`, `topic`, `decision`, `task`). Kept apart from the verbs' implementations, so help,
 // completion and refusals never load them.
@@ -34,7 +34,7 @@ export const uninstallCommand = command(
   object({
     verb: constant("uninstall"),
     machine: option("--machine", {
-      description: message`Remove the gc job and its entries, the jig command with its launcher copies, and the Codex hook.`,
+      description: message`Remove the scheduled jobs and their entries, the jig command, the Codex hook, and the installed harness with every release.`,
     }),
     confirm: option("--yes", {
       description: message`Make the change the preview shows. Without it, only the preview.`,
@@ -42,7 +42,7 @@ export const uninstallCommand = command(
   }),
   {
     brief: message`Remove what install wrote.`,
-    description: message`With --machine, previews removing (and with --yes as well, removes) the gc job and its entries, the jig command with its launcher copies, and the Codex hook. The installed harness folder stays.`,
+    description: message`With --machine, previews removing (and with --yes as well, removes) the scheduled jobs and their entries, the jig command, the Codex hook, and the installed harness with every release. It stops while a program still runs from a release.`,
   },
 );
 
@@ -65,12 +65,30 @@ export const upgradeCommand = command(
       }),
     ),
     json: option("--json", {
-      description: message`Print what became of the harness, each tool and each machine file as JSON; progress goes to standard error.`,
+      description: message`Print what became of the harness, each tool and each machine file as JSON, or whether a failure came before the switch or after it; progress goes to standard error.`,
+    }),
+    keepToolPlugins: option("--no-tool-update", {
+      description: message`Leave each agent tool's own copy of the plugin as it is. Without it, each tool is asked to update its copy at the end.`,
     }),
   }),
   {
     brief: message`Install the signed successor of the installed release.`,
-    description: message`Installs the signed successor release folder over the installed one. The installed set must verify first; the signing key, git, gh, forges and tools come from its record. Every plugin tree must be the one the successor's manifest tests, or nothing changes and the exit is 4. Then the gc job, the jig command and the Codex hook are refreshed.`,
+    description: message`Switches from the installed release to its signed successor in one step: jig, its own plugin for work from a hub, and the dispatcher. The installed set must verify first; the signing key, git, gh, forges and tools come from its record. When the release brings another dispatcher and work waits in the journal of the installed one, nothing changes and what waits is listed. The new set checks itself after the switch, and the earlier one returns when that fails. Then the gc job, the jig command and the Codex hook are refreshed, and each agent tool is asked to update its own copy of the plugin. It reads nothing from standard input.`,
+  },
+);
+
+/** `jig rollback`. */
+export const rollbackCommand = command(
+  "rollback",
+  object({
+    verb: constant("rollback"),
+    json: option("--json", {
+      description: message`Print what became of the harness and each machine file as JSON, or whether a failure came before the switch or after it.`,
+    }),
+  }),
+  {
+    brief: message`Return to the release the last upgrade kept.`,
+    description: message`Returns to the set the last upgrade kept on this machine: jig, its own plugin and the dispatcher. Nothing is fetched, and no other command installs a lower release number. Like an upgrade, it changes nothing while work waits for another dispatcher. Each agent tool keeps its own copy of the plugin.`,
   },
 );
 
@@ -89,7 +107,7 @@ export const doctorCommand = command(
   }),
   {
     brief: message`Check the installed harness, its tools and plugins, the jig command, each component and the repository's configuration.`,
-    description: message`Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; what a drive's pass can reach from here, which only warns and opens one connection to 1.1.1.1:443, sending nothing (--offline leaves it out); each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.`,
+    description: message`Checks that the installed harness, its record and its signed manifest verify; the release's own plugin and dispatcher; each recorded agent tool's program, and that the release offers what the copy of the plugin it loads needs; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; what a drive's pass can reach from here, which only warns and opens one connection to 1.1.1.1:443, sending nothing (--offline leaves it out); each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.`,
   },
 );
 
@@ -181,6 +199,7 @@ export const verbCommands = () =>
     listedCommands.install,
     uninstallCommand,
     upgradeCommand,
+    rollbackCommand,
     listedCommands.verify,
     listedCommands.version,
     doctorCommand,
@@ -193,6 +212,7 @@ export const verbCommands = () =>
 export type VerbArguments = InferValue<
   | typeof uninstallCommand
   | typeof upgradeCommand
+  | typeof rollbackCommand
   | typeof doctorCommand
   | typeof statusCommand
   | typeof receiptsCommand

@@ -9,6 +9,7 @@ import type { DeclineReason } from "./hub.ts";
 import { clip } from "./issue.ts";
 import { NO_JIRA_FOLLOWUP, unsupportedSource } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
+import { harnessOf } from "./release-in-force.ts";
 import { outsideRoute, REASON_LIMIT, type Route } from "./runner-choice.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seats } from "./seats.ts";
@@ -237,7 +238,7 @@ export function offerRefusals(
     const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
     try {
       const problem = await incompatibility(
-        config.harness,
+        harnessOf(config),
         scratch,
         workflow,
         signIn,

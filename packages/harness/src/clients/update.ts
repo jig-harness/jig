@@ -600,7 +600,7 @@ async function updateOneTool(
     tool: tool.id,
     version: cand.version,
     program: cand.program,
-    pluginRoot: tool.pluginRoot,
+    pluginRoot: record.plugin.path,
     harnessPath: record.harness.path,
     forges: record.forges,
     env: options.env,

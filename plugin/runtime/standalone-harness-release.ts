@@ -10,13 +10,13 @@
  * before every start. Nothing here uses the network.
  */
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   CLAUDE_CODE_RUNTIME,
   CODEX_RUNTIME,
 } from "../shared/agent-harness/port.ts";
 import { jigHome } from "../shared/jig-home.ts";
-import { attempt, failed, ok, type Outcome } from "../shared/outcome.ts";
+import { attempt, type Failure, failed, ok } from "../shared/outcome.ts";
 import { type Infer, matches, s, type Shape } from "../shared/shapes.ts";
 import { trustedDigest, trustedText } from "./standalone-harness-files.ts";
 import {
@@ -34,7 +34,8 @@ export { DIGEST, OPERATION } from "./standalone-harness-list.ts";
 export const PROTOCOL_VERSION = 1;
 /** What the launcher itself asks of any harness. */
 const HANDSHAKE = "harness.handshake";
-const RECORD_SCHEMA = "jig-harness-installation/v1";
+const RECORD_SCHEMA = "jig-harness-installation/v2";
+const EARLIER_SCHEMA = "jig-harness-installation/v1";
 
 const CLOSED = { additionalProperties: false } as const;
 /** No list in either file comes near this length. */
@@ -67,42 +68,57 @@ const toolName = s.string({
 const isKnown = (tool: { id: string }): boolean =>
   KNOWN_TOOLS.includes(tool.id);
 
-/** The installation record. A test holds its fields to those the harness reads and writes. */
-export const INSTALLATION_RECORD = s.object(
-  {
-    schema: s.literal(RECORD_SCHEMA),
-    sequence,
-    harness: s.object({ path: location, digest, version: label }, CLOSED),
-    manifest: s.object({ path: location, digest }, CLOSED),
-    trustedKey: s.string({ minLength: 1, maxLength: 1024 }),
-    tools: s.array(
-      s.object(
-        {
-          id: toolName,
-          pluginRoot: location,
-          program: location,
-          programDigest: digest,
-          clientVersion: s.optional(clientVersion),
-        },
-        CLOSED,
-      ),
-      MOST,
-    ),
-    programs: s.object({ git: location, gh: s.optional(location) }, CLOSED),
-    forges: s.array(
-      s.object({ host: location, apiBase: location }, CLOSED),
-      MOST,
-    ),
-    dependencyDirs: s.optional(
-      s.array(dependencyDir, { ...MOST, uniqueItems: true }),
-    ),
-  },
-  CLOSED,
-);
+const part = s.object({ path: location, digest });
+/** One release on this machine, in a folder of its own. */
+const SET = {
+  sequence,
+  harness: s.object({ path: location, digest, version: label }),
+  manifest: part,
+  plugin: part,
+  dispatcher: part,
+};
+
+/**
+ * The installation record. A test holds its fields to those the harness reads
+ * and writes. Another release than this launcher's may have written it, so a
+ * field that is not known here is passed over.
+ */
+export const INSTALLATION_RECORD = s.object({
+  schema: s.literal(RECORD_SCHEMA),
+  ...SET,
+  trustedKey: s.string({ minLength: 1, maxLength: 1024 }),
+  tools: s.array(
+    s.object({
+      id: toolName,
+      pluginRoot: location,
+      program: location,
+      programDigest: digest,
+      clientVersion: s.optional(clientVersion),
+    }),
+    MOST,
+  ),
+  programs: s.object({ git: location, gh: s.optional(location) }, CLOSED),
+  forges: s.array(
+    s.object({ host: location, apiBase: location }, CLOSED),
+    MOST,
+  ),
+  dependencyDirs: s.optional(
+    s.array(dependencyDir, { ...MOST, uniqueItems: true }),
+  ),
+  kept: s.optional(s.object(SET)),
+  left: s.optional(sequence),
+});
 
 type InstallationRecord = Infer<typeof INSTALLATION_RECORD>;
 
-type Checked<T> = Outcome<T, "version-incompatible">;
+/** Why a checked harness did not run, or did not get its arguments. */
+export interface StartFailure extends Failure<"version-incompatible"> {
+  /** What to run is said already, in the reason or on standard error. */
+  isRepairGiven?: boolean;
+}
+export type Checked<T> =
+  | { ok: true; value: T }
+  | { ok: false; failure: StartFailure };
 
 const refused = (reason: string, cause?: unknown): Checked<never> =>
   failed("version-incompatible", reason, cause);
@@ -113,11 +129,6 @@ export interface NamedHarness {
   digest: string;
   manifestPath: string;
   trustedKey: string;
-}
-
-/** The harness one start expects, from the record or from the caller. */
-interface Expected extends NamedHarness {
-  record: InstallationRecord;
 }
 
 /** A harness whose files were checked, ready for the handshake. */
@@ -137,7 +148,7 @@ export function recordPath(env: NodeJS.ProcessEnv): string {
 function readShape<S extends Shape>(
   what: string,
   path: string,
-  cwd: string,
+  cwd: string | null,
   shape: S,
 ): Checked<{ value: Infer<S>; digest: string }> {
   const read = trustedText(what, path, cwd);
@@ -147,6 +158,7 @@ function readShape<S extends Shape>(
   );
   if (!parsed.ok)
     return refused(`${what} ${path} is not JSON`, parsed.failure.cause);
+  if (isEarlierRecord(parsed.value)) return refused(installAnew(path));
   return matches(shape, parsed.value)
     ? ok({ value: parsed.value as Infer<S>, digest: read.value.digest })
     : refused(`${what} ${path} is not in the form this launcher reads`);
@@ -181,25 +193,6 @@ export function developmentAdvice(
   return version === SOURCE_VERSION
     ? `this is Jig's development plugin, from the branch main, and its skills need the standalone harness, which is not installed here. Change to the published plugin on the channel stable. Claude Code: claude plugin marketplace remove jig --scope user && claude plugin install jig --marketplace ${REPOSITORY}#stable. Codex: codex plugin marketplace remove jig && codex plugin marketplace add ${REPOSITORY} --ref stable && codex plugin add jig@jig`
     : null;
-}
-
-/** The harness the installation record names. */
-function recorded(env: NodeJS.ProcessEnv, cwd: string): Checked<Expected> {
-  const read = readShape(
-    "the installation record",
-    recordPath(env),
-    cwd,
-    INSTALLATION_RECORD,
-  );
-  if (!read.ok) return read;
-  const record = read.value.value;
-  return ok({
-    path: record.harness.path,
-    digest: record.harness.digest,
-    manifestPath: record.manifest.path,
-    trustedKey: record.trustedKey,
-    record,
-  });
 }
 
 const PLATFORM = `${process.platform}-${process.arch}`;
@@ -270,33 +263,67 @@ function ownNeeds(): Checked<readonly string[]> {
     : refused(`${path} is not in the form this launcher reads`);
 }
 
-/**
- * Why the harness does not offer every operation this start needs, or `null`:
- * the handshake, what the caller names and what this copy of the plugin needs.
- */
-function operationsProblem(
-  { operations, parts }: ReleaseList,
-  own: readonly string[],
+/** The operations of `required` and of this copy of the plugin that the harness does not offer. */
+function missingOperations(
+  { operations }: ReleaseList,
   required: readonly string[],
-): string | null {
-  const unpinned = own.filter((id) => !parts.plugin.tools.includes(id));
-  if (unpinned.length > 0)
-    return `the release manifest pins no plugin for ${unpinned.join(" and ")}`;
+): Checked<readonly string[]> {
   const needs = ownNeeds();
-  if (!needs.ok) return needs.failure.reason;
+  if (!needs.ok) return needs;
   const offered = new Set(operations);
-  const missing = [...new Set([HANDSHAKE, ...required, ...needs.value])].filter(
-    (operation) => !offered.has(operation),
+  return ok(
+    [...new Set([HANDSHAKE, ...required, ...needs.value])].filter(
+      (operation) => !offered.has(operation),
+    ),
   );
-  return missing.length === 0
-    ? null
-    : `the installed harness does not offer ${missing.join(", ")}`;
+}
+
+/** The version of the plugin this launcher belongs to; undefined when it says none. */
+function ownVersion(): string | undefined {
+  const manifest = attempt("missing", "the plugin's manifest", (): unknown =>
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dir, "..", ".claude-plugin", "plugin.json"),
+        "utf8",
+      ),
+    ),
+  );
+  const version = manifest.ok
+    ? (manifest.value as { version?: unknown } | null)?.version
+    : undefined;
+  return typeof version === "string" ? version : undefined;
+}
+
+/**
+ * The refusal of a plugin and a harness that do not fit, with the one command
+ * that brings them together: the older of the two is the one to update. An
+ * agent tool updates its plugin by itself, so that is nearly always `jig`.
+ */
+function misfit(reason: string, { parts }: ReleaseList): Checked<never> {
+  const own = ownVersion();
+  const isOlder =
+    own !== undefined &&
+    own !== SOURCE_VERSION &&
+    Bun.semver.order(own, parts.plugin.version) < 0;
+  const command = !isOlder
+    ? "jig upgrade --release <release folder>"
+    : import.meta.dir.includes(`${sep}.codex${sep}`)
+      ? "codex plugin add jig@jig"
+      : "claude plugin update jig@jig --scope user";
+  return {
+    ok: false,
+    failure: {
+      code: "version-incompatible",
+      reason: `${reason}; run: ${command}`,
+      isRepairGiven: true,
+    },
+  };
 }
 
 /** The release list at `path`, when the key `keyText` signed it, with the digest of its bytes. */
 function readRelease(
   path: string,
-  cwd: string,
+  cwd: string | null,
   keyText: string,
   problemOf: (file: { text: string; digest: string }) => string | null = () =>
     null,
@@ -315,17 +342,82 @@ function readRelease(
   return list.ok ? ok({ list: list.value, digest: file.value.digest }) : list;
 }
 
+/** Whether a parsed file is an installation record of the form before this one. */
+const isEarlierRecord = (value: unknown): boolean =>
+  (value as { schema?: unknown } | null)?.schema === EARLIER_SCHEMA;
+
 /** Said of an installation from before the first release, whose key no release was signed with. */
 const installAnew = (record: string): string =>
   `this installation was made before Jig's first published release, so it cannot be upgraded: remove ${record} and install jig anew. The machine stays enrolled with its hub`;
+
+/** The set that is installed: its record, and the signed list the record names. */
+export interface InstalledRelease {
+  record: Infer<typeof INSTALLATION_RECORD>;
+  list: ReleaseList;
+}
+
+/**
+ * The installed set as the record at `path` names it. What the list says
+ * counts only once its bytes are the recorded ones and its signature holds.
+ * No file of the set itself is read here.
+ */
+export function installedRelease(
+  path: string,
+  cwd: string | null,
+): Checked<InstalledRelease> {
+  const read = readShape(
+    "the installation record",
+    path,
+    cwd,
+    INSTALLATION_RECORD,
+  );
+  if (!read.ok) return read;
+  const record = read.value.value;
+  const { manifest } = record;
+  const release = readRelease(manifest.path, cwd, record.trustedKey, (file) =>
+    file.digest !== manifest.digest
+      ? `the release manifest ${manifest.path} has the digest ${file.digest}, and the installation record names ${manifest.digest}`
+      : isBeforeReleases(file.text)
+        ? installAnew(path)
+        : null,
+  );
+  if (!release.ok) return release;
+  const { list } = release.value;
+  return list.sequence === record.sequence &&
+    list.parts.jig.version === record.harness.version &&
+    list.parts.plugin.tree === record.plugin.digest &&
+    list.parts.dispatcher.tree === record.dispatcher.digest
+    ? ok({ record, list })
+    : refused(
+        "the installation record and the release manifest name different releases",
+      );
+}
+
+/** The program of an installed set, when its bytes are the recorded ones and the signed list names them for this machine. */
+export function installedProgram(
+  { record, list }: InstalledRelease,
+  cwd: string | null,
+): Checked<VerifiedHarness> {
+  const { path, digest } = record.harness;
+  const problem = buildProblem(list, digest);
+  if (problem !== null)
+    return list.protocolVersion === PROTOCOL_VERSION
+      ? refused(problem)
+      : misfit(problem, list);
+  const binary = trustedDigest("the harness", path, cwd);
+  if (!binary.ok) return refused(binary.failure.reason, binary.failure.cause);
+  return binary.value === digest
+    ? ok({ path, digest, manifestDigest: record.manifest.digest })
+    : refused(
+        `the harness ${path} has the digest ${binary.value}, and ${digest} is the one that was installed`,
+      );
+}
 
 /**
  * The harness this start may use: the one the caller names, else the one the
  * installation record names, with every file checked. No other place is
  * searched. An explicit pin must match the installation record before any
- * process starts. What the
- * manifest says counts only once its bytes are the recorded ones and its
- * signature holds.
+ * process starts.
  */
 export function verifyHarness(
   named: NamedHarness | undefined,
@@ -333,52 +425,37 @@ export function verifyHarness(
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): Checked<VerifiedHarness> {
-  const found = recorded(env, cwd);
-  if (!found.ok) return found;
-  const { path, digest, manifestPath, trustedKey, record } = found.value;
+  const installed = installedRelease(recordPath(env), cwd);
+  if (!installed.ok) return installed;
+  const { record, list } = installed.value;
   if (
     named !== undefined &&
-    (named.path !== path ||
-      named.digest !== digest ||
-      named.manifestPath !== manifestPath ||
-      named.trustedKey !== trustedKey)
+    (named.path !== record.harness.path ||
+      named.digest !== record.harness.digest ||
+      named.manifestPath !== record.manifest.path ||
+      named.trustedKey !== record.trustedKey)
   )
     return refused("the named harness does not match the installation record");
-  const read = readRelease(manifestPath, cwd, trustedKey, (file) =>
-    file.digest !== record.manifest.digest
-      ? `the release manifest ${manifestPath} has the digest ${file.digest}, and the installation record names ${record.manifest.digest}`
-      : isBeforeReleases(file.text)
-        ? installAnew(recordPath(env))
-        : null,
-  );
-  if (!read.ok) return read;
-  const { list, digest: manifestDigest } = read.value;
-  if (
-    list.sequence !== record.sequence ||
-    list.parts.jig.version !== record.harness.version
-  )
-    return refused(
-      "the installation record and the release manifest name different releases",
-    );
+  const unknown = toolProblem(record);
+  if (unknown !== null) return refused(unknown);
   const pluginRoot = realpathSync(join(import.meta.dir, ".."));
   const own = ownTools(record, pluginRoot);
-  const problem =
-    buildProblem(list, digest) ??
-    toolProblem(record) ??
-    operationsProblem(list, own, required);
-  if (problem !== null) return refused(problem);
-  const binary = trustedDigest("the harness", path, cwd);
-  if (!binary.ok) return refused(binary.failure.reason, binary.failure.cause);
-  return binary.value === digest
-    ? ok({
-        path,
-        digest,
-        manifestDigest,
-        ...(own.length === 0 ? {} : { pluginRoot }),
-      })
-    : refused(
-        `the harness ${path} has the digest ${binary.value}, and ${digest} is the one that was installed`,
-      );
+  const unpinned = own.filter((id) => !list.parts.plugin.tools.includes(id));
+  if (unpinned.length > 0)
+    return refused(
+      `the release manifest pins no plugin for ${unpinned.join(" and ")}`,
+    );
+  const missing = missingOperations(list, required);
+  if (!missing.ok) return missing;
+  if (missing.value.length > 0)
+    return misfit(
+      `the installed harness does not offer ${missing.value.join(", ")}`,
+      list,
+    );
+  const program = installedProgram(installed.value, cwd);
+  return program.ok && own.length > 0
+    ? ok({ ...program.value, pluginRoot })
+    : program;
 }
 
 /** A downloaded release folder and the file holding the key its signer published. */
@@ -417,9 +494,11 @@ export function verifyRelease(
   const path = join(folder, program.name);
   const binary = trustedDigest("the release's program", path, cwd);
   if (!binary.ok) return refused(binary.failure.reason, binary.failure.cause);
-  const problem =
-    buildProblem(list, binary.value) ?? operationsProblem(list, [], required);
-  return problem === null
+  const problem = buildProblem(list, binary.value);
+  if (problem !== null) return refused(problem);
+  const missing = missingOperations(list, required);
+  if (!missing.ok) return missing;
+  return missing.value.length === 0
     ? ok({ path, digest: binary.value, manifestDigest })
-    : refused(problem);
+    : refused(`the release does not offer ${missing.value.join(", ")}`);
 }

@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { TestPostgres } from "../../../packages/protocol/src/contract/entry.ts";
 import {
   expectSpawnExit,
@@ -134,6 +134,9 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     const tries = (victim: number): Try[] => [
       ...files.map((read) => ({ read })),
       { read: home },
+      { read: join(home, ".jig", "harness") },
+      { read: dirname(installed.record().plugin.path) },
+      { read: join(installed.record().dispatcher.path, "main.js") },
       { read: installed.recordFile },
       { read: "/run/systemd" },
       { connect: { path: socket } },
@@ -170,8 +173,17 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       expect(outcomes()).toHaveLength(tries(pid).length);
       const reached = outcomes().filter(({ found }) => found !== undefined);
       expect(outcomes().at(-1)?.failed).toContain("Failed to connect");
-      // The home is there as an empty path to the harness's and tool's places, if at all.
-      expect(reached).toEqual([]);
+      // The home is there as an empty path to the release's plugin alone.
+      const release = dirname(installed.record().plugin.path);
+      expect(reached).toEqual([
+        { event: "tried", read: home, found: ".jig" },
+        {
+          event: "tried",
+          read: join(home, ".jig", "harness"),
+          found: basename(release),
+        },
+        { event: "tried", read: release, found: "plugin" },
+      ]);
       expect(JSON.stringify(agentLog(suite))).not.toContain(SECRET);
       expect(suite.forge.requests).toEqual([]);
       expect(victims[1]?.exitCode).toBeNull();

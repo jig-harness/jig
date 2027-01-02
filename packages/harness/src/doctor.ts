@@ -2,23 +2,28 @@
 // machine can run it. Each check has a stable id and passes, fails, warns or
 // is skipped where it does not apply; a failure names what fixes it. Nothing
 // is changed. The installed set's own checks (`harness`, `program:<tool>`,
-// `plugin:<tool>`) make the exit 4, with the reinstall instructions: the set
+// `plugin:<tool>`, `release:<part>`) make the exit 4, with the reinstall instructions: the set
 // that would run is not the tested one.
 import { dirname } from "node:path";
 import { commandChecks, hookCheck, scopesCheck } from "./doctor-command.ts";
 import { configFitCheck } from "./doctor-fit.ts";
-import { pluginCheck, programCheck, REINSTALL_FIX } from "./doctor-tool.ts";
+import {
+  partChecks,
+  pluginCheck,
+  programCheck,
+  REINSTALL_FIX,
+} from "./doctor-tool.ts";
 import { gcChecks, gcStatus } from "./gc/status.ts";
 import type { DoctorCheck } from "./gc/last-run.ts";
 import {
   type Installed,
+  ownPluginDrift,
   type Place,
   readInstalled,
   readRecord,
-  toolDrift,
 } from "./installed.ts";
 import { passReachChecks } from "./pass-reach.ts";
-import { EXIT, REINSTALL } from "./refusal.ts";
+import { EXIT } from "./refusal.ts";
 
 const label = { pass: "pass", fail: "FAIL", skip: "skip", warn: "WARN" };
 
@@ -44,6 +49,7 @@ function passedLine(checks: readonly DoctorCheck[]): string {
 const concernsInstalledSet = (check: DoctorCheck): boolean =>
   check.status === "fail" &&
   (check.id === "harness" ||
+    check.id.startsWith("release:") ||
     check.id.startsWith("program:") ||
     (check.id.startsWith("plugin:") && check.id !== "plugin:claude:scopes"));
 
@@ -80,11 +86,11 @@ function toolChecks(
   });
 }
 
-/** The first recorded plugin that verifies against the manifest, for the checks that run its scripts. */
+/** The release's own plugin when it is as it was installed, for the checks that run its scripts. */
 const verifiedPluginRoot = (installed: Installed | undefined): string | null =>
-  installed?.record.tools.find(
-    (tool) => toolDrift(installed.manifest, tool) === undefined,
-  )?.pluginRoot ?? null;
+  installed !== undefined && ownPluginDrift(installed) === undefined
+    ? installed.record.plugin.path
+    : null;
 
 /** Every check, in order: the installed set, the command, what a drive's pass can reach, collection, then the repository's configuration fit. */
 async function checksOf(
@@ -111,6 +117,9 @@ async function checksOf(
   const claude = tools.find((check) => check.id === "program:claude-code");
   return [
     harness,
+    ...(installed === undefined
+      ? ["release:plugin", "release:dispatcher"].map((id) => skip(id, why))
+      : partChecks(installed, at.caller)),
     ...tools,
     ...(installed === undefined
       ? ["plugin:claude:scopes", "bun", "command", "codex-hook", "pass:*"].map(
@@ -157,7 +166,9 @@ export async function doctorMain(
         : `Failing: ${failed.map((check) => check.id).join(", ")}.`,
     );
   }
-  if (!failed.some(concernsInstalledSet)) return failed.length === 0 ? 0 : 1;
-  process.stderr.write(`${REINSTALL}\n`);
+  const ofSet = failed.filter(concernsInstalledSet);
+  if (ofSet.length === 0) return failed.length === 0 ? 0 : 1;
+  const fixes = new Set(ofSet.map(({ fix }) => fix ?? REINSTALL_FIX));
+  for (const fix of fixes) process.stderr.write(`jig: to repair: ${fix}\n`);
   return EXIT.incompatible;
 }

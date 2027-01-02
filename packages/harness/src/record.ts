@@ -9,8 +9,10 @@ import { incompatible, ok, type Outcome } from "./refusal.ts";
 import {
   closed,
   listOf,
+  fields,
   literal,
   oneOf,
+  open,
   parseJson,
   text,
   that,
@@ -19,7 +21,8 @@ import {
 } from "./shape.ts";
 import { TOOL_IDS } from "./tools.ts";
 
-export const RECORD_SCHEMA = "jig-harness-installation/v1";
+const FAMILY = "jig-harness-installation/v";
+export const RECORD_SCHEMA = `${FAMILY}2` as const;
 
 const path = that(
   (value): value is string =>
@@ -52,7 +55,7 @@ export const requestedTool = closed({
   program: path,
 });
 /** A tool as the record pins it: its program's bytes too, as they were at the install. */
-const toolEntry = closed(
+const toolEntry = open(
   {
     id: oneOf(TOOL_IDS),
     pluginRoot: path,
@@ -74,21 +77,47 @@ export const dependencyDirName = that(
 );
 export const programEntries = closed({ git: path }, { gh: path });
 
-/** The whole record. The plugin's launcher reads the same one, and a test holds its fields to these. */
-export const RECORD = closed(
+/** One release on this machine. Everything of it sits in one folder, and nothing but `jig` writes there. */
+const SET = {
+  sequence: whole(1),
+  harness: open({ path, digest, version: text(/^.{1,64}$/) }),
+  manifest: open({ path, digest }),
+  /** The plugin for work from a hub, and the digest of its tree. The agent tools have copies of their own. */
+  plugin: open({ path, digest }),
+  dispatcher: open({ path, digest }),
+};
+const KEPT_SET = open(SET);
+
+/**
+ * The whole record. The plugin's launcher reads the same one, and a test holds
+ * its fields to these. Another release than this one may have written it, so a
+ * field that is not known here is passed over.
+ */
+export const RECORD = open(
   {
     schema: literal(RECORD_SCHEMA),
-    sequence: whole(1),
-    harness: closed({ path, digest, version: text(/^.{1,64}$/) }),
-    manifest: closed({ path, digest }),
+    ...SET,
     trustedKey: text(/^[A-Za-z0-9+/=]{1,512}$/),
     tools: listOf(toolEntry),
     programs: programEntries,
     forges: listOf(forgeEntry),
   },
-  { dependencyDirs: listOf(dependencyDirName) },
+  {
+    dependencyDirs: listOf(dependencyDirName),
+    /** The set before this one, which `jig rollback` returns to. */
+    kept: KEPT_SET,
+    /** The release a way back left. Nothing installs it again by itself. */
+    left: whole(1),
+  },
 );
 
+/** Whether `body` is a record from before the first published release. */
+export const isEarlierRecord = (body: string): boolean => {
+  const read = parseJson(body, fields, "installation");
+  return read.ok && read.value.schema === `${FAMILY}1`;
+};
+
+export type InstalledSet = Read<typeof KEPT_SET>;
 export type InstallationRecord = Read<typeof RECORD>;
 export type RequestedTool = Read<typeof requestedTool>;
 export type InstalledTool = Read<typeof toolEntry>;

@@ -88,8 +88,12 @@ function closure(entry: string): string[] {
 }
 
 test("the embedded launcher files are the launcher's import closure and its startup file, byte for byte", () => {
+  const entries = [
+    LAUNCHER_ENTRY,
+    "plugin/runtime/standalone-dispatcher.ts",
+  ].flatMap(closure);
   expect([...LAUNCHER_FILES].sort()).toEqual(
-    [...closure(LAUNCHER_ENTRY), LAUNCHER_CONFIG].sort(),
+    [...new Set([...entries, LAUNCHER_CONFIG])].sort(),
   );
   for (const name of LAUNCHER_FILES)
     expect(LAUNCHER_SOURCES[name], name).toBe(
@@ -97,18 +101,19 @@ test("the embedded launcher files are the launcher's import closure and its star
     );
 });
 
-/** Each field a harness reader takes, by its path; `?` marks one that may be missing. */
+/** Each field a harness reader takes, by its path; `?` marks one that may be missing, and an object that passes over other fields is marked. */
 function harnessFields(reader: Reader<unknown>, at = ""): string[] {
   const { item } = reader as Partial<ListReader<unknown>>;
   if (item !== undefined) return harnessFields(item, `${at}[]`);
-  const { fields, optional } = reader as Partial<ClosedReader<unknown>>;
-  return Object.entries(fields ?? {}).flatMap(([name, field]) => {
+  const { fields, optional, isOpen } = reader as Partial<ClosedReader<unknown>>;
+  const own = Object.entries(fields ?? {}).flatMap(([name, field]) => {
     const path = `${at}.${name}`;
     return [
       optional?.includes(name) ? `${path}?` : path,
       ...harnessFields(field, path),
     ];
   });
+  return isOpen ? [`${at} is open`, ...own] : own;
 }
 
 /** The same of a launcher shape; an object that is not closed is marked, since it would take any field. */
@@ -145,6 +150,8 @@ describe("the installation record", () => {
     sequence: 3,
     harness: { path: "/j/jig", digest, version: "0.1.0" },
     manifest: { path: "/j/manifest.json", digest },
+    plugin: { path: "/j/plugin", digest },
+    dispatcher: { path: "/j/dispatcher", digest },
     trustedKey: "AAAA",
     tools: [
       {

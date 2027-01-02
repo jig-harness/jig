@@ -524,7 +524,7 @@ test("the ops check decides only when the issue owes a step", async () => {
     config: CHECKED,
     labels: ["manual-ops"],
     issueBody: CHECKLIST,
-    opsCheck: { status: "complete", evidence: "PRIVATE " + "x".repeat(61_000) },
+    opsCheck: { status: "complete", evidence: `PRIVATE ${"x".repeat(61_000)}` },
   });
   expect(complete.asked).toEqual([[["bun", "ops.ts"], "#12"]]);
   expect(complete.writes.at(-1)).toEqual({
@@ -536,7 +536,7 @@ test("the ops check decides only when the issue owes a step", async () => {
   expect(complete.body).not.toContain("PRIVATE");
   for (const [opsCheck, why] of [
     [
-      { status: "incomplete", evidence: "PRIVATE " + "x".repeat(61_000) },
+      { status: "incomplete", evidence: `PRIVATE ${"x".repeat(61_000)}` },
       "is not complete",
     ],
     [{ status: "incomplete", evidence: null }, "is not complete"],

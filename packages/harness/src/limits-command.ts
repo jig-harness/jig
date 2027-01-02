@@ -44,7 +44,7 @@ async function limitsOf(
   if (tool === undefined)
     return { state: "unknown", reason: `${id} is not installed here` };
   // Only the program the install pinned may open the sign-in.
-  const drift = toolSetDrift(installed.manifest, tool);
+  const drift = toolSetDrift(installed, tool);
   if (drift !== undefined) return { state: "unknown", reason: drift.reason };
   try {
     if (id === "antigravity")

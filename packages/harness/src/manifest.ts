@@ -51,7 +51,7 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const FILE_NAME = /^(?!manifest\.json$)[a-z0-9][a-z0-9._-]{0,127}$/;
 const PLATFORM = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
 const TOOL = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const MOST_OPERATIONS = 1024;
+export const MOST_OPERATIONS = 1024;
 
 const digest = text(DIGEST);
 const version = that(

@@ -12,9 +12,11 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +24,9 @@ import { join, resolve } from "node:path";
 import { git, isShipped } from "../../plugin/artifact.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { certificateFor } from "../../../packages/harness/src/held-hosts.ts";
+import { archiveOf } from "../../../packages/harness/src/archive.ts";
+import { digestOf } from "../../../packages/harness/src/digest.ts";
+import { pluginTreeDigest } from "../../../packages/harness/src/plugin-tree.ts";
 import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
 import type { ToolId } from "../../../packages/harness/src/tools.ts";
@@ -255,6 +260,7 @@ const PLUGIN_PARTS = [
   "plugin/skills/audit",
   "plugin/skills/do-item",
   "plugin/skills/drive-pr",
+  "plugin/skills/fix-ci/SKILL.md",
   "plugin/skills/followup",
 ];
 
@@ -430,19 +436,65 @@ export async function runProgram(
   return { exitCode, stdout, stderr };
 }
 
-/** A release that shares the suite's program and differs in its manifest or signer. */
+/** The list with the dispatcher at `folder` in place of its own, whose archive goes into `dir`. */
+function withDispatcher(
+  manifest: ReleaseManifest,
+  dir: string,
+  folder: string,
+): ReleaseManifest {
+  const tree = pluginTreeDigest(folder);
+  const archive = archiveOf(
+    new Map(
+      readdirSync(folder).map((name) => [
+        name,
+        readFileSync(join(folder, name)),
+      ]),
+    ),
+  );
+  if (!tree.ok) throw new ReleaseError(tree.reason);
+  if (!archive.ok) throw new ReleaseError(archive.reason);
+  const { dispatcher } = manifest.parts;
+  const name = "jig-dispatcher.tar";
+  // The suite's own one is a link, which a write would go through.
+  rmSync(join(dir, name), { force: true });
+  writeFileSync(join(dir, name), archive.value);
+  return {
+    ...manifest,
+    parts: {
+      ...manifest.parts,
+      dispatcher: {
+        ...dispatcher,
+        tree: tree.value,
+        files: [
+          { name, digest: digestOf(archive.value), size: archive.value.length },
+        ],
+      },
+    },
+  };
+}
+
+/** A release that shares the suite's parts and differs in its manifest, its signer or, when one is given, its dispatcher. */
 export function releaseWith(
   suite: Suite,
   name: string,
   edit: (manifest: ReleaseManifest) => ReleaseManifest,
   key: KeyObject = suite.key,
+  dispatcher?: string,
 ): string {
   const dir = join(suite.scratch, "releases", name);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  linkSync(join(suite.release, buildName()), join(dir, buildName()));
+  for (const file of readdirSync(suite.release))
+    if (!["manifest.json", "release.pub"].includes(file))
+      linkSync(join(suite.release, file), join(dir, file));
+  const manifest = edit(structuredClone(suite.manifest));
   writeFileSync(
     join(dir, "manifest.json"),
-    signedManifest(edit(structuredClone(suite.manifest)), key),
+    signedManifest(
+      dispatcher === undefined
+        ? manifest
+        : withDispatcher(manifest, dir, dispatcher),
+      key,
+    ),
   );
   writeFileSync(
     join(dir, "release.pub"),
@@ -500,6 +552,20 @@ export function newHome(suite: Suite, name: string): Home {
     home,
     recordFile,
     record: () => JSON.parse(readFileSync(recordFile, "utf8")),
+  };
+}
+
+/** Puts one more file into the plugin at `path`, until the scope ends. */
+export function changedPlugin(path: string): Disposable {
+  const added = join(path, "added.md");
+  const mode = statSync(path).mode & 0o777;
+  chmodSync(path, 0o700);
+  writeFileSync(added, "one more file\n");
+  return {
+    [Symbol.dispose]() {
+      rmSync(added);
+      chmodSync(path, mode);
+    },
   };
 }
 

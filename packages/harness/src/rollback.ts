@@ -1,0 +1,88 @@
+// Scope: `jig rollback`: returns to the set that the last upgrade kept on this
+// machine, its plugin and dispatcher included, without a network. It is the
+// only way to a lower release number: what it returns to was installed here
+// before, and is held to its signed list once more before the switch.
+import type { InstallPlace } from "./install.ts";
+import { alone } from "./install.ts";
+import { type Place, readInstalled } from "./installed.ts";
+import {
+  type InstallationRecord,
+  parseRecord,
+  recordPath,
+  recordText,
+} from "./record.ts";
+import { incompatible, type Outcome, refuse } from "./refusal.ts";
+import {
+  type Changed,
+  makeChange,
+  recordBytes,
+  recordWith,
+} from "./switch/change.ts";
+import { setProblem } from "./switch/stage.ts";
+import { type Report, reported } from "./switch/report.ts";
+
+export interface RollbackArguments {
+  readonly json: boolean;
+}
+
+/** Switches to the kept set when it is whole. */
+function goBack(
+  before: InstallationRecord,
+  place: InstallPlace,
+): Promise<Outcome<Changed>> {
+  return alone(place, async () => {
+    const beforeText = recordBytes(place.home);
+    const now = parseRecord(beforeText ?? "");
+    if (
+      beforeText === undefined ||
+      !now.ok ||
+      recordText(now.value) !== recordText(before)
+    )
+      return refuse(
+        "stale-revision",
+        "the installation record changed meanwhile; run the rollback again",
+      );
+    const { kept } = before;
+    if (kept === undefined)
+      return refuse(
+        "dependency-unavailable",
+        `no earlier release is kept beside release ${before.sequence}`,
+      );
+    const problem = setProblem(kept, before.trustedKey, {
+      caller: place.caller,
+      platform: place.running.platform,
+    });
+    if (problem !== undefined)
+      return incompatible(
+        `the kept release ${kept.sequence} cannot return: ${problem.reason}`,
+      );
+    const next = parseRecord(
+      recordText(recordWith(before, kept, { left: before.sequence })),
+    );
+    if (!next.ok) return next;
+    return makeChange(place, {
+      action: "back",
+      before,
+      beforeText,
+      next: next.value,
+      provide: () => ({ ok: true, value: undefined }),
+      withdraw: () => undefined,
+    });
+  });
+}
+
+/** Runs `jig rollback`; its exit codes are those of `jig upgrade`. */
+export async function rollbackMain(
+  { json }: RollbackArguments,
+  at: Place,
+  place: InstallPlace,
+): Promise<number> {
+  const installed = readInstalled({
+    ...at,
+    recordPath: recordPath(place.home),
+  });
+  const report: Report = { action: "rollback", json };
+  if (!installed.ok) return reported(report, installed);
+  const before = installed.value.record;
+  return reported({ ...report, before }, await goBack(before, place));
+}

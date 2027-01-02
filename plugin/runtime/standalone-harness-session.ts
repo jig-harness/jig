@@ -7,12 +7,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:os";
-import { attempt, type Failure, ok } from "../shared/outcome.ts";
+import { attempt, ok } from "../shared/outcome.ts";
 import { type Infer, matches, s } from "../shared/shapes.ts";
 import { errorName, trustedDigest } from "./standalone-harness-files.ts";
 import {
   DIGEST,
   PROTOCOL_VERSION,
+  type StartFailure,
   type VerifiedHarness,
 } from "./standalone-harness-release.ts";
 
@@ -33,12 +34,6 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
  * `BUN_BE_BUN=1` it is plain Bun and not the harness at all.
  */
 const LOADER_VARIABLE = /^(?:BUN_|LD_|DYLD_|NODE_OPTIONS$|NODE_PATH$)/;
-
-/** Why a checked harness did not run, or did not get its arguments. */
-export interface StartFailure extends Failure<"version-incompatible"> {
-  /** The harness already said on standard error how to reinstall. */
-  isRepairGiven?: boolean;
-}
 
 type Started<T> = { ok: true; value: T } | { ok: false; failure: StartFailure };
 

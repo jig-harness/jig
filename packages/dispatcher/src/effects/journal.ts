@@ -169,8 +169,12 @@ const decode = (row: Row): EffectTry => ({
 function rollbackGuard(path: string) {
   const read = (): number | undefined => {
     try {
-      const value = Number(readFileSync(path, "utf8"));
-      return Number.isSafeInteger(value) ? value : undefined;
+      const text = readFileSync(path, "utf8");
+      const value = Number(text);
+      // An empty file would read as none.
+      return /^\d+\s*$/.test(text) && Number.isSafeInteger(value)
+        ? value
+        : undefined;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
@@ -196,6 +200,65 @@ function rollbackGuard(path: string) {
       }
     },
   };
+}
+
+/** An effect whose end is not settled, in the few words a list needs. */
+export interface OpenEffect {
+  readonly work: string;
+  readonly attempt: number;
+  readonly slot: string;
+  readonly step: string;
+}
+
+/** The effects of the journal at `path` that are not settled, for a caller that
+ * holds the host's lock. It makes no journal, and one that is gone although
+ * effects were handed over is damaged. */
+export function openEffectsOf(path: string, guardPath: string): OpenEffect[] {
+  const guard = rollbackGuard(guardPath).read();
+  const count = guard ?? 0;
+  if (!existsSync(path)) {
+    if (guard === undefined && existsSync(guardPath))
+      throw new EffectJournalError(
+        "damaged",
+        "The count of hand-overs cannot be read",
+      );
+    if (count === 0) return [];
+    throw new EffectJournalError(
+      "damaged",
+      "The effect journal is gone, but its count of hand-overs is not",
+    );
+  }
+  // Written to only when an earlier process was killed in a transaction, which
+  // SQLite then takes back.
+  using db = new Database(path, { readwrite: true, create: false });
+  const tables = db
+    .query(
+      "SELECT name FROM sqlite_master WHERE name IN ('effect_try','entry')",
+    )
+    .all().length;
+  if (tables === 0 && count === 0) return [];
+  const handedOver = db
+    .query<{ count: number }, []>(
+      "SELECT count(*) AS count FROM entry WHERE kind='handoff-started'",
+    )
+    .get();
+  // As at the dispatcher's start, which refuses such a journal too.
+  if (guard === undefined && (handedOver?.count ?? 0) > 0)
+    throw new EffectJournalError(
+      "damaged",
+      "The count of hand-overs is gone or cannot be read, but its effect journal is not",
+    );
+  if ((handedOver?.count ?? 0) < count)
+    throw new EffectJournalError(
+      "damaged",
+      "The effect journal lost effects that were handed over",
+    );
+  return db
+    .query<OpenEffect, []>(
+      `SELECT work_id AS work, attempt, slot, step FROM effect_try
+       WHERE ${OPEN} OR (step='uncertain' AND code IS NULL) ORDER BY try_id`,
+    )
+    .all();
 }
 
 /** Open the journal at `path`. `guardPath` is where its count of hand-overs

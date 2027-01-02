@@ -71,6 +71,8 @@ function presentScheduler(): PresentScheduler {
 interface JobKept {
   readonly why: string;
   readonly failed: boolean;
+  /** Whether a job may be there that still starts this home's program. */
+  readonly mayRun: boolean;
 }
 
 /**
@@ -84,19 +86,25 @@ export async function jobNotToRemove(home: string): Promise<JobKept | null> {
     return {
       why: `no scheduler on this machine (${scheduler.reason}), so no job is removed; any entries stay in jig.yaml`,
       failed: true,
+      mayRun: false,
     };
   const read = await snapshotScheduler(scheduler.value, gcJobSpec());
   const installed = read.ok ? readInstalledJob(read.value) : null;
   if (installed !== null)
     return sameHome(installed.env)
       ? null
-      : { why: "the job belongs to another Jig home and stays", failed: false };
+      : {
+          why: "the job belongs to another Jig home and stays",
+          failed: false,
+          mayRun: false,
+        };
   // The user's own home removes a job nobody can read, and reports how that went.
   return isDefaultHome(home) || (read.ok && !jobPresent(read.value))
     ? null
     : {
         why: "which Jig home the job belongs to cannot be read, so it stays; remove the jig-gc job from the scheduler by hand, or run the uninstall without JIG_HOME",
         failed: true,
+        mayRun: true,
       };
 }
 

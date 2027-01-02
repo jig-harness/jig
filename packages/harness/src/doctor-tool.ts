@@ -1,8 +1,8 @@
 // Scope: the doctor's checks of one recorded agent tool: its program, its
-// plugin tree, and the plugin copy the tool itself loads. A marketplace update
-// installs the new version beside the old folder, so the tool then loads a
-// folder other than the one the record pins; this is how that shows.
-import { realpathSync } from "node:fs";
+// plugin copy it loads, and the release's own parts. A marketplace update
+// installs the new version of the plugin beside the old folder, so the tool
+// then loads another one than the release was tested with.
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
@@ -11,10 +11,25 @@ import {
   json,
   PLUGIN_ID,
 } from "./plugin-tools/harness-command.ts";
-import { toolDrift, programDigest, type Installed } from "./installed.ts";
+import {
+  type Installed,
+  programDigest,
+  testedProblem,
+  toolDrift,
+} from "./installed.ts";
+import { MOST_OPERATIONS, type ReleaseManifest } from "./manifest.ts";
 import { insideCheckout } from "./outside-checkout.ts";
 import type { InstalledTool } from "./record.ts";
-import { REINSTALL } from "./refusal.ts";
+import {
+  errorName,
+  incompatible,
+  ok,
+  type Outcome,
+  REINSTALL,
+} from "./refusal.ts";
+import { listOf, open, parseJson, text } from "./shape.ts";
+import { folderProblem } from "./switch/stage.ts";
+import type { Caller } from "./trusted-file.ts";
 import type { DoctorCheck } from "./gc/last-run.ts";
 
 /** The fix every failure of the installed set names. */
@@ -135,9 +150,9 @@ export function pluginCheck(
   offline: boolean,
 ): DoctorCheck {
   const id = `plugin:${tool.id}`;
-  const drift = toolDrift(installed.manifest, tool);
-  if (drift !== undefined)
-    return check(id, "fail", drift.reason, REINSTALL_FIX);
+  const untested = testedProblem(installed.manifest, tool);
+  if (untested !== undefined)
+    return check(id, "fail", untested.reason, REINSTALL_FIX);
   let loaded: ReturnType<typeof loadedCopy>;
   try {
     loaded = loadedCopy(tool, offline);
@@ -149,12 +164,16 @@ export function pluginCheck(
       REINSTALL_FIX,
     );
   }
-  if (loaded === "unasked")
-    return check(
-      id,
-      "skip",
-      `${tool.pluginRoot} (tested tree); ${tool.id} cannot list the copy it loads, so its loaded copy is unverified`,
-    );
+  if (loaded === "unasked") {
+    const recorded = copyCheck(id, tool, installed.manifest, tool.pluginRoot);
+    return recorded.status === "fail"
+      ? recorded
+      : check(
+          id,
+          "skip",
+          `${recorded.detail}; ${tool.id} cannot list the copy it loads, so its loaded copy is unverified`,
+        );
+  }
   if (loaded === null)
     return check(
       id,
@@ -171,32 +190,88 @@ export function pluginCheck(
         ? `${tool.program} plugin enable ${PLUGIN_ID}`
         : `set enabled = true under [plugins."${PLUGIN_ID}"] in Codex's config.toml`,
     );
-  return loadedCheck(id, tool, loaded.directory);
+  return copyCheck(id, tool, installed.manifest, loaded.directory);
 }
 
-/** Whether the folder the tool loads is the recorded one, whichever links name them. */
-function loadedCheck(
+/** What a copy of the plugin needs of `jig`, in its own words (`runtime/operations.json`). */
+const NEEDS = open({
+  requires: listOf(text(/^.{1,256}$/), 0, MOST_OPERATIONS),
+});
+
+/** What the copy in `directory` needs and the installed release does not offer, or why that cannot be told. */
+function missingFor(
+  directory: string,
+  { operations }: ReleaseManifest,
+): Outcome<readonly string[]> {
+  const path = join(directory, "runtime", "operations.json");
+  let body: string;
+  try {
+    body = readFileSync(path, "utf8");
+  } catch (error) {
+    return incompatible(`${path} cannot be read (${errorName(error)})`);
+  }
+  const needs = parseJson(body, NEEDS, "operations");
+  return needs.ok
+    ? ok(needs.value.requires.filter((name) => !operations.includes(name)))
+    : incompatible(`${path} is not valid at ${needs.at}`);
+}
+
+/** The folder itself behind a tool's path to it; one that is gone is told by whoever reads it. */
+function folderAt(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * The copy of the plugin that the tool loads. A marketplace updates it by
+ * itself, so another one than the tested is no failure as long as the
+ * installed release offers what it needs. Work from a hub never uses it.
+ */
+function copyCheck(
   id: string,
   tool: InstalledTool,
+  manifest: ReleaseManifest,
   directory: string,
 ): DoctorCheck {
-  let same: boolean;
-  try {
-    same = realpathSync(directory) === realpathSync(tool.pluginRoot);
-  } catch (error) {
+  const drift = toolDrift(manifest, {
+    ...tool,
+    pluginRoot: folderAt(directory),
+  });
+  if (drift === undefined)
+    return check(id, "pass", `${directory}, the copy ${tool.id} loads`);
+  const missing = missingFor(directory, manifest);
+  if (!missing.ok)
     return check(
       id,
       "fail",
-      `${tool.id} names ${directory} as the plugin's folder, which cannot be read: ${message(error)}`,
+      `${tool.id} loads ${directory} as the plugin, which ${missing.reason}`,
       REINSTALL_FIX,
     );
-  }
-  return same
-    ? check(id, "pass", `${tool.pluginRoot}, the copy ${tool.id} loads`)
+  return missing.value.length === 0
+    ? check(
+        id,
+        "pass",
+        `${directory}, the copy ${tool.id} loads: not the one this release was tested with, and it needs nothing the release lacks`,
+      )
     : check(
         id,
         "fail",
-        `${tool.id} loads ${directory}, not the recorded ${tool.pluginRoot}; a marketplace update installed another version`,
-        `put the plugin back to the version this release was tested with, or upgrade to the release tested with the loaded one: jig upgrade --release <its folder> --tool ${tool.id}=${directory},${tool.program} (and one --tool for each other tool whose plugin changed)`,
+        `${tool.id} loads ${directory}, whose skills need ${missing.value.join(", ")}, which the installed release does not offer`,
+        "jig upgrade --release <release folder>",
       );
 }
+
+/** The parts of the release that work from a hub starts: each as the install wrote it. */
+export const partChecks = (
+  { record }: Installed,
+  caller: Caller,
+): DoctorCheck[] =>
+  (["plugin", "dispatcher"] as const).map((part) => {
+    const problem = folderProblem(record, part, caller);
+    return problem === undefined
+      ? check(`release:${part}`, "pass", record[part].path)
+      : check(`release:${part}`, "fail", problem.reason, REINSTALL_FIX);
+  });

@@ -1011,7 +1011,7 @@
       "workflow": "cli:upgrade",
       "duty": "failure",
       "outcome": "failed",
-      "result": "a plugin is not the one the successor's manifest tests"
+      "result": "work waits for the dispatcher the release would replace"
     },
     {
       "type": "exercise",
@@ -1364,6 +1364,30 @@
       "duty": "failure",
       "outcome": "failed",
       "result": "too many tasks are open"
+    },
+    {
+      "type": "exercise",
+      "at": 169,
+      "workflow": "cli:rollback",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the kept set in force again and the machine files refreshed"
+    },
+    {
+      "type": "exercise",
+      "at": 170,
+      "workflow": "cli:rollback",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "no set is kept"
+    },
+    {
+      "type": "exercise",
+      "at": 171,
+      "workflow": "cli:rollback",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "work waits for the dispatcher of the installed release"
     }
   ],
   "baseline": {

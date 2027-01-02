@@ -1,10 +1,17 @@
 // The host's own side of a rolling upgrade: what it reports, and how `switch`
 // takes it out of work before anybody replaces its packages.
 import { strict as assert } from "node:assert";
-import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { hostLifecycle } from "../../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import { parseHostConfig } from "../../../packages/dispatcher/src/host/config.ts";
 import {
@@ -17,6 +24,7 @@ import {
 } from "../../../packages/dispatcher/src/host/pause.ts";
 import { prepareSwitch } from "../../../packages/dispatcher/src/host/switch.ts";
 import type { HostClock } from "../../../packages/protocol/src/hub-client.ts";
+import { switchMachine } from "../harness/switch-fixture.ts";
 import {
   HOUR,
   installed,
@@ -318,56 +326,40 @@ test("a host names its packages to a Hub that asks, and is known to any other", 
   }
 });
 
-test("the packages are measured against what the configuration expects", async () => {
-  await using world = await openRollout();
-  const at = (name: string) => join(world.scratch.directory, name);
-  const put = (name: string, content: string) => {
-    writeFileSync(at(name), content);
-    return `sha256:${createHash("sha256").update(content).digest("hex")}`;
+test("the packages a host reports are those of the release in force", async () => {
+  using m = switchMachine();
+  const measure = () => measureInstalled(m.recordFile, DISPATCHER);
+  expect(measure).toThrow("installation record");
+  expectSpawnExit(await m.install(m.makeRelease("two", 2)), 0);
+  const said = () => {
+    const { manifest, plugin } = m.record();
+    return {
+      platform: `${process.platform}-${process.arch}`,
+      dispatcher: old.dispatcher,
+      harness: manifest.digest,
+      plugins: { "claude-code": plugin.digest },
+    };
   };
-  const packageDigest = put("jig", "the harness");
-  const plugin = { tools: ["claude-code", "codex"], tree: old.plugin };
-  const manifestDigest = put(
-    "release.json",
-    JSON.stringify({ manifest: { parts: { plugin } } }),
+  const first = said();
+  expect(measure()).toEqual(first);
+  expectSpawnExit(
+    await m.jig(["upgrade", "--release", m.makeRelease("three", 3)]),
+    0,
   );
-  const record = (...ids: string[]) =>
-    put(
-      "installation.json",
-      JSON.stringify({
-        harness: { path: at("jig") },
-        manifest: { path: at("release.json") },
-        tools: ids.map((id) => ({ id })),
-      }),
-    );
-  const measure = (harness: object = {}) =>
-    measureInstalled(
-      {
-        harness: {
-          program: at("jig"),
-          manifestDigest,
-          packageDigest,
-          ...harness,
-        },
-        installation: at("installation.json"),
-      },
-      DISPATCHER,
-    );
-  expect(measure).toThrow("cannot be read");
-  record("claude-code");
-  expect(measure()).toEqual({
-    platform: `${process.platform}-${process.arch}`,
-    dispatcher: old.dispatcher,
-    harness: manifestDigest,
-    plugins: { "claude-code": old.plugin },
-  });
-  expect(() => measure({ packageDigest: digest })).toThrow("The harness at");
-  expect(() => measure({ manifestDigest: digest })).toThrow("release manifest");
-  record("opencode");
-  expect(measure).toThrow("lists no plugin for opencode");
-  put("installation.json", "{}");
-  expect(measure).toThrow("record cannot be read");
+  expect(measure()).toEqual(said());
+  expect(measure()).not.toEqual(first);
+
+  const { tools } = m.record();
+  const record = (edit: object) =>
+    writeFileSync(m.recordFile, JSON.stringify({ ...m.record(), ...edit }));
+  record({ tools: tools.map((tool) => ({ ...tool, id: "opencode" })) });
+  expect(measure).toThrow("no plugin for opencode");
+  record({ tools });
+  const program = m.record().harness.path;
+  chmodSync(program, 0o755);
+  appendFileSync(program, "# another build\n");
+  expect(measure).toThrow("has the digest");
   expect(() => configOf("/x", { installation: "relative" })).toThrow(
     '"installation" is an absolute path',
   );
-});
+}, 60_000);

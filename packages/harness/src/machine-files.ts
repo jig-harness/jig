@@ -14,17 +14,18 @@ import { personEnv } from "./agent-env.ts";
 import { CLIENTS_JOB_TARGET, refreshClientsJob } from "./clients/timer.ts";
 import { HOOK_TARGET, refreshCodexHook } from "./codex-hook.ts";
 import { GC_JOB_TARGET, refreshGcJob } from "./gc/refresh-job.ts";
-import { type InstallRequest, REFRESH_COMMAND } from "./install-args.ts";
-import { install, type InstallPlace } from "./install.ts";
-import { installationRevision, toolDrift } from "./installed.ts";
-import type { ReleaseManifest } from "./manifest.ts";
+import { REFRESH_COMMAND } from "./install-args.ts";
+import { dispatcherEntry, refreshDispatcherEntry } from "./launcher-copy.ts";
+import { installationRevision, ownPluginDrift } from "./installed.ts";
 import {
   isDefaultHome,
   type MachineResult,
   refreshCommand,
 } from "./path-command.ts";
 import type { InstallationRecord } from "./record.ts";
-import { errorName, type Outcome, refuse } from "./refusal.ts";
+import type { Outcome } from "./refusal.ts";
+
+const DISPATCHER_TARGET = "dispatcher entry";
 
 /** How long the installed program may take. A lock another install holds is not waited for: it fails that file. */
 const REFRESH_TIMEOUT_SEC = 600;
@@ -34,26 +35,10 @@ export interface MachineRefresh {
   readonly home: string;
   /** The record that is now in force. */
   readonly record: InstallationRecord;
-  readonly manifest: ReleaseManifest;
   /** The Bun the `jig` command should run, when the install was asked to write it. */
   readonly bun?: string | undefined;
   /** Whether this install is still the one the record names, checked under the lock. */
   readonly stillCurrent: () => Outcome<boolean>;
-}
-
-/** Installs a record under the lock used by machine-file refreshes. */
-export async function publishInstallation(
-  request: InstallRequest,
-  at: InstallPlace,
-): Promise<Outcome<InstallationRecord>> {
-  try {
-    return await exclusiveInstallLock(async () => install(request, at));
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `cannot lock the machine files (${errorName(error)})`,
-    );
-  }
 }
 
 const failure = (target: string, error: unknown): MachineResult => ({
@@ -85,7 +70,7 @@ async function guarded(
   }
 }
 
-/** The Codex hook, from the verified recorded plugin of the `codex` tool. */
+/** The Codex hook, from `jig`'s own plugin: an update that Codex makes of its copy does not reach it. */
 async function hookStep(request: MachineRefresh): Promise<MachineResult> {
   const target = HOOK_TARGET;
   const skipped = (detail: string): MachineResult => ({
@@ -99,9 +84,11 @@ async function hookStep(request: MachineRefresh): Promise<MachineResult> {
   if (codex === undefined)
     return skipped("codex is not among the recorded tools");
   return guarded(target, request.stillCurrent, () => {
-    const drift = toolDrift(request.manifest, codex);
+    const drift = ownPluginDrift(request);
     return drift === undefined
-      ? refreshCodexHook({ pluginHooks: join(codex.pluginRoot, "hooks") })
+      ? refreshCodexHook({
+          pluginHooks: join(request.record.plugin.path, "hooks"),
+        })
       : failure(target, drift.reason);
   });
 }
@@ -114,6 +101,11 @@ export async function refreshMachineFiles(
   return [
     await refreshGcJob(record.harness.path, stillCurrent),
     await refreshClientsJob(home, record.harness.path, stillCurrent),
+    await guarded(DISPATCHER_TARGET, stillCurrent, () => ({
+      target: DISPATCHER_TARGET,
+      outcome: refreshDispatcherEntry(home) ? "refreshed" : "unchanged",
+      detail: dispatcherEntry(home),
+    })),
     await guarded("jig command", stillCurrent, () => refreshCommand(home, bun)),
     await hookStep(request),
   ];
@@ -123,6 +115,7 @@ const OUTCOMES = ["refreshed", "unchanged", "skipped", "failed"];
 const RESULT_TARGETS = [
   GC_JOB_TARGET,
   CLIENTS_JOB_TARGET,
+  DISPATCHER_TARGET,
   "jig command",
   HOOK_TARGET,
 ];

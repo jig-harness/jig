@@ -14,6 +14,12 @@ import * as release from "../../../plugin/runtime/standalone-harness-release.ts"
 import * as session from "../../../plugin/runtime/standalone-harness-session.ts" with {
   type: "text",
 };
+import * as upgrade from "../../../plugin/runtime/standalone-harness-upgrade.ts" with {
+  type: "text",
+};
+import * as dispatcher from "../../../plugin/runtime/standalone-dispatcher.ts" with {
+  type: "text",
+};
 import * as launcher from "../../../plugin/runtime/standalone-harness.ts" with {
   type: "text",
 };
@@ -47,6 +53,8 @@ export const LAUNCHER_SOURCES: Readonly<Record<string, string>> = {
   "plugin/runtime/standalone-harness-list.ts": textOf(list),
   "plugin/runtime/standalone-harness-release.ts": textOf(release),
   "plugin/runtime/standalone-harness-session.ts": textOf(session),
+  "plugin/runtime/standalone-harness-upgrade.ts": textOf(upgrade),
+  "plugin/runtime/standalone-dispatcher.ts": textOf(dispatcher),
   "plugin/shared/outcome.ts": textOf(outcome),
   "plugin/shared/shapes.ts": textOf(shapes),
   "plugin/shared/jig-home.ts": textOf(jigHome),

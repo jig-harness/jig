@@ -3,7 +3,8 @@
 // is a regular file and not a link, belongs to this user or root, cannot be
 // written by its group or others, and sits in no repository checkout and not
 // in the directory the caller works in, so nothing a checkout holds can stand
-// in for it. The bytes are read through the file that was checked.
+// in for it. Every directory above it is this user's or root's too, and closed
+// to the writes of others, as the launcher asks. The bytes are read through the file that was checked.
 import {
   closeSync,
   constants,
@@ -16,11 +17,14 @@ import {
   type Stats,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { foldersProblem } from "../../../plugin/runtime/standalone-harness-files.ts";
 import { errorName, incompatible, ok, type Outcome } from "./refusal.ts";
 
 /** Who asks, and from where. */
 export interface Caller {
   readonly cwd: string;
+  /** Set for a command that one of jig's own programs starts by its path: where it was started says nothing. */
+  readonly isInternal?: true;
   /** The user's number; absent where files carry no owner (Windows). */
   readonly uid: number | undefined;
 }
@@ -41,7 +45,7 @@ function isInCheckout(dir: string): boolean {
 /** Why the place a trusted file would sit in cannot be trusted. */
 export function placeProblem(dir: string, caller: Caller): string | undefined {
   const real = realpathSync.native(dir);
-  if (isWithin(realpathSync.native(caller.cwd), real))
+  if (!caller.isInternal && isWithin(realpathSync.native(caller.cwd), real))
     return "is inside the current working directory";
   return isInCheckout(real) ? "is inside a repository checkout" : undefined;
 }
@@ -77,6 +81,8 @@ export function withTrusted<T>(
       return incompatible(`${what} is a symbolic link`);
     const place = placeProblem(dirname(path), caller);
     if (place !== undefined) return incompatible(`${what} ${place}`);
+    const above = foldersProblem(dirname(path), caller.uid);
+    if (above !== null) return incompatible(`${what} ${above}`);
     fd = openSync(path, OPEN);
     const stat = fstatSync(fd);
     const problem = fileProblem(stat, caller);

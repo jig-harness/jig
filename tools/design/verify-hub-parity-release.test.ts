@@ -23,6 +23,7 @@ const KEPT = [
 ];
 /** The harness's own commands, which no captured release had: a tree that lost one fails. */
 const HARNESS_OWN = [
+  "rollback",
   "verify",
   "version",
   "stdio",

@@ -214,8 +214,11 @@ async function writeEntry(plan: {
     removal: noEntries,
   });
   if (!previousJob.ok) return stopped(previousJob.failure);
-  mkdirSync(dirname(machinePath), { recursive: true, mode: 0o700 });
-  writeMachineFile(machinePath, dump({ ...values, gc: next }), 0o600);
+  // A removal on a machine without the file leaves it without one.
+  if (original !== "" || !noEntries) {
+    mkdirSync(dirname(machinePath), { recursive: true, mode: 0o700 });
+    writeMachineFile(machinePath, dump({ ...values, gc: next }), 0o600);
+  }
   const job = await updateJob(gcJobSpec(next.hour), plan.program, noEntries);
   if (!job.ok)
     return stopped({

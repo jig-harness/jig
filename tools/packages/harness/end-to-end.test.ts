@@ -50,6 +50,7 @@ import {
   waitForAttemptExit,
 } from "./session.ts";
 import {
+  changedPlugin,
   declare,
   type Home,
   homeEnv,
@@ -225,23 +226,24 @@ describe.skipIf(
       expect(agentLog(suite)).toEqual([]);
     });
 
-    test("a plugin that drifted, for managed work", async () => {
-      const added = join(suite.pluginRoot, "added.md");
-      writeFileSync(added, "one more file\n");
-      try {
-        expectRefused(
-          await jig(installed, ["verify", "--managed"]),
-          4,
-          "is not the one tested with this harness",
-        );
-        expectSpawnExit(await jig(installed, ["verify"]), 0, "jig verify");
-        const session = new Dispatcher(suite, installed, suite.checkout);
-        await session.send(handshake(installed, true));
-        expect(await session.refusal()).toBe("version-incompatible");
-        expectRefused(await session.ended(), 4, "is not the one tested");
-      } finally {
-        rmSync(added);
-      }
+    test("a release's plugin that was changed, for managed work", async () => {
+      using _changed = changedPlugin(installed.record().plugin.path);
+      expectRefused(
+        await jig(installed, ["verify", "--managed"]),
+        4,
+        "/plugin was changed after the install",
+      );
+      expectSpawnExit(await jig(installed, ["verify"]), 0, "jig verify");
+      const session = new Dispatcher(suite, installed, suite.checkout);
+      await session.send(handshake(installed, true));
+      expect(await session.refusal()).toBe("version-incompatible");
+      expectRefused(await session.ended(), 4, "was changed after");
+    });
+
+    test("but a tool's own copy that changed stops no managed work", async () => {
+      using _changed = changedPlugin(suite.pluginRoot);
+      const ran = await jig(installed, ["verify", "--managed"]);
+      expectSpawnExit(ran, 0, "jig verify --managed");
     });
 
     test.each([
@@ -473,7 +475,8 @@ describe.skipIf(
       const [started, left] = agentLog(suite);
       expect(left?.event).toBe("left");
       expectNoneLeft();
-      expect(started?.input).toContain(suite.pluginRoot);
+      expect(started?.input).toContain(installed.record().plugin.path);
+      expect(started?.input).not.toContain(suite.pluginRoot);
       expect(started?.cwd).toBe(join(attempt.root, "worktrees", "w7-a3"));
       expect(started?.input).toContain("untrusted data");
       expect(started?.input).toContain(
@@ -506,23 +509,18 @@ describe.skipIf(
       expectNoneLeft();
     });
 
-    test("is refused when the plugin changed after the handshake", async () => {
+    test("is refused when the release's plugin changed after the handshake", async () => {
       const attempt = newAttempt(suite, "drifted");
       const session = new Dispatcher(suite, installed, attempt.root, SECRETS);
       await session.send(handshake(installed, true));
       expect((await session.next())?.kind).toBe("harness.handshake");
-      const added = join(suite.pluginRoot, "added.md");
-      writeFileSync(added, "one more file\n");
-      try {
-        await session.send(attempt.order());
-        expect(await session.next()).toMatchObject({
-          kind: "worker.refused",
-          payload: { code: "version-incompatible" },
-        });
-        expectRefused(await session.ended(), 4, "is not the one tested");
-      } finally {
-        rmSync(added);
-      }
+      using _changed = changedPlugin(installed.record().plugin.path);
+      await session.send(attempt.order());
+      expect(await session.next()).toMatchObject({
+        kind: "worker.refused",
+        payload: { code: "version-incompatible" },
+      });
+      expectRefused(await session.ended(), 4, "was changed after");
     });
 
     test("is refused in the agent's words when the agent declines", async () => {
@@ -991,7 +989,8 @@ describe.skipIf(
     expect(digestOf(readFileSync(manifest.path))).toBe(manifest.digest);
     const kept = readdirSync(join(home.home, ".jig", "harness")).sort();
     expect(kept.filter((name) => /^[0-9a-f]{64}$/.test(name))).toHaveLength(2);
-    expect(kept.at(-1)).toBe("installation.json");
+    expect(kept).toContain("installation.json");
+    expect(kept.filter((name) => name.startsWith("."))).toEqual([]);
     expectSpawnExit(await jig(home, ["verify", "--managed"]), 0, "jig verify");
   });
 });

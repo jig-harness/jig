@@ -21,6 +21,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { harnessOfRuntime } from "../../../../plugin/shared/agent-harness/index.ts";
 import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 import {
   code,
@@ -78,6 +79,10 @@ const DEFAULT_CHANNEL: Channel = "stable";
 
 const HARNESSES = ["claude", "codex"] as const;
 export type Harness = (typeof HARNESSES)[number];
+
+/** The harness of a recorded tool, when it keeps a copy of the plugin that it can be asked to update. */
+export const updatable = (runtime: string): Harness | undefined =>
+  HARNESSES.find((name) => name === harnessOfRuntime(runtime)?.name);
 
 export interface Installed {
   version: string;
@@ -238,7 +243,8 @@ function registeredMarketplace(
       );
 }
 
-function installed(
+/** The plugin that `harness` has for this user, or null. */
+export function installed(
   harness: Harness,
   program: string = harness,
 ): Installed | null {

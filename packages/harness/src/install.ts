@@ -1,34 +1,30 @@
 // Scope: installing a release. Everything is verified first, then copied into
-// a directory named by the manifest's digest, and only then does the record
-// change, in one rename: whatever fails or is interrupted before that leaves
-// the set installed before in force. The first install decides which key is
+// a folder named by the list's digest, and only then does the record change, in
+// one rename (switch/change.ts). The first install decides which key is
 // trusted; a later one must be signed by it and be newer, or be the same
-// release again, which repairs a damaged copy.
+// release again, which repairs a damaged copy. The way back to an older one is
+// `jig rollback`'s alone (rollback.ts).
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
-  closeSync,
-  fsyncSync,
+  existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
-  openSync,
-  readdirSync,
-  readSync,
-  renameSync,
+  realpathSync,
   rmSync,
   statSync,
-  writeFileSync,
-  writeSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import { openRegularFile, readRegularSync } from "./bounded.ts";
-import { digestOf, digestOfOpen, hexOf } from "./digest.ts";
+import { dirname, join, resolve } from "node:path";
+import { foldersProblem } from "../../../plugin/runtime/standalone-harness-files.ts";
+import { readRegularSync } from "./bounded.ts";
+import { digestOf, hexOf } from "./digest.ts";
 import type { InstallRequest } from "./install-args.ts";
 import {
   programDigest,
   programProblem,
   readRecord,
   type Running,
+  testedProblem,
   toolDrift,
 } from "./installed.ts";
 import {
@@ -38,7 +34,6 @@ import {
   programFile,
   readManifest,
   RELEASE_TEXT_MAX,
-  type ReleasedFile,
   type ReleaseManifest,
   type TrustedKey,
   trustedKey,
@@ -51,6 +46,7 @@ import {
   RECORD_SCHEMA,
   recordPath,
   recordText,
+  type RequestedTool,
 } from "./record.ts";
 import {
   errorName,
@@ -61,31 +57,34 @@ import {
   refuse,
 } from "./refusal.ts";
 import {
-  type Caller,
-  placeProblem,
-  readTrusted,
-  withTrusted,
-} from "./trusted-file.ts";
+  type Changed,
+  type ChangePlace,
+  makeChange,
+  portsOf,
+  recordBytes,
+  removeUnfinished,
+  replaceRecord,
+  settle,
+} from "./switch/change.ts";
+import { holdInstallLock, makeStartLock } from "./switch/lock.ts";
+import { type Pending, readPending } from "./switch/pending.ts";
+import {
+  publishStaged,
+  type Release,
+  setIn,
+  setOf,
+  setProblem,
+  stageRelease,
+} from "./switch/stage.ts";
+import { type Caller, placeProblem, readTrusted } from "./trusted-file.ts";
 
-/** How everything unfinished is named. */
-const STAGING = ".staging-";
+export type InstallPlace = ChangePlace;
 
-export interface InstallPlace {
-  readonly home: string;
-  readonly caller: Caller;
-  readonly running: Running;
-}
-
-/** A release whose signature, build and plugins were all checked. */
+/** A release whose list was checked, with the key that signed it. */
 interface Verified {
-  readonly bytes: Buffer;
-  readonly digest: string;
-  readonly build: ReleasedFile;
-  readonly manifest: ReleaseManifest;
+  readonly release: Release;
   readonly key: TrustedKey;
 }
-
-const RELEASE_PROGRAM_MAX = 512 * 1024 * 1024;
 
 function releaseFile(path: string, what: string): Outcome<Buffer> {
   const read = readRegularSync(path, what, RELEASE_TEXT_MAX, true);
@@ -119,13 +118,25 @@ function verifiedRelease(
   const build = programFile(manifest.value, running.platform);
   if (!build.ok) return build;
   return ok({
-    bytes: bytes.value,
-    digest: digestOf(bytes.value),
-    build: build.value,
-    manifest: manifest.value,
+    release: {
+      folder: resolve(request.release),
+      bytes: bytes.value,
+      digest: digestOf(bytes.value),
+      build: build.value,
+      manifest: manifest.value,
+    },
     key: key.value,
   });
 }
+
+/** Whether an upgrade took this tool from the record as it was. */
+const isRecorded = (
+  { expectedRecord }: InstallRequest,
+  { id, pluginRoot }: RequestedTool,
+): boolean =>
+  expectedRecord?.tools.some(
+    (tool) => tool.id === id && tool.pluginRoot === pluginRoot,
+  ) === true;
 
 /** The tools as the record pins them, or why one of them or a program is not there or not the tested one. */
 function pinnedTools(
@@ -140,7 +151,12 @@ function pinnedTools(
   const tools: InstalledTool[] = [];
   for (const tool of request.tools) {
     const problem =
-      programProblem(tool.program, tool.id) ?? toolDrift(manifest, tool);
+      programProblem(tool.program, tool.id) ??
+      // What the agent tool made of its copy since is its own affair: that
+      // copy serves a person's sessions, and work from a hub has jig's.
+      (isRecorded(request, tool)
+        ? testedProblem(manifest, tool)
+        : toolDrift(manifest, tool));
     if (problem !== undefined) return problem;
     const digest = programDigest(tool.program, tool.id);
     if (!digest.ok) return digest;
@@ -152,10 +168,12 @@ function pinnedTools(
 /** Why this release may not replace the installed one. */
 function successionProblem(
   before: InstallationRecord,
-  release: Verified,
+  release: Release,
+  key: TrustedKey,
   { caller, home }: InstallPlace,
+  ends: Pending | undefined,
 ): Refusal | undefined {
-  if (before.trustedKey !== release.key.text) {
+  if (before.trustedKey !== key.text) {
     const list = readTrusted(before.manifest.path, "-", caller);
     return incompatible(
       list.ok && isBeforeReleases(list.value)
@@ -166,7 +184,9 @@ function successionProblem(
   const { sequence } = release.manifest;
   const isRepair =
     sequence === before.sequence && release.digest === before.manifest.digest;
-  return sequence > before.sequence || isRepair
+  // The kept one would have returned by itself, had it been whole.
+  const isReturn = release.digest === ends?.kept.manifest;
+  return sequence > before.sequence || isRepair || isReturn
     ? undefined
     : incompatible(
         `release ${sequence} is not newer than the installed release ${before.sequence}`,
@@ -176,121 +196,6 @@ function successionProblem(
 /** Whether `path` names anything, a link that leads nowhere included. */
 const isThere = (path: string): boolean =>
   lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-
-function syncFile(path: string): void {
-  const fd = openSync(path, "r");
-  fsyncSync(fd);
-  closeSync(fd);
-}
-
-/** A complete copy of the release under a name nothing uses yet. */
-function stage(
-  dir: string,
-  request: InstallRequest,
-  { build, bytes }: Verified,
-): Outcome<string> {
-  const source = join(resolve(request.release), build.name);
-  const opened = openRegularFile(
-    source,
-    `the release's ${build.name}`,
-    RELEASE_PROGRAM_MAX,
-    true,
-  );
-  if (!opened.ok)
-    return incompatible(
-      `${opened.problem}; the set installed before is still in force`,
-    );
-  try {
-    const staged = mkdtempSync(join(dir, STAGING));
-    const program = join(staged, "jig");
-    const out = openSync(program, "wx", 0o755);
-    try {
-      const buffer = Buffer.allocUnsafe(1 << 20);
-      let total = 0;
-      for (;;) {
-        const size = readSync(opened.fd, buffer, 0, buffer.length, null);
-        if (size === 0) break;
-        total += size;
-        if (total > opened.stat.size) break;
-        let written = 0;
-        while (written < size) {
-          written += writeSync(out, buffer, written, size - written);
-        }
-      }
-      if (total !== opened.stat.size) {
-        rmSync(staged, { recursive: true, force: true });
-        return incompatible(`the release's ${build.name} changed while read`);
-      }
-      fsyncSync(out);
-    } finally {
-      closeSync(out);
-    }
-    chmodSync(program, 0o555);
-    writeFileSync(join(staged, "manifest.json"), bytes);
-    chmodSync(join(staged, "manifest.json"), 0o444);
-    const fd = openSync(program, "r");
-    const digest = digestOfOpen(fd);
-    fsyncSync(fd);
-    closeSync(fd);
-    syncFile(join(staged, "manifest.json"));
-    if (digest === build.digest) {
-      syncFile(staged);
-      return ok(staged);
-    }
-    rmSync(staged, { recursive: true, force: true });
-    return incompatible(
-      `the release's ${build.name} is not the build it signs`,
-    );
-  } finally {
-    closeSync(opened.fd);
-  }
-}
-
-/** Whether `target` already holds this release, unchanged. */
-function holdsRelease(
-  target: string,
-  release: Verified,
-  caller: Caller,
-): boolean {
-  const manifest = readTrusted(join(target, "manifest.json"), "-", caller);
-  const program = withTrusted(join(target, "jig"), "-", caller, (fd) =>
-    digestOfOpen(fd),
-  );
-  return (
-    manifest.ok &&
-    manifest.value.equals(release.bytes) &&
-    program.ok &&
-    program.value === release.build.digest
-  );
-}
-
-/** Publishes a durable copy without moving the directory any reader already uses. */
-function publishCopy(staged: string, target: string): void {
-  renameSync(staged, target);
-  syncFile(dirname(target));
-}
-
-/** Writes the record in one rename; `replaced` is called as soon as the new one is in force. */
-function writeRecord(
-  path: string,
-  record: InstallationRecord,
-  replaced: () => void,
-): void {
-  const next = join(dirname(path), `${STAGING}record-${process.pid}`);
-  const fd = openSync(next, "w", 0o600);
-  writeFileSync(fd, recordText(record));
-  fsyncSync(fd);
-  closeSync(fd);
-  renameSync(next, path);
-  replaced();
-  syncFile(dirname(path));
-}
-
-/** Removes every entry of `dir` that `isDone` with. */
-function clear(dir: string, isDone: (name: string) => boolean): void {
-  for (const name of readdirSync(dir).filter(isDone))
-    rmSync(join(dir, name), { recursive: true, force: true });
-}
 
 /** The record before this install, or undefined on the first. */
 function recordBefore(
@@ -306,16 +211,79 @@ function recordBefore(
       );
 }
 
-function replaceInstalled(
-  request: InstallRequest,
-  release: Verified,
-  tools: readonly InstalledTool[],
+/** The folder the release goes to, and whether it is there already, whole. */
+function placeFor(
+  release: Release,
+  key: string,
+  before: InstallationRecord | undefined,
   at: InstallPlace,
-  replaced: () => void,
-): Outcome<InstallationRecord> {
-  const dir = harnessDir(at.home);
-  const path = recordPath(at.home);
-  const before = recordBefore(path, at.caller);
+): { readonly folder: string; readonly isWhole: boolean } {
+  const canonical = join(harnessDir(at.home), hexOf(release.digest));
+  // A release that was repaired once is in a folder with a longer name.
+  const existing =
+    [before, before?.kept]
+      .map((set) => set?.manifest)
+      .filter((manifest) => manifest?.digest === release.digest)
+      .map((manifest) => dirname(manifest?.path ?? canonical))[0] ?? canonical;
+  if (!isThere(existing)) return { folder: existing, isWhole: false };
+  const problem = setProblem(setIn(existing, release), key, {
+    caller: at.caller,
+    platform: at.running.platform,
+  });
+  return problem === undefined
+    ? { folder: existing, isWhole: true }
+    : { folder: `${canonical}-${randomUUID().slice(0, 8)}`, isWhole: false };
+}
+
+/** Copies the release into `folder`, unless it is there whole. */
+function provide(
+  release: Release,
+  { folder, isWhole }: ReturnType<typeof placeFor>,
+): Outcome<void> {
+  if (isWhole) return ok(undefined);
+  const staged = stageRelease(dirname(folder), release);
+  if (!staged.ok)
+    return {
+      ...staged,
+      reason: `${staged.reason}; the set installed before is still in force`,
+    };
+  publishStaged(staged.value, folder);
+  return ok(undefined);
+}
+
+/** Installs over nothing, or repairs the release that is in force: no other set is switched to. */
+async function putInPlace(
+  request: InstallRequest,
+  release: Release,
+  record: InstallationRecord,
+  place: ReturnType<typeof placeFor>,
+  at: InstallPlace,
+  before: string | undefined,
+): Promise<Outcome<Changed>> {
+  const provided = provide(release, place);
+  if (!provided.ok) return provided;
+  makeStartLock(harnessDir(at.home));
+  const written = await replaceRecord(at.home, before, recordText(record));
+  if (!written.ok) return written;
+  const { refresh, updateTools } = await portsOf(at);
+  const jobs = await refresh(record, request.bun);
+  return ok({
+    record,
+    jobs,
+    ...(request.updatesTools ? { toolUpdates: updateTools(record) } : {}),
+  });
+}
+
+/** What comes before this install: the record in force, and the set that passed its check last, which the next one keeps. They differ when a change is ended of which neither set can be in force. */
+function setsBefore(
+  request: InstallRequest,
+  at: InstallPlace,
+  ends: Pending | undefined,
+): Outcome<{
+  readonly inForce: InstallationRecord | undefined;
+  readonly last: InstallationRecord | undefined;
+}> {
+  const before = recordBefore(recordPath(at.home), at.caller);
   if (!before.ok) return before;
   if (
     request.expectedRecord !== undefined &&
@@ -326,154 +294,143 @@ function replaceInstalled(
       "stale-revision",
       "the installation record changed while the upgrade ran; run the upgrade again",
     );
-  const problem =
-    before.value === undefined
-      ? undefined
-      : successionProblem(before.value, release, at);
+  const last = ends === undefined ? before : parseRecord(ends.kept.record);
+  return last.ok ? ok({ inForce: before.value, last: last.value }) : last;
+}
+
+async function replaceInstalled(
+  request: InstallRequest,
+  { release, key }: Verified,
+  tools: readonly InstalledTool[],
+  at: InstallPlace,
+  ends: Pending | undefined,
+): Promise<Outcome<Changed>> {
+  const beforeText = recordBytes(at.home);
+  const sets = setsBefore(request, at, ends);
+  if (!sets.ok) return sets;
+  const { inForce, last } = sets.value;
+  const problem = inForce && successionProblem(inForce, release, key, at, ends);
   if (problem !== undefined) return problem;
-  const staged = stage(dir, request, release);
-  if (!staged.ok) return staged;
-  const canonical = join(dir, hexOf(release.digest));
-  const installed = before.value?.manifest;
-  const existing =
-    installed?.digest === release.digest ? dirname(installed.path) : canonical;
-  const reusable = holdsRelease(existing, release, at.caller);
-  const target =
-    reusable || !isThere(existing)
-      ? existing
-      : `${canonical}-${basename(staged.value).slice(STAGING.length)}`;
+  const place = placeFor(release, key.text, inForce, at);
+  const isOther = last !== undefined && last.manifest.digest !== release.digest;
+  const kept = isOther ? setOf(last) : last?.kept;
   const record = parseRecord(
     recordText({
       schema: RECORD_SCHEMA,
-      sequence: release.manifest.sequence,
-      harness: {
-        path: join(target, "jig"),
-        digest: release.build.digest,
-        version: release.manifest.parts.jig.version,
-      },
-      manifest: { path: join(target, "manifest.json"), digest: release.digest },
-      trustedKey: release.key.text,
+      ...setIn(place.folder, release),
+      trustedKey: key.text,
       tools,
       programs: request.programs,
       forges: request.forges,
       ...(request.dependencyDirs === undefined
         ? {}
         : { dependencyDirs: request.dependencyDirs }),
+      ...(kept === undefined ? {} : { kept }),
     }),
   );
   if (!record.ok) return record;
-  if (!reusable) publishCopy(staged.value, target);
-  writeRecord(path, record.value, replaced);
-  // The version before stays, for a harness that still runs from it; the same
-  // release again replaces nothing, so it removes nothing either.
-  const previous = before.value?.manifest.path;
-  if (previous !== undefined && installed?.digest !== release.digest)
-    clear(
-      dir,
-      (name) =>
-        /^[0-9a-f]{64}(?:-[a-zA-Z0-9]+)?$/.test(name) &&
-        ![target, dirname(previous)].includes(join(dir, name)),
+  if (
+    (!isOther && ends === undefined) ||
+    last === undefined ||
+    beforeText === undefined
+  )
+    return putInPlace(request, release, record.value, place, at, beforeText);
+  return makeChange(at, {
+    action: "upgrade",
+    before: last,
+    beforeText,
+    ends,
+    next: record.value,
+    bun: request.bun,
+    updatesTools: request.updatesTools,
+    provide: () => provide(release, place),
+    withdraw: () => {
+      if (!place.isWhole)
+        rmSync(place.folder, { recursive: true, force: true });
+    },
+  });
+}
+
+/** Makes the harness's folder, closed to everybody else, or says why none can be there. A refusal leaves nothing behind. */
+function openFolder(dir: string, caller: Caller): Refusal | undefined {
+  const no = (problem: string | null | undefined): Refusal | undefined =>
+    problem
+      ? refuse(
+          "invalid-request",
+          `the installation directory ${dir} ${problem}`,
+        )
+      : undefined;
+  let lowest = dir;
+  while (!existsSync(lowest)) lowest = dirname(lowest);
+  // The folders above it are held to what every start of the harness asks.
+  const problem =
+    no(placeProblem(lowest, caller)) ??
+    no(
+      foldersProblem(
+        lowest === dir ? dirname(realpathSync(dir)) : lowest,
+        caller.uid,
+      ),
     );
-  return record;
-}
-
-/** Runs `change` while no other install does, and removes what it or an interrupted one left unfinished. */
-function alone<T>(dir: string, change: () => Outcome<T>): Outcome<T> {
-  const lock = join(dir, "install.lock");
-  try {
-    closeSync(openSync(lock, "wx", 0o600));
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `another install is running, or one was interrupted (${errorName(error)}); if none is running, remove ${lock}`,
-    );
-  }
-  try {
-    return cleanedAfter(dir, change);
-  } finally {
-    // The outcome of the install is what counts; a lock left behind is told.
-    try {
-      rmSync(lock, { force: true });
-    } catch (error) {
-      process.stderr.write(
-        `jig: the install lock ${lock} stays (${errorName(error)}); remove it before the next install\n`,
-      );
-    }
-  }
-}
-
-/** Runs `change` and removes what is unfinished; when both fail, the failure of `change` is the one that counts. */
-function cleanedAfter<T>(dir: string, change: () => Outcome<T>): Outcome<T> {
-  const clean = () => clear(dir, (name) => name.startsWith(STAGING));
-  let outcome: Outcome<T>;
-  try {
-    outcome = change();
-  } catch (error) {
-    try {
-      clean();
-    } catch (second) {
-      process.stderr.write(
-        `jig: unfinished files stay in ${dir} (${errorName(second)})\n`,
-      );
-    }
-    throw error;
-  }
-  if (outcome.ok) {
-    clean();
-  } else {
-    try {
-      clean();
-    } catch (error) {
-      process.stderr.write(
-        `jig: unfinished files stay in ${dir} (${errorName(error)})\n`,
-      );
-    }
-  }
-  return outcome;
-}
-
-/** Closes a directory of this user's to everybody else. */
-function closeToOthers(dir: string, caller: Caller): void {
+  if (problem !== undefined) return problem;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const { uid, mode } = statSync(dir);
   if (uid === caller.uid && (mode & 0o077) !== 0) chmodSync(dir, 0o700);
+  return no(foldersProblem(dir, caller.uid));
+}
+
+/** Runs `change` while no other install does, after what an interrupted one left is finished or taken back. With `mayEnd` it is also run when neither is possible, and is given what was left. */
+export async function alone<T>(
+  at: InstallPlace,
+  change: (ends?: Pending) => Promise<Outcome<T>>,
+  mayEnd = false,
+): Promise<Outcome<T>> {
+  const dir = harnessDir(at.home);
+  const lock = await holdInstallLock(dir);
+  if (!lock.ok) return lock;
+  using _held = lock.value;
+  const settled = await settle(at);
+  const ends =
+    !settled.ok && mayEnd && settled.neitherSet
+      ? readPending(at.home, at.caller)
+      : ok(undefined);
+  if (!settled.ok && ends.ok && ends.value === undefined) return settled;
+  if (!ends.ok) return ends;
+  removeUnfinished(dir);
+  try {
+    return await change(ends.value);
+  } finally {
+    removeUnfinished(dir);
+  }
 }
 
 /**
- * Installs the release `request` names, or replaces the installed set with
- * it: the same verified, atomic path for the first install and for an
- * upgrade. A first install takes its key from a file; an upgrade passes the
- * key the record trusts, so no other key is ever read.
+ * Installs the release `request` names, or switches to it: the same verified
+ * path for the first install and for an upgrade. A first install takes its key
+ * from a file; an upgrade passes the key the record trusts, so no other key is
+ * ever read.
  */
-export function install(
+export async function install(
   request: InstallRequest,
   at: InstallPlace,
-): Outcome<InstallationRecord> {
-  const release = verifiedRelease(request, at.running);
-  if (!release.ok) return release;
-  const tools = pinnedTools(request, release.value.manifest);
+): Promise<Outcome<Changed>> {
+  const verified = verifiedRelease(request, at.running);
+  if (!verified.ok) return verified;
+  const tools = pinnedTools(request, verified.value.release.manifest);
   if (!tools.ok) return tools;
   const dir = harnessDir(at.home);
-  let isReplaced = false;
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const place = placeProblem(dir, at.caller);
-    if (place !== undefined)
-      return refuse(
-        "invalid-request",
-        `the installation directory ${dir} ${place}`,
-      );
-    closeToOthers(dir, at.caller);
-    return alone(dir, () =>
-      replaceInstalled(request, release.value, tools.value, at, () => {
-        isReplaced = true;
-      }),
+    const problem = openFolder(dir, at.caller);
+    if (problem !== undefined) return problem;
+    return await alone(
+      at,
+      (ends) =>
+        replaceInstalled(request, verified.value, tools.value, at, ends),
+      true,
     );
   } catch (error) {
     return refuse(
       "dependency-unavailable",
-      isReplaced
-        ? `the release is in force, but installing it in ${dir} was not finished (${errorName(error)})`
-        : `the release could not be written to ${dir} (${errorName(error)}); the set installed before is still in force`,
+      `the release could not be written to ${dir} (${errorName(error)})`,
     );
   }
 }
