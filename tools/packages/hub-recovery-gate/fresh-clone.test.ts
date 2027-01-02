@@ -45,7 +45,7 @@ const ORIGIN = `https://github.com/${SLUG}.git`;
 const POLICY = join(".config", "jig.yaml");
 const MANAGED = "it is managed by a hub";
 /** What the harness answers when the person's file is silent about the owner. */
-const UNSAID = "which is not searched for; ask whoever runs a hub for";
+const UNSAID = "which is not searched for";
 const IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
 
 type Env = Record<string, string>;

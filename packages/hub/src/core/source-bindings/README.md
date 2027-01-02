@@ -503,10 +503,10 @@ authority refuses such a merge when it walks the segment.
 ## Left out
 
 - The third proof of unmanaged status in `OP-ID-11`, from forge installation
-  metadata that shows unrestricted visibility of the namespace. The standalone
-  harness makes it for itself before a
-  [local run](../../../../README.md#without-a-hub), which also finds the
-  registry and verifies it with this core.
+  metadata that shows unrestricted visibility of the namespace. Before a
+  [local run](../../../../README.md#without-a-hub) the standalone harness finds
+  the registry itself and verifies it with this core; where it finds none, it
+  takes the operator's word that the owner has none.
 - The other callers: the Hub verifies the sources it reads. The dispatcher and
   the Hub call these checks before every grant, launch and publication in later
   steps of the

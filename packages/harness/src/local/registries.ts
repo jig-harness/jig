@@ -2,7 +2,8 @@
 // may keep an owner's registry at a place neither the naming convention nor a
 // forge property shows, so what is found there proves nothing until the
 // operator has said, for that owner, which registry it is or that there is
-// none. Silence about an owner refuses, and no other registry is searched for.
+// none. GitHub may also hide a registry from this credential, so the word that
+// there is none is the operator's own and is taken where none is found. Silence about an owner refuses, and no other registry is searched for.
 // That statement is one file beside the installation record, trusted under the
 // same rules, and never read from a checkout.
 import { existsSync } from "node:fs";
@@ -69,7 +70,7 @@ export function silenceProblem(
     const entry = JSON.stringify({ forgeId: GITHUB, owner, ownerId });
     return saysNone
       ? undefined
-      : `${file} does not say whether ${owner} has a registry; only when there is none, add ${entry} to "${NONE_KEY}", else name it under "registries"; a hub may keep one under another name or on another branch, which is not searched for; ask whoever runs a hub for ${owner}`;
+      : `${file} says nothing of this owner; ask the owner first, and only if nobody runs a hub for it, state that by adding ${entry} to "${NONE_KEY}"; jig then works here even where GitHub hides a registry from you; if there is one, name it under "registries": a hub may keep it under another name or on another branch, which is not searched for`;
   }
   const { repository, branch } = found.location;
   const shown = `${owner}/${repository} (repositoryId ${found.repositoryId}) on ${branch}`;

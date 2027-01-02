@@ -1,8 +1,9 @@
 // Scope: where the registry of one owner is (`OP-ID-11`, discovery): the
 // operator's own configuration, the forge property an organization sets, and
 // the conventional repository. All three are asked, and two that name
-// different registries prove nothing. An owner is found to have none only
-// when the credential was shown to see every repository of that owner.
+// different registries prove nothing. That none is found is reported as it
+// is: whether the owner has none is then the operator's word (registries.ts).
+// An App installation has no operator, so for one it proves nothing.
 import {
   type ConfiguredRegistry,
   isRefusal,
@@ -253,7 +254,20 @@ async function registryNamed(
       );
 }
 
-/** The registry that holds `repository`, or undefined when its owner was shown to have none. */
+/** Whether what was found stands whatever else the credential may not see. */
+function isSettled(
+  found: ConfiguredRegistry | undefined,
+  conventional: Repository | undefined,
+  { isInstallation }: GitHub,
+): boolean {
+  // GitHub may hide a registry from a person's credential. For an owner of whom
+  // the operator says there is none, their word counts (`silenceProblem`).
+  if (found === undefined) return !isInstallation;
+  // A conventional registry that is not shown may still be there, whichever other registry was found.
+  return conventional !== undefined;
+}
+
+/** The registry that holds `repository`, or undefined when none is found, which proves nothing until the operator says that its owner has none. */
 export async function discoverRegistry(
   github: GitHub,
   repository: Repository,
@@ -290,9 +304,7 @@ export async function discoverRegistry(
     named.push(registryAt(convention.value, "forge-convention"));
   const registry = agreed(named);
   if (!registry.ok) return registry;
-  // A conventional registry that is not shown may still be there, whichever other registry was found.
-  if (registry.value !== undefined && convention.value !== undefined)
-    return registry;
+  if (isSettled(registry.value, convention.value, github)) return registry;
   const blind = await blindness(github, repository, deadlineAt);
   return blind === undefined
     ? registry

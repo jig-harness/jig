@@ -2269,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "f448e2293ed323ecd2ea55dc536449e5143ef8c8bfc774ea8b06593284040c29",
+      "specSha256": "ba6704577d80c42554b7174fa2d1900ff5e08b6a3ff1b6c7f5ab5c4bd9298ded",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The check itself is as before. Its allowed effects now also name the one act that a confirmed managed status leaves to a local run, the filing of a new issue. The operation has no model."
+      "unchangedReason": "The check's steps are as before. Its text now also names the one act that a confirmed managed status leaves to a local run, the filing of a new issue, and lets a local run with a person's own credential take the operator's statement about the owner where no registry is found; a hub's own reads never take the statement. The operation has no model."
     },
     {
       "id": "OP-ID-12",
@@ -2745,10 +2745,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ccfb562e63ebf2659f3a10c32839ea9f3e100a8e59e9c86def01906fe4f2c092",
+      "specSha256": "be16acfc5d25a366542e536de573c3e27e02dcb3984611c032857cba8023588f",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The added text lets a person's local run file one new issue, with the relations its draft names, in a repository that a hub manages. The model follows the permissions of the hub's launches, which this act neither reserves nor consumes, and it claims no issue and starts no launch. Every other local write there stays refused."
+      "unchangedReason": "The modelled publication steps are as before. The added texts let a person's local run file one new issue in a repository that a hub manages, which neither reserves nor consumes a launch's permission, and let the preflight also accept the operator's statement where no registry is found. The models take the preflight's answer as given."
     },
     {
       "id": "OP-WORK-10",
