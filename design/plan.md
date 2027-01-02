@@ -61,8 +61,9 @@ Hub's own machine.
 
 Other teams can run a hub once it can be downloaded, upgraded and taken back.
 [Releases](releases.md) designs that, with machines up to 8 weeks older than
-their hub. No hub is published before CI has proven this with a real older
-release.
+their hub and updates that an administrator starts from the hub. No hub is
+published before CI has proven the 8 weeks with a real older release. Evergreen,
+which keeps hub and machines up to date by itself, comes after that.
 
 The program after activation follows in the order that
 [post-hub-operations.md](post-hub-operations.md) sets, extending

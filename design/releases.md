@@ -118,7 +118,8 @@ protocol. **Default:** the integration runtime stays on the hub's line.
   **Default:** the hub tells its version only to somebody signed in, since a
   public answer names the faults it still has.
 - **Default:** all three lines start at `0.500.0`, clear of every version that
-  was ever published.
+  was ever published. The changelog tool gets that start as a rule of its own,
+  since from the waiting notes it would count on to `0.443.0`.
 - **Before 1.0**, a change that asks a user to act raises the middle number, as
   it does for the plugin now. **Default:** 1.0 waits until a team outside the
   project runs the hub.
@@ -131,9 +132,13 @@ What goes into a product decides, not who touched it:
 - the locked dependencies they bundle
 - Bun, and the options of the build
 
-If any of these differs from the product's last release, all its parts are
-built again under a new version. Otherwise the new list names the same files
-again, byte for byte. Tests and documents do not count.
+If any of these differs from the product's last release, the product gets a new
+version. Tests and documents do not count.
+
+**Default:** only the parts that differ are built again. The list names the file
+of every other part once more, byte for byte, and that part goes on saying the
+version it was built under. So a comparison of two lists shows what really
+changed, and an upgrade [touches only that](#what-an-upgrade-interrupts).
 
 ### Change notes name their product
 
@@ -148,10 +153,22 @@ release:
 A repository with one product keeps the short form, `release: patch`. Each
 product has a changelog of its own. A changed input without a note for its
 product fails the check, so a new version never comes without a word about it.
+A note also has a field for a change that asks the user to act, and one for a
+change after which the hub returns only from a backup. The signed list takes both
+from there.
 
 The notes that wait now are sorted once. The first changelog of each product
 opens with a short reviewed summary: what is new, what breaks and what to do.
 The full list follows.
+
+**Until the first publication no changelog gets a heading with a version.**
+Today's `release` workflow still tags every new heading whose checks passed, and
+then moves `latest` to it. **Default:** the summaries wait as one file for each
+product in a folder below `changes/`, which the release step does not read. The
+first daily release puts them into the changelogs.
+
+**Default:** notes for the hub alone are held back until the first public hub
+release, and the daily release leaves the hub out until then.
 
 ## A release
 
@@ -165,6 +182,12 @@ A release is a set of exact parts that were tested together. Its signed list
   platform, the source commit and the version of Bun that built it, and the
   date of the release that first carried these files
 - the operations `jig` offers, and the protocol version
+- whether it asks the user to act, which form the hub's database has, and whether
+  the hub can return without a backup
+
+**Default:** `jig` and a hub ignore a field of the list that they do not know,
+since a release up to 8 weeks older has to read the newest list. A change that
+none may ignore gets a new number of the format.
 
 The number of a release is not a version. It orders releases, so a machine can
 refuse an older one. What a person reads is the three versions. A hub-only
@@ -186,7 +209,7 @@ and stays.
 2. It writes the waiting notes into the changelogs and raises the numbers of
    the products they name. That commit runs the full checks, like any push to
    `main`.
-3. It builds the products that changed, on two separate runners, and compares
+3. It builds the parts that changed, on two separate runners, and compares
    the files. A difference stops the release.
 4. It signs the list, publishes the files, downloads them again and checks
    them.
@@ -197,6 +220,10 @@ and stays.
    same signed list and the same files. Today's
    [promotion rule](../plugin/README.md#release-channels) stays: 72 hours on
    `latest`, no open regression, and nothing that was withdrawn.
+
+**Default:** the daily run is off until the owner turns it on. That is the
+approval of the first publication, since the `release` environment asks nobody.
+The hub joins the daily run in the same way.
 
 ### Where the files live
 
@@ -324,6 +351,79 @@ folder carried by hand, or an old copy of a channel, says only what was known
 when it was made. **Default:** when the last successful check is more than
 14 days old, `jig` and the hub's dashboard say so. They warn and block nothing.
 
+## What an upgrade interrupts
+
+**An upgrade stops only what it replaces. No upgrade stops all work for hours,
+not even a rare one.** The commands compare the files and the form of the
+database with what is installed, and leave out every step that nothing calls for:
+
+| What changed | What is interrupted | For how long | What is skipped |
+| --- | --- | --- | --- |
+| Nothing that runs here | Nothing. The list alone is replaced | Not at all | Everything else |
+| The plugin for hub work, or `jig` | Nothing. The next agent starts from the new folder, and a running one keeps its own | Not at all | The restart of the dispatcher |
+| The dispatcher | One machine takes no new work until its last agent ends. The others work on | The rest of one run, then seconds | The hub, and the other machines |
+| The dashboard | The hub restarts, as below. [Later](#build-order) only the open pages load again | 2 minutes at most, later not at all | The database |
+| The hub or its front | New work, approvals, webhooks and pages wait. Agents work on | 2 minutes at most | The database, and the machines |
+| The hub, and the database with a way back | The same | The same 2 minutes, the change included | Waiting for machines |
+| The hub, and the database with [no way back but a backup](#changes-of-the-database) | The same, and new work is held back before it | 10 minutes at most before the 2 | Waiting for every agent |
+
+### While the hub is away
+
+**Agents work on.** A lease lasts five minutes, a machine renews it every minute
+and stops the agent 30 seconds before the end. So an agent outlives an absence of
+about three minutes. A result that is finished meanwhile waits on the machine,
+however long the hub is away. Approvals and answers wait for the hub. GitHub's
+messages are fetched from its log afterwards, or the hub reads the issues and
+pull requests again. Open pages connect again by themselves.
+
+Tests cover leases and finished results over a restart, and an open dashboard.
+None covers an agent that works through the restart to its end.
+
+**Today the absence is too long.** In one week of December six upgrades of the
+maintainers' hub took it away for 57 to 140 seconds. Most of that is the start,
+which checks the whole recovery log twice, and the log grows. Three changes keep
+it short:
+
+- **Default:** the new release checks the log while the old hub still serves, as
+  `backup` does already for a database in a file. In the stop it checks only what came since. The full
+  check runs once more after the start.
+- **Default:** before a planned stop the hub renews the leases for 15 minutes
+  instead of five. That takes a minute, and every dispatcher accepts it. The
+  price: a machine that dies in that time holds its work that much longer.
+- The change of the database is tried on a copy first, and timed.
+
+**The limit is 2 minutes from the stop to a hub that is ready.** When the trial
+on the copy and the last start say that it will take longer, the command does not
+begin, and tells a person how long it would be. When it takes longer after all,
+the command lets a start go on that makes progress, since a way back costs a
+second start. **Default:** after 8 minutes, or as soon as a check fails, it goes
+back. Both starts then still fit into the 15 minutes.
+
+### Changes of the database
+
+| Change | When it can run |
+| --- | --- |
+| Fill a new table or column from old rows | While the hub serves, after the upgrade, in small portions |
+| Add a table, a column or an index | In the short stop |
+| Remove or rename something, or give it another meaning | In the short stop of a later release, once nothing inside the way back reads it |
+
+Today every change runs in the stop, and the last one that fills a table from
+old rows does that there too.
+
+**A way back must not need a backup.** Restoring one ends every attempt that
+runs. **Default:** a release that would need it is not published. Its change
+comes in two steps: one release knows the new form and does not use it, and a
+later one does. The tables for topics came that way. On PostgreSQL every way back
+is a backup today, so `provision --schema` has to work there as well.
+
+**The exception** is a break that cannot wait, such as a security hole. A person
+starts such an upgrade. The command first says how many agents and results a
+return would end. It then holds back new work for at most 10 minutes, so that
+writes that are under way and agents that are nearly done can finish, and goes
+on. It does not wait for the others: a return would end everything done since
+the upgrade as well, so a longer wait protects little. Their patches stay on the
+machines.
+
 ## One machine
 
 ### Install
@@ -358,8 +458,8 @@ older one back. So there are two copies with two purposes:
 enrolled at a hub takes the release [its hub names](#how-a-machine-catches-up),
 never the channel's newest, which may be newer than the hub. Any other machine
 takes the newest of the channel it follows. So does an enrolled one until hubs
-can name a release, which is [built later](#build-order). The command reads the key changes,
-the withdrawals and the list of that release, and then:
+can name a release, which is [built later](#build-order). The command reads the
+key changes, the withdrawals and the list of that release, and then:
 
 1. checks the signature, and refuses a withdrawn release or a lower number
 2. downloads what changed beside the running copy, the plugin for hub work
@@ -370,9 +470,12 @@ the withdrawals and the list of that release, and then:
    again
 5. asks the agent tool to update its own copy, and says so when that fails
 
+The command asks no question, so a program can run it. An option leaves out
+step 5. Its result says whether it failed before the switch or after it.
+
 An upgrade that is cut off leaves the previous set in use. Running work keeps
-the program it started with. The dispatcher is replaced only when nothing runs
-under it.
+the program it started with. The dispatcher is replaced only when the
+release brings another one and nothing runs under it.
 
 ### Going back
 
@@ -399,6 +502,11 @@ say which form it has.
 A machine that is further behind may hold work that the new dispatcher cannot
 read. The check in step 3 finds that before anything is switched. `jig` then
 keeps the old set and tells a person which release still reads that work.
+
+**Until the journal says its form,** that check has nothing to compare.
+**Default:** when the dispatchers differ, `jig` then neither switches nor goes
+back while work waits in the journal. It shows what waits, and the person lets it go out first. That includes
+results that wait for an approval, as in today's switch.
 
 The way back has the same limit. When the kept set is too old to read the
 journal, `jig` does not switch to it and tells the person which newer release to
@@ -511,18 +619,64 @@ long the others have left. Today it says `compatible` for every machine.
 
 ### How a machine catches up
 
-The hub names the release its machines should run, which its operator chose and
-which is never newer than the hub.
+The hub names the release its machines should run, which is never newer than the
+hub. Its operator chooses it, or [evergreen](#evergreen) does.
 
-**In the first version a person runs the upgrade.** The dashboard, `jig doctor`
-and every refusal show the release and the command for that machine. The
-dispatcher takes no new work, finishes what runs and is then replaced. If the new
-set does not start or the hub refuses it, the person goes back to the set that
-`jig` kept.
+**A person runs the command on the machine.** The dashboard, `jig doctor` and
+every refusal show the release and the command. The dispatcher takes no new work,
+finishes what runs and is then replaced. If the new set does not start or the hub
+refuses it, the person goes back to the set that `jig` kept.
 
-**Later a machine does this by itself,** one machine after another, after the
-first public hub release. It returns to the kept set by itself when the new one
-fails, and reports why.
+**Or an administrator starts the update from the hub,** for one machine or for
+all in turn:
+
+- **Each machine allows this once.** Joining a hub asks for it, and the question
+  says that a person at the hub or evergreen may start an update. Without an
+  explicit yes it is off. A command on the machine changes the answer later.
+- **Only an administrator of the hub starts it,** signed in as a person. A token
+  cannot.
+- **The machine fetches the request** with the events it asks the hub for anyway.
+  The request holds the number of a release, never a program or a command. The
+  machine checks the signature, the number and the withdrawals itself.
+- **One machine goes at a time,** and the first failure stops the round. The
+  others take its new work meanwhile. **Default:** the next one follows when the
+  one before has been back and ready for 15 minutes. A machine that is away takes
+  its turn when it returns.
+- **It waits for running agents and for writes that are under way,** not for
+  results that wait for an approval. Those lie on the disk, and the new
+  dispatcher goes on with them.
+- **A busy machine is passed over.** **Default:** when one of its agents may run
+  for more than another hour, it keeps taking work and the next machine goes
+  first. After a day it gets its turn all the same.
+- **The only machine for a repository waits for a quiet moment** and takes work
+  until then. **Default:** after a day without one, the dashboard asks a person.
+- **An [updater](../GLOSSARY.md#updater) makes the switch.** It is a small service
+  of its own, because systemd ends whatever the dispatcher started together with
+  it. When the new set fails, the updater returns to the kept one and reports
+  why. It does not try that release again unless a person asks. A failure before
+  the switch, such as a broken download, does not count.
+- **The agent tool's own copy of the plugin stays as it is.**
+
+This works on Linux alone as long as the dispatcher has no service on macOS. The
+hub sends the request only to a machine that said it understands it, since a
+dispatcher refuses a whole batch of events when it does not know one of them.
+
+**An update costs a machine at most the time limit of one run.** A restart of the
+dispatcher ends its agents, so the machine takes no new work until the last one
+has finished. A release without a new dispatcher needs no restart: the next agent
+starts from the new folder. For that the dispatcher has to read the digests from
+the installation record whenever it starts an agent. Today they stand in its own
+configuration, which it reads for this only at its start.
+
+**There is no hurry.** The hub goes first and may be up to 8 weeks ahead, so the
+machines can follow over days, each at a good moment.
+
+**Two dispatchers side by side would avoid even that gap:** the new one takes new
+work while the old one finishes its own. Today four things forbid it. A lock lets
+only one run, and a new process makes the hub refuse the leases of the one
+before. Both would share the journal and the accounts' limits, and systemd ends
+everything in the unit together. It is right and large, and it helps most where
+there is only one machine, so it comes [later](#build-order).
 
 A machine that was off for months installs the named release in one step. It does
 not walk through the releases in between, unless
@@ -562,28 +716,85 @@ Two checks in CI hold this:
 release.** The plugin and `jig` may be published before that.
 
 A break that cannot be avoided, for example to close a security hole, withdraws
-the affected releases. The machines are then upgraded in a planned pause or along
-a [signed transition](#what-stays-of-the-signed-transitions).
+the affected releases. The machines are then upgraded along a
+[signed transition](#what-stays-of-the-signed-transitions) or in a planned pause.
+Agents get [10 minutes](#changes-of-the-database) to finish before the pause, and
+each machine works again as soon as it has the new release.
 
 ## The hub itself
 
 ### Upgrade
 
-One command on the hub's machine:
+One command on the hub's machine does only the steps that the release
+[calls for](#what-an-upgrade-interrupts):
 
-1. downloads and checks the release, and says what it will do to the database
-   and whether there is a way back
-2. stops giving out work, lets the machines finish and hand in their results,
-   and shows what still waits, so that a person can go on without it
-3. takes a backup
-4. stops the hub, brings the database forward and switches the programs
-5. starts the new hub, and checks that it is ready and is the release it
-   should be
-6. gives out work again, or goes back when a check fails
+1. While the hub serves, it downloads and checks the release, takes a backup and
+   tries the change of the database and the start on a copy. It then says what
+   will be interrupted, for how long, and whether there is a way back.
+2. It lets the hub renew the leases for longer, and stops giving out work.
+3. It stops the hub, brings the database forward, switches the programs and
+   starts the new hub.
+4. It checks that the hub is ready and is the release it should be.
+5. The hub gives out work again, or the command goes back when a check failed.
+
+`backup` copies a database in a file while the hub serves. On PostgreSQL the
+server's own tools do, and the command has to call them. What is written between
+the backup and the switch is not lost: every decision also stands in the
+recovery log, which a restore replays.
 
 Parts of this exist as private steps on the maintainers' hosts: backup, switch,
 check and way back. **Default:** their general form moves into Jig, and those
 hosts then use the command like everybody else.
+
+### Evergreen
+
+[Evergreen](../GLOSSARY.md#evergreen) keeps a hub and its machines on the newest
+release of a channel, without anybody starting the updates. It comes after the
+first public hub release.
+
+- **One setting at the hub:** off, `stable` or `latest`. It is off unless
+  somebody chooses, and we suggest `stable`.
+- **The hub goes first,** and names a release to its machines only once it runs
+  well. They follow the hub, never the channel, so none gets ahead of it.
+- **The machines take the path of an update started by a person,** under the same
+  consent. One that declined stays behind. The dashboard shows it with the
+  command and what is left of its 8 weeks.
+- **The hub takes a backup each time** and returns by itself when its check
+  fails.
+- **It stops and asks a person** when the way back needs a backup or the release
+  asks the user to act. So evergreen itself never restores a backup.
+- **A time window** can limit when updates start.
+
+**Default,** for the rest:
+
+- **A release waits for a day** after the hub first saw it, by the hub's own
+  clock. Somebody can then still notice a bad one. A person may start it earlier.
+- **The hub runs well** once it has done so for an hour.
+- **A release that failed is skipped,** on the hub and on the machines. The next
+  one is tried.
+- **It never goes to a lower number by itself,** and it pauses during a
+  [signed transition](#what-stays-of-the-signed-transitions).
+
+**A withdrawal of the running release** stops new work on every machine that has
+it, as [always](#withdrawing-a-release), and the dashboard says so at the top.
+Evergreen takes the next release of its channel under the rules above. A person
+can start that at once, or go back to the kept set. **Default:** the maintainers
+therefore publish a withdrawal together with a release that replaces the
+withdrawn one, which may name earlier parts.
+
+**What evergreen makes worse:**
+
+- **A hostile hub or administrator** can choose when a machine that allowed it
+  updates, hold it back, and make it restart once for each release. It can also
+  ignore the day. It cannot send a program, nor a release that is unsigned, lower
+  or withdrawn. Since a hub gives out the work anyway, this adds little.
+- **A stolen main key becomes much more dangerous.** Without evergreen a forged
+  release waits for a person at each hub. With it, the release reaches every
+  evergreen hub and the machines that allow it within days, and runs with the
+  accounts there. The thief also has to move a channel, but the key for that lies
+  in the same `release` environment. The day helps only if somebody looks, so the
+  maintainers get a message for each release that appears. A
+  [key change](#two-keys) then stops it.
 
 ### Going back, and where the database ends it
 
@@ -599,8 +810,9 @@ notes.
   the only way back. The older release replays later decisions from the recovery
   log as far as it understands them. Where it does not, the hub goes forward
   with a repaired release.
-- **PostgreSQL:** `provision --schema` is refused. A `pg_dump` from before the
-  upgrade is always the way back over such a change, under the same limit.
+- **PostgreSQL:** `provision --schema` is refused today. Until it works there, a
+  `pg_dump` from before the upgrade is the way back over such a change, under the
+  same limit.
 
 Restoring a backup [ends all earlier attempts](#what-happens-to-the-machines-work).
 
@@ -624,6 +836,18 @@ with every hub release, from the first public one on, and is upgraded and taken
 back by the same commands. Without it a published hub could serve only one
 machine, and the 8 weeks would have little use. The install from a clone on one
 machine, which ADR-0038 allows, does not wait for the image.
+
+**The hub never replaces itself, in a container or without one.** A right over
+the container service is a right over the whole machine, and the installed
+programs belong to root. So a person runs the command, and for evergreen an
+updater on the hub's machine does, as a service outside the hub. It asks the hub
+for nothing but the number of a release, and checks the signature, the number and
+the withdrawals with its own copy of the keys. It is one more service with rights
+over the machine, so it is installed only with evergreen.
+
+Where somebody else runs the containers, as in a cluster, there is no updater.
+The hub shows the release, the operator's own tool changes the image, and
+evergreen covers the machines alone.
 
 ## How the pause ends
 
@@ -658,27 +882,35 @@ until such a case exists.
 
 ## Build order
 
-One pull request for each line. Nothing in the first list publishes anything;
-the first publication is a decision of the owner after it.
+One pull request for each line. Nothing in the first list publishes a release;
+the first publication is a decision of the owner after it, made by
+[turning on the daily run](#early-releases-every-day-one-stable-release-a-week).
 
 **First: the plugin and `jig`, ready to publish**
 
 1. The decision records and this design.
 2. The changelog tool learns several products
-   ([#233](https://github.com/jig-harness/jig/issues/233)), and the boundary
-   map moves the dispatcher.
+   ([#233](https://github.com/jig-harness/jig/issues/233)), starts them at
+   `0.500.0` and holds back the hub's notes. The boundary map moves the
+   dispatcher.
 3. Every part says its version and commit. The signed list gets its new format,
    the inputs of each product are defined, and the plugin says which operations
    it needs.
 4. CI compares the hub's messages with those of released versions.
-5. The waiting notes are sorted, and the summaries written.
-6. CI builds and signs every part with a throwaway key, without publishing.
-   Two runners have to give the same files.
+5. The waiting notes are sorted, and the summaries written, outside the
+   changelogs.
+6. CI builds and signs every part with a throwaway key, without releasing them.
+   Two runners have to give the same files. Anybody signed in to GitHub can
+   fetch these builds, as with every public repository. No installation trusts
+   the key, so none takes them for a release.
 7. `jig` downloads, upgrades and goes back. It keeps its own plugin for hub
    work, takes a release number, follows key changes and reads withdrawals. The
    install command no longer needs a clone ([#626](https://github.com/jig-harness/jig/issues/626)).
-8. The daily release and the weekly promotion, rehearsed on a test channel,
-   with one withdrawal and one key change.
+8. The daily release and the weekly promotion, rehearsed with a throwaway key on
+   a test channel. Before the merge that covers a release, a promotion, a
+   withdrawal without its approval, and a key change. The environments accept
+   only `main`, so the real approval of a withdrawal is rehearsed after the
+   merge, while the daily run is still off.
 
 **Then: the first public hub release**
 
@@ -693,16 +925,24 @@ the first publication is a decision of the owner after it.
 5. CI runs real older releases against each new hub.
 6. The hub names a release, and `jig upgrade` takes it. The dashboard shows each
    machine's, and the command to run.
-7. The container image, built, signed and tested with several machines.
-8. Upgrade, way back and removal of a hub, as commands, with and without the
-   container.
-9. The first public hub release, once all of these are proven.
+7. An administrator starts an update from the hub: the machine's consent, the
+   request, the updater with its way back, and the order of the machines.
+8. A short restart: the log is checked before the stop, leases last longer over a
+   planned one, and the database goes back on PostgreSQL too.
+9. The container image, built, signed and tested with several machines.
+10. Upgrade, way back and removal of a hub, as commands, with and without the
+    container. CI upgrades a hub while agents work on two machines, once with a
+    check that fails, on SQLite and on PostgreSQL. No attempt may end, and the hub
+    is ready within 2 minutes, with a recovery log as large as the largest we run.
+11. The first public hub release, once all of these are proven.
 
 **After it**
 
-1. Machines upgrade themselves.
+1. Evergreen, on the parts of an update that is started from the hub.
 2. The maintainers' hosts move to published builds.
-3. Homebrew and Windows.
+3. The dashboard changes without a restart of the hub.
+4. Two dispatchers side by side during an update.
+5. Homebrew and Windows.
 
 Issues [#3569](https://github.com/jig-harness/jig/issues/3569),
 [#3572](https://github.com/jig-harness/jig/issues/3572) and
@@ -711,15 +951,16 @@ for the hub's first activation. What they still ask for moves into these steps.
 
 Done when a person on a clean machine installs `jig` with one command, upgrades
 and goes back, and when a hub from a published release has taken an upgrade
-while a machine of an older release worked on, without losing a result.
+within 2 minutes while the agents of an older release worked on, without losing
+an attempt or a result.
 
 ## Open questions
 
 - **An urgent fix.** The promotion rule asks for 72 hours on `latest`. May a
   person shorten that for a security fix, and what has to be shown instead?
-- **Consent, for machines that upgrade by themselves.** Does the owner of each
-  machine allow it once, or does joining a hub imply it? Nothing before that
-  step depends on the answer.
+- **A second proof for evergreen.** Should it also demand GitHub's
+  [build record](../GLOSSARY.md#build-record) for each file? A copied key alone
+  would then not be enough. `jig` would have to check the record by itself.
 - **Identical builds on two machines.** One machine gives the same files twice.
   Two have not been compared, above all for macOS.
 - **The container image in the signed list:** named there by its digest, or
@@ -736,7 +977,9 @@ while a machine of an older release worked on, without losing a result.
 
 ## Review
 
-Reviewed on 2027-01-02 by an independent reader with fresh context.
+Reviewed on 2027-01-02 by an independent reader with fresh context, apart from
+updates that are started from the hub, evergreen, and what an upgrade interrupts.
+Those need a review before they are built.
 
 Not checked: whether two machines build identical files, whether a macOS program
 built on Linux starts on a Mac, how the agent tools behave when a channel

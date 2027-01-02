@@ -3210,6 +3210,14 @@ make, use the entry's term instead.
   file that names releases nobody should install or run any more, and why. It
   reaches every *release channel* at once
   ([design](design/releases.md#withdrawing-a-release)).
+- <a id="evergreen"></a>**Evergreen** (planned) — a setting of a *hub* that
+  keeps the hub and the machines that allow it on the newest release of one
+  *release channel*, without anybody starting the updates
+  ([design](design/releases.md#evergreen)).
+- <a id="updater"></a>**Updater** (planned) — a small service beside the
+  *dispatcher* or the *hub* that replaces its programs with a signed release and
+  returns to the previous ones when the new ones fail
+  ([design](design/releases.md#how-a-machine-catches-up)).
 - <a id="build-record"></a>**Build record** — a signed statement that GitHub
   keeps about a file, naming the workflow and the commit that built it. GitHub
   calls it an artifact attestation. It is *provenance* for a file that no

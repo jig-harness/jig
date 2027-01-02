@@ -1,10 +1,10 @@
 ---
 title: "ADR-0040: A hub works with machines up to 8 weeks older"
 type: adr
-status: approved
+status: amended
 description: "The plugin, jig and the dispatcher on one machine match a signed release exactly; between machines the protocol decides: a hub works with every machine whose release is at most 8 weeks older, upgrades first, accepts released builds by their signature, and is published only after CI has proven this with a real older release"
 lifecycle: permanent
-version: "1.0"
+version: "1.1"
 last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2027-01-02
@@ -21,7 +21,7 @@ tags: [adr, hub, protocol, release, compatibility, upgrade]
 
 # ADR-0040: A hub works with machines up to 8 weeks older
 
-**Status:** Approved · **Date:** 2027-01-02 · **Deciders:** Jig's owner
+**Status:** Amended · **Date:** 2027-01-02 · **Deciders:** Jig's owner
 
 ## Context
 
@@ -160,3 +160,29 @@ Mostly checkable: one CI check compares the contract with that of each release
 inside the 8 weeks, and others run real older releases against the new hub and
 read their files. Whether a field that kept its form changed its meaning is for
 the run with older releases and for review.
+
+## Amendments
+
+### 2027-01-02 · Updates started from the hub, and evergreen (v1.1)
+
+Touches the Decision's "An enrolled machine upgrades to the release its hub
+names" and the Costs' "A hub's upgrade therefore lets the machines hand in their
+results first". Ending all work for an upgrade is not acceptable, even rarely.
+
+**How a machine gets there.** A person runs the command on the machine, or an
+administrator starts the update from the hub, if the machine's owner has allowed
+that. This is ready before the first public hub release. After it comes
+evergreen, a setting that keeps the hub and the machines that allow it on the
+newest release of `stable` or `latest`. The hub still goes first, and a machine
+still never gets ahead of it. A machine that did not allow it stays behind and
+keeps its 8 weeks.
+
+**An upgrade stops only what it replaces.** A hub's upgrade no longer waits for
+its machines. Their agents work on while the hub is away, for at most 2 minutes.
+A release has a way back that needs no backup, apart from a break that cannot
+wait, which a person starts. Machines are replaced one at a time, and the others
+take the work meanwhile.
+
+Evergreen raises the price of a stolen signing key: a forged release would no
+longer wait for a person. [The design](../../design/releases.md#evergreen) says
+what limits this and what stays open.

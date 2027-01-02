@@ -138,7 +138,9 @@ A Hub update leaves the repository's `jig.reconciled` unchanged.
 
 Default to operator approval. An operator may preauthorize compatible
 steps by installation, scope, maintenance window, maximum unavailable
-hosts and expiry. Discovery alone grants no permission. Rehearse the same
+hosts and expiry. Discovery alone grants no permission.
+[Evergreen](releases.md#evergreen) is no such permission: it covers only upgrades
+that need no signed transition, and pauses while one is under way. Rehearse the same
 digests in isolated staging under load, then update one eligible production
 host first where capacity permits. Check the results before each further
 batch. With one host, announce the local pause if work cannot move.
