@@ -74,7 +74,7 @@ export interface TagPlan {
   /** The integration branch, and the revision of it that was read. */
   branch: string;
   ref: string;
-  tagPrefix: string;
+  tagPrefix: string | null;
   /** The newest `<tagPrefix>x.y.z` tag on origin; only newer releases can be tagged automatically. */
   newestTag: string | null;
   /** Null when no version was owed a tag, so none were read. */

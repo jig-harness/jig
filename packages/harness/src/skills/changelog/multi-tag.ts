@@ -166,7 +166,7 @@ export function planMultiTags(
     configured: true,
     branch,
     ref,
-    tagPrefix: resolved.tagPrefix,
+    tagPrefix: null,
     newestTag: null,
     requiredChecks: required
       ? {

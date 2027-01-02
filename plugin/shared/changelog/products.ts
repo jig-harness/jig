@@ -47,7 +47,6 @@ const PRODUCT_KEYS = [
 export const SINGLE_PRODUCT_ONLY_KEYS = [
   "file",
   "version",
-  "first_version",
   "release_paths",
   "note_paths",
   "placeholders",
@@ -108,10 +107,7 @@ export interface ProductParseHelpers {
 }
 
 /** Validate an optional `first_version` field (plain major.minor.patch). */
-export function parseFirstVersion(
-  field: string,
-  value: unknown,
-): string | null {
+function parseFirstVersion(field: string, value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string" || !PLAIN_VERSION.test(value))
     throw new ChangelogError(
@@ -254,11 +250,18 @@ export function resolveProducts(
   read: FileReader,
 ): ResolvedProduct[] {
   const products = config.products ?? [];
+  const allChangelogs = new Set<string>();
+  const allVersionFiles = new Set<string>();
+  const seenRecords = new Set<string>();
   const allWritten = new Set<string>();
   for (const p of products) {
+    allChangelogs.add(p.file);
     allWritten.add(p.file);
     if (p.version.kind === "files")
-      for (const vf of p.version.files) allWritten.add(vf.path);
+      for (const vf of p.version.files) {
+        allVersionFiles.add(vf.path);
+        allWritten.add(vf.path);
+      }
     if (p.consumerActionsRecord !== null)
       allWritten.add(p.consumerActionsRecord);
   }
@@ -281,19 +284,21 @@ export function resolveProducts(
         `${at}.consumer_actions_record is only supported with keep-a-changelog`,
       );
     const rec = p.consumerActionsRecord;
-    if (
-      rec !== null &&
-      (rec === p.file ||
-        (p.version.kind === "files" &&
-          p.version.files.some((vf) => vf.path === rec)) ||
+    if (rec !== null) {
+      if (
+        allChangelogs.has(rec) ||
+        allVersionFiles.has(rec) ||
+        seenRecords.has(rec) ||
         rec === OVERLAY_RELPATH ||
         rec === ".git" ||
         rec.startsWith(".git/") ||
-        posix.dirname(rec) === config.notesDir)
-    )
-      throw new ChangelogError(
-        `${at}.consumer_actions_record: ${rec} collides with a changelog, version file, configuration, or notes directory`,
-      );
+        posix.dirname(rec) === config.notesDir
+      )
+        throw new ChangelogError(
+          `${at}.consumer_actions_record: ${rec} collides with a changelog, version file, another product's record, configuration, or notes directory`,
+        );
+      seenRecords.add(rec);
+    }
     for (const { files } of p.placeholders)
       for (const pattern of files) {
         const glob = new Bun.Glob(pattern);

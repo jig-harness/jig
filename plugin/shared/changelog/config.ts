@@ -8,7 +8,6 @@ import {
   type ProductConfig,
   type ResolvedProduct,
   SINGLE_PRODUCT_ONLY_KEYS,
-  parseFirstVersion,
   parseProductsSection,
   resolveProducts,
 } from "./products.ts";
@@ -76,8 +75,6 @@ export interface ChangelogConfig {
   consumerActions: boolean;
   /** Where the release step derives the consumer-actions record; null: no record. */
   consumerActionsRecord: string | null;
-  /** Optional first release version floor (single-product mode); omitted when unset. */
-  firstVersion?: string;
   /** Multi-product configurations when `changelog.products` is set; omitted in single-product mode. */
   products?: ProductConfig[];
 }
@@ -88,7 +85,6 @@ export const FIELDS = [
   "format",
   "notes_dir",
   "version",
-  "first_version",
   "products",
   "release_paths",
   "note_paths",
@@ -373,11 +369,16 @@ function flag(field: string, value: unknown, fallback: boolean): boolean {
 
 /** Refuses a key of the section that is not one of its fields. */
 function refuseUnknownKeys(section: Record<string, unknown>): void {
-  const known = [...FIELDS.filter((f) => !f.startsWith("release.")), "release"];
+  const singleProduct =
+    section.file !== undefined && section.products === undefined;
+  const listed = singleProduct
+    ? FIELDS.filter((f) => f !== "products")
+    : FIELDS;
+  const known = [...listed.filter((f) => !f.startsWith("release.")), "release"];
   for (const key of Object.keys(section))
     if (!known.includes(key))
       throw new ChangelogError(
-        `changelog.${key} is not a changelog field (${FIELDS.join(", ")})`,
+        `changelog.${key} is not a changelog field (${listed.join(", ")})`,
       );
 }
 
@@ -473,10 +474,6 @@ export function parseChangelogSection(
       products,
     };
   }
-  const firstVersion = parseFirstVersion(
-    "changelog.first_version",
-    section.first_version,
-  );
   const config: ChangelogConfig = {
     file: "",
     format,
@@ -502,7 +499,6 @@ export function parseChangelogSection(
     release,
     consumerActions,
     consumerActionsRecord: recordSetting(section.consumer_actions_record),
-    ...(firstVersion !== null ? { firstVersion } : {}),
   };
   if (section.file === undefined) return null;
   config.file = place("changelog.file", section.file, "file");
@@ -628,7 +624,6 @@ export function changes(
     before.consumerActionsRecord,
     after.consumerActionsRecord,
   );
-  compare("first_version", before.firstVersion, after.firstVersion);
   compare("products", before.products, after.products);
   return out;
 }

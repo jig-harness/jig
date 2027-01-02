@@ -1,6 +1,6 @@
 ---
 name: changelog
-description: "Manage change notes and changelog releases (write, check, lint, convert, status, setup). Use only where .config/jig.yaml configures changelog, except setup."
+description: "Manage change notes and changelog releases (write, check, lint, convert, status, setup). Use only where .config/jig.yaml sets changelog.file, except setup."
 argument-hint: "[note | check | lint | status | convert | setup]"
 allowed-tools: "Read Write Edit Grep Glob Bash(bun *) Bash(git *)"
 ---
@@ -451,7 +451,7 @@ on the branch that adds it.
 
 The `changelog:` section of the repository's own `.config/jig.yaml`; every field
 is documented, with its default, in the
-[configuration reference](../../CONFIGURATION.md#changelog). `file` (one product) or `products` (several products, each with `file`, `tag_prefix`, optional `version`, `first_version`, `held`, `release_paths`, `exclude_paths`, `placeholders` and `consumer_actions_record`) turns the skill on. Besides those: `format`, `notes_dir`, `version`, `first_version`, `release_paths`, `note_paths`, `placeholders`, `after_version`, `unreleased`, `authors`, `tag_prefix`, `release.push` / `release.branch`, `release.rerun_failed_gates`, `consumer_actions` and `consumer_actions_record`. The integration
+[configuration reference](../../CONFIGURATION.md#changelog). `file` (one product) or `products` (several products, each with `file`, `tag_prefix`, optional `version`, `first_version`, `held`, `release_paths`, `exclude_paths`, `placeholders` and `consumer_actions_record`) turns the skill on. Besides those: `format`, `notes_dir`, `version`, `release_paths`, `note_paths`, `placeholders`, `after_version`, `unreleased`, `authors`, `tag_prefix`, `release.push` / `release.branch`, `release.rerun_failed_gates`, `consumer_actions` and `consumer_actions_record`. The integration
 branch is `repository.base_branch`, else the hosting service's default branch.
 Outside the section, `tag.ts` and `status.ts` read `ci.required_checks`, the
 checks a releasing commit must pass before its tag, from the integration

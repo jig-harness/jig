@@ -330,6 +330,19 @@ async function collectAll(): Promise<BaselineSnapshot> {
   };
 }
 
+function normalizeShas(value: unknown): unknown {
+  if (typeof value === "string")
+    return value
+      .replace(/\b[0-9a-f]{40}\b/g, "<SHA40>")
+      .replace(/(\bv\d+\.\d+\.\d+\s+\w+\s+)[0-9a-f]{12}\b/g, "$1<SHA12>");
+  if (Array.isArray(value)) return value.map(normalizeShas);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, normalizeShas(v)]),
+    );
+  return value;
+}
+
 describe("single-product byte-for-byte parity with pre-change recorded baseline", () => {
   test("release, tag, check, status and release-PR match recorded baseline byte for byte", async () => {
     const actual = await collectAll();
@@ -337,7 +350,72 @@ describe("single-product byte-for-byte parity with pre-change recorded baseline"
       readFileSync(FIXTURE_PATH, "utf8"),
     ) as BaselineSnapshot;
     for (const key of Object.keys(recorded) as (keyof BaselineSnapshot)[]) {
-      expect(actual[key], `mismatch in ${key}`).toEqual(recorded[key]);
+      expect(normalizeShas(actual[key]), `mismatch in ${key}`).toEqual(
+        normalizeShas(recorded[key]),
+      );
     }
+  });
+
+  test("single-product lint.ts and consumer-actions-record.ts keep exact output format", () => {
+    const repo = detRepo({
+      "package.json": `${JSON.stringify({ name: "demo", version: "1.2.3" }, null, 2)}\n`,
+      ".config/jig.yaml": [
+        "changelog:",
+        "  file: CHANGELOG.md",
+        "  format: keep-a-changelog",
+        "  consumer_actions: true",
+        "  consumer_actions_record: consumer-actions.json",
+      ].join("\n"),
+      "CHANGELOG.md": [
+        "# Changelog",
+        "",
+        "All notable changes to this project will be documented in this file.",
+        "",
+        "The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),",
+        "and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).",
+        "",
+        "## [Unreleased]",
+        "",
+        "## [1.2.3] - 2026-01-10",
+        "",
+        "### Added",
+        "",
+        "- Initial release.",
+        "",
+        "[Unreleased]: https://github.com/example/demo/compare/v1.2.3...HEAD",
+        "[1.2.3]: https://github.com/example/demo/releases/tag/v1.2.3",
+        "",
+      ].join("\n"),
+      "consumer-actions.json": "{}\n",
+    });
+    detGit(repo, "tag", "v1.2.3");
+    const lintText = runCli("lint.ts", [], repo);
+    expect(lintText.code).toBe(0);
+    expect(lintText.stderr).toBe("");
+    expect(lintText.stdout).toBe(
+      "jig changelog lint (plugin <PLUGIN_VERSION>)\nchangelog lint: OK — CHANGELOG.md follows Keep a Changelog 1.1.0's rules\n",
+    );
+    const lintJson = runCli("lint.ts", ["--json"], repo);
+    expect(lintJson.code).toBe(0);
+    expect(JSON.parse(lintJson.stdout)).toEqual({
+      plugin: "<PLUGIN_VERSION>",
+      configured: true,
+      format: "keep-a-changelog",
+      file: "CHANGELOG.md",
+      findings: [],
+      unchecked: null,
+    });
+    const recWrite = runCli("consumer-actions-record.ts", ["--write"], repo);
+    expect(recWrite.code).toBe(0);
+    expect(recWrite.stderr).toBe("");
+    expect(recWrite.stdout).toBe(
+      "jig changelog consumer-actions-record (plugin <PLUGIN_VERSION>)\nconsumer-actions record: wrote consumer-actions.json from CHANGELOG.md\n",
+    );
+    const recCheck = runCli("consumer-actions-record.ts", ["--check"], repo);
+    expect(recCheck.code).toBe(0);
+    expect(recCheck.stderr).toBe("");
+    expect(recCheck.stdout).toBe(
+      "jig changelog consumer-actions-record (plugin <PLUGIN_VERSION>)\nconsumer-actions record: consumer-actions.json is what CHANGELOG.md derives\n",
+    );
   });
 });

@@ -541,6 +541,42 @@ function utf8(content: Buffer): string | null {
   }
 }
 
+function linesBeyondVersions(
+  reproduced: string,
+  branch: string,
+  versions: readonly { previous: string; version: string }[],
+): string[] {
+  if (versions.length <= 1) {
+    const only = versions[0];
+    return linesBeyondVersion(
+      reproduced,
+      branch,
+      only?.previous ?? "",
+      only?.version ?? "",
+    );
+  }
+  const a = reproduced.split("\n");
+  const b = branch.split("\n");
+  const applyAll = (line: string) =>
+    versions.reduce(
+      (cur, pair) => withVersion(cur, pair.previous, pair.version),
+      line,
+    );
+  if (a.length !== b.length) return changedLines(a.map(applyAll), b);
+  return a.flatMap((line, i) => {
+    const theirs = b[i] as string;
+    if (
+      theirs === line ||
+      theirs === applyAll(line) ||
+      versions.some(
+        (pair) => theirs === withVersion(line, pair.previous, pair.version),
+      )
+    )
+      return [];
+    return [`- ${line}`, `+ ${theirs}`];
+  });
+}
+
 /**
  * Why a file that differs from the reproduction, byte for byte, fails the
  * release pull request; empty when it may differ.
@@ -554,6 +590,7 @@ export function difference(
     afterVersion: boolean;
     previous: string;
     version: string;
+    versions?: { previous: string; version: string }[];
   },
 ): string[] {
   const rerun = "re-running the release step on its merge base";
@@ -567,18 +604,20 @@ export function difference(
     ];
   if (!how.afterVersion)
     return [`${path}: changed, which ${rerun} does not change`];
+  const pairs =
+    how.versions && how.versions.length > 0
+      ? how.versions
+      : [{ previous: how.previous, version: how.version }];
+  const label = pairs
+    .map((p) => `${p.previous} becoming ${p.version}`)
+    .join(", ");
   const ourText = utf8(ours);
   const theirText = utf8(theirs);
   if (ourText === null || theirText === null)
     return [
-      `${path}: changed, and is not UTF-8 text, so it cannot differ only by ${how.previous} becoming ${how.version} in its lines`,
+      `${path}: changed, and is not UTF-8 text, so it cannot differ only by ${label} in its lines`,
     ];
-  const beyond = linesBeyondVersion(
-    ourText,
-    theirText,
-    how.previous,
-    how.version,
-  );
+  const beyond = linesBeyondVersions(ourText, theirText, pairs);
   if (!beyond.length) return [];
   const shown = beyond.slice(0, SHOWN_LINES).join("\n    ");
   const more =
@@ -586,6 +625,6 @@ export function difference(
       ? `\n    and ${beyond.length - SHOWN_LINES} more`
       : "";
   return [
-    `${path}: changed beyond ${how.previous} becoming ${how.version} in its lines, the only change after_version may make:\n    ${shown}${more}`,
+    `${path}: changed beyond ${label} in its lines, the only change after_version may make:\n    ${shown}${more}`,
   ];
 }

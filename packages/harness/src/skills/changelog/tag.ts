@@ -89,7 +89,6 @@ import {
   settleMultiPlan,
 } from "./multi-tag.ts";
 import {
-  type CheckVerdict,
   commitChecksReader,
   describeTagEntry,
   entryFor,
@@ -98,13 +97,10 @@ import {
   originTags,
   owedVersions,
   type PlanSources,
-  type ReadyTag,
   releasingCommits,
   requiredChecksFor,
   settleEntries,
-  type TagEntry,
   type TagPlan,
-  type TagState,
 } from "./tag-plan.ts";
 import {
   fileAt,
@@ -113,19 +109,7 @@ import {
 
 type Env = Record<string, string | undefined>;
 
-export {
-  type CheckVerdict,
-  judgeCheck,
-  newestTag,
-  originTags,
-  owedVersions,
-  type PlanSources,
-  type ReadyTag,
-  releasingCommits,
-  type TagEntry,
-  type TagPlan,
-  type TagState,
-};
+export { judgeCheck, newestTag, type PlanSources, type TagPlan };
 
 /** Refuse a shallow clone, whose history does not reach the releasing commits. */
 function refuseShallow(root: string): void {

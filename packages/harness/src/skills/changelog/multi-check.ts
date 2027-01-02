@@ -33,18 +33,34 @@ import {
   type ResolvedProduct,
 } from "../../../../../plugin/shared/changelog/products.ts";
 import { versionIn } from "../../../../../plugin/shared/changelog/versions.ts";
+import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { ok } from "../../../../../plugin/shared/outcome.ts";
 import { currentIso } from "../../../../../plugin/shared/time.ts";
-import { creditRefusals } from "../../shared/changelog/common-changelog.ts";
-import { originLinks } from "../../shared/changelog/history.ts";
+import {
+  creditRefusals,
+  isBreaking,
+} from "../../shared/changelog/common-changelog.ts";
+import {
+  authorsIn,
+  creditOf,
+  isBot,
+  originLinks,
+} from "../../shared/changelog/history.ts";
 import {
   addsUnreleased,
   type Branch,
   type CheckResult,
   correctedUnreleasedFor,
   editedNoticesFor,
+  paths,
   readBranch,
 } from "./check-branch.ts";
+import { currentVersion } from "../../../../../plugin/shared/changelog/versions.ts";
+import {
+  readGit,
+  tagsOf,
+  tryGit,
+} from "../../../../../plugin/shared/changelog/notes-dir.ts";
 import { releasedIds } from "./consumer-actions-record.ts";
 import { releaseMultiWithoutAfterVersion } from "./multi-release.ts";
 import {
@@ -142,11 +158,103 @@ function productPathFindings(
   return findings;
 }
 
+function productVersionAtBase(
+  product: ResolvedProduct,
+  branch: Branch,
+): string | null {
+  try {
+    return currentVersion(product.version, {
+      read: branch.atBase,
+      changelog: branch.atBase(product.changelog) ?? "",
+      format: product.format,
+      tagPrefix: product.tagPrefix,
+      tags: () => tagsOf(product.root),
+    });
+  } catch (err) {
+    swallow(err, "unreadable product version at base");
+    return null;
+  }
+}
+
+function productNoticesAtBase(
+  root: string,
+  notesDir: string,
+  product: ResolvedProduct,
+  productNames: string[],
+  base: string,
+): string[] {
+  const listing = tryGit(root, [
+    "ls-tree",
+    "--name-only",
+    "-z",
+    base,
+    `${notesDir}/`,
+  ]);
+  return paths(listing ?? "").flatMap((file) => {
+    if (!isNoteFile(notesDir, file)) return [];
+    const text = readGit(root, ["show", `${base}:${file}`]);
+    const parsed = parseNote(file, text, product.format, {
+      products: productNames,
+    }).note;
+    return parsed?.lead && parsed.products?.[product.name] !== undefined
+      ? [file]
+      : [];
+  });
+}
+
+function productCreditFindings(
+  product: ResolvedProduct,
+  productNames: string[],
+  branch: Branch,
+  notes: { file: string; note: ChangeNote }[],
+  base: string,
+  squashAuthor: string | null,
+): string[] {
+  if (!product.format.credits) return [];
+  const preStable =
+    productVersionAtBase(product, branch)?.startsWith("0.") === true;
+  const waiting = productNoticesAtBase(
+    product.root,
+    product.notes,
+    product,
+    productNames,
+    base,
+  );
+  return notes.flatMap(({ file, note }) => {
+    const findings: string[] = [];
+    const bump = note.products?.[product.name] ?? null;
+    const breaking = [...note.sections.values()].flat().some(isBreaking);
+    const enough = bump === "major" || (preStable && bump === "minor");
+    if (breaking && !enough)
+      findings.push(
+        `${file}: a **Breaking:** entry for \`${product.name}\` needs \`${product.name}: major\`${preStable ? " (or minor before 1.0.0)" : ""}, but the note asks for ${bump ?? "no release"}`,
+      );
+    const others = waiting.filter((other) => other !== file);
+    if (note.lead && others.length)
+      findings.push(
+        `${file}: a release of \`${product.name}\` has one notice, and ${others.join(", ")} waiting on the base already has a summary: put this one's point in an entry`,
+      );
+    if (product.product.authors && note.authors === null) {
+      const names = authorsIn(product.root, `${branch.mergeBase}..HEAD`, file);
+      const squashedBot =
+        Boolean(squashAuthor && isBot(squashAuthor)) &&
+        (branch.atBase(file) === null ||
+          !creditOf(product.root, file, branch.mergeBase).authors.length);
+      if ((names.length && names.every(isBot)) || squashedBot)
+        findings.push(
+          `${file}: every commit that wrote it is by a bot, and a release credits people only: name them with \`authors:\` in the note's front matter`,
+        );
+    }
+    return findings;
+  });
+}
+
 export function checkMultiNotes(
   resolved: Resolved,
   context: {
     base: string | null;
     releases: string | null;
+    squashAuthor?: string | null;
   },
 ): CheckResult {
   const products = resolved.products ?? [];
@@ -227,6 +335,14 @@ export function checkMultiNotes(
       ...productVersionFindings(product, branch),
       ...productChangelogFindings(product, branch),
       ...productPathFindings(product, branch, branchParsedNotes),
+      ...productCreditFindings(
+        product,
+        productNames,
+        branch,
+        notesForProduct,
+        context.base,
+        context.squashAuthor ?? null,
+      ),
       ...branchRules(
         notesForProduct.map(({ note }) => noteEntries(note)),
         {
@@ -356,9 +472,10 @@ function reproduceMulti(
   const candidates = candidatePaths(root, tree.dir, mergeBase);
   const ourIndex = indexed(tree.dir);
   const theirIndex = indexed(root);
-  const firstReleased = Object.values(result.products).find(
-    (p) => p.version !== null,
+  const releasedPairs = Object.values(result.products).flatMap((p) =>
+    p.version !== null ? [{ previous: p.previous, version: p.version }] : [],
   );
+  const firstReleased = releasedPairs[0];
   const findings = candidates.flatMap((path) => {
     const ours = entryOf(tree.dir, path, ourIndex);
     const theirs = entryOf(root, path, theirIndex);
@@ -377,6 +494,7 @@ function reproduceMulti(
       afterVersion: config.afterVersion !== null,
       previous: firstReleased?.previous ?? "",
       version: firstReleased?.version ?? "",
+      versions: releasedPairs,
     });
   });
 

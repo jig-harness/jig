@@ -26,13 +26,11 @@ import {
   type Bump,
   nextVersion,
 } from "../../../../../plugin/shared/changelog/change-notes.ts";
-import { nextVersionWithFirst } from "../../../../../plugin/shared/changelog/products.ts";
 import {
   describeMultiStatus,
   multiStatus,
   type MultiStatus,
   type TagPicture,
-  type UntaggedVersion,
 } from "./multi-status.ts";
 import {
   loadResolved,
@@ -49,7 +47,7 @@ import {
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
 import { type PlanSources, planTags } from "./tag.ts";
 
-export type { TagPicture, UntaggedVersion };
+export type { TagPicture };
 
 type Env = Record<string, string | undefined>;
 
@@ -142,11 +140,9 @@ export function status(
     configured: true,
     format: resolved.format.id,
     current,
-    next: nextVersionWithFirst(
+    next: nextVersion(
       current,
       releasing.map((r) => r.release),
-      resolved.config.firstVersion ?? null,
-      nextVersion,
     ),
     releasing,
     waiting: write ? [] : pending,

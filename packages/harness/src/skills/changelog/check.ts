@@ -110,7 +110,7 @@ import {
   versionIn,
 } from "../../../../../plugin/shared/changelog/versions.ts";
 
-export { addsUnreleased, type Branch, type CheckResult };
+export type { CheckResult };
 
 export interface CheckOptions extends NotesConfig {
   /** Path prefixes whose change ships only in a release, such as `plugin/`. */
@@ -582,6 +582,7 @@ export function checkBranch(
         ? checkMultiNotes(resolved, {
             base,
             releases: releaseRef(root, env),
+            squashAuthor: squashAuthor(explicitAuthor, env),
           })
         : checkNotes({
             ...resolved,
