@@ -189,12 +189,14 @@ export const PRODUCT_CHANGELOGS = [
 ] as const;
 
 export const changelog = once(() =>
-  parseProductChangelogs(
-    PRODUCT_CHANGELOGS.map((p) => ({
-      ...p,
-      markdown: read(p.file),
-    })),
-  ),
+  parseProductChangelogs([
+    { ...PRODUCT_CHANGELOGS[0], markdown: read("CHANGELOG.md") },
+    {
+      ...PRODUCT_CHANGELOGS[1],
+      markdown: read("packages/harness/CHANGELOG.md"),
+    },
+    { ...PRODUCT_CHANGELOGS[2], markdown: read("packages/hub/CHANGELOG.md") },
+  ]),
 );
 
 export const roadmap = once(() => parseRoadmap(read("ROADMAP.md")));

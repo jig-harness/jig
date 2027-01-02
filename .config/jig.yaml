@@ -319,10 +319,15 @@ changelog:
         - packages/protocol/
         - plugin/shared/
         - plugin/runtime/
+        - plugin/.claude-plugin/
         - plugin/skills/audit/config-schema.yaml
         - plugin/skills/audit/profiles.yaml
         - plugin/skills/audit/criteria/
         - plugin/skills/red-team/references/personas.md
+        - lib/retry/
+        - packages/hub/src/core/eligibility/
+        - packages/hub/src/core/source-bindings/
+        - packages/hub/src/adapters/source-bindings/
         - bun.lock
         - package.json
         - mise.toml

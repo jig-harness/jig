@@ -1,6 +1,6 @@
 ---
 name: changelog
-description: "Manage change notes and changelog releases (write, check, lint, convert, status, setup). Use only where .config/jig.yaml configures changelog, except setup."
+description: "Manage change notes and changelog releases (write, check, lint, convert, status, setup). Use only where .config/jig.yaml sets changelog.file, except setup."
 argument-hint: "[note | check | lint | status | convert | setup]"
 allowed-tools: "Read Write Edit Grep Glob Bash(bun *) Bash(git *)"
 ---

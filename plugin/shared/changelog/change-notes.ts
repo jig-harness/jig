@@ -125,22 +125,15 @@ function frontValues(
 ): {
   releases: (Bump | null)[];
   authors: string[][];
-  breaksOlderReaders: boolean[];
 } {
   const releases: (Bump | null)[] = [];
   const authors: string[][] = [];
-  const breaksOlderReaders: boolean[] = [];
   for (const line of frontLines(block)) {
     const [, key, value = ""] = /^([a-z_]+):\s*(.*)$/.exec(line) ?? [];
     if (key === "release") releases.push(releaseValue(file, value, errors));
     else if (key === "authors" && format.credits)
       authors.push(authorsValue(file, value, errors));
-    else if (key === "breaks_older_readers") {
-      if (value === "true" || value === "false")
-        breaksOlderReaders.push(value === "true");
-      else
-        errors.push(`${file}: \`breaks_older_readers\` must be true or false`);
-    } else
+    else
       errors.push(
         `${file}: front matter takes only ${keysOf(format)}, found \`${line}\``,
       );
@@ -148,11 +141,10 @@ function frontValues(
   for (const [key, values] of [
     ["release", releases],
     ["authors", authors],
-    ["breaks_older_readers", breaksOlderReaders],
   ] as const)
     if (values.length > 1)
       errors.push(`${file}: front matter sets \`${key}\` twice`);
-  return { releases, authors, breaksOlderReaders };
+  return { releases, authors };
 }
 
 /**
@@ -190,22 +182,17 @@ function frontMatter(
     );
     return { body: text.slice(front[0].length), ...multi };
   }
-  const { releases, authors, breaksOlderReaders } = frontValues(
+  const { releases, authors } = frontValues(
     file,
     front[1] ?? "",
     format,
     errors,
   );
-  const breaks = breaksOlderReaders[0] ?? false;
-  if (breaks && (releases[0] ?? null) === null)
-    errors.push(
-      `${file}: \`breaks_older_readers: true\` requires \`release:\``,
-    );
   return {
     body: text.slice(front[0].length),
     release: releases[0] ?? null,
     products: null,
-    breaksOlderReaders: breaks,
+    breaksOlderReaders: false,
     authors: authors[0] ?? null,
   };
 }

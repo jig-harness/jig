@@ -9,3 +9,5 @@ release step from [change notes](../../changes/README.md) under `changes/`, not
 by hand ([ADR-0004](../../docs/adr/ADR-0004-change-notes-released-after-the-merge.md)).
 
 ## [Unreleased]
+
+[Unreleased]: https://github.com/jig-harness/jig/compare/harness-v0.0.0...HEAD

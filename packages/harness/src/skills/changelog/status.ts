@@ -32,7 +32,6 @@ import {
   multiStatus,
   type MultiStatus,
   type TagPicture,
-  type UntaggedVersion,
 } from "./multi-status.ts";
 import {
   loadResolved,
@@ -49,7 +48,7 @@ import {
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
 import { type PlanSources, planTags } from "./tag.ts";
 
-export type { TagPicture, UntaggedVersion };
+export type { TagPicture };
 
 type Env = Record<string, string | undefined>;
 

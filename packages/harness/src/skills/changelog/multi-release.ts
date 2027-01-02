@@ -295,7 +295,10 @@ function planMulti(
       product.firstVersion,
       nextVersion,
     );
-    if (!version) continue;
+    if (!version)
+      throw new ChangelogError(
+        `product \`${product.name}\`: could not compute next version from ${previous}`,
+      );
     releasedProductNames.add(product.name);
     const changelogPath = join(options.root, product.changelog);
     const before = readFileSync(changelogPath, "utf8");
