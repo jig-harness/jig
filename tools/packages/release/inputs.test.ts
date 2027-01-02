@@ -8,11 +8,14 @@ import type {
   PartName,
   ReleaseManifest,
 } from "../../../packages/harness/src/manifest.ts";
+import { loadChangelogConfig } from "../../../plugin/shared/changelog/config.ts";
+import { matchesProductReleasePaths } from "../../../plugin/shared/changelog/products.ts";
 import { git } from "../../plugin/artifact.ts";
 import {
   changedProducts,
   commitTree,
   inputsOf,
+  PRODUCT_NAMES,
   PRODUCTS,
   unlistedInputs,
 } from "./inputs.ts";
@@ -278,4 +281,24 @@ test("a bundle's file that no input names is found", () => {
       "packages/front/src/unknown.ts",
     ]),
   ).toEqual(["packages/front/src/unknown.ts"]);
+});
+
+test("the changelog check asks for a note of each product a file goes into", () => {
+  const root = join(import.meta.dir, "../../..");
+  const configured = loadChangelogConfig(root)?.products ?? [];
+  const tree = commitTree(repo.root, first);
+  const missed = PRODUCT_NAMES.flatMap((name) => {
+    const product = configured.find((each) => each.name === name);
+    if (product === undefined) return [`${name} is no configured product`];
+    return [
+      ...new Set(
+        PRODUCTS[name].flatMap((part) => [...inputsOf(tree, part).keys()]),
+      ),
+    ]
+      .filter((input) => tree.blobs.has(input))
+      .filter((input) => !matchesProductReleasePaths(input, product))
+      .map((input) => `${name}: ${input}`);
+  });
+  // Each belongs in changelog.products.<product>.release_paths in .config/jig.yaml.
+  expect(missed.sort()).toEqual([]);
 });
