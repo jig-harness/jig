@@ -29,6 +29,8 @@ export interface Publication {
   readonly repositories: readonly string[];
   /** The GraphQL node IDs it writes to, whose repository only the forge knows. */
   readonly nodes: readonly string[];
+  /** Set when it changes a project board, which is in no repository. */
+  readonly changesBoard?: true;
   /** Where a push goes, as git was told: a remote's name or an address; the branch's own when absent. */
   readonly destination?: string;
   /** Why the request cannot be read, so nothing can say what it writes to. */
@@ -246,6 +248,9 @@ const addressed = (args: readonly string[]): string[] =>
       [],
   );
 
+/** An option of `gh pr` and `gh issue` that puts the item on a board or takes it off; `-p` may follow the short options that take no value. */
+const BOARD_OPTION = /^(?:--(?:add-|remove-)?project(?:=|$)|-[defw]*p)/;
+
 /** What a `gh` subcommand publishes, or `null` for one that only reads. */
 function ghSubcommand(
   [command, sub]: readonly [string, string],
@@ -254,11 +259,16 @@ function ghSubcommand(
 ): Publication | null {
   if (READS.has(`${command} ${sub}`) || READS.has(`${command} *`)) return null;
   const named = /^[a-z-]+$/.test(sub) ? `${command} ${sub}` : command;
+  const changesBoard =
+    command === "project" ||
+    (["pr", "issue"].includes(command) &&
+      args.some((arg) => BOARD_OPTION.test(arg)));
   return {
     system: "github",
     act: `gh ${named}`,
     repositories: [...repositories, ...addressed(args)],
     nodes: [],
+    ...(changesBoard ? { changesBoard } : {}),
   };
 }
 

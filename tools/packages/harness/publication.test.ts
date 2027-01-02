@@ -608,6 +608,7 @@ describe("beside a tracker that nothing can prove yet", () => {
   ];
   const TRACKER: [string, () => Promise<string>][] = [
     ["an issue edited", () => runs(["gh", "issue", "edit", "5"])],
+    ["a command that no rule names", () => runs(["gh", "release", "create"])],
     ["a board's item", () => runs(["gh", "project", "item-edit", "--id", "I"])],
     [
       "a comment on an issue",
@@ -679,11 +680,24 @@ describe("beside a tracker that nothing can prove yet", () => {
     expect(await runs(["git", "push"])).toContain("is not a mapping");
   });
 
-  test("a board is refused where none is configured", async () => {
+  test.each([
+    "project item-edit --id I",
+    "pr edit 3 --add-project Board",
+    "pr edit 3 --remove-project=Board",
+    "pr create --project Board",
+    "pr create -p Board",
+    "pr create -dpBoard",
+    "issue create -p Board",
+  ])("a board's change is refused everywhere: gh %s", async (command) => {
     install();
-    expect(await runs(["gh", "project", "item-edit", "--id", "I"])).toContain(
+    expect(await runs(["gh", ...command.split(" ")])).toContain(
       "nothing can prove a board unmanaged yet",
     );
+  });
+
+  test("a board can still be read", async () => {
+    install();
+    expect(await runs(["gh", "project", "item-list", "4"])).toBe("sent");
   });
 });
 

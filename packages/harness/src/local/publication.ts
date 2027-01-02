@@ -81,8 +81,8 @@ function each<T, R>(
   return ok(found);
 }
 
-/** The gh commands that write to issues, or to a board. */
-const TRACKER_COMMANDS = /^gh (?:issue|label|project)\b/;
+/** The acts without a node that write to a repository or its pull requests. Any other may write to a tracker. */
+const REPOSITORY_ACTS = /^(?:git push$|gh (?:api|pr|run|workflow) |GitHub )/;
 
 /** What the act names, and how far it writes. */
 interface NamedByAct {
@@ -165,7 +165,7 @@ class Publisher {
       return unverified(
         "no authority binds the reflection store to this repository",
       );
-    if (act.act.startsWith("gh project"))
+    if (act.changesBoard === true)
       return unverified("nothing can prove a board unmanaged yet");
     this.#installed ??= this.#at.installed();
     if (!this.#installed.ok) return this.#installed;
@@ -220,7 +220,7 @@ class Publisher {
     if (act.nodes.length === 0)
       return ok({
         repositories: named.value,
-        writes: TRACKER_COMMANDS.test(act.act) ? "any" : "repository",
+        writes: REPOSITORY_ACTS.test(act.act) ? "repository" : "any",
       });
     const homes = await github.homesOf(act.nodes, now() + LOOKUP_MS);
     if (!homes.ok) return unverified(homes.reason);

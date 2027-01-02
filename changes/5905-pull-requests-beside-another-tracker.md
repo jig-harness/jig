@@ -15,5 +15,7 @@ release: minor
 
 ### Security
 
-- A script's `gh project` command is now refused in every repository, as the
-  documentation says. Before, it was sent where no board was configured.
+- A script's change of a GitHub project board is now refused in every repository,
+  as the documentation says: a `gh project` command that writes, and `gh pr` or
+  `gh issue` with a project option. Before, it was sent where no board was
+  configured. Reading a board still works.
