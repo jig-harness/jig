@@ -427,6 +427,8 @@ It adds calls to the `feed` listener, beside the frozen contract, as
 `health.totals` and `inbox.post` were added: an older Hub answers `404`, and an
 older client never sends them. Each uses the [common envelope](#layer-2-common-json-envelope)
 and the [common rules](#common-schema-and-wire-rules).
+Use `question` in `inbox.post` only to repeat an old question. To ask a new
+question, use `jig decision ask`.
 
 | Call | Route | Capability | Idempotency |
 | --- | --- | --- | --- |
@@ -453,6 +455,8 @@ and the [common rules](#common-schema-and-wire-rules).
   [`token-calls.ts`](../../packages/protocol/src/token-calls.ts), and a call that is
   not decided there is refused to every token. That version
   uses the JSON Schema draft that the contract already uses.
+  For `inbox.post`, a sender uses `question` only to repeat an old question.
+  To ask a new question, use `jig decision ask`.
 - **`export.start`** takes the collections and returns the header: the export's
   ID, the time, the grant, the classes left out, the usage withheld for want of
   `health.read` and the first page cursor. It

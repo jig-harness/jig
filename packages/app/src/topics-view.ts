@@ -337,8 +337,7 @@ export class TopicsView {
       this.#asked ??= { at, askId: record.askId };
     this.#card.update(this.#state, this.#asked?.askId);
     if (this.#asked) {
-      this.#drawn = "";
-      this.#hold(this.#asksWhy() ? notice(this.#waits()) : this.#card.root);
+      this.#paintAnswerable(this.#asked.askId);
       return;
     }
     if (!record) {
@@ -358,8 +357,26 @@ export class TopicsView {
       this.#record.replaceChildren(...this.#recordParts(record, chosen?.id));
     }
     setText(this.#status, recordWords(record, chosen?.name, this.#state.now));
+    this.#old.classList.remove("topic-card-old");
     setText(this.#old, this.#pages.unread ? OLD : "");
     this.#hold(this.#record, this.#old);
+  }
+
+  #paintAnswerable(askId: string): void {
+    this.#drawn = "";
+    if (this.#asksWhy()) {
+      this.#hold(notice(this.#waits()));
+      return;
+    }
+    const card = this.#questions.open(askId);
+    this.#old.classList.add("topic-card-old");
+    this.#old.classList.toggle(
+      "topic-card-old-by-list",
+      !!this.#pages.lines && this.#pages.unread,
+    );
+    const unread = this.#pages.unread || this.#questions.unread;
+    setText(this.#old, card?.latest && unread ? OLD : "");
+    this.#hold(this.#card.root, this.#old);
   }
 
   /** A question that is not answered here: as it was when it was answered. */

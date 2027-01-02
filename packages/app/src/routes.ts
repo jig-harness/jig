@@ -50,7 +50,9 @@ function topicsRoute(
 ): Route {
   const workId = subject(topic);
   const question =
-    workId && number ? (/^D([1-9]\d{0,8})$/.exec(number)?.[1] ?? 0) : undefined;
+    workId && number !== undefined
+      ? (/^D([1-9]\d{0,8})$/.exec(number)?.[1] ?? 0)
+      : undefined;
   return {
     section: "topics",
     ...(workId ? { workId } : {}),
@@ -63,13 +65,14 @@ function topicsRoute(
 
 export function relayRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
-  const [view, second, third] = path.split("/");
+  const [view, second, third, extra] = path.split("/");
   if (view === "health") {
     const hostId = subject(second);
     return { section: view, ...(hostId ? { hostId } : {}) };
   }
   const section = SECTIONS.find((name) => name === view) ?? "work";
-  if (section === "topics") return topicsRoute(second, third, query);
+  if (section === "topics")
+    return topicsRoute(second, extra === undefined ? third : "", query);
   const epicId = view === "epic" ? subject(second) : undefined;
   const workId = view === "epic" ? subject(third) : subject(second);
   const tab = section === "inbox" ? tabOf(query, workId) : undefined;

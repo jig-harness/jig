@@ -6,10 +6,18 @@
 import type {
   DecisionAnswer,
   DecisionCard,
-  DecisionLater,
   DecisionListed,
   DecisionTell,
 } from "@jig/protocol/decision-calls";
+import {
+  type Act,
+  type DecisionPresses,
+  type PendingPress,
+  pendingPress,
+  type Press,
+  samePress,
+  toSend,
+} from "./decision-presses.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
 import type { InboxTab } from "./routes.ts";
@@ -22,13 +30,6 @@ const UNSERVED_MS = 20 * READ_MS;
 /** A press waits this long for a connection that broke off a moment ago. The
  * page's bar does not mention such a short break either. */
 const HOLD_MS = 3_000;
-
-/** One press as it was sent. Pressed again it is the same request. */
-export type Press =
-  | { readonly act: "answer"; readonly asked: DecisionAnswer }
-  | { readonly act: DecisionTell["act"]; readonly asked: DecisionTell }
-  | { readonly act: "later"; readonly asked: DecisionLater };
-export type Act = Press["act"];
 
 /** What this page holds of one question. */
 export interface Draft {
@@ -51,17 +52,20 @@ export interface Draft {
   late: boolean;
   /** What came of the last press, where the card itself doesn't show it. */
   said:
-    | { act: Act; came: "recorded" | "unknown" | { code: string } }
+    | {
+        act: Act;
+        came: "recorded" | "unknown" | { code: string; retryMs?: number };
+      }
     | undefined;
   /** Every press whose reply was lost and which the Hub may hold. No later
    * press may say that nothing was sent while one is here. */
-  lost: readonly Press[];
+  lost: readonly PendingPress[];
   /** The number of this person's answer that says what a lost press asked for.
    * Another page of theirs may have given the same one, so the card says that
    * it is recorded, and never which press did it. */
   found: number;
-  /** The press sent last, whatever came of it. */
-  last?: Press;
+  /** What the page showed at the last press, with the token used to send it. */
+  last?: PendingPress;
 }
 
 /** Refusals after which the Hub holds no earlier press of the same key. They
@@ -71,18 +75,6 @@ const CONCLUSIVE: ReadonlySet<string> = new Set([
   "attempt-closed",
   "stale-revision",
 ]);
-
-/** Words after a lost reply are the same press also when an answer came since.
- * With their old key the Hub takes them once. */
-const isSame = (one: Press, other: Press) => {
-  const but = ({ act, asked }: Press) =>
-    JSON.stringify({
-      ...asked,
-      idempotencyKey: undefined,
-      ...(act === "answer" ? {} : { answerSeen: undefined }),
-    });
-  return one.act === other.act && but(one) === but(other);
-};
 
 /** Whether the agent's report came before a press of the same person. The card
  * names the reported answer then, so one more press changes it. */
@@ -112,7 +104,7 @@ const isOlder = (card: DecisionCard, than: DecisionCard | undefined) =>
   (card.answerNo < than.answerNo || card.revision < than.revision);
 
 /** The answers among the presses whose reply was lost. */
-export const lostAnswers = ({ lost }: Draft): DecisionAnswer[] =>
+const lostAnswers = ({ lost }: Draft): DecisionAnswer[] =>
   lost.flatMap((press) => (press.act === "answer" ? [press.asked] : []));
 
 const isUnserved = (error: unknown) =>
@@ -144,13 +136,20 @@ export function canSend(draft: Draft): boolean {
 
 export class TopicQuestions {
   readonly #viewer: Pick<LiveViewer, "state" | "capacityFrom" | "change">;
+  readonly #presses: DecisionPresses | undefined;
   readonly #listeners = new Set<() => void>();
   readonly #drafts = new Map<string, Draft>();
   readonly #held = new Set<() => void>();
+  /** This page's own presses as they were sent, by their token. The browser's
+   * record holds no words, so only these can be repeated without it. */
+  readonly #own = new Map<string, PendingPress>();
   #scopeEpoch: number;
+  #scope = new AbortController();
   #listed: DecisionListed | undefined;
   #reading: AbortController | undefined;
   #readFrom = 0;
+  #pruneFrom = 0;
+  readonly #expiry: ReturnType<typeof setInterval> | undefined;
   /** Reads again when no news of the feed does. */
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** How many reads in a row a broken connection cut off. */
@@ -160,8 +159,13 @@ export class TopicQuestions {
   /** The question whose card is open. */
   #open: string | undefined;
 
-  constructor(viewer: Pick<LiveViewer, "state" | "capacityFrom" | "change">) {
+  constructor(
+    viewer: Pick<LiveViewer, "state" | "capacityFrom" | "change">,
+    presses?: DecisionPresses,
+  ) {
     this.#viewer = viewer;
+    this.#presses = presses;
+    if (presses) this.#expiry = setInterval(() => this.#prune(), 60_000);
     this.#scopeEpoch = viewer.state.scopeEpoch;
   }
 
@@ -171,6 +175,8 @@ export class TopicQuestions {
   }
 
   dispose(): void {
+    this.#scope.abort();
+    clearInterval(this.#expiry);
     clearTimeout(this.#timer);
     this.#reading?.abort();
     this.#reading = undefined;
@@ -182,6 +188,7 @@ export class TopicQuestions {
   sync(state: LiveState): void {
     if (state.scopeEpoch !== this.#scopeEpoch) this.#forget(state.scopeEpoch);
     if (state.phase === "live") for (const go of this.#held) go();
+    this.#prune();
     clearTimeout(this.#timer);
     if (
       this.#reading ||
@@ -201,13 +208,17 @@ export class TopicQuestions {
   /** Another person, or another grant: nothing of before is shown. */
   #forget(scopeEpoch: number): void {
     this.#scopeEpoch = scopeEpoch;
+    this.#scope.abort();
+    this.#scope = new AbortController();
     this.#reading?.abort();
     this.#reading = undefined;
     this.#drafts.clear();
+    this.#own.clear();
     this.#listed = undefined;
     this.unread = false;
     this.#open = undefined;
     this.#readFrom = 0;
+    this.#pruneFrom = 0;
   }
 
   /** What waits for this person now, in the order in which to take it. */
@@ -256,6 +267,12 @@ export class TopicQuestions {
     this.#open = askId;
     if (askId === undefined) return undefined;
     const draft = this.#draft(askId);
+    if (!draft.sending) {
+      void this.#readKept(draft, askId, this.#scope.signal).then(() => {
+        if (this.#open === askId && this.#drafts.get(askId) === draft)
+          this.#emit();
+      });
+    }
     const found = this.#find(askId);
     const latest =
       found && !isOlder(found, draft.latest) ? found : draft.latest;
@@ -295,6 +312,99 @@ export class TopicQuestions {
     return draft;
   }
 
+  #pressScope(): string | undefined {
+    return this.#presses?.scope(this.#viewer.state.authority);
+  }
+
+  async #editKept(change?: Parameters<DecisionPresses["edit"]>[2]) {
+    const signal = this.#scope.signal;
+    const scope = this.#pressScope();
+    if (!scope) return undefined;
+    return await this.#presses?.edit(
+      scope,
+      () => !signal.aborted && scope === this.#pressScope(),
+      change,
+    );
+  }
+
+  async #readKept(
+    draft: Draft,
+    askId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const last = draft.last;
+    try {
+      const kept = await this.#editKept();
+      const isKeeping = !this.#viewer.state.authority || this.#pressScope();
+      if (!signal.aborted && !isKeeping) this.#hold(draft);
+      if (
+        kept &&
+        !signal.aborted &&
+        !draft.sending &&
+        !draft.absent &&
+        last === draft.last
+      )
+        this.#reconcile(draft, askId, kept);
+    } catch {
+      // A refused read says nothing about a press this page already knows.
+    }
+  }
+
+  /** The browser keeps nothing any more, so this page remembers by itself what
+   * the record held of its lost presses. */
+  #hold(draft: Draft): void {
+    draft.lost = draft.lost.map(({ expiresAtMs: _, ...press }) => ({
+      ...(this.#own.get(press.token) ?? press),
+    }));
+  }
+
+  #reconcile(draft: Draft, askId: string, kept: readonly PendingPress[]): void {
+    const tokens = new Set(kept.map(({ token }) => token));
+    const before = draft.lost;
+    draft.lost = [
+      ...draft.lost.filter(
+        (press) => press.expiresAtMs === undefined && !tokens.has(press.token),
+      ),
+      ...kept.filter((press) => press.asked.askId === askId),
+    ];
+    const { said } = draft;
+    if (!said || said.came === "recorded") return;
+    const isUnsure = (presses: readonly PendingPress[]) =>
+      presses.some(({ act }) => act === said.act);
+    // The card never says "not sent", "not recorded" or "nothing was saved"
+    // while any press of the same kind, by any tab, is uncertain. Once the last
+    // of those has left the record, the Hub may hold it, so a refusal from that
+    // time is not shown any more either.
+    if ((said.came === "unknown" || isUnsure(before)) && !isUnsure(draft.lost))
+      draft.said = undefined;
+  }
+
+  #prune(): void {
+    const now = performance.now();
+    if (!this.#presses || now < this.#pruneFrom) return;
+    this.#pruneFrom = now + 60_000;
+    const askId = this.#open;
+    const draft = askId === undefined ? undefined : this.#drafts.get(askId);
+    if (draft && askId !== undefined && !draft.sending) {
+      const signal = this.#scope.signal;
+      void this.#readKept(draft, askId, signal).then(() => {
+        if (!signal.aborted && this.#open === askId) this.#emit();
+      });
+    } else {
+      void this.#editKept().catch(() => undefined);
+    }
+  }
+
+  /** A receipt clears only the exact presses that were seen. */
+  async #clearKept(presses: readonly PendingPress[]): Promise<void> {
+    if (!presses.some(({ expiresAtMs }) => expiresAtMs !== undefined)) return;
+    const tokens = new Set(presses.map(({ token }) => token));
+    this.#presses?.settle(tokens);
+    await this.#editKept((all) =>
+      all.filter(({ token }) => !tokens.has(token)),
+    ).catch(() => undefined);
+  }
+
   /** Puts a version on the card as if it were opened now. */
   #show(draft: Draft, card: DecisionCard): void {
     draft.read = card;
@@ -308,18 +418,24 @@ export class TopicQuestions {
     this.#settle(draft, card);
   }
 
-  /** Drops what this card settles of the presses whose reply was lost. Words
-   * and requests are on no card, so they stay. *Later* has no number: it may
-   * still arrive while the question is open and stands otherwise. */
+  /** A closed question no longer shows whether an earlier Later took effect. */
   #settle(draft: Draft, card: DecisionCard): void {
     const isAside = (card.laterUntilMs ?? 0) > this.#viewer.state.now;
-    draft.lost = draft.lost.filter((press) => {
-      if (press.act === "answer") return mayLand(press.asked, card);
+    const finished = draft.lost.filter((press) => {
+      if (press.act === "answer") {
+        const { answerSeen } = press.asked;
+        // A later answer may have replaced the one whose receipt was lost.
+        return card.answerNo <= answerSeen + 1 && !mayLand(press.asked, card);
+      }
       return (
-        press.act !== "later" ||
-        (card.state === "open" && press.asked.later !== isAside)
+        press.act === "later" &&
+        card.state === "open" &&
+        !this.asideUnknown &&
+        press.asked.later === isAside
       );
     });
+    draft.lost = draft.lost.filter((press) => !finished.includes(press));
+    void this.#clearKept(finished);
   }
 
   /** What the Hub says now, beside the version that the person reads. */
@@ -332,18 +448,21 @@ export class TopicQuestions {
     if (isOlder(card, draft.latest)) return;
     draft.latest = card;
     draft.absent = false;
+    draft.unread = false;
     const { answerNo } = card;
-    const lost = lostAnswers(draft);
-    const given = lost.find((asked) => gave(asked, card));
-    const isFound = given !== undefined;
+    const given = draft.lost.find(
+      (press) => press.act === "answer" && gave(press.asked, card),
+    );
+    const isFound = given?.act === "answer";
     // The card says "Recorded" only beside the option that is recorded.
-    const isChosen = isFound && given.option === draft.pick;
+    const isChosen = isFound && given.asked.option === draft.pick;
     // More than one answer came: the lost one may have been among them.
-    if (lost.some(({ answerSeen }) => answerNo > answerSeen + 1))
+    if (lostAnswers(draft).some(({ answerSeen }) => answerNo > answerSeen + 1))
       draft.late = false;
     if (isFound) draft.found = answerNo;
     if (isFound && !isChosen)
-      draft.late = draft.last?.act === "answer" && draft.last.asked !== given;
+      draft.late =
+        draft.last?.act === "answer" && draft.last.token !== given.token;
     // A press refused for this very answer has to be seen first.
     if ((isChosen && !draft.late) || isLateForReport(draft, card))
       draft.seen = answerNo;
@@ -478,42 +597,129 @@ export class TopicQuestions {
     call: (press: P) => Promise<"recorded" | "shown">,
   ): Promise<void> {
     const { act } = fresh;
-    const sent =
-      draft.lost.find((one): one is P => isSame(one, fresh)) ?? fresh;
-    // Asked anew each time: a read may settle some of them meanwhile.
-    const others = () => draft.lost.filter((one) => one !== sent);
+    const { signal } = this.#scope;
+    const unsure = draft.lost.filter((press) => press.act === act);
+    let sent: PendingPress | undefined;
+    let earlier = false;
     draft.sending = true;
-    draft.last = sent;
     draft.late = false;
     draft.said = undefined;
     this.#emit();
     try {
-      const came = await call(sent);
+      ({ sent, earlier } = await this.#readyPress(draft, fresh, signal));
+      signal.throwIfAborted();
+      const came = await call(toSend(fresh, sent));
+      signal.throwIfAborted();
       draft.said = came === "recorded" ? { act, came } : undefined;
-      // One answer to what the page showed counts, and one *Later*. Each
-      // message counts by itself.
-      draft.lost = others().filter(
-        (one) => came === "recorded" || one.act !== act,
-      );
+      await this.#forgetPress(draft, sent);
     } catch (error) {
-      if (error instanceof ViewerRefusal) {
-        const { code } = error;
-        if (CONCLUSIVE.has(code)) draft.lost = others();
-        draft.late = act === "answer" && code === "already-consumed";
-        draft.said = { act, came: { code } };
-      } else {
-        draft.lost = [...others(), sent];
-        draft.said = { act, came: "unknown" };
-      }
+      if (signal.aborted) return;
+      await this.#failedPress(draft, act, error, sent, earlier);
+      // Another tab may have settled these since this card last said that they
+      // are uncertain. The next read takes them away, and the refusal with them.
+      for (const press of unsure)
+        if (press.token !== sent?.token) this.#rememberPress(draft, press);
     }
+    if (signal.aborted) return;
     draft.sending = false;
     this.#emit();
     this.#soon();
   }
 
+  /** Save the request before it leaves so another tab can repeat its key. */
+  async #readyPress(draft: Draft, fresh: Press, signal: AbortSignal) {
+    const { askId } = fresh.asked;
+    const local = pendingPress(fresh);
+    draft.last = local;
+    try {
+      await this.#connected(signal);
+    } catch (error) {
+      // A tab can find the memory of an earlier press while it is offline.
+      const kept = await this.#editKept().catch(() => undefined);
+      if (kept && !signal.aborted) this.#reconcile(draft, askId, kept);
+      throw error;
+    }
+    const held = () =>
+      draft.lost.find(
+        (press) => press.expiresAtMs === undefined && samePress(press, local),
+      );
+    const scope = this.#pressScope();
+    if (scope && this.#presses && !draft.absent) {
+      const previous = held();
+      const saved = await this.#presses.reserve(
+        scope,
+        previous ?? local,
+        () => !signal.aborted && !draft.absent && scope === this.#pressScope(),
+      );
+      if (saved) {
+        const { kept, sent, earlier } = saved;
+        this.#reconcile(
+          draft,
+          askId,
+          earlier ? kept : kept.filter((press) => press !== sent),
+        );
+        draft.last = { ...local, token: sent.token };
+        const { token } = sent;
+        this.#own.set(token, { ...toSend(fresh, sent), token });
+        return { sent, earlier: earlier || previous !== undefined };
+      }
+    }
+    // Keeping may also have ended while the browser saved this press.
+    if (!this.#pressScope()) this.#hold(draft);
+    const previous = held();
+    return { sent: previous ?? local, earlier: previous !== undefined };
+  }
+
+  #rememberPress(draft: Draft, press: PendingPress): void {
+    draft.lost = [
+      ...draft.lost.filter(({ token }) => token !== press.token),
+      press,
+    ];
+  }
+
+  async #forgetPress(draft: Draft, press: PendingPress): Promise<void> {
+    draft.lost = draft.lost.filter(({ token }) => token !== press.token);
+    await this.#clearKept([press]);
+  }
+
+  /** Nothing came of this tab's first press with a key. Another tab that has
+   * taken up the key since may have been luckier, so its press stays. */
+  async #withdrawPress(draft: Draft, press: PendingPress): Promise<void> {
+    draft.lost = draft.lost.filter(({ token }) => token !== press.token);
+    if (press.expiresAtMs === undefined) return;
+    const kept = await this.#editKept((all) =>
+      all.filter(({ token, shared }) => token !== press.token || shared),
+    ).catch(() => undefined);
+    const shared = kept?.find(({ token }) => token === press.token);
+    if (shared) this.#rememberPress(draft, shared);
+  }
+
+  async #failedPress(
+    draft: Draft,
+    act: Act,
+    error: unknown,
+    sent: PendingPress | undefined,
+    earlier: boolean,
+  ): Promise<void> {
+    if (error instanceof ViewerRefusal) {
+      const { code, retryMs } = error;
+      if (sent && act !== "later" && CONCLUSIVE.has(code))
+        await this.#forgetPress(draft, sent);
+      else if (sent && !earlier) await this.#withdrawPress(draft, sent);
+      draft.late = act === "answer" && code === "already-consumed";
+      draft.said = { act, came: { code, ...(retryMs ? { retryMs } : {}) } };
+    } else if (sent) {
+      this.#rememberPress(draft, sent);
+      draft.said = { act, came: "unknown" };
+    } else {
+      draft.said = { act, came: { code: "press-storage-unavailable" } };
+    }
+  }
+
   /** Until the page is connected, or the wait is over. A press belongs to the
    * person who made it, so it ends with their access. */
-  async #connected(): Promise<void> {
+  async #connected(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     const { scopeEpoch, phase } = this.#viewer.state;
     if (phase !== "live") {
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -523,6 +729,7 @@ export class TopicQuestions {
       clearTimeout(timer);
       this.#held.delete(resolve);
     }
+    signal.throwIfAborted();
     const now = this.#viewer.state;
     if (now.kept || now.phase !== "live" || now.scopeEpoch !== scopeEpoch)
       throw new ViewerRefusal("offline");
@@ -534,11 +741,10 @@ export class TopicQuestions {
   ) {
     // The Hub compares the version and the answer that this page showed, so a
     // list that is a little behind lets no wrong press count.
-    await this.#connected();
     return await this.#viewer.change(
       kind,
       payload as never,
-      new AbortController().signal,
+      this.#scope.signal,
     );
   }
 
@@ -562,21 +768,9 @@ export class TopicQuestions {
       this.#cutOff = 0;
       this.unread = false;
       const open = this.#open;
-      if (open !== undefined && !this.#find(open)) {
-        const card = await this.#viewer
-          .change("decision.list", { askId: open }, signal)
-          .then(
-            ({ waiting, settled }) =>
-              [...settled, ...waiting].find(({ askId }) => askId === open),
-            (error: unknown) => {
-              if (isUnserved(error)) return undefined;
-              throw error;
-            },
-          );
+      if (open !== undefined && (this.#presses || !this.#find(open))) {
+        await this.#readOpen(open, signal);
         if (signal.aborted) return;
-        const draft = this.#draft(open);
-        if (card) this.#take(draft, card);
-        else draft.absent = true;
       }
       for (const card of [...listed.waiting, ...listed.settled]) {
         const draft = this.#drafts.get(card.askId);
@@ -590,6 +784,35 @@ export class TopicQuestions {
     this.#readFrom = this.#viewer.state.now + waitMs;
     this.#emit();
     this.sync(this.#viewer.state);
+  }
+
+  async #readOpen(askId: string, signal: AbortSignal): Promise<void> {
+    const draft = this.#draft(askId);
+    if (this.#presses && !draft.sending)
+      await this.#readKept(draft, askId, signal);
+    if (signal.aborted || this.#find(askId)) return;
+    const listed = await this.#viewer
+      .change("decision.list", { askId }, signal)
+      .catch((error: unknown) => {
+        if (isUnserved(error)) return undefined;
+        throw error;
+      });
+    if (signal.aborted) return;
+    const card =
+      listed &&
+      [...listed.settled, ...listed.waiting].find(
+        (item) => item.askId === askId,
+      );
+    if (card) {
+      this.#take(draft, card);
+      return;
+    }
+    draft.absent = true;
+    draft.lost = [];
+    draft.said = undefined;
+    void this.#editKept((all) =>
+      all.filter(({ asked }) => asked.askId !== askId),
+    ).catch(() => undefined);
   }
 
   /** The whole list, whose parts the Hub gives one after the other. Until a

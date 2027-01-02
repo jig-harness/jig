@@ -11,7 +11,12 @@ import { join } from "node:path";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
-import { launchOptions, routeAsAlice } from "./dashboard-browser-fixture.ts";
+import {
+  forwardAsAlice,
+  launchOptions,
+  routeAsAlice,
+} from "./dashboard-browser-fixture.ts";
+import { says } from "./dashboard-decision-card.ts";
 import {
   answerTo,
   askedAlice,
@@ -330,37 +335,14 @@ test("an address that was cut short is not here", async () => {
   }
 }, 60_000);
 
-test("a question's address that was cut short is not here either", async () => {
-  await using visited = await visit(PHONE, `${at(lead.topicId)}/D4x`);
-  await inPanel(visited.page, ABSENT);
-}, 60_000);
-
-test("a read that fails is said, and beside what stands there it moves nothing", async () => {
-  await using visited = await visit(DESKTOP, at(lead.topicId));
-  const { page } = visited;
-  await heading(page, "Journal");
-  const places = () =>
-    panel(page)
-      .locator("h2, h3, a, .button")
-      .evaluateAll((nodes) =>
-        nodes.map((node) => node.getBoundingClientRect().y),
-      );
-  const before = await places();
-  const fail = "**/feed/topics/page";
-  await page.route(fail, (route) => route.fulfill({ status: 500, body: "" }));
-  await panel(page)
-    .getByText("This may be old. Jig could not read it again just now.")
-    .waitFor({ timeout: 45_000 });
-  expect(await places()).toEqual(before);
-  await page.reload(WAIT);
-  await inPanel(
-    page,
-    "Jig could not read this just now. This page tries again by itself.",
-  );
-  await page.unroute(fail);
-  await page.reload(WAIT);
-  await heading(page, "Journal");
-}, 90_000);
+test.each(["/D4x", "/D1/extra", "/"])(
+  "a question's address that was cut short or has extra parts is not here (%s)",
+  async (suffix) => {
+    await using visited = await visit(PHONE, `${at(lead.topicId)}${suffix}`);
+    await inPanel(visited.page, ABSENT);
+  },
+  30_000,
+);
 
 test("a protected question says so in its topic, also in an archived one", async () => {
   const { hub } = opened;
@@ -572,4 +554,260 @@ test("a title and a question run in the direction of their words", async () => {
   await page.reload(WAIT);
   await reads(".work-detail .eyebrow bdi", title);
   await reads(".work-detail h2", words);
+}, 60_000);
+
+// These wait half a minute for the page's own next read, so they wait together.
+test.concurrent("a read that fails is said, and beside what stands there it moves nothing", async () => {
+  await using visited = await visit(DESKTOP, at(lead.topicId));
+  const { page } = visited;
+  await heading(page, "Journal");
+  const places = () =>
+    panel(page)
+      .locator("h2, h3, a, .button")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getBoundingClientRect().y),
+      );
+  const before = await places();
+  const fail = "**/feed/topics/page";
+  await page.route(fail, (route) => route.fulfill({ status: 500, body: "" }));
+  await panel(page)
+    .getByText("This may be old. Jig could not read it again just now.")
+    .waitFor({ timeout: 45_000 });
+  expect(await places()).toEqual(before);
+  await page.reload(WAIT);
+  await inPanel(
+    page,
+    "Jig could not read this just now. This page tries again by itself.",
+  );
+  await page.unroute(fail);
+  await page.reload(WAIT);
+  await heading(page, "Journal");
+}, 90_000);
+
+test.concurrent("an open question says when a read may be old without moving its controls", async () => {
+  const { hub } = opened;
+  const topic = await newTopic(hub, alice.agent, { title: "Read again" });
+  await asked(hub, alice.agent, topic, [question("Again")]);
+  await using visited = await visit(PHONE, at(topic.topicId, 1));
+  const { page } = visited;
+  await panel(page).getByText("In your own words").tap(WAIT);
+  const words = panel(page).locator(".decision-words textarea");
+  await words.fill("Half a thought");
+  const places = () =>
+    panel(page)
+      .locator("h2, button, summary, textarea")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return [x, y, width, height];
+        }),
+      );
+  const before = await places();
+  const old = panel(page)
+    .getByRole("status")
+    .filter({ hasText: "This may be old." });
+  expect(await old.count()).toBe(0);
+  const fail = "**/feed/topics/question";
+  const retried = Promise.withResolvers<void>();
+  let failedReads = 0;
+  await page.route(fail, async (route) => {
+    await route.abort("connectionreset");
+    if (++failedReads === 2) retried.resolve();
+  });
+  await old.waitFor({ timeout: 48_000 });
+  await retried.promise;
+  expect(await old.isVisible()).toBe(true);
+  expect(await places()).toEqual(before);
+  expect(await words.inputValue()).toBe("Half a thought");
+  expect(await words.evaluate((node) => node.matches(":focus"))).toBe(true);
+  await page.unroute(fail);
+  await old.waitFor({ state: "hidden", timeout: 45_000 });
+  expect(await places()).toEqual(before);
+}, 110_000);
+
+test.concurrent.each(["rate-limited", "recovery-paused"] as const)(
+  "a decision list that is %s leaves a visible notice and still lets a press through",
+  async (code) => {
+    const { hub } = opened;
+    const topic = await newTopic(hub, alice.agent, { title: "Read again" });
+    await asked(hub, alice.agent, topic, [question("Again")]);
+    await using visited = await visit(DESKTOP, at(topic.topicId, 1));
+    const { page } = visited;
+    const explain = panel(page).getByRole("button", { name: "Explain this" });
+    await explain.waitFor(WAIT);
+    const before = await explain.boundingBox();
+    const askedAgain = Promise.withResolvers<void>();
+    // After this answer the page stops at its next poll of the feed. So the poll
+    // under way is answered only once the press is through.
+    const pressed = Promise.withResolvers<void>();
+    let polls = 0;
+    let isHeld = false;
+    await page.route("**/feed/changes", async (route) => {
+      polls += 1;
+      const answer = await forwardAsAlice(route, hub);
+      const body = Buffer.from(await answer.arrayBuffer());
+      if (isHeld) await pressed.promise;
+      polls -= 1;
+      const headers = Object.fromEntries(answer.headers);
+      await route.fulfill({ status: answer.status, headers, body });
+    });
+    await page.route(
+      "**/feed/decisions/list",
+      async (route) => {
+        const { id } = JSON.parse(route.request().postData() ?? "{}");
+        while (polls === 0) await Bun.sleep(5);
+        isHeld = true;
+        await route.fulfill({
+          status: code === "rate-limited" ? 429 : 503,
+          json: {
+            v: 1,
+            id: "failed-read",
+            kind: "error",
+            replyTo: id,
+            payload: { code, reason: "Try the read again.", retryMs: 60_000 },
+          },
+        });
+        askedAgain.resolve();
+      },
+      { times: 1 },
+    );
+    await askedAgain.promise;
+    // The question read succeeded. Only the decision list is out of date.
+    const old = panel(page)
+      .locator(".topic-card-old")
+      .filter({ hasText: "This may be old." });
+    await old.waitFor({ state: "attached", timeout: 10_000 });
+    expect(await explain.boundingBox()).toEqual(before);
+    if (code === "recovery-paused") {
+      expect(await old.isVisible()).toBe(true);
+    } else {
+      await explain.click(WAIT);
+      const status = panel(page).locator(".decision-status");
+      await says(page, /Jig is busy|the agent is asked/);
+      expect(await status.textContent()).toMatch(/the agent is asked/);
+    }
+    pressed.resolve();
+  },
+  65_000,
+);
+
+test("the list from an absent topic does not replace the list after navigation", async () => {
+  const { hub } = opened;
+  const title = "A topic that is still in use";
+  await newTopic(hub, alice.agent, { title });
+  const archived = await newTopic(hub, alice.agent, {
+    title: "An archived topic",
+  });
+  expect(
+    (
+      await press(hub, alice.page, "topic.archive", {
+        topicId: archived.topicId,
+        archived: true,
+        idempotencyKey: "archived-list-witness",
+      })
+    ).status,
+  ).toBe(200);
+  await using visited = await visit(DESKTOP, "#topics");
+  const { page } = visited;
+  await page.getByRole("link", { name: title }).waitFor(WAIT);
+  const fallback = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  let currentReads = 0;
+  await page.route("**/feed/topics/list", async (route) => {
+    const { payload } = JSON.parse(route.request().postData() ?? "{}");
+    if (payload.archived || ++currentReads !== 2) return route.fallback();
+    const response = await forwardAsAlice(route, hub);
+    fallback.resolve();
+    await release.promise;
+    try {
+      await route.fulfill({ json: await response.json() });
+    } catch (error) {
+      // The browser can close the request as it moves to the next page.
+      if (page.isClosed()) throw error;
+    } finally {
+      finished.resolve();
+    }
+  });
+  try {
+    await page.goto(`${ORIGIN}/#topics/topic_${"0".repeat(32)}`, WAIT);
+    await fallback.promise;
+    await page.goto(`${ORIGIN}/#topics?show=archived`, WAIT);
+    await page.getByRole("link", { name: "An archived topic" }).waitFor(WAIT);
+  } finally {
+    release.resolve();
+  }
+  await finished.promise;
+  await page.locator("body").evaluate(
+    (body) =>
+      new Promise<void>((shown) => {
+        const view = body.ownerDocument.defaultView;
+        view?.requestAnimationFrame(() =>
+          view.requestAnimationFrame(() => shown()),
+        );
+      }),
+  );
+  expect(await page.getByRole("link", { name: title }).count()).toBe(0);
+}, 30_000);
+
+test("an opposite archive press keeps the earlier uncertainty and records the current choice", async () => {
+  const { hub } = opened;
+  const topic = await newTopic(hub, alice.agent, { title: "Back once more" });
+  await using visited = await visit(DESKTOP, at(topic.topicId));
+  const { page } = visited;
+  const archive = panel(page).getByRole("button", {
+    name: "Archive",
+    exact: true,
+  });
+  const restore = panel(page).getByRole("button", {
+    name: "Take it back",
+    exact: true,
+  });
+  const said = panel(page).locator(".topic-foot [role=status]");
+  const wrote = Promise.withResolvers<void>();
+  const lose = Promise.withResolvers<void>();
+  await page.route(
+    "**/topics/archive",
+    async (route) => {
+      try {
+        expect((await forwardAsAlice(route, hub)).ok).toBe(true);
+        wrote.resolve();
+        await lose.promise;
+        await route.abort("connectionreset");
+      } catch (error) {
+        wrote.reject(error);
+        throw error;
+      }
+    },
+    { times: 1 },
+  );
+  try {
+    await archive.click(WAIT);
+    await wrote.promise;
+    // The topic changes under the held press. This read came before its
+    // reply went missing, so the browser has no receipt yet.
+    await page.goto(`${ORIGIN}/${at(topic.topicId)}?show=archived`, WAIT);
+    await panel(page).getByText("This topic is archived.").waitFor(WAIT);
+    await page.route("**/feed/topics/page", (route) =>
+      route.abort("connectionreset"),
+    );
+  } finally {
+    lose.resolve();
+  }
+  await said.filter({ hasText: "may be recorded or not" }).waitFor(WAIT);
+  await restore.click(WAIT);
+  await panel(page)
+    .getByRole("button", { name: "Take it back", exact: true })
+    .waitFor(WAIT);
+  const [row] = await opened.rows("topic", `topic_id='${topic.topicId}'`);
+  expect(row?.state).toBe("active");
+  await said
+    .filter({ hasText: "Your earlier press may be recorded or not." })
+    .waitFor(WAIT);
+  await page.unroute("**/feed/topics/page");
+  await archive.waitFor(WAIT);
+  await archive.click(WAIT);
+  await restore.waitFor(WAIT);
+  const [again] = await opened.rows("topic", `topic_id='${topic.topicId}'`);
+  expect(again?.state).toBe("archived");
 }, 60_000);
