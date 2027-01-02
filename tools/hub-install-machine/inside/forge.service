@@ -1,0 +1,10 @@
+[Unit]
+Description=The loopback forge of the installer walk
+
+[Service]
+ExecStart=/usr/bin/bun --no-env-file /usr/local/lib/jig-walk/forge.ts
+WorkingDirectory=/srv/forge
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

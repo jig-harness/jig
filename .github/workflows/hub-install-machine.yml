@@ -1,0 +1,71 @@
+# Once a week, the whole Hub installer on a machine where it has never run.
+#
+# What it shows: on a clean Ubuntu 24.04, prepared as the installer's guide
+# says, the installer ends well from a clone; a second run changes no settings
+# or unit file; the installed Hub and the agents' account stay apart while the
+# Hub runs, stops and starts (#4812); and after a power cut in the middle of
+# the protected install the same command completes it. The steps are in
+# tools/hub-install-machine/README.md.
+#
+# What it can't show: a real sign-in at GitHub or Claude, real Tailscale, a
+# second device, or an agent at work. Those are stand-ins inside the machine,
+# and every token in it is made up.
+#
+# The clean Ubuntu is a virtual machine inside GitHub's own, so that its power
+# can be cut. GitHub's machines can do this, but GitHub does not officially
+# support it. Without /dev/kvm the walk fails and says so.
+#
+# It starts once a week on main and by hand, never from a pull request, and
+# nothing waits for it. It reads this public repository and holds no secret, so
+# it opens no issue: GitHub tells whoever last changed the schedule when it fails.
+# On demand: gh workflow run hub-install-machine.yml --ref main
+name: hub-install-machine
+
+on:
+  schedule:
+    - cron: "43 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-install-machine
+  cancel-in-progress: false
+
+jobs:
+  walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: this job neither reads nor writes what another workflow uses.
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+          install_args: bun
+      - name: Install what starts a virtual machine
+        run: bash .github/scripts/apt-install-ubuntu.sh qemu-system-x86 qemu-utils cloud-image-utils
+      # When the device is missing, the walk itself fails and says so.
+      - name: Let this job's account use /dev/kvm
+        run: if [[ -e /dev/kvm ]]; then sudo chmod 0666 /dev/kvm; fi
+      - name: Install locked dependencies, scripts off
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Walk the installer on fresh machines
+        env:
+          JIG_HUB_INSTALL_MACHINE: "1"
+          # One file by design, and longer than the 90 s cap for a test file.
+          JIG_TEST_DURATION_CHECK: "0"
+          JIG_HUB_INSTALL_MACHINE_DIR: ${{ runner.temp }}/hub-install-machine
+        run: bun run --no-orphans test ./tools/packages/hub-install-clean-machine.test.ts
+      - name: Keep the installer's output of a failed walk
+        # A run that reaches its time limit is cancelled, not failed.
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-install-machine-logs
+          path: ${{ runner.temp }}/hub-install-machine/logs
+          if-no-files-found: warn
+          retention-days: 7

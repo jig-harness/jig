@@ -312,7 +312,7 @@ function unconfinedSandbox(): AgentSandbox {
     },
     runShowing: unused,
     sources: ["/usr"],
-    stop: () => undefined,
+    stop: () => Promise.resolve(),
   };
 }
 

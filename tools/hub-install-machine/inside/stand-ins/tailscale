@@ -1,0 +1,18 @@
+#!/bin/sh
+# In the place of Tailscale: a connected machine whose Serve route is kept in
+# a file, over a restart too. Nothing leaves this machine.
+route=/var/lib/jig-walk-serve.json
+case "${1:-} ${2:-}" in
+  'status --json') echo '{"BackendState":"Running","Self":{"DNSName":"box.example.ts.net.","UserID":7},"User":{"7":{"LoginName":"alice@example.com"}}}' ;;
+  'serve status') if [ -f "$route" ]; then cat "$route"; else echo '{}'; fi ;;
+  'serve --bg')
+    # serve --bg --https=<port> <target>: the route is the one that was asked for.
+    port=${3#--https=}
+    printf '{"TCP":{"%s":{"HTTPS":true}},"Web":{"box.example.ts.net:%s":{"Handlers":{"/":{"Proxy":"%s"}}}}}\n' \
+      "$port" "$port" "$4" > "$route"
+    ;;
+  *)
+    echo "the stand-in for tailscale does not know: $*" >&2
+    exit 1
+    ;;
+esac

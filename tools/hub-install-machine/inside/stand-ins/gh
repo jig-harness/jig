@@ -1,0 +1,19 @@
+#!/bin/sh
+# In the place of GitHub CLI: it writes its sign-in file as the real one does,
+# and refuses what the installer is not known to ask.
+set -eu
+case "${1:-} ${2:-}" in
+  '--version ') echo 'gh version 2.85.0' ;;
+  'auth login')
+    cat > /dev/null
+    umask 077
+    config=${XDG_CONFIG_HOME:-$HOME/.config}/gh
+    mkdir -p "$config"
+    echo 'github.com:' > "$config/hosts.yml"
+    ;;
+  'auth setup-git' | 'auth status') ;;
+  *)
+    echo "the stand-in for gh does not know: $*" >&2
+    exit 1
+    ;;
+esac
