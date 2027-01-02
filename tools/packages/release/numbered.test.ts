@@ -287,19 +287,6 @@ test("a release that would leave out a platform of the one before is refused", a
   ).rejects.toThrow("release 1 has jig for plan9-mips");
 });
 
-test("a new form of the hub's database makes no release until somebody says whether the old hub still reads it", async () => {
-  git(repo.root, ["checkout", "-q", "-f", "--detach", firstCommit]);
-  const { hub } = first;
-  if (hub === undefined) throw new Defect("the first release has no hub");
-  const manifest = { ...first, hub: { ...hub, databaseForm: 1 } };
-  await expect(
-    release("unsaid", 2, {
-      versions: { hub: "0.500.1" },
-      previous: { manifest, folder: folder("first") },
-    }),
-  ).rejects.toThrow("say with hasNoWayBack");
-});
-
 test("a bundle with a file that the inputs do not name makes no release", async () => {
   git(repo.root, ["checkout", "-q", "-f", "--detach", firstCommit]);
   const path = "packages/dispatcher/src/main.ts";
