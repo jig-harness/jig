@@ -56,6 +56,13 @@ const PUBLISHING: Readonly<
     step: ["do-item", "tracker", "claim", "#5"],
     sends: "TrackerAssign",
   },
+  "a start": {
+    step: [
+      ...(["do-item", "tracker", "start", "#5"] as const),
+      ...["--to", "factory", "--no-wait"],
+    ],
+    sends: "TrackerAddAssignee",
+  },
   "a comment": {
     step: ["do-item", "tracker", "comment", "#5", "--body-file", "note.md"],
     sends: "TrackerComment",
@@ -67,10 +74,6 @@ const PUBLISHING: Readonly<
   "an edit of the item": {
     step: ["do-item", "tracker", "update", "#5", "--input", "patch.json"],
     sends: "TrackerUpdate",
-  },
-  "a new item": {
-    step: ["do-item", "tracker", "create", "--input", "new.json"],
-    sends: "TrackerCreate",
   },
   "the footprint": {
     step: [
@@ -194,7 +197,7 @@ describe.skipIf(
     const sent = (what: string | RegExp): boolean =>
       typeof what === "string"
         ? seen.includes(what)
-        : desk.forge.calls().some((call) => what.test(call));
+        : [...seen, ...desk.forge.calls()].some((call) => what.test(call));
 
     for (const [name, { step, sends }] of Object.entries(PUBLISHING))
       test(
@@ -218,6 +221,30 @@ describe.skipIf(
         },
         SLOW,
       );
+
+    test(
+      "a new item is sent, and is sent once the repository is managed",
+      async () => {
+        const create = [
+          ...(["do-item", "tracker", "create"] as const),
+          ...["--input", "new.json"],
+        ] as const;
+        const first = await desk.run(
+          create,
+          start,
+          installed.home,
+          await launched(),
+        );
+        expect(sent("TrackerCreate"), first.stderr).toBe(true);
+
+        const env = await launched();
+        desk.becomesManaged();
+        const ran = await desk.run(create, start, installed.home, env);
+        expect(sent("TrackerCreate"), ran.stderr).toBe(true);
+        expect(desk.estate.fake.defects).toEqual([]);
+      },
+      SLOW,
+    );
 
     test(
       "a claim whose repository becomes managed while it reads the item writes nothing",

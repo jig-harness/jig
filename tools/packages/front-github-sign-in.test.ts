@@ -82,6 +82,7 @@ async function front(clientId: string | undefined = CLIENT_ID) {
         headers: {
           "X-Forwarded-Host": new URL(ORIGIN).host,
           "Tailscale-User-Login": "alice@example.com",
+          "X-Forwarded-For": "192.0.2.7",
         },
       }),
     post: (path: string, body: object, headers: Record<string, string> = {}) =>
@@ -92,6 +93,7 @@ async function front(clientId: string | undefined = CLIENT_ID) {
           "Content-Type": "application/json",
           "X-Forwarded-Host": new URL(ORIGIN).host,
           "Tailscale-User-Login": "alice@example.com",
+          "X-Forwarded-For": "192.0.2.7",
           Origin: ORIGIN,
           ...headers,
         },
@@ -257,6 +259,7 @@ test("a page that stops sending a step loses its connection, and GitHub is not a
         "Host: localhost",
         `X-Forwarded-Host: ${new URL(ORIGIN).host}`,
         "Tailscale-User-Login: alice@example.com",
+        "X-Forwarded-For: 192.0.2.7",
         `Origin: ${ORIGIN}`,
         "Content-Type: application/json",
         "Content-Length: 100",

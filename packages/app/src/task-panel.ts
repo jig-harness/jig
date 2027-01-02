@@ -164,8 +164,9 @@ export class TaskPanel {
   #askId: string | undefined;
   #built = "";
   #draft: TaskDraft | undefined;
-  /** Runs while nobody can have read what came to stand there. */
-  #unread: ReturnType<typeof setTimeout> | undefined;
+  /** The task of which nobody can have read yet what came to stand there. */
+  #unread: string | undefined;
+  #rest: ReturnType<typeof setTimeout> | undefined;
 
   constructor(tasks: TopicTasks) {
     this.#tasks = tasks;
@@ -277,8 +278,9 @@ export class TaskPanel {
       (askId) => void this.#tasks.done(askId),
     );
     this.#look = this.#control("", "look-now", (askId) => {
-      clearTimeout(this.#unread);
-      this.#unread = setTimeout(() => {
+      clearTimeout(this.#rest);
+      this.#unread = askId;
+      this.#rest = setTimeout(() => {
         this.#unread = undefined;
         this.#allowDone();
       }, UNREAD_MS);
@@ -348,7 +350,7 @@ export class TaskPanel {
   }
 
   #allowDone(): void {
-    const isRead = this.#unread === undefined;
+    const isRead = this.#unread === undefined || this.#unread !== this.#askId;
     allow(this.#done, isRead && !!this.#draft && canEnd(this.#draft));
   }
 

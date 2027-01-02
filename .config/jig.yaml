@@ -96,6 +96,9 @@ issue_tracker:
     in_review: "state:in-review"
     ops_pending: "state:ops-pending"
   file_command: /jig:file-issue
+  # A person clears a hardening issue for the Hub's own pickup with this label,
+  # so an agent never files with it.
+  by_hand_labels: ["hub:hardening"]
   # The standing person-checks list: the epic closure sweep moves an epic's
   # person-only tails here and posts the operator steps the epic still owes,
   # so the epic can close while the check stays owed. The issue stays open.

@@ -173,7 +173,12 @@ export type Proof = Repository & {
   readonly registry: string;
   /** For each pull request of it the run is about, the repository and the commit its head was at. */
   readonly heads?: readonly PullHead[];
+  /** Why it is a hub's: only in a proof asked to let such a repository through. */
+  readonly managed?: string;
 };
+
+/** What a caller does with a repository that is shown to be a hub's: nearly every act refuses it. */
+export type ManagedTargets = "refuse" | "report";
 
 /** What must stay the same of a repository while a run goes on. */
 export const identityOf = ({
@@ -220,6 +225,7 @@ async function proven(
   where: string,
   { github, stated, nowMs = now }: Admission,
   verifiers: Verifiers,
+  managedTargets: ManagedTargets,
 ): Promise<Outcome<Proof>> {
   const deadlineAt = nowMs() + DISCOVERY_MS;
   const { answer, found } = await readRepository(
@@ -244,18 +250,22 @@ async function proven(
     registry.value === undefined
       ? await hubProblem(found, where, github, deadlineAt)
       : await verifiers.recordProblem(registry.value, found, where);
-  if (problem !== undefined) return problem;
   const at = registry.value;
+  const proof = {
+    ...found,
+    registry:
+      at === undefined
+        ? "none"
+        : `${at.repositoryId}@${at.location.ownerId}/${at.location.branch}`,
+  };
+  const isReported =
+    problem?.managedTarget === true && managedTargets === "report";
+  if (problem !== undefined && !isReported) return problem;
+  // A pull request's text is no evidence of a hub, so a repository nobody can
+  // tell about is refused whatever its pull requests say.
   const silence = silenceProblem(stated, found, at);
-  return silence === undefined
-    ? ok({
-        ...found,
-        registry:
-          at === undefined
-            ? "none"
-            : `${at.repositoryId}@${at.location.ownerId}/${at.location.branch}`,
-      })
-    : unverified(where, silence);
+  if (silence !== undefined) return unverified(where, silence);
+  return ok(isReported ? { ...proof, managed: problem.reason } : proof);
 }
 
 /** A repository to prove, optionally carrying a pull request, issue or head commit whose configuration must also be proven. */
@@ -356,12 +366,13 @@ async function proveOne(
   admission: Admission,
   verifiers: Verifiers,
   evidence: Map<string, Proof>,
+  managedTargets: ManagedTargets,
 ): Promise<Outcome<readonly Target[]>> {
   const where = nameOf(target);
   const known = evidence.get(where.toLowerCase());
   const read =
     known === undefined
-      ? await proven(target, where, admission, verifiers)
+      ? await proven(target, where, admission, verifiers, managedTargets)
       : ok(known);
   if (!read.ok) return read;
   const more = await alsoReached(target, read.value, admission);
@@ -388,12 +399,15 @@ async function proveOne(
 /**
  * Proves every repository unmanaged, and those that forks among them publish
  * to; the first that cannot be is the refusal. `admit` finds the credential,
- * and is asked only once every target is on the host it belongs to.
+ * and is asked only once every target is on the host it belongs to. With
+ * `report`, one that is shown to be a hub's is no refusal and its proof says
+ * so; the caller then decides what may still be done there.
  */
 export async function provenTargets(
   targets: readonly Remote[],
   admit: () => Outcome<Admission>,
   memory: VerifierMemory = new Map(),
+  managedTargets: ManagedTargets = "refuse",
 ): Promise<Outcome<readonly Proof[]>> {
   const foreign = targets.find(({ host }) => host !== GITHUB);
   if (foreign !== undefined)
@@ -410,7 +424,13 @@ export async function provenTargets(
   const evidence = new Map<string, Proof>();
   // A map is walked in the order it was filled, entries added on the way included.
   for (const target of left.values()) {
-    const step = await proveOne(target, admission.value, verifiers, evidence);
+    const step = await proveOne(
+      target,
+      admission.value,
+      verifiers,
+      evidence,
+      managedTargets,
+    );
     if (!step.ok) return step;
     for (const next of step.value) {
       const key = targetKey(next);

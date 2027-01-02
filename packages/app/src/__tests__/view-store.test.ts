@@ -72,6 +72,12 @@ function memoryRecords() {
         if (!k.startsWith(`${gen}\n`)) rows.delete(k);
       return Promise.resolve();
     },
+    dropList() {
+      steps.push("dropList");
+      head = undefined;
+      rows.clear();
+      return Promise.resolve();
+    },
     clear() {
       steps.push("clear");
       head = undefined;
@@ -365,7 +371,25 @@ test("a write the disk refuses leaves the page working without a kept list", asy
   page.keep(keptOf(viewOf(rowsOf(3), "feed-next")));
   await page.flush();
   expect(db.head).toBeUndefined();
-  expect(db.steps.at(-1)).toBe("clear");
+  expect(db.steps.at(-1)).toBe("dropList");
+});
+
+test.each([
+  ["the own one, too old", "one", "dropList"],
+  ["that of another sign-in", "two", "clear"],
+])("a start that may not show the list removes %s", async (_, now, step) => {
+  const db = memoryRecords();
+  const signIn = { signIn: () => "one", now: () => NOW };
+  const page = new ViewStore(db.records, signIn);
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.flush();
+  const next = new ViewStore(db.records, {
+    signIn: () => now,
+    now: () => NOW + 8 * 86_400_000,
+  });
+  expect(await next.load()).toBeUndefined();
+  await next.flush();
+  expect(db.steps.at(-1)).toBe(step);
 });
 
 function flags() {

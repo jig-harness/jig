@@ -711,6 +711,7 @@ test("the real front's session gives the right, and the front can't be named", a
           "Content-Type": "application/json",
           "X-Forwarded-Host": new URL(ORIGIN).host,
           "Tailscale-User-Login": "alice@example.com",
+          "X-Forwarded-For": "192.0.2.7",
           ...asks,
           ...headers,
         },

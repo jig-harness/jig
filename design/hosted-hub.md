@@ -478,6 +478,13 @@ Only an owner-authorized removal after a drained transfer to a higher
 generation restores local publication. A reverted policy, missing local
 enrollment or uncertain history cannot do so.
 
+One local write is allowed beside the hub: filing a new issue, with its parent,
+its blockers and the issues it is related to. It starts nothing, because a
+person still gives the work to the hub. So it may not carry a label that only a
+person sets, such as one that lets the hub pick an issue up. Every doubt
+about the binding still refuses it
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2027-01-02--an-agent-may-file-issues-where-a-hub-manages-the-repository-v126)).
+
 Apply the same rule to every source that can be shared across
 [instances](hub-data.md#instance-boundaries). The real source repository
 controls its branch writers, even on a pull request opened elsewhere.

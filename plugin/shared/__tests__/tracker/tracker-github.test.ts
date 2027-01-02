@@ -549,6 +549,7 @@ describe("GitHub adapter: moving an issue between states", () => {
 
 describe("GitHub adapter: filing and planning", () => {
   it("files an issue with its labels, priority label, parent and milestone", async () => {
+    const url = "https://github.com/acme/app/issues/40";
     const { t, calls } = gitHub((c) => {
       if (c.op === "TrackerRepository") return { repository: { id: "R_1" } };
       if (c.op === "TrackerLabels") return repoLabels("ui", "priority: high");
@@ -562,7 +563,7 @@ describe("GitHub adapter: filing and planning", () => {
       if (c.op === "TrackerCreate")
         return {
           createIssue: {
-            issue: { number: 40, url: "https://github.com/acme/app/issues/40" },
+            issue: { id: "I_40", number: 40, url },
           },
         };
       throw new Error(`unexpected ${c.op}`);
@@ -577,7 +578,8 @@ describe("GitHub adapter: filing and planning", () => {
     });
     expect(out).toEqual({
       identifier: "#40",
-      url: "https://github.com/acme/app/issues/40",
+      url,
+      seen: { id: "I_40", key: "#40" },
     });
     expect(
       calls.find((c) => c.op === "TrackerCreate")?.variables.input,

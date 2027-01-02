@@ -276,30 +276,19 @@ run has started, and moves one still lacking a facet or a required label to
 triage with a comment naming what it lacks, unless it is started, closed or
 already in triage.
 
-When a hub manages a target, as it does for this repository, Jig refuses
-the write with `authority-unverified` and a reason identifying the hub's
-involvement. The agent stops and gives the person filing the remaining
-drafts, already-filed issue keys, outstanding relations and the checks
-printed by `tracker create`.
+A hub manages this repository, and filing works the same: `/jig:file-issue` and
+`tracker create` file issues and epics, with the issues that block the new one
+and the ones it is related to in the draft's `blockedBy` and `related`. There
+`create` takes labels of the taxonomy alone, and none that
+`issue_tracker.by_hand_labels` in `.config/jig.yaml` lists, such as
+`hub:hardening`: a person adds those to the issue.
+It reads the taxonomy and the configuration from the default branch, so a new
+label counts once it is merged. Every other tracker write from a checkout stays
+refused with `authority-unverified`. A person starts the work with the hub's
+Dispatch.
 
-From the same checkout, the person filing runs the read-only commands below.
-Use `jig skill` or replace `jig` with the installed plugin launcher invocation
-shown below, through its `--` separator.
-
-- Run `jig skill file-issue validate-labels --check-tracker --input "<draft.json>"`
-  for each draft, with the parent context from the [validation step](plugin/skills/file-issue/SKILL.md#8-validate-every-label-set).
-- Run `jig skill do-item tracker search -- "<text>"` to find duplicate
-  candidates. Try alternative phrasings and review plausible hits. Add
-  `--include-closed` before `--` when the work may have been closed.
-- Run `jig skill do-item tracker facet-stores` to find where to set each
-  applicable facet.
-
-The person files with `gh issue create --repo "<configured-issue-repository>"`
-using the GitHub repository named in the handoff. Attach the validated labels
-at creation with `--label` and set each applicable facet in its store. File
-the parent before any remaining children, then record the outstanding relations.
-Run `jig skill file-issue check-fields check --issue "<key>"` to report
-missing fields or labels without writing.
+When `create` exits `13`, the issue is filed and a relation is missing. Don't
+file it again: add the relation it names on GitHub.
 
 The weekly `issue-fields` workflow (`/jig:file-issue`'s sweep) catches one
 that loses a facet later. That workflow reads the stores with its own token, which a maintainer's local run does not stand for: after a

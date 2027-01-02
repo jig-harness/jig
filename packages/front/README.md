@@ -60,7 +60,7 @@ tailnet, and the machine's name in it (`tailscale status`).
    sudo tailscale serve --bg --https=8450 unix:/run/user/1000/jig-front/front.sock
    ```
 
-5. Open the address on a computer or phone that is signed in to the same
+5. Open the address on another computer or phone that is signed in to the same
    network. `sudo tailscale serve --https=8450 off` takes it away again.
 
 ## Use a name of your own
@@ -152,7 +152,11 @@ what it last knew and says from when that is. It connects again by itself.
   Serve removes from a browser's request and sets itself. The front listens on a Unix socket
   in a directory only its own account can enter and no other can replace, so besides that account only
   root, which runs Tailscale, can send it this header. A tagged device or a
-  visitor through Funnel has no name and gets `403`.
+  visitor through Funnel has no name and gets `403`. Serve also writes the
+  address a request came from into `X-Forwarded-For`, over anything a browser put
+  there. The front reads it only to refuse the machine it runs on, and a request
+  without exactly one proper address there gets `403`. So let Serve speak to the
+  socket directly, with no other proxy between the two.
 - **Who you are, under your own name,** comes only from what Tailscale answers
   about the connecting address and port. No header counts. The front asks for
   every request, so a device you remove, tag or sign in as someone else loses
@@ -160,10 +164,19 @@ what it last knew and says from when that is. It connects again by itself.
   take a connection along. A request the Hub already holds can run for up to 45
   seconds more. A tagged device, an unknown address, an error or no answer
   within two seconds gets `403`.
-- **The machine the front runs on** gets `403` under your own name, because
-  Tailscale can't tell its accounts apart. Open the dashboard from another
-  device. On that device, every account and program counts as the person it is
-  signed in as.
+- **The machine the front runs on** gets `403` either way, because Tailscale
+  can't tell its accounts apart. So does a device that comes through that
+  machine, such as over an SSH tunnel. Open the dashboard from another device
+  that is on the tailnet itself. On that device, every account and program counts
+  as the person it is signed in as. The front knows the machine by the addresses
+  of its network interfaces. So run it in the machine's own network, not in a
+  container with a network of its own, and run Tailscale with its network
+  interface, not in userspace networking mode. A service unit with
+  `RestrictAddressFamilies` must allow `AF_NETLINK`: without it the front can't
+  read those addresses, so everybody gets `403` and its log says why.
+- **A [sign-in to Jira](../hub/README.md#signing-in-to-jira) whose browser runs on
+  that machine** doesn't finish by itself, because its last page gets the same
+  `403`. Copy that page's address and paste it into the waiting command.
 - **The address** must be `dashboardOrigin`, or the answer is `421`.
 - **Requests:** the page's files, `POST /feed/*`,
   [the answer to a consent at Atlassian](#the-answer-to-a-consent-at-atlassian),

@@ -4,7 +4,7 @@
 .decision-card .decision-status {
   display: grid;
   align-content: center;
-  min-block-size: calc(4.5em + 20px);
+  min-block-size: calc(7.5em + 20px);
   padding: 10px 12px;
   border-inline-start: 3px solid var(--accent);
   background: var(--raised);
@@ -42,7 +42,7 @@
   line-height: 1.5;
 }
 .decision-card .decision-note:has(+ .decision-send) {
-  min-block-size: 4.5em;
+  min-block-size: 7.5em;
 }
 .decision-card .decision-acts {
   display: grid;
@@ -104,10 +104,10 @@
 
 @media (max-width: 760px) {
   .decision-card .decision-status {
-    min-block-size: calc(6em + 20px);
+    min-block-size: calc(10.5em + 20px);
   }
   .decision-card .decision-note:has(+ .decision-send) {
-    min-block-size: 6em;
+    min-block-size: 10.5em;
   }
   .decision-card .decision-versions {
     grid-template-columns: minmax(0, 1fr);

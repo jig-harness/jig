@@ -210,7 +210,7 @@ Detailed specifications for Boundaries 1, 2 and 3. See
     registry file, or a mismatch with a local hub profile never proves absence
     and fails closed with `authority-unverified`.
 - **State transition / Durable decision point:** Read-only verification; caches verified `(mode, pinnedInstanceId, authorityGeneration, verifiedAtMs)` for bounded freshness (rechecked before every grant, launch and publication)
-- **Allowed effects:** Confirmed unmanaged status permits `OP-WORK-09`; confirmed managed match `(instanceId, authorityGeneration)` permits managed admission
+- **Allowed effects:** Confirmed unmanaged status permits `OP-WORK-09`; confirmed managed status permits only its filing of a new issue; confirmed managed match `(instanceId, authorityGeneration)` permits managed admission
 - **Transport / Route & Proof:** Governed forge/tracker read (`ADR-0021`)
 - **Limits, Timeouts & Retries:** 5s per-read deadline, 15s pass deadline; one governed read retry on transient transport failure; never fails open
 - **Coded failure modes:** `authority-unverified`, `dependency-unavailable`, `rate-limited`, `deadline-passed`

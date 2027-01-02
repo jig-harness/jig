@@ -172,7 +172,7 @@ thread write. Withdrawal ends at the first consumption.
 | `OP-WORK-06` | `followup.execute` | `new` | `cutover` | `local-one-use-handoff` | Dispatcher ↔ Local Worker | Local `stdin`/`stdout` (no `leaseId`) |
 | `OP-WORK-07` | `owner.duty` | `new` | `cutover` | `local-one-use-handoff` | Dispatcher ↔ Local Worker | Local `stdin`/`stdout` (no `leaseId`) |
 | `OP-WORK-08` | `worker.evidence.refresh` | `new` | `cutover` | `read-idempotent` | Local Worker ↔ Dispatcher | Local `stdin`/`stdout` |
-| `OP-WORK-09` | `local.unmanaged.run` | `retained` | `cutover` | `local-one-use-handoff` | Person / Plugin → Local Harness | Local CLI (after `OP-ID-11` unmanaged proof) |
+| `OP-WORK-09` | `local.unmanaged.run` | `retained` | `cutover` | `local-one-use-handoff` | Person / Plugin → Local Harness | Local CLI (after `OP-ID-11` unmanaged proof; filing an issue is also allowed on a managed target) |
 | `OP-WORK-10` | `worker.cancel` | `new` | `cutover` | `state-idempotent` | Dispatcher → Local Worker | Local `stdin` cancel frame + cleanup deadline |
 | `OP-WORK-11` | `merge.check` | `new` | `later` | `local-one-use-handoff` | Dispatcher ↔ Local Worker | Local `stdin`/`stdout` (no `leaseId`) |
 

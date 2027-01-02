@@ -2,7 +2,14 @@
 // a browser reaches it directly, how long that holds, which certificate it
 // serves, and that the installed program opens one address only. Tailscale and
 // the certificate authority are stand-ins; the connections and HTTPS are real.
-import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
+import {
+  afterAll,
+  beforeAll,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import {
   chmodSync,
   mkdtempSync,
@@ -13,8 +20,8 @@ import {
 } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { Agent, request } from "node:https";
-import { connect as dial } from "node:net";
-import { tmpdir } from "node:os";
+import { connect as dial, isIP } from "node:net";
+import os, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -22,6 +29,7 @@ import { readCertificate } from "../../packages/front/src/certificate.ts";
 import { createOwnNameFront } from "../../packages/front/src/own-name.ts";
 import {
   deviceAt,
+  isAnotherDevice,
   personByConnection,
 } from "../../packages/front/src/tailscale.ts";
 import { installEnv } from "./artifact-check.ts";
@@ -284,12 +292,66 @@ test("another account on this machine is nobody, whatever Tailscale says", async
   expect(front.network.asked).toEqual([]);
   // The same address as an IPv6 socket writes it, and the IPv6 one.
   const person = personByConnection(front.network.socket);
-  for (const remoteAddress of ["::ffff:127.0.0.1", "::FFFF:127.0.0.1"])
+  for (const remoteAddress of [
+    "::ffff:127.0.0.1",
+    "::FFFF:127.0.0.1",
+    "::ffff:7f00:1",
+  ])
     expect(
       await person({ socket: { remoteAddress, remotePort: 50_000 } }),
     ).toBeUndefined();
   expect(front.network.asked).toEqual([]);
   expect(hub.seen).toEqual([]);
+});
+
+test("a front that can't read its machine's addresses asks nobody, and says why", async () => {
+  using scratch = enrollmentScratch();
+  using network = await tailscale(scratch.directory);
+  const person = personByConnection(network.socket);
+  const phone = { remoteAddress: "100.64.0.9", remotePort: 50_000 };
+  using log = spyOn(console, "error").mockImplementation(() => undefined);
+  {
+    using _ = spyOn(os, "networkInterfaces").mockImplementation(() => {
+      throw new Error("no netlink");
+    });
+    expect(await person({ socket: phone })).toBeUndefined();
+  }
+  expect(network.asked).toEqual([]);
+  expect(log.mock.calls).toEqual([
+    [expect.stringMatching(/addresses can't be read: .*no netlink.*NETLINK/)],
+  ]);
+  expect(await person({ socket: phone })).toBe("alice@example.com");
+});
+
+test("the front takes as an address exactly what Node does, one letter more or less", () => {
+  using _ = spyOn(os, "networkInterfaces").mockReturnValue({});
+  const letters = ["", ..."01569afgAF.:%,[]/- \n\0", "::", "00", "255.", "é"];
+  const addresses = [
+    ...[
+      "",
+      "192.0.2.7",
+      "192.0.2.7%a",
+      "255.255.255.255",
+      "127.1",
+      "0x7f.0.0.1",
+      "1",
+    ],
+    ...["::", "::1", "1::", "fe80::1%eth0", "2001:DB8::a:7", "::192.0.2.7"],
+    ...["1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7::", "1::3:4:5:6:7:8", "::ffff:0:0"],
+    ...["1:2:3:4:5:6:192.0.2.7", "1:2:3:4:5::192.0.2.7", "::ffff:192.0.2.7%a"],
+  ];
+  const near = addresses.flatMap((address) =>
+    Array.from({ length: address.length + 1 }, (_, at) =>
+      letters.flatMap((letter) =>
+        [at, at + 1].map(
+          (rest) => address.slice(0, at) + letter + address.slice(rest),
+        ),
+      ),
+    ).flat(),
+  );
+  const proper = near.filter((one) => isIP(one) !== 0);
+  expect(proper.length).toBeGreaterThan(1_000);
+  expect(near.filter(isAnotherDevice)).toEqual(proper);
 });
 
 test("an IPv6 address is asked with its port, and an IPv4 one as itself", async () => {

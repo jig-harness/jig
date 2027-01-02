@@ -1454,6 +1454,12 @@ fields:
     values_type: { type: map, values_type: any }
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch, resolve-review-comments]
     since: 0.158.0
+  issue_tracker.by_hand_labels:
+    type: list
+    items: string
+    distinct: true
+    read_by: [do-item, file-issue]
+    since: next
   issue_tracker.file_command:
     type: string
     read_by: [do-item, decide, resolve-review-comments, descar, github-actions, promote-memory, reflect, review-reflections]

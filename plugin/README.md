@@ -311,7 +311,7 @@ bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   `skill <skill> <script> [arguments...]` run one script of a skill and return
   its exit code. Before a script publishes anything, the harness proves that
   the repositories it writes to are not managed by a hub, and otherwise refuses
-  with `authority-unverified`.
+  with `authority-unverified`. The one exception is filing an issue, below.
 - **How it finds the program.** Through the installation record the harness's
   installer writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves
   `~/.jig`). It never looks on `PATH`, in a checkout or in the plugin cache,
@@ -354,7 +354,11 @@ proof about the repository. Before one publishes
 anything (a push, a comment, a label, a tracker write), the harness reads
 GitHub again and goes on only when every repository the write reaches is shown
 to be managed by no [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
-Otherwise it refuses with `authority-unverified` and sends nothing. Linear, Jira
+Otherwise it refuses with `authority-unverified` and sends nothing. One write is
+allowed in a repository that a hub manages: `do-item tracker create` files an
+issue there, with the relations its draft names
+([what it may hold](https://github.com/jig-harness/jig/blob/main/packages/README.md#filing-where-a-hub-manages-the-repository)).
+Linear, Jira
 and GitHub project boards cannot be shown unmanaged yet, so writes to them are
 always refused; reads work
 ([what counts as proof](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)).

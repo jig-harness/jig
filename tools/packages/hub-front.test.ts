@@ -11,9 +11,11 @@ import {
 } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { connect } from "node:net";
+import os from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { createFront } from "../../packages/front/src/front.ts";
+import { waitForFront } from "../hub-install/hub.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import {
@@ -35,6 +37,7 @@ const opened = { "X-Forwarded-Host": new URL(ORIGIN).host };
 const as = (person: string) => ({
   ...opened,
   "Tailscale-User-Login": person,
+  "X-Forwarded-For": "192.0.2.7",
 });
 const asAlice = as("alice@example.com");
 const helloFrame = frame("viewer.hello", {
@@ -120,6 +123,113 @@ test("the Hub sees the person Tailscale names and nobody a browser names", async
   );
 });
 
+/** An IPv6 address with all its eight groups. */
+function uncompressed(address: string): string {
+  const [left = [], right] = address
+    .split("::")
+    .map((half) => (half ? half.split(":") : []));
+  if (!right) return left.join(":");
+  const zeros = Array<string>(8 - left.length - right.length).fill("0");
+  return [...left, ...zeros, ...right].join(":");
+}
+
+/** The ways to write one address that all mean the same. */
+function spellings(address: string): string[] {
+  const six = (one: string) =>
+    [one, uncompressed(one)].flatMap((way) => [
+      way,
+      way.toUpperCase(),
+      `${way}%eth0`,
+    ]);
+  if (address.includes(":")) return six(address);
+  const [a = 0, b = 0, c = 0, d = 0] = address.split(".").map(Number);
+  const hex = [a * 256 + b, c * 256 + d].map((two) => two.toString(16));
+  const mapped = `::ffff:${address}`;
+  return [
+    address,
+    mapped,
+    mapped.toUpperCase(),
+    `${mapped}%eth0`,
+    `0:0::0:ffff:${address}`,
+    ...six(`::ffff:${hex.join(":")}`),
+  ];
+}
+
+/** What a hello gets that Serve says came from this address, or from none. */
+async function openFrom(scratch: Scratch, hubUrl: string) {
+  const front = await openFront(scratch, hubUrl);
+  const { "X-Forwarded-For": _, ...named } = asAlice;
+  return {
+    status: async (address?: string) =>
+      (
+        await front.post("/feed/hello", helloFrame, {
+          ...named,
+          ...(address === undefined ? {} : { "X-Forwarded-For": address }),
+        })
+      ).status,
+    [Symbol.dispose]: () => front[Symbol.dispose](),
+  };
+}
+
+test("a program on the front's own machine is nobody, whoever owns the machine", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  using from = await openFrom(scratch, hub.listeners.feed.origin);
+  for (const address of ["192.0.2.7", "2001:db8::7"].flatMap(spellings))
+    expect([address, await from.status(address)]).toEqual([address, 200]);
+  const own = Object.values(os.networkInterfaces()).flatMap((all) => all ?? []);
+  expect(own.length).toBeGreaterThan(0);
+  for (const address of own.flatMap((one) => spellings(one.address)))
+    expect([address, await from.status(address)]).toEqual([address, 403]);
+});
+
+test("a person without exactly one proper address is nobody", async () => {
+  using scratch = enrollmentScratch();
+  using hub = await scriptedHub((_, reply) => reply.end("page"));
+  using from = await openFrom(scratch, hub.origin);
+  expect(await from.status("192.0.2.7")).toBe(200);
+  for (const address of [
+    undefined,
+    "",
+    "192.0.2.7, 192.0.2.8",
+    "192.0.2.7,127.0.0.1",
+    "fe80::1%eth0, 192.0.2.7",
+    "unknown",
+    "192.0.2",
+    "192.0.2.07",
+    "0x7f.0.0.1",
+    "192.0.2.7:443",
+    "[2001:db8::7]",
+  ])
+    expect([address, await from.status(address)]).toEqual([address, 403]);
+});
+
+test("a front that can't read its machine's addresses refuses, and says why once", async () => {
+  using scratch = enrollmentScratch();
+  using hub = await scriptedHub((_, reply) => reply.end("page"));
+  using from = await openFrom(scratch, hub.origin);
+  using log = spyOn(console, "error").mockImplementation(() => undefined);
+  {
+    using _ = spyOn(os, "networkInterfaces").mockImplementation(() => {
+      throw new Error("no netlink");
+    });
+    for (const _ of ["first", "second"])
+      expect(await from.status("192.0.2.7")).toBe(403);
+  }
+  expect(log.mock.calls).toEqual([
+    [expect.stringMatching(/addresses can't be read: .*no netlink.*NETLINK/)],
+  ]);
+  expect(await from.status("192.0.2.7")).toBe(200);
+});
+
+test("the installer's look at a running front gets through", async () => {
+  using scratch = enrollmentScratch();
+  using hub = await scriptedHub((_, reply) => reply.end("page"));
+  using front = await openFront(scratch, hub.origin);
+  await waitForFront(front.unix, ORIGIN, "alice@example.com", 0);
+});
+
 test("a write through the front needs the page's origin and token", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
@@ -176,6 +286,7 @@ async function rawPost(unix: string, path: string): Promise<string> {
       "Host: localhost",
       "X-Forwarded-Host: hub.example.test",
       "Tailscale-User-Login: alice@example.com",
+      "X-Forwarded-For: 192.0.2.7",
       "Content-Length: 0",
       "Connection: close",
       "",
@@ -310,7 +421,7 @@ test("merge calls forward device headers without forwarding browser credentials"
   expect(forwarded?.authorization).toBeUndefined();
 });
 
-test("two names in one request reach nobody", async () => {
+test("two names or two addresses in one request reach nobody", async () => {
   using scratch = enrollmentScratch();
   let asked = 0;
   using hub = await scriptedHub((_, reply) => {
@@ -318,22 +429,28 @@ test("two names in one request reach nobody", async () => {
     reply.end();
   });
   using front = await openFront(scratch, hub.origin);
-  const socket = connect(front.unix);
-  socket.write(
-    [
-      "GET / HTTP/1.1",
-      "Host: localhost",
-      "X-Forwarded-Host: hub.example.test",
-      "Tailscale-User-Login: alice@example.com",
-      "Tailscale-User-Login: bob@example.com",
-      "Connection: close",
-      "",
-      "",
-    ].join("\r\n"),
-  );
-  let text = "";
-  for await (const chunk of socket) text += chunk;
-  expect(text).toStartWith("HTTP/1.1 400 ");
+  for (const second of [
+    "Tailscale-User-Login: bob@example.com",
+    "X-Forwarded-For: 192.0.2.8",
+  ]) {
+    const socket = connect(front.unix);
+    socket.write(
+      [
+        "GET / HTTP/1.1",
+        "Host: localhost",
+        "X-Forwarded-Host: hub.example.test",
+        "Tailscale-User-Login: alice@example.com",
+        "X-Forwarded-For: 192.0.2.7",
+        second,
+        "Connection: close",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    let text = "";
+    for await (const chunk of socket) text += chunk;
+    expect([second, text.slice(0, 13)]).toEqual([second, "HTTP/1.1 400 "]);
+  }
   expect(asked).toBe(0);
 });
 

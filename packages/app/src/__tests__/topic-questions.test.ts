@@ -502,7 +502,7 @@ test.each(
 );
 
 test.each(ended)(
-  "%s takes precedence over a tell receipt or a lost reply",
+  "%s replaces a known receipt and keeps uncertainty about a lost reply",
   async (state, shows) => {
     let losesReply = false;
     const page = pageOf(async () => {
@@ -526,7 +526,9 @@ test.each(ended)(
     expect(said(page)).toContain("Sending it again is safe.");
     page.hub.list = listOf(closed);
     await page.live();
-    expect(said(page)).toBe(shows);
+    expect(said(page)).toBe(
+      `${shows} Your earlier words may be recorded or not.`,
+    );
   },
 );
 
@@ -657,7 +659,8 @@ test.each(
     expect(page.sent).toHaveLength(2);
     const isSame = earlier === later;
     const status = said(page);
-    if (isSame && decided.has(outcome)) {
+    // Later has no key whose refusal could settle the earlier press.
+    if (isSame && earlier !== "Later" && decided.has(outcome)) {
       expect(status).toMatch(NOTHING);
       expect(status).not.toMatch(MAYBE);
       return;
@@ -825,10 +828,14 @@ test("a read that does not show a lost *Later* does not say that it never comes"
   await make(page, "Later");
   expect(said(page)).toMatch(MAYBE);
   expect(said(page)).not.toMatch(NOTHING);
-  // An answered question is not put aside any more.
+  // The answered card no longer shows whether it had been put aside.
   page.hub.list = listOf(answered(1, false));
   await page.live();
-  expect(page.topics.open(askId)?.lost).toEqual([]);
+  expect(page.topics.open(askId)?.lost.map(({ act }) => act)).toEqual([
+    "later",
+  ]);
+  expect(said(page)).toMatch(MAYBE);
+  expect(said(page)).not.toMatch(NOTHING);
 });
 
 test("an equal answer from another page is called recorded, and no press is named", async () => {
@@ -892,6 +899,6 @@ test("somebody's second answer does not deny a lost first one", async () => {
   await make(page, "a changed answer");
   await Bun.sleep(0);
   expect(said(page)).toBe(
-    "Sam answered this today. The agent has not received it yet.",
+    "Sam answered this today. The agent has not received it yet. Your earlier answer may be recorded or not.",
   );
 });
