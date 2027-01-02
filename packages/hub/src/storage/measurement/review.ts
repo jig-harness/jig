@@ -12,7 +12,7 @@ import { canonicalJson, repoPartition } from "../records.ts";
 import { pullItem } from "../source-facts.ts";
 import type { ReadThread, TrustedReadCommit } from "../source-model.ts";
 import { boundaryReader } from "./boundary.ts";
-import { type Fact, keepFact, newestOf } from "./facts.ts";
+import { eventsOf, type Fact, keepFact, newestOf } from "./facts.ts";
 import { contentDigest, type Fields, readEvidence } from "./model.ts";
 import { type Change, evidenceChanged } from "./publish.ts";
 import { keepSeenComments } from "./review-answers.ts";
@@ -232,7 +232,7 @@ export function foldReviewRead(
   const source = "forge-review-page";
   const [last] = readEvidence(
     tx,
-    sql`o.p=${partition} AND +o.source=${source} AND o.binding=${binding}
+    sql`${eventsOf(partition, source, binding)} AND o.binding=${binding}
       ORDER BY o.observed_ms DESC,o.revision DESC LIMIT 1`,
   );
   if (
