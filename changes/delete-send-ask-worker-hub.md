@@ -11,9 +11,8 @@ release:
   `packages/hub/` replaces. `jig` now refuses the four commands as unknown.
   Drive passes read the forge directly. The dispatch dashboard and its browser
   controls for answering parked decisions are removed. Skills that offer an isolated `jig worker` fall back to
-  a native subagent. The removed commands and their documentation live on
-  `main`.
-  Releases from `main` still provide the retired dashboard, commands and skill.
+  a native subagent. The removed commands, retired dashboard, skill, and their
+  documentation stay available on `v0.442.6`.
   **Consumer action:** advised at machine, instructions. Before upgrading,
   run `jig uninstall hub --machine --yes` as the hub's OS user on the old release.
   Answer parked drive decisions on the pull request as directed by its ledger.

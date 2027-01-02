@@ -1,5 +1,6 @@
 ---
 release:
+  harness: minor
   hub: minor
 ---
 
