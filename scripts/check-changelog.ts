@@ -22,7 +22,7 @@ import { loadResolved } from "../plugin/shared/changelog/config.ts";
 import {
   currentVersionOf,
   readNotes,
-  tagsOf,
+  tryGit,
 } from "../plugin/shared/changelog/notes-dir.ts";
 
 export const BASE_ENV = "JIG_CHANGE_NOTES_BASE";
@@ -68,7 +68,12 @@ export function checkChangelog(
           return 1;
         }
       } else {
-        const newestTagged = tagsOf(root)
+        const mergedTags = (
+          tryGit(root, ["tag", "--list", "--merged", "HEAD"]) ?? ""
+        )
+          .split("\n")
+          .filter(Boolean);
+        const newestTagged = mergedTags
           .filter((tag) => tag.startsWith(product.tagPrefix))
           .map((tag) => tag.slice(product.tagPrefix.length))
           .filter((ver) => /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(ver))

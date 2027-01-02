@@ -640,5 +640,299 @@ describe("multi-product changelog guards (#5883)", () => {
     expect(parsed.errors).toEqual([
       "changes/n.md: front matter takes only `release`, found `breaks_older_readers: true`",
     ]);
+    // End-to-end single-product checkBranch refusal of breaks_older_readers (fault 36).
+    const spRoot = repository({
+      ".config/jig.yaml":
+        "changelog:\n  file: CHANGELOG.md\n  version: { files: [{ path: package.json, key: version }] }\n",
+      "CHANGELOG.md": PLUGIN_CHANGELOG,
+      "package.json": '{"name":"app","version":"0.442.6"}\n',
+    });
+    git(spRoot, "checkout", "-qb", "feat/breaks");
+    commit(
+      spRoot,
+      {
+        "changes/b.md":
+          "---\nrelease: minor\nbreaks_older_readers: true\n---\n\n### Added\n\n- Item.\n",
+      },
+      "feat: add note",
+    );
+    const spCheck = checkBranch(spRoot, "main", {
+      JIG_HOME: temporary("mp-sp-br-"),
+    });
+    expect(
+      spCheck.findings.some((f) => f.includes("breaks_older_readers")),
+    ).toBe(true);
+  });
+
+  test("scripts/check-changelog.ts ignores unmerged tags on main so older branches stay green", () => {
+    const root = repository({
+      ".config/jig.yaml": MULTI_CONFIG(),
+      "CHANGELOG.md": PLUGIN_CHANGELOG,
+      "packages/harness/CHANGELOG.md": EMPTY_PRODUCT_CHANGELOG,
+      "packages/hub/CHANGELOG.md": EMPTY_PRODUCT_CHANGELOG,
+    });
+    git(root, "tag", "v0.442.6");
+    // Branch started BEFORE a release lands on main.
+    git(root, "checkout", "-qb", "feat/older-branch");
+    commit(
+      root,
+      {
+        "plugin/skills/foo.md": "branch change\n",
+        "changes/feat-older.md":
+          "---\nrelease:\n  plugin: patch\n---\n\n### Fixed\n\n- Branch fix.\n",
+      },
+      "feat: branch work",
+    );
+    // Main advances with a new release and tag v0.500.0 (unmerged into feat/older-branch).
+    git(root, "checkout", "-q", "main");
+    commit(
+      root,
+      {
+        "CHANGELOG.md": PLUGIN_CHANGELOG.replace(
+          "## [Unreleased]\n",
+          "## [Unreleased]\n\n## [0.500.0] - 2027-01-02\n\n### Added\n\n- Released on main.\n",
+        ),
+      },
+      "chore(release): plugin 0.500.0",
+    );
+    git(root, "tag", "v0.500.0");
+    // Back on the older branch: v0.500.0 is NOT in its history, so check-changelog MUST stay green.
+    git(root, "checkout", "-q", "feat/older-branch");
+    expect(
+      checkChangelog(root, {
+        JIG_HOME: temporary("mp-older-branch-"),
+        JIG_CHANGE_NOTES_BASE: "main",
+      }),
+    ).toBe(0);
+    // A tag IN the branch's own history missing its changelog section MUST still fail.
+    git(root, "tag", "harness-v0.500.0");
+    expect(
+      checkChangelog(root, {
+        JIG_HOME: temporary("mp-merged-tag-"),
+        JIG_CHANGE_NOTES_BASE: "main",
+      }),
+    ).toBe(1);
+  });
+
+  test("Common Changelog credit edges: pre-1.0 vs post-1.0 breaking, cross-product summaries, and squash-merge bot author", () => {
+    const ccConfig = [
+      "changelog:",
+      "  format: common-changelog",
+      "  authors: true",
+      "  products:",
+      "    alpha:",
+      "      file: alpha/CHANGELOG.md",
+      "      tag_prefix: alpha-v",
+      "      version: { files: [{ path: alpha/package.json, key: version }] }",
+      "    beta:",
+      "      file: beta/CHANGELOG.md",
+      "      tag_prefix: beta-v",
+      "      version: { files: [{ path: beta/package.json, key: version }] }",
+    ].join("\n");
+    const ccChangelog = (ver: string) =>
+      `# Changelog\n\n## [${ver}] - 2026-12-21\n\n### Fixed\n\n- Prior.\n`;
+
+    // Fault 26: post-1.0 breaking entry refuses minor.
+    const post1 = repository({
+      ".config/jig.yaml": ccConfig,
+      "alpha/CHANGELOG.md": ccChangelog("1.2.0"),
+      "beta/CHANGELOG.md": ccChangelog("0.4.0"),
+      "alpha/package.json": '{"version":"1.2.0"}\n',
+      "beta/package.json": '{"version":"0.4.0"}\n',
+    });
+    git(post1, "checkout", "-qb", "feat/post1-break");
+    commit(
+      post1,
+      {
+        "changes/b.md":
+          "---\nrelease:\n  alpha: minor\n---\n\n### Changed\n\n- **Breaking:** Drop old API.\n",
+      },
+      "feat: post-1 breaking",
+    );
+    const post1Res = checkBranch(post1, "main", {
+      JIG_HOME: temporary("mp-cc-post1-"),
+    });
+    expect(
+      post1Res.findings.some(
+        (f) => f.includes("Breaking") && f.includes("alpha: major"),
+      ),
+    ).toBe(true);
+
+    // Fault 27: pre-1.0 breaking entry accepts minor.
+    git(post1, "checkout", "-q", "main");
+    git(post1, "checkout", "-qb", "feat/pre1-break");
+    commit(
+      post1,
+      {
+        "changes/b2.md":
+          "---\nrelease:\n  beta: minor\n---\n\n### Changed\n\n- **Breaking:** Pre-1.0 shift.\n",
+      },
+      "feat: pre-1 breaking",
+    );
+    const pre1Res = checkBranch(post1, "main", {
+      JIG_HOME: temporary("mp-cc-pre1-"),
+    });
+    expect(pre1Res.findings).toEqual([]);
+
+    // Fault 29: a waiting summary for beta does not block a summary for alpha.
+    git(post1, "checkout", "-q", "main");
+    commit(
+      post1,
+      {
+        "changes/beta-summary.md":
+          "---\nrelease:\n  beta: minor\n---\n\nBeta summary line.\n\n### Added\n\n- Beta feature.\n",
+      },
+      "feat: beta summary on base",
+    );
+    git(post1, "checkout", "-qb", "feat/alpha-summary");
+    commit(
+      post1,
+      {
+        "changes/alpha-summary.md":
+          "---\nrelease:\n  alpha: minor\n---\n\nAlpha summary line.\n\n### Added\n\n- Alpha feature.\n",
+      },
+      "feat: alpha summary",
+    );
+    const crossSum = checkBranch(post1, "main", {
+      JIG_HOME: temporary("mp-cc-xsum-"),
+    });
+    expect(crossSum.findings).toEqual([]);
+
+    // Fault 31: squash-merge author who is a bot is refused even when commit author is human.
+    git(post1, "checkout", "-q", "main");
+    git(post1, "checkout", "-qb", "feat/bot-squash");
+    commit(
+      post1,
+      {
+        "changes/bot-sq.md":
+          "---\nrelease:\n  alpha: patch\n---\n\n### Fixed\n\n- Automated fix.\n",
+      },
+      "fix: human commit squashed by bot",
+    );
+    const sqRes = checkBranch(
+      post1,
+      "main",
+      { JIG_HOME: temporary("mp-cc-sq-") },
+      true,
+      null,
+      "dependabot[bot]",
+    );
+    expect(sqRes.findings.some((f) => f.includes("by a bot"))).toBe(true);
+  });
+
+  test("multi-product release PR refuses unrelated edits and handles sequential after_version versions without chaining", () => {
+    setSystemTime(new Date("2027-01-05T12:00:00Z"));
+    const baseCfg = [
+      "changelog:",
+      "  release:",
+      "    push: pull-request",
+      '  after_version: "true"',
+      "  products:",
+      "    alpha:",
+      "      file: alpha/CHANGELOG.md",
+      "      format: keep-a-changelog",
+      "      tag_prefix: alpha-v",
+      "      version: { files: [{ path: alpha/package.json, key: version }] }",
+      "    beta:",
+      "      file: beta/CHANGELOG.md",
+      "      format: keep-a-changelog",
+      "      tag_prefix: beta-v",
+      "      version: { files: [{ path: beta/package.json, key: version }] }",
+    ].join("\n");
+    const cl = (ver: string) =>
+      `${EMPTY_PRODUCT_CHANGELOG}\n## [${ver}] - 2026-12-21\n\n### Fixed\n\n- Prior.\n`;
+    const root = repository({
+      ".config/jig.yaml": baseCfg,
+      "alpha/CHANGELOG.md": cl("0.499.0"),
+      "beta/CHANGELOG.md": cl("0.500.0"),
+      "alpha/package.json": '{"name":"alpha","version":"0.499.0"}\n',
+      "beta/package.json": '{"name":"beta","version":"0.500.0"}\n',
+      "versions.lock": "alpha=0.499.0 beta=0.500.0\n",
+      "unrelated.txt": "keep me\n",
+      "changes/both.md":
+        "---\nrelease:\n  alpha: minor\n  beta: minor\n---\n\n### Added\n\n- Both updated.\n",
+    });
+
+    // Build exact release PR via scripts/release.ts on the release branch.
+    git(root, "checkout", "-qb", "changelog-release");
+    const rel = spawnSync(
+      process.execPath,
+      [join(SCRIPTS, "release.ts"), "--root", root, "--date", "2027-01-05"],
+      { env: cleanEnv({ JIG_HOME: temporary("mp-relpr-run-") }) },
+    );
+    expect(rel.status, rel.stderr).toBe(0);
+
+    // 1) Sequential after_version update: alpha 0.499.0->0.500.0 and beta 0.500.0->0.501.0 MUST pass.
+    writeFileSync(join(root, "versions.lock"), "alpha=0.500.0 beta=0.501.0\n");
+    git(root, "add", "-A");
+    git(
+      root,
+      "commit",
+      "-q",
+      "-m",
+      "chore(release): alpha 0.500.0, beta 0.501.0",
+    );
+    const validPr = checkBranch(
+      root,
+      "main",
+      { JIG_HOME: temporary("mp-relpr-ok-") },
+      true,
+      "changelog-release",
+    );
+    expect(validPr.findings).toEqual([]);
+
+    // 2) Chained jump (alpha 0.499.0 -> 0.501.0) MUST be refused.
+    writeFileSync(join(root, "versions.lock"), "alpha=0.501.0 beta=0.501.0\n");
+    const chainedPr = checkBranch(
+      root,
+      "main",
+      { JIG_HOME: temporary("mp-relpr-chain-") },
+      true,
+      "changelog-release",
+    );
+    expect(chainedPr.findings.some((f) => f.includes("versions.lock"))).toBe(
+      true,
+    );
+
+    // 3) Fault 32: unrelated file edit in multi-product release PR MUST be refused.
+    writeFileSync(join(root, "versions.lock"), "alpha=0.500.0 beta=0.501.0\n");
+    writeFileSync(join(root, "unrelated.txt"), "smuggled change\n");
+    const strayPr = checkBranch(
+      root,
+      "main",
+      { JIG_HOME: temporary("mp-relpr-stray-") },
+      true,
+      "changelog-release",
+    );
+    expect(strayPr.findings.some((f) => f.includes("unrelated.txt"))).toBe(
+      true,
+    );
+  });
+
+  test("consumer_actions_record colliding with another product's version file is refused (fault 34)", () => {
+    const root = repository({
+      "a/CHANGELOG.md": EMPTY_PRODUCT_CHANGELOG,
+      "b/CHANGELOG.md": EMPTY_PRODUCT_CHANGELOG,
+      "a/package.json": '{"version":"1.0.0"}\n',
+    });
+    const cfg = parseChangelogSection({
+      products: {
+        a: {
+          file: "a/CHANGELOG.md",
+          tag_prefix: "a-v",
+          version: { files: [{ path: "a/package.json", key: "version" }] },
+        },
+        b: {
+          file: "b/CHANGELOG.md",
+          tag_prefix: "b-v",
+          version: { tags: true },
+          consumer_actions_record: "a/package.json",
+        },
+      },
+    });
+    if (!cfg) throw new Error("expected parsed multi-product config");
+    expect(() => resolveConfig(root, cfg, workingTree(root))).toThrow(
+      "collides with",
+    );
   });
 });

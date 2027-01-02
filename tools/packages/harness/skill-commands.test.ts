@@ -69,6 +69,32 @@ interface Told {
   readonly stderr: string;
 }
 
+/** Declared skill-metadata differences from the captured release, keyed by skill name. */
+const SKILL_DIFFERENCES: Readonly<
+  Record<
+    string,
+    (
+      want: ReleaseRecord["workflows"][number],
+    ) => ReleaseRecord["workflows"][number]
+  >
+> = {
+  // Multi-product changelogs (#5883) added changelog.products alongside changelog.file.
+  changelog: (want) => {
+    const output = want.result.output.replace(
+      "sets changelog.file, except setup.",
+      "sets changelog.file or changelog.products, except setup.",
+    );
+    return {
+      ...want,
+      result: {
+        ...want.result,
+        output,
+        digest: new Bun.CryptoHasher("sha256").update(output).digest("hex"),
+      },
+    };
+  },
+};
+
 /** Declared refusal differences from the captured release, keyed by `<skill>/<script>`. */
 const DIFFERENCES: Readonly<Record<string, (told: Told) => Told>> = {
   // Explicit local review without a pull request came after the release.
@@ -258,7 +284,10 @@ describe.skipIf(
     test(`${skill} reads as it did: the same description and arguments`, () => {
       const want = record.workflows.find((w) => w.id === `skill:${skill}`);
       if (want === undefined) throw new Error(`${record.tag} has no ${skill}`);
-      expect(observeSkill(join(ROOT, "plugin"), skill, (t) => t)).toEqual(want);
+      const expected = (SKILL_DIFFERENCES[skill] ?? ((w) => w))(want);
+      expect(observeSkill(join(ROOT, "plugin"), skill, (t) => t)).toEqual(
+        expected,
+      );
     });
 
     test(`every script of ${skill} is in the harness and refuses an unknown argument as it did`, async () => {
