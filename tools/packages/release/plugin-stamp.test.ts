@@ -56,3 +56,11 @@ test("a plugin is stamped in both manifests and its build file", () => {
     changed: false,
   });
 });
+
+test("every manifest the plugin ships is stamped", () => {
+  const shipped = new Bun.Glob(".*-plugin/plugin.json").scanSync({
+    cwd: join(import.meta.dir, "../../../plugin"),
+    dot: true,
+  });
+  expect([...shipped].sort()).toEqual([...PLUGIN_MANIFESTS].sort());
+});
