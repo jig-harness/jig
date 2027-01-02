@@ -24,4 +24,4 @@ release:
   `gh issue` with a project option. Before, it was sent where no board was
   configured. Reading a board still works.
 - A script's write to GitHub is now refused when its address isn't written in its
-  plain form.
+  plain form or is on another host.

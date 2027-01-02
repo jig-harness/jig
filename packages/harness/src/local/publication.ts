@@ -90,8 +90,8 @@ function each<T, R>(
   return ok(found);
 }
 
-/** The acts without a node that write to a repository or its pull requests. Any other may write to a tracker. */
-const REPOSITORY_ACTS = /^(?:git push$|gh (?:api|pr|run|workflow) |GitHub )/;
+/** The acts without a node that write to a repository or its pull requests. Any other may write to a tracker. A rerun repeats what a push started; any other start of a workflow is not among them. */
+const REPOSITORY_ACTS = /^(?:git push$|gh (?:api|pr) |gh run rerun$|GitHub )/;
 
 /** What the act names, and how far it writes. */
 interface NamedByAct {
@@ -276,7 +276,7 @@ class Publisher {
       return ok({
         repositories: named.value,
         writes:
-          REPOSITORY_ACTS.test(act.act) && act.changesIssue !== true
+          REPOSITORY_ACTS.test(act.act) && act.reachesTracker !== true
             ? "repository"
             : "any",
       });

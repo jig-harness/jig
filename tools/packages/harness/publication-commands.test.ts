@@ -90,6 +90,21 @@ describe("which commands publish", () => {
       "/second",
     );
   });
+  test.each(["-it", "-iit", "-iq", "-iH", "-iX"])(
+    "the value of an option grouped as %s is not taken for the address",
+    (option) => {
+      for (const value of ["repos/acme/app/issues/3/comments", "graphql"])
+        expect(
+          publishes(
+            ...["gh", "api", option, value, "-XPOST"],
+            "repos/acme/elsewhere/issues",
+          ),
+        ).toMatchObject({
+          repositories: ["acme/elsewhere"],
+          reachesTracker: true,
+        });
+    },
+  );
   test("a method or a repository given twice hides nothing", () => {
     expect(
       publishes("gh", "api", "-XGET", "-XDELETE", "repos/acme/app/labels/x")

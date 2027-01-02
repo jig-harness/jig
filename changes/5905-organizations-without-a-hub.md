@@ -9,8 +9,8 @@ release:
   repository. Where GitHub shows no registry for the owner, your entry for that
   owner under `ownersWithoutRegistry` in `~/.jig/harness/registries.json` now
   decides, as it already did for your own account. Working on your fork of
-  somebody else's repository needs an entry for both owners. A GitHub App's token
-  is still refused.
+  somebody else's repository needs an entry for both owners. Without a registry, a
+  GitHub App's token is still refused.
 
 ### Security
 

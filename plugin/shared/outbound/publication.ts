@@ -35,8 +35,8 @@ export interface Publication {
   readonly nodes: readonly string[];
   /** Set when it changes a project board, which is in no repository. */
   readonly changesBoard?: true;
-  /** Set when a REST address says that it changes an issue, or a label or milestone that issues share, and no pull request. */
-  readonly changesIssue?: true;
+  /** Set when a REST address says that it may reach a tracker: it changes an issue, or a label or milestone that issues share, or starts a workflow. */
+  readonly reachesTracker?: true;
   /** The mutation a GraphQL request sends, when it has a form that can be read. */
   readonly mutation?: GithubMutation;
   /** Where a push goes, as git was told: a remote's name or an address; the branch's own when absent. */
@@ -335,21 +335,24 @@ function ghApi(
   stdin: string | undefined,
   repositories: readonly string[],
 ): Publication | null {
-  const route = apiRoute(given);
-  // `-i` takes no value, so gh reads what follows it as the next short option.
-  const args = given.map((arg) => arg.replace(/^-i(?=.)/, "-"));
-  if (route === "graphql") return ghGraphql(args, stdin, repositories);
+  // `-i` takes no value, so gh reads what follows it as the next short option,
+  // whose value is then no address.
+  const args = given.map((arg) => arg.replace(/^-i+(?=.)/, "-"));
+  const written = args[apiRouteAt(args)] ?? "";
   const method = apiMethod(args);
-  if (READ_METHODS.has(method)) return null;
-  const written = given[apiRouteAt(given)] ?? "";
-  // As it is written, because `route` has lost any slashes before it.
-  const publication = restPublication(
-    method,
-    written.startsWith(API) ? written.slice(API.length) : written,
-    repositories,
-    "gh api",
-  );
-  return asksElsewhere(args, written)
+  const publication =
+    apiRoute(args) === "graphql"
+      ? ghGraphql(args, stdin, repositories)
+      : READ_METHODS.has(method)
+        ? null
+        : // As it is written, because `apiRoute` drops any slashes before it.
+          restPublication(
+            method,
+            written.startsWith(API) ? written.slice(API.length) : written,
+            repositories,
+            "gh api",
+          );
+  return publication !== null && asksElsewhere(args, written)
     ? { ...publication, unreadable: "its address is on another host" }
     : publication;
 }
@@ -393,9 +396,9 @@ function isPlain(route: string): boolean {
   );
 }
 
-/** What a repository's route may write to beside a tracker: not what is an issue's by its address. A number alone may be a pull request's. */
-const ISSUES_ROUTE =
-  /^\/?repos\/[^/?]+\/[^/?]+\/(?:(?:labels|milestones|projects)(?:[/?]|$)|issues(?!\/(?:comments\/)?\d+(?:\/(?:comments|labels|assignees|lock|reactions)(?:[/?]|$)|\?|$)))/;
+/** What follows the repository in a route whose write may reach a tracker: what is an issue's by its address (a number alone may be a pull request's), what issues share, and what starts a workflow. */
+const TRACKER_ROUTE =
+  /^(?:(?:labels|milestones|import|dispatches|actions\/workflows)(?:\/|$)|issues(?!\/(?:comments\/)?\d+(?:\/(?:comments|labels|assignees|lock|reactions)(?:\/|$)|$)))/;
 
 /** What a REST write to `route` publishes. */
 export function restPublication(
@@ -404,7 +407,8 @@ export function restPublication(
   repositories: readonly string[],
   act = "GitHub",
 ): Publication {
-  const [, owner, name] = /^\/?repos\/([^/?]+)\/([^/?]+)/.exec(route) ?? [];
+  const [, owner, name, rest = ""] =
+    /^\/?repos\/([^/?]+)\/([^/?]+)\/?([^?]*)/.exec(route) ?? [];
   // gh fills `{owner}/{repo}` from GH_REPO or the checkout, which the guard
   // proves; a placeholder beside a literal part names a repository it cannot.
   const filled = owner === "{owner}" && name === "{repo}";
@@ -424,7 +428,8 @@ export function restPublication(
       ...(filled || unreadable !== undefined ? [] : [`${owner}/${name}`]),
     ],
     nodes: [],
-    ...(ISSUES_ROUTE.test(route) ? { changesIssue: true as const } : {}),
+    ...(/^projects(?:\/|$)/.test(rest) ? { changesBoard: true as const } : {}),
+    ...(TRACKER_ROUTE.test(rest) ? { reachesTracker: true as const } : {}),
     ...(unreadable === undefined ? {} : { unreadable }),
   };
 }

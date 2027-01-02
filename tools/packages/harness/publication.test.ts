@@ -626,6 +626,14 @@ describe("a REST address", () => {
       byGh(`https://api.github.com@forge.example/${path}`),
       byGh(path, "--hostname", "forge.example"),
       byGh(path, "--hostname=forge.example"),
+      runs([
+        ...["gh", "api", "graphql", "--hostname", "forge.example"],
+        ...["-f", `query=${MUTATION}`, "-f", "id=PRRT_1"],
+      ]),
+      runs([
+        ...["gh", "api", "https://forge.example/api/graphql"],
+        ...["-f", `query=${MUTATION}`, "-f", "id=PRRT_1"],
+      ]),
     ])
       expect(await sent).toMatch(/is on another host|names no repository/);
   });
@@ -683,6 +691,14 @@ describe("beside a tracker that nothing can prove yet", () => {
         return resolve();
       },
     ],
+    ["a run started again", () => runs(["gh", "run", "rerun", "7"])],
+    [
+      "a review asked of a person",
+      () => {
+        inRepository("PullRequest", "User");
+        return label();
+      },
+    ],
     [
       "a pull request's label",
       () => {
@@ -694,6 +710,8 @@ describe("beside a tracker that nothing can prove yet", () => {
   const TRACKER: [string, () => Promise<string>][] = [
     ["an issue edited", () => runs(["gh", "issue", "edit", "5"])],
     ["a command that no rule names", () => runs(["gh", "release", "create"])],
+    ["a workflow started", () => runs(["gh", "workflow", "run", "ci.yml"])],
+    ["a run deleted", () => runs(["gh", "run", "delete", "7"])],
     ["a repository's label", () => runs(["gh", "label", "create", "bug"])],
     ...[
       "issues",
@@ -703,6 +721,9 @@ describe("beside a tracker that nothing can prove yet", () => {
       "labels",
       "labels/bug",
       "milestones/2",
+      "import/issues",
+      "dispatches",
+      "actions/workflows/ci.yml/dispatches",
     ].map((route): [string, () => Promise<string>] => [
       `REST to ${route}`,
       () => runs(["gh", "api", `repos/acme/app/${route}`, "-f", "name=x"]),
@@ -782,6 +803,7 @@ describe("beside a tracker that nothing can prove yet", () => {
     "issues/comments/31/reactions",
     "pulls/3/comments",
     "code-scanning/alerts/4",
+    "actions/runs/7/rerun-failed-jobs",
   ])("REST to %s, which may be a pull request's, is sent", async (route) => {
     configure(TRACKERS[0]?.[1] ?? "");
     install();
@@ -810,6 +832,8 @@ describe("beside a tracker that nothing can prove yet", () => {
     "pr create -p Board",
     "pr create -dpBoard",
     "issue create -p Board",
+    "api -XPOST repos/acme/app/projects",
+    "api -XDELETE repos/acme/app/projects/4?x=1",
     // Here gh reads "--body" and "--title" as values, and then the option.
     "pr edit 3 --milestone --body --add-project Board",
     "pr edit 3 --title --body --add-project Board",
