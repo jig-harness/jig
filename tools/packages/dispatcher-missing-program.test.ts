@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -35,12 +36,59 @@ const waits = join(directory, "waits");
 const starts = join(directory, "starts");
 const name = `jig-unit-test-${crypto.randomUUID()}.service`;
 
-const install = () =>
-  writeFileSync(program, `echo "$$" >> '${starts}'\nexec /bin/sleep 300\n`);
+/** Put the program in place whole, as an installer does. A shell of the unit may
+ * be reading the one before it: written into that file, the new text would
+ * reach the shell from its middle on, and the unit would never say it began. */
+function install() {
+  const next = `${program}.new`;
+  writeFileSync(next, `echo "$$" >> '${starts}'\nexec /bin/sleep 300\n`);
+  renameSync(next, program);
+}
+
+/** What the unit is doing now, for a wait that ends in vain. */
+function unitNow() {
+  const keys = ["ActiveState", "SubState", "NRestarts", "MainPID"];
+  const shown = Bun.spawnSync(
+    ["systemctl", "--user", "show", "-p", keys.join(","), name],
+    { timeout: 5_000 },
+  );
+  const state = shown.stdout.toString().trim();
+  const pid = Number(/^MainPID=(\d+)$/m.exec(state)?.[1]);
+  const read = (file: string) =>
+    existsSync(file) ? readFileSync(file, "utf8") : "";
+  // The process may end between the two looks.
+  let main = "none";
+  try {
+    if (pid > 0)
+      main = readFileSync(`/proc/${pid}/cmdline`, "utf8")
+        .replaceAll("\0", " ")
+        .slice(0, 200);
+  } catch {
+    main = "gone";
+  }
+  return [
+    state.replaceAll("\n", " ") || "systemctl did not answer",
+    `main process: ${main}`,
+    `starts written: ${read(starts).split("\n").length - 1}`,
+    `last errors: ${JSON.stringify(read(errors).trimEnd().split("\n").slice(-4))}`,
+  ].join("\n");
+}
+
+/** Wait for the unit, and say what it was doing if the wait ends in vain. */
+async function unitReaches<T>(
+  what: string,
+  read: () => T | undefined | false,
+): Promise<T> {
+  try {
+    return await eventually(what, read);
+  } catch (cause) {
+    throw new Error(`${(cause as Error).message}\n${unitNow()}`, { cause });
+  }
+}
 
 /** Wait until the unit wrote `text`. */
 const said = (text: string) =>
-  eventually(
+  unitReaches(
     text,
     () => existsSync(errors) && readFileSync(errors, "utf8").includes(text),
   );
@@ -50,12 +98,12 @@ async function looksOn() {
   const looks = () =>
     existsSync(waits) ? readFileSync(waits, "utf8").split("\n").length : 0;
   const before = looks();
-  await eventually("three more looks", () => looks() >= before + 3);
+  await unitReaches("three more looks", () => looks() >= before + 3);
 }
 
 /** The process of one start, the first being 1, once it wrote its number. */
 const startOf = (count: number) =>
-  eventually(`start ${count}`, () => {
+  unitReaches(`start ${count}`, () => {
     if (!existsSync(starts)) return undefined;
     const lines = readFileSync(starts, "utf8").split("\n").slice(0, -1);
     const pid = Number(lines[count - 1]);
@@ -83,7 +131,7 @@ async function signInOf(count: number) {
   const pid = await startOf(count);
   const read = (file: string) => readFileSync(`/proc/${pid}/${file}`, "utf8");
   // Both are empty for a moment while the process becomes `sleep`.
-  const environment = await eventually(
+  const environment = await unitReaches(
     `the program of start ${count}`,
     () =>
       (read("cmdline").startsWith("/bin/sleep") && read("environ")) ||
@@ -198,7 +246,7 @@ test.skipIf(!hasUserManager)(
       const before = restarts();
       writeFileSync(program, "  \n");
       process.kill(last, "SIGKILL");
-      await eventually(
+      await unitReaches(
         "restarts after a clean end",
         () => restarts() >= before + 3,
       );
@@ -211,7 +259,7 @@ test.skipIf(!hasUserManager)(
       expect(property("ActiveState")).toBe("inactive");
       writeFileSync(program, `exit ${REPLACED}\n`);
       systemctl("start", name);
-      await eventually(
+      await unitReaches(
         "the replaced dispatcher's end",
         () => property("ActiveState") === "failed",
       );
