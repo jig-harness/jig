@@ -27,8 +27,8 @@ This extends [plan item 64](plan.md).
   multi-machine install, keeps ADR-0016's container rule.
 - **Dashboard sign-in through Tailscale only.** The first version reaches the
   dashboard only via the [Tailscale Serve front](../packages/front/README.md#what-it-lets-through)
-  from a second signed-in device (on the hub machine, access depends on whether
-  Serve supplies the granted login). The hub's browser session has no sign-in
+  from a second signed-in device (the hub machine itself is refused, because
+  Tailscale can't tell its accounts apart). The hub's browser session has no sign-in
   route; its one-time viewer token is for CLI access.
 - **Owner's chores off at install.** The machine joins without
   `--owner-eligible`, keeping notices, labels and board updates off at install
@@ -113,8 +113,7 @@ Waiting for the six minutes to end (2:41 left)
 
 Jig is running.
   Dashboard   <dashboard URL> on a second device signed
-              in as <Tailscale login>. On this machine, access depends on
-              whether Serve supplies your login.
+              in as <Tailscale login>. This machine itself is refused.
   Start work  open an issue there and choose Dispatch
               The first attempt checks agent sign-in and publishing access.
   Changes     without webhooks Jig normally reads issues every 5 minutes, its
@@ -182,7 +181,7 @@ model access allowed by the [harness](../packages/README.md#the-agents-isolation
 
 | Listener | Who can reach it | What they get |
 | --- | --- | --- |
-| Tailscale Serve, HTTPS 8450 | Devices allowed by the tailnet | Dashboard for the granted login (`403` without identity). |
+| Tailscale Serve, HTTPS 8450 | Devices allowed by the tailnet | Dashboard for the granted login (`403` without identity and from this machine). |
 | Front socket in hub's private runtime dir | `jig-hub`, root (Serve) | Dashboard as the login Serve names. |
 | Hub `feed` (protected front boundary) | `jig-hub`, root (and local readiness if kept separate) | Feed access requires the front secret or viewer token; the boundary prevents `jig-agents` from claiming it or reading the front secret during hub stop, start or restart. |
 | Hub `host`, loopback | Local programs outside agent isolation | Enrollment accepts join requests; host calls require enrolled credentials. |
@@ -214,8 +213,8 @@ model access allowed by the [harness](../packages/README.md#the-agents-isolation
    around approval and redemption leaves one enrolled host. Acceptance also
    requires a person to run the documented setup on clean Linux with real
    GitHub credentials and an agent login, open real Tailscale Serve from the
-   supported device, dispatch an issue to a draft pull request, and record
-   whether the host's own browser works with the supported Serve setup.
+   supported device, dispatch an issue to a draft pull request, and check
+   that the host's own browser is refused.
 
 ## Later steps
 

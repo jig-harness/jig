@@ -34,6 +34,7 @@ export const opened = { "X-Forwarded-Host": new URL(ORIGIN).host };
 export const as = (person: string) => ({
   ...opened,
   "Tailscale-User-Login": person,
+  "X-Forwarded-For": "192.0.2.7",
 });
 export const asAlice = as("alice@example.com");
 export const PICKUP_LABEL = "jig:hub-pickup";
