@@ -6,6 +6,7 @@
 // GitHub is the suite's fake behind the public API's own name.
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -13,13 +14,24 @@ import {
   test,
 } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { git } from "../../plugin/artifact.ts";
 import { seed } from "../source-bindings/github-registry.ts";
-import { Estate, PERSON, records, UNMANAGED, NAMED } from "./github-estate.ts";
+import {
+  Estate,
+  labelId,
+  NAMED,
+  PERSON,
+  records,
+  UNMANAGED,
+} from "./github-estate.ts";
+import { repoIssue } from "./plan-epic/adapter-github-fixtures.ts";
 import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
 import {
   type Home,
@@ -34,6 +46,13 @@ import { answering, asked, filed, TAXONOMY } from "./tracker-answers.ts";
 
 const API = "https://api.github.com";
 const CHECK = ["check-fields", "check", "--issue", "#2"];
+/** The configuration, with the labels it says only a person sets. */
+const byHand = (labels: string[]): string =>
+  CONFIG.replace(
+    "  adapter: github\n",
+    (line) => `${line}  by_hand_labels: ${JSON.stringify(labels)}\n`,
+  );
+const MANAGED = "it is managed by a hub";
 const DRAFT = {
   title: "Check the output",
   description: "The result is missing.",
@@ -49,6 +68,7 @@ const CONFIG = `issue_tracker:
     type: { store: label }
     priority: { store: label, prefix: "priority: " }
     size: { store: label }
+autonomy: { max_level: unattended }
 `;
 
 describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
@@ -70,7 +90,14 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         if (!request?.op.startsWith("Tracker"))
           return estate.fake.fetch(url, init);
         if (/^\s*mutation\b/.test(request.query)) written.push(request.op);
-        return Promise.resolve(Response.json({ data: answer(request) }));
+        const data = answer(request);
+        return Promise.resolve(
+          Response.json(
+            data instanceof Error
+              ? { errors: [{ type: "UNPROCESSABLE", message: data.message }] }
+              : { data },
+          ),
+        );
       });
       checkout = join(suite.scratch, "checkouts", "app");
       mkdirSync(join(checkout, ".config"), { recursive: true });
@@ -111,6 +138,8 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
 
     const invocationEnv = (env: Record<string, string> = {}) =>
       homeEnv(suite, installed.home, {
+        // The checkout's remotes are read with Git itself; the suite's own is a decoy.
+        PATH: [dirname(suite.git), suite.decoys].join(delimiter),
         GH_TOKEN: PERSON,
         JIG_GITHUB_GRAPHQL_URL: `${API}/graphql`,
         ...github.env,
@@ -124,7 +153,11 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         { cwd: checkout, env: invocationEnv(env) },
       );
 
-    const launchSkill = (args: string[], cwd = checkout) => {
+    const launchSkill = (
+      args: string[],
+      cwd = checkout,
+      env: Record<string, string> = {},
+    ) => {
       const runtime = join(suite.pluginRoot, "runtime");
       return runProgram(
         process.execPath,
@@ -136,7 +169,7 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
           "skill",
           ...args,
         ],
-        { cwd, env: invocationEnv() },
+        { cwd, env: invocationEnv(env) },
       );
     };
 
@@ -154,7 +187,7 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
       expect(written).toEqual([]);
     });
 
-    test("filing through the shipped launcher refuses when its repository becomes managed", async () => {
+    test("filing through the shipped launcher goes on when its repository becomes managed", async () => {
       const filingCheckout = join(suite.scratch, "checkouts", "filing");
       mkdirSync(join(filingCheckout, ".config"), { recursive: true });
       git(filingCheckout, ["init", "-q"]);
@@ -164,14 +197,14 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         "origin",
         "https://github.com/acme/app.git",
       ]);
-      writeFileSync(
-        join(filingCheckout, ".config", "jig.yaml"),
-        CONFIG.replace("acme/app", "acme/issues"),
-      );
+      const config = byHand([]).replace("acme/app", "acme/issues");
+      writeFileSync(join(filingCheckout, ".config", "jig.yaml"), config);
       writeFileSync(join(filingCheckout, "label-taxonomy.yaml"), TAXONOMY);
       const fixture = join(filingCheckout, "issue.json");
       writeFileSync(fixture, JSON.stringify(DRAFT));
       const issueRepo = estate.repository("issues", 1002);
+      estate.branchFiles.set("acme/app:.config/jig.yaml", config);
+      estate.branchFiles.set("acme/app:label-taxonomy.yaml", TAXONOMY);
       estate.nodes = (ids) =>
         ids.map(() => ({
           __typename: "Repository",
@@ -182,17 +215,11 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
           ["do-item", "tracker", "create", "--input", fixture],
           filingCheckout,
         );
+      const url = "https://github.com/acme/issues/issues/4";
       const otherwise = answer;
       answer = (request) =>
         request.op === "TrackerCreate"
-          ? {
-              createIssue: {
-                issue: {
-                  number: 4,
-                  url: "https://github.com/acme/issues/issues/4",
-                },
-              },
-            }
+          ? { createIssue: { issue: { number: 4, url } } }
           : otherwise(request);
 
       const [empty, ...bindings] = await records(UNMANAGED, {
@@ -217,35 +244,246 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         trees.slice(2),
         registry.refs.get("refs/heads/main") ?? null,
       );
-      const refused = await fileIssue();
-      expectSpawnExit(refused, 9, "filing an issue in a managed repository");
-      const refusalAt = refused.stderr.indexOf("authority-unverified:");
-      const handoffAt = refused.stderr.indexOf(
-        "jig skill file-issue validate-labels",
-      );
-      expect(refusalAt).toBeGreaterThanOrEqual(0);
-      expect(handoffAt).toBeGreaterThan(refusalAt);
-      expect(refused.stderr.slice(handoffAt)).toContain(
-        'validate-labels --check-tracker --input "<draft.json>"',
-      );
-      expect(refused.stderr).toContain(
-        'jig skill do-item tracker search -- "<text>"',
-      );
-      expect(refused.stderr).toContain(
-        "jig skill do-item tracker facet-stores",
-      );
-      expect(refused.stderr).toContain(
-        "github.com/acme/app: it is managed by a hub",
-      );
-      expect(refused.stderr).toContain(
-        "gh issue create --repo github.com/acme/issues",
-      );
-      expect(refused.stderr).toContain("--label");
-      expect(refused.stderr).toContain(
-        'jig skill file-issue check-fields check --issue "<key>"',
-      );
-      expect(written).toEqual([]);
+      const managed = await fileIssue();
+      expectSpawnExit(managed, 0, "filing an issue in a managed repository");
+      expect(managed.stdout).toBe(filedIssue.stdout);
+      expect(written).toEqual(["TrackerCreate"]);
+      expect(estate.fake.defects).toEqual([]);
     }, 60_000);
+
+    describe("in a repository that a hub manages", () => {
+      const HUB_TAXONOMY = JSON.stringify({
+        ...JSON.parse(TAXONOMY),
+        types: [...JSON.parse(TAXONOMY).types, { id: "epic" }],
+        categories: [
+          {
+            id: "hub",
+            prefix: "hub:",
+            labels: [{ id: "note" }, { id: "routine" }],
+          },
+        ],
+      });
+      let repo: ReturnType<typeof filed>;
+      let sent: Record<string, unknown>[];
+      let failing: string | undefined;
+      let related: unknown[];
+
+      beforeEach(async () => {
+        estate.registry(await records({}));
+        estate.branchFiles.set(
+          "acme/app:.config/jig.yaml",
+          byHand(["hub:routine"]),
+        );
+        estate.branchFiles.set("acme/app:label-taxonomy.yaml", HUB_TAXONOMY);
+        writeFileSync(join(checkout, "label-taxonomy.yaml"), HUB_TAXONOMY);
+        repo = filed();
+        for (const label of ["hub:note", "hub:routine", "stray"])
+          repo.labels.add(label);
+        sent = [];
+        related = [];
+        failing = undefined;
+        const otherwise = answering(repo);
+        answer = (request) => {
+          const { op, variables } = request;
+          if (op === failing) return new Error("the forge failed");
+          if (op === "TrackerIssue" && variables.name === "other") {
+            const { issue } = (
+              otherwise(request) as { repository: { issue: object } }
+            ).repository;
+            const repository = { nameWithOwner: "acme/other" };
+            return { repository: { issue: { ...issue, repository } } };
+          }
+          if (op === "TrackerAddRelatesTo") {
+            related.push(variables);
+            return { addRelatesTo: { clientMutationId: null } };
+          }
+          if (op !== "TrackerCreate") return otherwise(request);
+          const input = variables.input as Record<string, unknown>;
+          sent.push(input);
+          const number = repo.issues.size + 1;
+          repo.issues.set(
+            number,
+            repoIssue(number, { title: String(input.title) }),
+          );
+          return {
+            createIssue: {
+              issue: {
+                number,
+                url: `https://github.com/acme/app/issues/${number}`,
+              },
+            },
+          };
+        };
+      });
+      afterEach(() => {
+        writeFileSync(join(checkout, "label-taxonomy.yaml"), TAXONOMY);
+        expect(estate.fake.defects).toEqual([]);
+      });
+
+      const input = (name: string, value: unknown): string => {
+        const path = join(checkout, `${name}.json`);
+        writeFileSync(path, JSON.stringify(value));
+        return path;
+      };
+      const tracker = (...args: string[]) =>
+        launchSkill(["do-item", "tracker", ...args]);
+      const create = (more: object = {}) =>
+        tracker("create", "--input", input("draft", { ...DRAFT, ...more }));
+
+      test("an epic and its child are filed whole, with a blocker and a related issue", async () => {
+        const epic = await create({ type: "epic", labels: ["hub:note"] });
+        expectSpawnExit(epic, 0, "filing the epic");
+        expect(JSON.parse(epic.stdout).identifier).toBe("#4");
+        const child = await create({
+          parent: "#4",
+          labels: ["hub:note"],
+          blockedBy: ["#1", "1"],
+          related: ["#2"],
+        });
+        expectSpawnExit(child, 0, "filing the child");
+        expect(JSON.parse(child.stdout)).toEqual({
+          identifier: "#5",
+          url: "https://github.com/acme/app/issues/5",
+          relations: [
+            { type: "blocked_by", issue: "#1" },
+            { type: "related", issue: "#2" },
+          ],
+        });
+        expect(written).toEqual([
+          "TrackerCreate",
+          "TrackerCreate",
+          "TrackerAddBlockedBy",
+          "TrackerAddRelatesTo",
+        ]);
+        expect(sent[1]).toEqual({
+          repositoryId: "R_1",
+          title: DRAFT.title,
+          body: DRAFT.description,
+          labelIds: ["hub:note", "bug", "small", "priority: high"].map(labelId),
+          parentIssueId: "I_4",
+        });
+        expect(repo.get(5).blockedBy).toEqual([1]);
+        expect(related).toEqual([{ issueId: "I_5", relatedIssueId: "I_2" }]);
+      }, 60_000);
+
+      test.each([
+        [
+          "a label set by hand",
+          { labels: ["hub:routine"] },
+          "set by hand only",
+        ],
+        ["a label outside the taxonomy", { labels: ["stray"] }, "taxonomy"],
+        [
+          "a parent in another repository",
+          { parent: "acme/other#1" },
+          "acme/other#1",
+        ],
+        [
+          "a blocker in another repository",
+          { blockedBy: ["acme/other#1"] },
+          "acme/other#1",
+        ],
+      ])(
+        "%s is refused before anything is written",
+        async (_name, more, said) => {
+          const refused = await create(more);
+          expectSpawnExit(refused, 3, "a draft that may not be filed");
+          expect(refused.stderr).toContain(said);
+          expect(written).toEqual([]);
+        },
+        60_000,
+      );
+
+      test("an assignee is no part of a draft", async () => {
+        const refused = await create({ assignee: "planner" });
+        expectSpawnExit(refused, 2, "a draft with an assignee");
+        expect(refused.stderr).toContain("unknown key 'assignee'");
+        expect(written).toEqual([]);
+      }, 60_000);
+
+      test("a blocker that does not exist files nothing", async () => {
+        const refused = await create({ blockedBy: ["#99"] });
+        expectSpawnExit(refused, 3, "a draft with a mistyped blocker");
+        expect(refused.stderr).toContain("issue #99 does not exist");
+        expect(written).toEqual([]);
+      }, 60_000);
+
+      test("a relation that fails leaves one issue and is named", async () => {
+        failing = "TrackerAddBlockedBy";
+        const half = await create({ blockedBy: ["#1"], related: ["#2"] });
+        expectSpawnExit(half, 13, "a filing that left a relation out");
+        expect(half.stderr).toContain("#4 is filed; do not file it again");
+        expect(half.stderr).toContain("- blocked by #1: ");
+        expect(half.stderr).not.toContain("related to #2");
+        expect(JSON.parse(half.stdout)).toMatchObject({
+          identifier: "#4",
+          relations: [{ type: "related", issue: "#2" }],
+          missing: [{ type: "blocked_by", issue: "#1" }],
+        });
+        expect(sent).toHaveLength(1);
+        expect(repo.issues.size).toBe(4);
+      }, 60_000);
+
+      test.each([
+        ["update", ["update", "#1", "--input", "patch.json"]],
+        ["relate", ["relate", "#1", "blocks", "#3"]],
+        ["a comment", ["comment", "#1", "--body-file", "body.md"]],
+        ["a close", ["transition", "#1", "done"]],
+      ])(
+        "%s is still refused",
+        async (_name, args) => {
+          writeFileSync(join(checkout, "patch.json"), '{"title":"Other"}');
+          writeFileSync(join(checkout, "body.md"), "A comment.\n");
+          const refused = await tracker(...args);
+          expectSpawnExitNot(refused, 0);
+          expect(refused.stderr).toContain(MANAGED);
+          expect(written).toEqual([]);
+        },
+        60_000,
+      );
+
+      test("an agent working for the hub files nothing", async () => {
+        const refused = await runProgram(
+          installed.record().harness.path,
+          [
+            "skill",
+            "do-item",
+            "tracker",
+            "create",
+            "--input",
+            input("draft", DRAFT),
+          ],
+          { cwd: checkout, env: invocationEnv({ JIG_MANAGED_WORKER: "1" }) },
+        );
+        expectSpawnExitNot(refused, 0);
+        expect(refused.stderr).toContain("effect-forbidden");
+        expect(written).toEqual([]);
+      }, 60_000);
+    });
+
+    test.each(["attended", "unattended"])(
+      "confirm-step answers the same with a hub as without one, %s",
+      async (level) => {
+        const answers: string[] = [];
+        for (const mode of [UNMANAGED, {}]) {
+          estate = new Estate();
+          estate.registry(await records(mode));
+          const ran = await launchSkill(
+            [
+              ...["file-issue", "confirm-step", "--skill", "file-issue"],
+              ...["--pr", "https://github.com/acme/app/pull/3", "--why", "x"],
+            ],
+            checkout,
+            { JIG__AUTONOMY__LEVEL: level },
+          );
+          expectSpawnExit(ran, 0, "the confirm step");
+          answers.push(ran.stdout);
+        }
+        expect(answers[1]).toBe(answers[0] as string);
+        expect(answers[0]).toContain(`autonomy: ${level}`);
+      },
+      60_000,
+    );
 
     test("the filing checks read the managed tracker and send no mutations", async () => {
       estate.registry(await records({}));

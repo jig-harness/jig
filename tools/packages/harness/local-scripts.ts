@@ -50,6 +50,7 @@ const ISSUE = {
 };
 const CONFIG = `issue_tracker:
   adapter: github
+  by_hand_labels: []
   github:
     repository: ${SLUG}
   states:
@@ -60,6 +61,9 @@ const CONFIG = `issue_tracker:
     size: { store: label }
 repository:
   base_branch: main
+dispatch:
+  identity: factory-bot
+  states: [todo]
 followup:
   off: [live-verification]
   authority:
@@ -343,6 +347,8 @@ export class Desk {
   /** A new checkout, tracker and forge for `given`, in a repository that is unmanaged. */
   async prepare(given: Omit<Case, "steps">): Promise<void> {
     this.estate = new Estate();
+    this.estate.branchFiles.set(`${SLUG}:.config/jig.yaml`, CONFIG);
+    this.estate.branchFiles.set(`${SLUG}:label-taxonomy.yaml`, TAXONOMY);
     this.#records = await records(UNMANAGED, { authorityGeneration: 2 });
     this.#registry = this.estate.registry(this.#records.slice(0, 2));
     this.forge.close();

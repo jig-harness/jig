@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.25"
+version: "1.26"
 last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-11-17
@@ -456,6 +456,35 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2027-01-02 · An agent may file issues where a hub manages the repository (v1.26)
+
+Touches the 2026-12-16 amendment (v1.11), under which a local run publishes
+nothing in a repository that a hub manages. Filing an issue is now allowed
+there, with the person's own sign-in on their own machine. An issue that is
+filed starts nothing: a person still gives it to the hub. Without this, agents
+handed finished drafts to a person, who copied them by hand.
+
+- **One act.** `do-item tracker create` sends the request that creates the issue,
+  then the relations its draft names: the issues that block it and the ones it is
+  related to. Each request is allowed once, and the relations only on the new
+  issue. Claiming, assigning, starting, closing, commenting, editing, a push and
+  a pull request stay refused, and so does a relation in which the new issue
+  blocks an existing one: it would hold up work that is already planned.
+- **Nothing that starts work.** Labels come from the label taxonomy, and
+  `issue_tracker.by_hand_labels` lists those that only a person sets. Such a
+  label is refused, and every label while that list is missing or wrong. So are
+  an assignee, a project and an issue of another repository. The list is in the
+  configuration and not in the taxonomy, because a release that does not know it
+  goes on reading the configuration and would refuse the whole taxonomy.
+- **Policy from the default branch.** The configuration and the taxonomy are read
+  from GitHub's default branch, because whoever files can change the checkout.
+- **Doubt refuses.** The exception needs a proof that a hub manages the
+  repository. When that cannot be told, nothing is filed, as before. An agent
+  working for the hub files nothing itself.
+
+The guard keeps a program to its task. It is no boundary around the person's
+own sign-in.
 
 ### 2027-01-02 · A hub may start an update on a machine that allowed it (v1.25)
 

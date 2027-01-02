@@ -4,6 +4,8 @@
 // fresh reads, every time. Where a run was started by `jig run`, each must
 // still be the repository that was proven then. Whatever cannot be read,
 // looked up or proven refuses as `authority-unverified`, and nothing is sent.
+// One act goes ahead in a repository that a hub manages: the filing of one
+// issue (`filing.ts`).
 import { resolve } from "node:path";
 import { failed } from "../../../../plugin/shared/outcome.ts";
 import {
@@ -24,9 +26,12 @@ import {
   type Admission,
   identityOf,
   type Proof,
+  type ManagedTargets,
   provenTargets,
   type VerifierMemory,
 } from "./admission.ts";
+import { type FilingStep, filingStep } from "../shared/tracker/filing.ts";
+import { type FilingPlace, filingProblem } from "./filing.ts";
 import { GITHUB, GITHUB_API } from "./github.ts";
 import { LAUNCH_PROOF, launchProof, type LaunchProof } from "./launch-proof.ts";
 import { pushRemotes, type Remote } from "./remotes.ts";
@@ -109,6 +114,25 @@ export interface GuardPlace {
 }
 
 /** Proves every act again and remembers what each repository was when it was first proven. */
+/** What a managed repository means for an act: nearly always a refusal; a filing is judged by what it holds. */
+const managedTargetsFor = (step: FilingStep | undefined): ManagedTargets =>
+  step === undefined ? "refuse" : "report";
+
+/** Why the step of a filing may not be sent to the proven repositories, or nothing. One that may is used up. */
+async function filed(
+  step: FilingStep | undefined,
+  place: FilingPlace,
+  signal: AbortSignal,
+): Promise<Refusal | undefined> {
+  if (step === undefined) return undefined;
+  const problem = place.proofs.some(({ managed }) => managed !== undefined)
+    ? await filingProblem(step, place)
+    : undefined;
+  if (signal.aborted) return unverified("publication was cancelled");
+  if (problem === undefined) step.take();
+  return problem;
+}
+
 class Publisher {
   readonly #at: GuardPlace;
   readonly #memory: VerifierMemory = new Map();
@@ -182,18 +206,35 @@ class Publisher {
       targetsOf(act, named.value, installed.record.programs.git, cwd, env);
     const before = seen();
     if (!before.ok) return before;
+    const step = filingStep(act.mutation);
     const proof = await provenTargets(
       [...before.value.targets, ...this.#launchPulls],
       () => admission,
       this.#memory,
+      managedTargetsFor(step),
     );
     if (signal.aborted) return unverified("publication was cancelled");
     if (!proof.ok) return proof;
     const after = seen();
     if (!after.ok) return after;
-    return Bun.deepEquals(after.value, before.value)
-      ? this.#changed(proof.value)
-      : unverified("what this writes to changed while it was being proven");
+    if (!Bun.deepEquals(after.value, before.value))
+      return unverified(
+        "what this writes to changed while it was being proven",
+      );
+    return (
+      this.#changed(proof.value) ??
+      (await filed(
+        step,
+        {
+          repositories: named.value,
+          proofs: proof.value,
+          github: admission.value.github,
+          cwd,
+          env,
+        },
+        signal,
+      ))
+    );
   }
 
   /** The repositories the act names, and those its nodes are in. */
