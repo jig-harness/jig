@@ -2,16 +2,13 @@
   "schema": 1,
   "lines": {
     "plugin": { "tagPrefix": "v", "packages": [] },
-    "harness": { "tagPrefix": "harness-v", "packages": ["@jig/harness"] },
+    "harness": {
+      "tagPrefix": "harness-v",
+      "packages": ["@jig/harness", "@jig/dispatcher"]
+    },
     "hub": {
       "tagPrefix": "hub-v",
-      "packages": [
-        "@jig/hub",
-        "@jig/app",
-        "@jig/dispatcher",
-        "@jig/front",
-        "@jig/integration"
-      ]
+      "packages": ["@jig/hub", "@jig/app", "@jig/front", "@jig/integration"]
     },
     "internal": { "tagPrefix": null, "packages": ["@jig/protocol"] }
   },
