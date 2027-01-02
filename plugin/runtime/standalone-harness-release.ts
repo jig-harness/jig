@@ -165,7 +165,11 @@ export function developmentAdvice(
   env: NodeJS.ProcessEnv,
   pluginRoot = join(import.meta.dir, ".."),
 ): string | null {
-  if (lstatSync(recordPath(env), { throwIfNoEntry: false })) return null;
+  const record = attempt("missing", "the installation record", () =>
+    lstatSync(recordPath(env), { throwIfNoEntry: false }),
+  );
+  // One that cannot be looked for is the next reading's to name.
+  if (!record.ok || record.value !== undefined) return null;
   const manifest = attempt("missing", "the plugin's manifest", (): unknown =>
     JSON.parse(
       readFileSync(join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"),

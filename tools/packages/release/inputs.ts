@@ -51,8 +51,6 @@ const BUILDER = "tools/packages/build-package.ts";
 const COMPILER = "tools/packages/harness/compile.ts";
 const ARCHIVER = "packages/harness/src/archive.ts";
 const STAMPER = "tools/packages/release/plugin.ts";
-/** Settings that Bun's bundler reads. */
-const SETTINGS = ["package.json", "packages/tsconfig.base.json"];
 /** What writes the protocol's generated code, which every bundle holds. */
 const GENERATOR = "packages/protocol/";
 
@@ -103,7 +101,7 @@ function readTree(repo: string, commit: string): Tree {
 /** Whether a tree's reader may ask for the text of `path`. */
 const isRead = (path: string): boolean =>
   /^(?:packages|plugin|lib)\/.*\.(?:[cm]?tsx?|json)$/.test(path) ||
-  ["bun.lock", "mise.toml"].includes(path);
+  ["bun.lock", "mise.toml", "tsconfig.json"].includes(path);
 
 /** The texts of these blobs, by name. */
 function blobTexts(
@@ -259,6 +257,28 @@ const buildersOf = (part: PartName): string[] => [
   ...(part === "plugin" ? ["tools/plugin/artifact.ts", STAMPER] : [BUILDER]),
 ];
 
+const TSCONFIG = "tsconfig.json";
+
+/** The compiler options that Bun builds `path` with: the nearest `tsconfig.json` above it, and every file that one extends. */
+function optionsOf(tree: Tree, path: string): string[] {
+  let dir = posix.dirname(path);
+  while (dir !== "." && !tree.blobs.has(posix.join(dir, TSCONFIG)))
+    dir = posix.dirname(dir);
+  const nearest = posix.join(dir, TSCONFIG);
+  const found = new Set(tree.blobs.has(nearest) ? [nearest] : []);
+  // A set also gives what is added while it is walked.
+  for (const at of found) {
+    const base = field(Bun.JSONC.parse(tree.read(at)), "extends") ?? [];
+    for (const each of [base].flat()) {
+      const to = posix.join(posix.dirname(at), String(each));
+      if (!tree.blobs.has(to))
+        throw new InputsError(`${at} extends ${each}, which is no file here`);
+      found.add(to);
+    }
+  }
+  return [...found];
+}
+
 /** The source files of a part, by their paths. */
 function filesOf(
   tree: Tree,
@@ -276,10 +296,13 @@ function filesOf(
     };
   const dir = PACKAGES[part];
   const { files, registry } = reached(tree, entriesOf(tree, dir));
+  const folders = new Map(
+    [...files].map((path) => [posix.dirname(path), path]),
+  );
   const settings = [
-    ...SETTINGS,
+    "package.json",
     `${dir}/package.json`,
-    `${dir}/tsconfig.json`,
+    ...[...folders.values()].flatMap((path) => optionsOf(tree, path)),
     ...[...tree.blobs.keys()].filter(
       (path) =>
         path.startsWith(GENERATOR) &&

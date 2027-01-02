@@ -156,10 +156,53 @@ describe("a change asks for a version of exactly what holds it", () => {
       ["plugin"],
       ["plugin"],
     ],
+    [
+      "the compiler options of the repository's shared code",
+      "tsconfig.json",
+      ["harness", "hub"],
+      ["jig", "dispatcher", "hub"],
+    ],
+    [
+      "the compiler options of a package that others bundle",
+      "packages/protocol/tsconfig.json",
+      ["harness", "hub"],
+      without("plugin"),
+    ],
+    [
+      "the compiler options that every package extends",
+      "packages/tsconfig.base.json",
+      ["harness", "hub"],
+      without("plugin"),
+    ],
   ])("%s", (_name, path, products, built) => {
     const now = asked(changed({ [path]: commented }));
     expect(now.products).toEqual(products as typeof now.products);
     expect([...now.built]).toEqual(built);
+  });
+
+  test("compiler options that stand nearer to a bundled file than before", () => {
+    const now = repo.commit.bind(repo);
+    git(repo.root, ["checkout", "-q", "-f", "--detach", first]);
+    const nearer = now({
+      "plugin/shared/tsconfig.json": '{ "extends": "../../tsconfig.json" }\n',
+    });
+    expect(asked(nearer).products).toEqual(["plugin", "harness", "hub"]);
+    // It stands on the other one, so that one still counts.
+    expect([
+      ...inputsOf(commitTree(repo.root, nearer), "dispatcher").keys(),
+    ]).toEqual(
+      expect.arrayContaining(["plugin/shared/tsconfig.json", "tsconfig.json"]),
+    );
+  });
+
+  test("compiler options that extend what the repository does not hold are refused, not passed over", () => {
+    const path = "packages/protocol/tsconfig.json";
+    const commit = changed({
+      [path]: (text) => text.replace("../tsconfig.base.json", "@some/options"),
+    });
+    expect(() => inputsOf(commitTree(repo.root, commit), "front")).toThrow(
+      `${path} extends @some/options, which is no file here`,
+    );
   });
 
   test("a skill's text", () => {

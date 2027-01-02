@@ -31,7 +31,13 @@ test("a need is found in a skill's text and in a skill's own code", () => {
         text: 'bun "$R/standalone-harness.ts" skill --cwd "$PWD" one first --x',
       },
       { path: "skills/two/go.ts", text: 'skillArgv("two", "second", [])' },
+      { path: "skills/one/gates.md", text: "| a | `skill one gate` |" },
       { path: "skills/two/note.md", text: 'skillArgv("two", "text-only")' },
     ]),
-  ).toEqual(["harness.handshake", "skill.one.first", "skill.two.second"]);
+  ).toEqual([
+    "harness.handshake",
+    "skill.one.first",
+    "skill.one.gate",
+    "skill.two.second",
+  ]);
 });

@@ -453,6 +453,15 @@ function planOf(request: ReleaseRequest, checkout: Build): Plan {
   );
   if (previous !== undefined && plan.built.includes("jig"))
     checkPlatforms(previous.manifest);
+  const form = previous?.manifest.hub?.databaseForm ?? HUB_SCHEMA_VERSION;
+  if (
+    plan.built.includes("hub") &&
+    form !== HUB_SCHEMA_VERSION &&
+    numbered.hasNoWayBack === undefined
+  )
+    throw new ReleaseError(
+      `the hub's database goes from form ${form} to ${HUB_SCHEMA_VERSION}: say with hasNoWayBack whether the hub before can still read it`,
+    );
   return plan;
 }
 

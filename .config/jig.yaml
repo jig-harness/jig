@@ -334,12 +334,14 @@ changelog:
         - packages/hub/src/core/source-bindings/
         - packages/hub/src/adapters/source-bindings/
         - packages/hub/package.json
+        - packages/hub/tsconfig.json
         - packages/tsconfig.base.json
         - tools/packages/build-package.ts
         - tools/packages/harness/compile.ts
         - bun.lock
         - package.json
         - mise.toml
+        - tsconfig.json
       exclude_paths:
         - "packages/**/*.md"
         - "plugin/**/README.md"
@@ -365,6 +367,7 @@ changelog:
         - bun.lock
         - package.json
         - mise.toml
+        - tsconfig.json
       exclude_paths:
         - "packages/**/*.md"
         - "plugin/shared/**/*.md"

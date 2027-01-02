@@ -21,9 +21,9 @@ export const NEEDED_FILE = "plugin/runtime/operations.json";
 const HANDSHAKE = "harness.handshake";
 const scriptOperation = (script: string): string => `skill.${script}`;
 
-/** How a text of the plugin starts a script: through the launcher. */
+/** How a text of the plugin starts a script: through the launcher, or named in short as `skill docs check-deferrals`. */
 const IN_TEXT =
-  /standalone-harness\.ts"?(?: --)? skill (?:--cwd "[^"\n]*" )?([a-z-]+) ([\w-]+)/g;
+  /(?:standalone-harness\.ts"?(?: --)? |`)skill (?:--cwd "[^"\n]*" )?([a-z-]+) ([\w-]+)/g;
 /** How the plugin's own code does. */
 const IN_CODE = /\bskillArgv\(\s*"([a-z-]+)",\s*"([\w-]+)"/g;
 

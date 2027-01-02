@@ -547,6 +547,15 @@ describe.skipIf(ON_WINDOWS)("a plugin with no harness installed", () => {
       expect(told(home, version)).toBeNull();
   });
 
+  test("leaves a record that cannot be looked for to the reading that says why", async () => {
+    const home = installWith();
+    const jigHome = join(home.recordPath, "..", "..");
+    rmSync(jigHome, { recursive: true });
+    writeFileSync(jigHome, "a file where a folder belongs");
+    expect(told(home, SOURCE_VERSION)).toBeNull();
+    await expectRefusal(home, /cannot be read \(ENOTDIR\)/);
+  });
+
   test("says nothing once a harness is installed", () => {
     expect(told(installWith(), SOURCE_VERSION)).toBeNull();
   });
