@@ -54,21 +54,29 @@ decision.
 
 ## Decision
 
-**On one machine, the plugin, `jig` and the dispatcher match one signed release
-exactly.** They are installed, checked and switched together. A mismatch stops
-managed work and names the repair. An agent tool's marketplace can change the
-plugin by itself, so the match is checked each time and never assumed.
+**On one machine, the parts that do a hub's work match one signed release
+exactly:** the plugin, `jig` and the dispatcher. They are installed, checked and
+switched together, and a mismatch stops work from a hub. An agent tool's
+marketplace can change its own plugin copy at any time, so `jig` keeps a copy of
+the release's plugin for this work. The marketplace's copy serves a person's own
+sessions. There a different version works as long as `jig` offers the operations
+it asks for.
 
 **Between a hub and its machines, the protocol decides.** A hub works with every
 machine whose release is at most 8 weeks older than the hub's own release.
 
 - **The hub upgrades first.** No machine has to match it.
 - **The time is counted between the two release dates,** not by the calendar.
+- **The promise starts with the first public hub release.** A machine on an
+  earlier release upgrades once before it joins a published hub.
 - **A released build is accepted by its signature.** The hub checks that Jig's
   key signed the machine's release, that the release is not withdrawn and that
   it is recent enough. No person keeps a list of released builds.
 - **A machine that is too old gets no new work** and is told which release to
   install. Its finished work is kept until it has upgraded.
+- **A machine that was away for the whole time can come back.** Its key outlives
+  the 8 weeks, and its dispatcher can read and hand in what an older release left
+  on it.
 - **The protocol stays compatible in both directions** for as long as a release
   is inside the 8 weeks: a hub may accept more and may not demand more, and it
   does not send an older machine anything that machine would refuse.
@@ -115,10 +123,15 @@ whatever its age.
 
 - Every hub carries the protocol of 8 weeks. Removing a field takes two steps
   that far apart.
-- CI keeps older releases and runs them against each new hub.
+- CI keeps older releases, runs them against each new hub, and reads the local
+  files they left.
 - A machine reports its own build, so the sign-in check prevents accidents and
   does not stop a dishonest machine. Enrollment, keys and grants do that, as
   before.
+- Host keys, valid for 90 days, are replaced after 30 and no longer only in
+  their last 14, so that a machine which was switched off still has a valid one.
+  Letting an expired key renew itself would be simpler, and would revive any old
+  copy of a key that nobody revoked.
 - A hub that returns to its previous release refuses machines that are already
   newer. They have to go back as well.
 
@@ -132,6 +145,6 @@ configuration names.
 ## Extraction (decisions-become-checks)
 
 Mostly checkable: one CI check compares the contract with that of each release
-inside the 8 weeks, and another runs real older releases against the new hub.
-Whether a field that kept its form changed its meaning is for the second check
-and for review.
+inside the 8 weeks, and others run real older releases against the new hub and
+read their files. Whether a field that kept its form changed its meaning is for
+the run with older releases and for review.

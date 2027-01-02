@@ -698,9 +698,10 @@ tested packages. Replace cache launchers with the installed harness.
 Verify the manifest, register hosts afresh and rebuild snapshots
 before enabling automation. Each participating tool follows a
 [release channel](releases.md#how-the-pause-ends) that carries the smaller
-plugin. Verify each later release and its compatible harness before
-atomically replacing the local record, retaining the current verified set if
-the update is interrupted.
+plugin for a person's own sessions. For the hub's work the harness
+[keeps its own copy](releases.md#two-copies-of-the-plugin). Verify each later
+release before atomically replacing the local record, retaining the current
+verified set if the update is interrupted.
 
 Never fall back to independent dispatch. Reversing the switch requires
 another drained
@@ -745,11 +746,12 @@ paused.
   after testing the working package.
   Release a hub-only change and confirm the plugin and harness retain
   their versions and exact bytes. Repeat in the other direction.
-  Replace just the plugin with untested bytes, even while offline.
+  Replace just the harness's own plugin copy with untested bytes, even while
+  offline.
   Expect no invocation or claim and a clear reinstall instruction.
-  Publish a later release on the channel, then verify that a tool follows it
-  together with its compatible harness. Interrupt that update before the
-  local record changes and expect the prior verified set to remain active.
+  Publish a later release on the channel, then upgrade to it. Interrupt that
+  upgrade before the local record changes and expect the prior verified set to
+  remain active.
   Run a real older release against a new hub, as
   [releases](releases.md#how-the-protocol-stays-compatible) describes.
 - Replay the example with no dispatchers through the conflict. Resume a

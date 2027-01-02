@@ -299,15 +299,18 @@ names the products it changes and the bump for each. Each product has its own
 changelog, and only a product that changed gets a new number.
 
 **One signed release for all of them.** It names every part of a tested set by
-version and digest, with the source commit. Parts that did not change are named
-again with the same digests. Releases are signed with a project key in the
-protected `release` environment. The owner keeps a second trusted key offline,
-which can replace the first one.
+version and digest, with the commit and the version of Bun that built it. A
+product whose source, dependencies and build did not change is named again with
+the same digests. Releases are signed with a project key in the protected
+`release` environment. The owner keeps a second trusted key offline, which can
+replace the first one. A release is withdrawn by a signed notice that reaches
+both channels at once.
 
 **Channels instead of enrollment artifacts.** Both channels move to the smaller
 plugin, in the order that
 [ADR-0002 § v1.9](ADR-0002-the-plugin-is-its-directory.md#2027-01-02--the-smaller-plugin-ships-on-the-channels-once-a-day-v19)
-gives. The rules for enrollment artifacts, the pin to a recorded full release
+gives. `jig` downloads its own copy of the release's plugin for work from a hub.
+The rules for enrollment artifacts, the pin to a recorded full release
 and the block on publishing until every old installation has drained end with
 this amendment. They protected a single switch of known installations. They
 cannot be met for installations nobody knows, and the plugin that goes out does

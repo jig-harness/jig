@@ -465,8 +465,9 @@ version covers the server, app, dispatcher and private integration runtime".
 [ADR-0040](ADR-0040-a-hub-works-with-older-machines.md)
 is that decision. A hub accepts work from every machine whose release is at
 most 8 weeks older than its own. The exact set holds on one machine, for the
-plugin, `jig` and the dispatcher, and no longer across the network. The hub
-upgrades first, as this record's Costs already say.
+parts that do the hub's work: `jig`, the plugin copy it keeps and the dispatcher.
+It no longer holds across the network. The hub upgrades first, as this record's
+Costs already say.
 
 The dispatcher takes the version of `jig`, which it has to match, and no longer
 the hub's
@@ -474,9 +475,10 @@ the hub's
 
 Unchanged from that amendment: message versions and capabilities are checked
 before work is accepted, a machine the hub cannot work with gets none, its work
-stays pending, and the answer says what to install. Enrollment, keys and grants
-are unchanged too. The first activation of a hub still installs one tested set
-together.
+stays pending, and the answer says what to install. Enrollment and grants are
+unchanged too. A host replaces its key after 30 days, so that it outlives the 8
+weeks. The promise starts with the first public hub release. The first
+activation of a hub still installs one tested set together.
 
 ### 2026-12-29 · Topic membership gives access, and the hub takes a topic's ordinary answers (v1.23)
 

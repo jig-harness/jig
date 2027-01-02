@@ -282,8 +282,10 @@ last paragraph of the 2026-12-18 amendment.
 - **No artifact of its own for an enrolled installation.** Every installation
   follows a channel. The
   [signed release](../../GLOSSARY.md#release-manifest) still names the exact
-  plugin that `jig` was tested with, and `jig` still checks it before managed
-  work.
+  plugin that `jig` was tested with. For work from a hub, `jig` downloads and
+  keeps a copy of that plugin. The channel's copy serves a person's own
+  sessions, where a different version works as long as `jig` offers the
+  operations it asks for.
 - **One early release a day, not one for each merge.** A change waits at most
   about a day, and a machine no longer receives several versions in a morning.
   Every change keeps its own entry in the changelog.
@@ -292,5 +294,7 @@ last paragraph of the 2026-12-18 amendment.
   stay, and so does its refusal to promote without a person.
 
 Installing the plugin still fetches no other product. The command that installs
-`jig` is a person's own act. The full design is
-[design/releases.md](../../design/releases.md).
+`jig` is a person's own act. That `jig` fetches a plugin for its own use is new.
+It touches the 2026-12-16 amendment's "On a missing or mismatched tool, refuse",
+which now holds for work from a hub and for an operation that `jig` lacks. The
+full design is [design/releases.md](../../design/releases.md).
