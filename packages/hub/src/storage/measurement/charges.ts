@@ -22,7 +22,7 @@ import {
 } from "./boundary.ts";
 import { chargeKey, readCharges, type StoredCharge } from "./charge-row.ts";
 import { isPurged } from "./erased.ts";
-import { trimmedEventsOf, trimmedFacts } from "./facts.ts";
+import { eventsOf, trimmedFacts } from "./facts.ts";
 import {
   digestOf,
   type Evidence,
@@ -199,7 +199,7 @@ function landedAt(
     return isDisputed(landed) ? undefined : (landed.occurredAtMs ?? undefined);
   const [row] = tx.all<{ counted_ms: bigint; disputed: bigint }>(
     sql`SELECT counted_ms,disputed FROM trimmed_evidence AS t
-      WHERE ${trimmedEventsOf(partition, "forge-landed", target)} AND NOT EXISTS (
+      WHERE ${eventsOf(partition, "forge-landed", target)} AND NOT EXISTS (
         SELECT 1 FROM trimmed_evidence AS n WHERE n.p=t.p AND n.source=t.source
           AND n.event_id=t.event_id AND n.revision>t.revision)
       ORDER BY counted_ms DESC,event_id LIMIT 1`,
