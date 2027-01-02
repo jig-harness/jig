@@ -96,11 +96,21 @@ const STATED = {
   answerWhere: nullable(note),
 };
 
+const kind = REQUIRED.kind;
+const postKind = described<InboxMessageKind>(
+  (value, at) => kind(value, at),
+  () => ({
+    ...kind.schema?.(),
+    description:
+      "Use question only to repeat an old question. To ask a new question, use jig decision ask.",
+  }),
+);
+
 const POST_REQUEST = closed({
   kind: literal("inbox.post"),
   v: literal(1),
   id,
-  payload: closed({ ...REQUIRED, idempotencyKey: id }, STATED),
+  payload: closed({ ...REQUIRED, kind: postKind, idempotencyKey: id }, STATED),
 });
 export type InboxPostRequest = ReadShape<typeof POST_REQUEST>;
 export type InboxPostTerms = InboxPostRequest["payload"];

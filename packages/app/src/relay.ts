@@ -6,6 +6,7 @@ import { CompanySignIn } from "./company-sign-in.ts";
 import { ConnectionWord, type Said } from "./connection-word.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
+import { DecisionPresses, discardLegacyPresses } from "./decision-presses.ts";
 import {
   DeviceKeep,
   endedBy,
@@ -155,13 +156,16 @@ function closedOnTheWay(prior: Route, route: Route): string | undefined {
 
 export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const storage = browserStorage();
+  const records = given ? undefined : indexedRecords();
+  const signIn = given ? undefined : keepingHere(storage);
+  if (!given) discardLegacyPresses(storage);
   const viewer =
     given ??
     new LiveViewer(
       new ViewerProtocol(browser),
       undefined,
-      new ViewStore(indexedRecords(), {
-        signIn: keepingHere(storage),
+      new ViewStore(records, {
+        ...(signIn && { signIn }),
         refuse: () => refuseKeeping(storage),
       }),
     );
@@ -186,7 +190,14 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   });
   const writes = new PersonalWrites(viewer, vault);
   const answers = new SentAnswers(viewer);
-  const topics = new TopicQuestions(viewer);
+  const presses =
+    signIn &&
+    new DecisionPresses(records, () => {
+      // Surface a browser that blocks this storage when a press needs it.
+      void localStorage;
+      return signIn();
+    });
+  const topics = new TopicQuestions(viewer, presses);
   const tasks = new TopicTasks(viewer);
   const visits = new PushVisits(viewer);
   let push: PushSettings | undefined;

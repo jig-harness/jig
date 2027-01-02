@@ -494,6 +494,13 @@ test("the description refuses no text that the Hub takes, and says what it can't
     expect([value, ...verdict(value)]).toEqual([value, false, false]);
 });
 
+test("inbox.post describes how to ask a new question", () => {
+  const paths = apiDescription.paths as Record<string, unknown>;
+  const post = JSON.stringify(paths["/feed/inbox"]);
+  expect(post).toContain("Use question only to repeat an old question.");
+  expect(post).toContain("jig decision ask");
+});
+
 test("jig hub reaches every described call", async () => {
   const described = Object.keys(tokenCalls.routes).toSorted();
   expect(described).toContain("api.describe");

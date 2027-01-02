@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { indexedRecords } from "../view-store-idb.ts";
 
 const locks = {
@@ -63,4 +63,40 @@ test("a database that never opens holds a start back for half a second at most",
     .catch((error: Error) => error.message);
   expect(outcome).toBe("blocked");
   expect(performance.now() - started).toBeLessThan(1_200);
+});
+
+test("a database that hangs holds a press back for five seconds at most", async () => {
+  const database = {
+    close: () => undefined,
+    transaction: () => ({ objectStore: () => ({ get: () => ({}) }) }),
+  };
+  const factory = {
+    open() {
+      const request = { result: database, onsuccess: () => undefined };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  } as unknown as IDBFactory;
+  let outcome = "waits";
+  const settle = async () => {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  };
+  jest.useFakeTimers();
+  try {
+    void indexedRecords(factory, locks)
+      ?.editPresses((kept) => kept)
+      .catch((error: Error) => {
+        outcome = error.message;
+      });
+    // The database opens at once, and then never answers.
+    await settle();
+    jest.advanceTimersByTime(4_999);
+    await settle();
+    expect(outcome).toBe("waits");
+    jest.advanceTimersByTime(1);
+    await settle();
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(outcome).toBe("blocked");
 });
