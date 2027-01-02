@@ -43,7 +43,7 @@ const LIST = either(closed({ askId }), closed({}, { after: listMark }));
 export type TaskList = ReadShape<typeof LIST>;
 
 /** Why nobody can say of this task that it is done now. */
-const TASK_CLOSED_BY = ["settled", "waits", "erased"] as const;
+const TASK_CLOSED_BY = ["settled", "waits", "erased", "newer"] as const;
 const done = closed({
   doneNo: positive,
   /** The version that was done. */

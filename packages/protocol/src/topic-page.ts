@@ -19,7 +19,7 @@ import {
   safeInt,
   text,
 } from "./rolling-upgrade/shape.ts";
-import { MAX_OPEN_QUESTIONS, questionWords } from "./topic-calls.ts";
+import { LEFT_OUT, MAX_OPEN_QUESTIONS, questionWords } from "./topic-calls.ts";
 import { TOPIC_VALUES } from "./topic-values.ts";
 
 export const TOPIC_LIST_PATH = "/feed/topics/list";
@@ -179,7 +179,11 @@ const SHOWN = closed(
     settled,
     settledInAll: count,
   },
-  { journal },
+  {
+    journal,
+    /** For a page that asks with `NEWER_ENTRIES_HEADER`. */
+    leftOut: oneOf(LEFT_OUT),
+  },
 );
 export type TopicPage = ReadShape<typeof SHOWN>;
 const PAGED = either(

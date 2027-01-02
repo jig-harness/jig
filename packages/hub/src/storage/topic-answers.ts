@@ -16,6 +16,7 @@ import { type Queries, readQuery, refuse } from "./connection.ts";
 import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { decidingRevision } from "./source-events.ts";
+import { stopsAnswers } from "./topic-newer.ts";
 import { aboutPartitions, type PersonAsk, personAsk } from "./topic-asks.ts";
 import {
   entryTextObject,
@@ -180,6 +181,7 @@ export function topicAnswerOperations(
           const { ask } = now;
           if (ask.policy !== "ordinary") return refuse("effect-forbidden");
           if (ask.answerNo !== answerSeen) return refuse("already-consumed");
+          if (stopsAnswers(tx, ask.topicId)) return refuse("newer-entry");
           if (ask.waits) return refuse("exclusive-target-conflict");
           // They may have been erased since they were read.
           if (!text.value || purgedThrough(tx, ask.textObject) > 0)

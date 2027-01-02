@@ -445,6 +445,33 @@ a text of its own, `topic-text:<sequence>.<place>.<random>`, with the sequence o
 its log entry, which is never given twice. Each text holds random bytes, so its
 digest says nothing about short words.
 
+**A new kind of entry.** After somebody goes back a release, a topic can hold an
+entry of a kind that this Hub does not know. It leaves the entry out and says so.
+It cannot know what the entry changed, so the topic takes no answer until the
+newer Hub is back. The change that brings a new kind therefore decides one thing:
+
+- **Write `"open":"stored"` into the entry** when all that it changes of what is
+  open, and of what an answer does there, stands in rows that the releases one can
+  go back to read and act on. The same write stores them. The topic then goes on
+  taking answers there.
+- **Leave the mark out otherwise:** for a state, link or field that those releases
+  do not act on, for a text in a form that they cannot read, and for an effect
+  that only the newer Hub carries out when somebody answers. In doubt, leave it
+  out. Every other value counts as no mark.
+- **A known kind keeps its meaning.** An older Hub takes answers beside it, so a
+  new meaning is a new kind.
+
+What this says of the kinds that let questions wait for and replace each other:
+
+| Change to a question | Mark | Why |
+| --- | --- | --- |
+| New wording | Yes | `ask.revision`, its digest and a row in `ask_revision`. An answer to the old wording is refused by them. The new text has to keep its form. |
+| Withdrawn | Yes | `ask.state`. What waited for it is free by the same row. The reason stands only in the entry, so an older Hub does not show it. |
+| Replaced | Yes, if one write also stores the successor and moves every *blocks* link, in both directions | A replaced question frees nothing, so a link that is left behind would hold another question for good. |
+| *blocks* added later | Yes | `ask_link`, which every answer checks |
+| *replaces* added | Yes | `ask_link`. It is only shown; what it changes is in the states. |
+| *affects* added | No | An older Hub stores the answer and does nothing about what it affects. |
+
 The right is a field of the token and no capability. A capability counts for
 repositories, a person's grant would have to hold it, and an earlier dashboard
 refuses a greeting with one it does not know. A token always holds at least one

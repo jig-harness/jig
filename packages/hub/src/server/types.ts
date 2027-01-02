@@ -256,6 +256,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly reportedAnswers?: boolean;
   /** The command knows tasks, and reads what happened to them. */
   readonly tasks?: boolean;
+  /** The caller can say that an entry of a topic was left out. */
+  readonly newerEntries?: boolean;
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;

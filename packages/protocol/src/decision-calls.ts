@@ -66,6 +66,9 @@ export const CLOSED_BY = [
   "settled",
   "waits",
   "erased",
+  /** An entry that only a newer Hub knows stops the answers here. Only a page
+   * that asks with `NEWER_ENTRIES_HEADER` hears it before its press. */
+  "newer",
 ] as const;
 /** An answer that the person gave in the agent's chat, as the agent reported
  * it: with a message, or pressed in the agent's own dialog. Only its author and

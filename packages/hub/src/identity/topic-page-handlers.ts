@@ -121,8 +121,8 @@ export function topicPageHandlers(
 
   async function pageFor(
     person: string,
-    { topic, lead, reported, settled, journal, ...page }: StoredPage,
-    asksReported: boolean,
+    { topic, lead, reported, settled, journal, leftOut, ...page }: StoredPage,
+    { reportedAnswers: asksReported = false, newerEntries }: HubRequest,
   ): Promise<TopicPaged> {
     const who = readBy(person);
     const led = lead && (await who(lead));
@@ -143,6 +143,7 @@ export function topicPageHandlers(
       })),
       settled: await settledFor(who, settled, asksReported),
       ...(journal ? { journal: journalFor(person, journal) } : {}),
+      ...(leftOut && newerEntries ? { leftOut } : {}),
     };
   }
 
@@ -244,7 +245,7 @@ export function topicPageHandlers(
         );
       }
       const found = readValue(await hub.readTopicPage(person, topicId));
-      return found && (await pageFor(person, found, asksReported));
+      return found && (await pageFor(person, found, request));
     });
 
   const question = (

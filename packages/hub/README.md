@@ -4192,6 +4192,7 @@ the present one:
 | `409 already-consumed` | Another answer was recorded since |
 | `409 attempt-closed` | The question is not open any more, or its words were erased |
 | `409 exclusivity-held` | For an answer alone: the question waits for another question or a task |
+| `409 work-stopped` | For an answer alone: the topic holds an unmarked entry of a kind that this Hub does not know, because a newer Hub wrote it |
 | `429 rate-limited` | The hourly limit of 240 counts a person's answers and messages in all topics. None of them uses up what agents may write |
 
 A changed answer is a new one that names the one it changes, and the old one
@@ -4250,6 +4251,7 @@ and the last *Done* that stood there (`doneSeen`, or 0). A refusal records nothi
 | `409 already-consumed` | For *Done* alone: the task is done already |
 | `409 attempt-closed` | The agent withdrew the task, or its words were erased |
 | `409 exclusivity-held` | For *Done* alone: the task waits for a question or another task |
+| `409 work-stopped` | For *Done* alone: the topic holds an unmarked entry of a kind that this Hub does not know, because a newer Hub wrote it |
 | `429 rate-limited` | The hourly limit of 240 that also counts answers |
 
 The leading session hands tasks over with `task.write` (`POST /feed/tasks/write`),
@@ -4261,6 +4263,25 @@ history beside the reason that opened the task again. A command that sends
 `X-Jig-Tasks: 1` hears of tasks in its answers, its history and its waits. An older
 one gets a finished task and the words about it as own words that begin with
 "About task T3, which is no question".
+
+**After going back to this Hub from a newer one**, a topic can hold an entry of a
+kind that this Hub does not know. Its history stays readable. What is open is
+read from the questions and tasks themselves, so it stays listed. This Hub cannot
+know whether the entry changed that, so the topic takes no answer, no *Done* and
+no report of an answer until the newer Hub is back; words to the agent still
+arrive. Only where the newer Hub marked the entry as one whose whole effect on
+what is open is stored in rows that this Hub reads too, the topic goes on taking
+answers ([the rule](../../design/topics-and-decisions-schema.md), "A new kind of
+entry"). A page or a command that sends `X-Jig-Newer-Entries: 1` is told: `leftOut`
+on the topic's page and in its history, which is `no-answers` or `nothing-open`,
+and `closedBy: "newer"` on a card that takes no answer. Any other caller gets the
+shapes it knows. An entry of a known kind that is damaged, and one that names no
+kind, are read as before.
+
+Lists, cards and the page remember up to which revision they found only known
+kinds in a topic, so they read such an entry once for as long as the Hub runs.
+From an entry of an unknown kind on, they read again each time. A write relies on
+none of that and reads every entry of its topic.
 
 ### Post a message to the Inbox
 

@@ -23,6 +23,7 @@ import type { ConfiguredRepository, Decision } from "../storage/connection.ts";
 import type { StoredCard } from "../storage/topic-answer-reads.ts";
 import type { AnsweringPerson } from "../storage/topic-answers.ts";
 import { markAfterAsk } from "../storage/topic-asks.ts";
+import { NEWER_STOPS } from "../storage/topic-newer.ts";
 import type { IdentityContext } from "./context.ts";
 import { decidesInRepositories } from "./decides-in.ts";
 import { reply } from "./joins.ts";
@@ -71,6 +72,8 @@ function refusalOf({ code }: Extract<Decision, { ok: false }>) {
         "exclusivity-held",
         notRecorded("The question waits for the answer to another one."),
       );
+    case "newer-entry":
+      return told("work-stopped", notRecorded(NEWER_STOPS));
     case "evidence-purged":
       return told(
         "attempt-closed",
@@ -203,11 +206,13 @@ export function decisionHandlers(
   function closedBy(
     access: ViewerAccess,
     card: StoredCard,
+    knowsNewer: boolean,
   ): (typeof CLOSED_BY)[number] | null {
     if (card.state !== "open" && card.state !== "answered") return "settled";
     if (card.policy !== "ordinary") return "protected";
     if (!card.words) return "erased";
     if (!decidesIn(access)(card.about)) return "repository";
+    if (card.newer && knowsNewer) return "newer";
     return card.waits ? "waits" : null;
   }
 
@@ -216,10 +221,11 @@ export function decisionHandlers(
     person: string,
     aside: ReadonlyMap<string, number>,
     stored: StoredCard,
-    asksReported: boolean,
+    { reportedAnswers: asksReported = false, newerEntries = false }: HubRequest,
   ): Promise<DecisionCard> {
     const {
       waits: _waits,
+      newer: _newer,
       about: _about,
       asker,
       answer: given,
@@ -244,7 +250,7 @@ export function decisionHandlers(
       ...card,
       askedAtMs: shownTime(card.askedAtMs, asker === person),
       answer: answered,
-      closedBy: closedBy(access, stored),
+      closedBy: closedBy(access, stored, newerEntries),
       laterUntilMs: aside.get(card.askId) ?? null,
     };
   }
@@ -273,13 +279,7 @@ export function decisionHandlers(
     const fitting = async (cards: readonly StoredCard[]) => {
       const fit: DecisionCard[] = [];
       for (const stored of cards) {
-        const card = await shown(
-          access,
-          person,
-          until,
-          stored,
-          request.reportedAnswers === true,
-        );
+        const card = await shown(access, person, until, stored, request);
         room -= Buffer.byteLength(JSON.stringify(card)) + 1;
         if (room < 0) break;
         fit.push(card);

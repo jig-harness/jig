@@ -2,9 +2,12 @@
 // says that nothing came of a press while the press of either is uncertain.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { DecisionPresses, type PendingPress } from "../decision-presses.ts";
+import { NEWER } from "../decision-words.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
+import { canSend } from "../topic-questions.ts";
 import { until } from "./dom.ts";
 import {
+  answered,
   askId,
   card,
   hubLists,
@@ -41,6 +44,7 @@ const replies = {
   busy: () => Promise.reject(new ViewerRefusal("hub-busy")),
   offline: () => Promise.reject(new ViewerRefusal("offline")),
   first: () => Promise.reject(new ViewerRefusal("already-consumed")),
+  newer: () => Promise.reject(new ViewerRefusal("work-stopped")),
   recorded: () => Promise.resolve({ ...receipt, untilMs: NOW + DAY_MS }),
 };
 type Reply = keyof typeof replies;
@@ -49,11 +53,13 @@ type Reply = keyof typeof replies;
 function device(hasDatabase = true) {
   let kept: unknown;
   let isStuck = false;
+  let isRefusing = false;
   let mark: string | undefined = "mark";
   let isEnding = false;
   const records = {
     editPresses: async (change: (kept: unknown) => unknown) => {
       await Promise.resolve();
+      if (isRefusing) throw new Error("QuotaExceededError");
       if (isEnding) mark = undefined;
       const next = change(kept);
       if (isStuck && next === undefined) throw new Error("UnknownError");
@@ -64,6 +70,10 @@ function device(hasDatabase = true) {
     /** The browser removes no record. */
     set stuck(value: boolean) {
       isStuck = value;
+    },
+    /** The browser keeps no record and reads none. */
+    set refuses(value: boolean) {
+      isRefusing = value;
     },
     get kept() {
       return kept;
@@ -110,7 +120,7 @@ function device(hasDatabase = true) {
         read,
         says: () => said(page),
         async press(
-          act: Act,
+          act: Act | "answer",
           reply: Reply,
           after?: Promise<void>,
           words = "Please wait.",
@@ -360,3 +370,85 @@ test.each(["answer", ...acts] as const)(
     expect(one.says()).not.toMatch(NOTHING);
   },
 );
+
+const AGAIN = /Sending it again is safe/;
+const EARLIER = "Your earlier answer may be recorded or not.";
+
+test.each(["before", "after"] as const)(
+  "a lost answer waits in both tabs while a newer Jig’s topic takes none, and keeps its key (second tab opened %s)",
+  async (opened) => {
+    const browser = device();
+    const one = await browser.tab();
+    const early = opened === "before" ? await browser.tab() : undefined;
+    await one.press("answer", "lost");
+    expect(one.says()).toMatch(AGAIN);
+    const two = early ?? (await browser.tab());
+    const newer = hubLists([{ ...card, closedBy: "newer" }]);
+    for (const tab of [one, two]) {
+      tab.hub.list = newer;
+      await tab.read();
+    }
+    expect(one.says()).toBe(
+      `Jig’s reply did not arrive, so your answer may be recorded or not. ${NEWER}`,
+    );
+    expect(two.says()).toBe(`${EARLIER} ${NEWER}`);
+    for (const tab of [one, two]) {
+      await tab.press("answer", "recorded");
+      const draft = tab.topics.open(askId);
+      expect(draft && canSend(draft)).toBe(false);
+    }
+    expect([one.sent.length, two.sent.length]).toEqual([1, 0]);
+    // The newer Jig is back.
+    for (const tab of [one, two]) {
+      tab.hub.list = hubLists([card]);
+      await tab.read();
+    }
+    expect(one.says()).toBe(
+      "Jig’s reply did not arrive, so your answer may be recorded or not. Sending it again is safe.",
+    );
+    expect(two.says()).toBe(`Waits for your answer. ${EARLIER}`);
+    const settled = hubLists([], [answered(1, true)]);
+    two.hub.list = settled;
+    await two.press("answer", "recorded");
+    expect(two.sent[0]?.payload).toEqual(one.sent[0]?.payload);
+    expect(browser.kept).toBeUndefined();
+    one.hub.list = settled;
+    await one.read();
+    for (const tab of [one, two]) expect(tab.says()).not.toMatch(MAYBE);
+  },
+);
+
+test("a lost answer that a newer Jig’s topic refuses is not offered again, and keeps its key", async () => {
+  const browser = device();
+  const one = await browser.tab();
+  await one.press("answer", "lost");
+  const two = await browser.tab();
+  // This tab has not read yet that the topic takes no answer.
+  two.hub.cut = 1;
+  await two.press("answer", "newer");
+  expect(two.says()).toBe(`${NEWER} ${EARLIER}`);
+  two.hub.list = hubLists([{ ...card, closedBy: "newer" }]);
+  await two.read();
+  expect(two.says()).toBe(`${EARLIER} ${NEWER}`);
+  two.hub.list = hubLists([card]);
+  await two.read();
+  await two.press("answer", "recorded");
+  const keys = [...one.sent, ...two.sent].map(
+    ({ payload }) => payload.idempotencyKey,
+  );
+  expect(keys).toHaveLength(3);
+  expect(new Set(keys).size).toBe(1);
+});
+
+test("a browser that can’t keep an answer does not ask for it again in a newer Jig’s topic", async () => {
+  const browser = device();
+  const one = await browser.tab();
+  browser.refuses = true;
+  await one.press("answer", "recorded");
+  const cannot = "This browser can’t keep this press.";
+  expect(one.says()).toBe(`${cannot} Allow site storage and try again.`);
+  one.hub.list = hubLists([{ ...card, closedBy: "newer" }]);
+  await one.read();
+  expect(one.says()).toBe(`${cannot} ${NEWER}`);
+  expect(one.sent).toHaveLength(0);
+});

@@ -28,6 +28,7 @@ import {
 import { eventBody } from "./source-events.ts";
 import { countUnheard } from "./topic-answer-reads.ts";
 import { type AskKind, WAITS } from "./topic-asks.ts";
+import { IS_NEWER, leftOutOf } from "./topic-newer.ts";
 import { type Shown, topicLook, type TopicReader } from "./topic-look.ts";
 import {
   ownsTopic,
@@ -128,6 +129,13 @@ const TASK_KINDS = sql.join(
 
 export function topicSessionReads(read: Queries, readText: ReadText) {
   const { isErased, ofTopic } = topicLook(read);
+
+  /** What the history leaves out of a topic, where it leaves something out. */
+  function leftOutIn(topicId: string, revision: number) {
+    const all = readQuery(() => leftOutOf(read, [[topicId, revision]]));
+    const leftOut = all.get(topicId);
+    return leftOut ? { leftOut } : {};
+  }
 
   /** What waits for the person, in the order in which they see it. */
   const waitingOf = (topicId: string, kind: AskKind) =>
@@ -286,6 +294,7 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
       after: number,
       limit: number,
       knowsTasks = false,
+      knowsNewer = false,
     ) =>
       ofTopic<"history">(reader, topicId, async (topic) => {
         const most = safeInteger(limit, "limit", 1);
@@ -295,7 +304,7 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
             WHERE p='work' AND family='topic-event' AND entity=${topicId} AND revision>${after}
               AND json_extract(body,'$.what') NOT IN ('archived','taken-back'${
                 knowsTasks ? sql`` : sql`,${TASK_KINDS}`
-              })
+              }) AND NOT (${IS_NEWER})
             ORDER BY revision LIMIT ${most + 1}`,
           ),
         );
@@ -327,7 +336,14 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
         }
         const { revision } = topic;
         const more = rows.length > most;
-        return success({ view: "history", topicId, revision, entries, more });
+        return success({
+          view: "history",
+          topicId,
+          revision,
+          entries,
+          more,
+          ...(knowsNewer ? leftOutIn(topicId, revision) : {}),
+        });
       }),
 
     /** One question, with its options in the order in which a person sees them. */

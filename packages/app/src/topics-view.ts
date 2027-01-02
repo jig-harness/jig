@@ -24,6 +24,8 @@ import {
   ARCHIVED,
   datedWords,
   EMPTY,
+  LEFT_OUT,
+  LEFT_OUT_OPEN,
   leadWords,
   NO_ARCHIVED,
   NO_TOPICS,
@@ -484,13 +486,17 @@ export class TopicsView {
       !briefOf(topic).length &&
       !topic.waiting.length &&
       !topic.settled.entries.length &&
-      !topic.journal?.entries.length;
+      !topic.journal?.entries.length &&
+      !topic.leftOut;
     paint(this.#head, [
       h("span", "eyebrow", roleWords(topic)),
       heading,
       h("p", "muted", leadWords(topic, this.#state.now)),
       ...(archived ? [notice(ARCHIVED)] : []),
       ...(empty ? [notice(EMPTY)] : []),
+      ...(topic.leftOut
+        ? [notice(topic.leftOut === "no-answers" ? LEFT_OUT : LEFT_OUT_OPEN)]
+        : []),
     ]);
   }
 

@@ -70,6 +70,7 @@ import {
   type PrioritiesStatusReply,
   type PrioritiesStatusRequest,
 } from "@jig/protocol/priorities-status";
+import { NEWER_ENTRIES_HEADER } from "@jig/protocol/topic-calls";
 import {
   WORK_DIFF_ROUTE,
   type WorkDiffReply,
@@ -732,6 +733,7 @@ export class ViewerProtocol {
       "x-jig-partial-machine-metrics": "1",
       [WRITE_TEXT_HEADER]: "1",
       [REPORTED_ANSWERS_HEADER]: "1",
+      [NEWER_ENTRIES_HEADER]: "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
