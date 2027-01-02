@@ -24,7 +24,11 @@ import {
   type Outcome,
   refuse,
 } from "../refusal.ts";
-import { holdInstallLock, installLockFile } from "../switch/lock.ts";
+import {
+  holdInstallLock,
+  installLockFile,
+  startLockFile,
+} from "../switch/lock.ts";
 import { removeEmpty } from "../switch/remove.ts";
 import { type SignedList, signedList } from "../trust/believe.ts";
 import {
@@ -201,7 +205,8 @@ async function sweep(home: string): Promise<void> {
     const lock = await holdInstallLock(dir);
     if (!lock.ok) return;
     using _held = lock.value;
-    rmSync(installLockFile(dir), { force: true });
+    for (const file of [startLockFile(dir), installLockFile(dir)])
+      rmSync(file, { force: true });
     removeEmpty(dir);
   }
   removeEmpty(home);

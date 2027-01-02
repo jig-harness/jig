@@ -1,7 +1,7 @@
 // Scope: what `jig upgrade` and `jig rollback` print, for a person or, with
 // `--json`, for a program. Both say which set is in force and whether a
 // failure came before the switch or after it.
-import { type MachineResult, printResults } from "../machine-files.ts";
+import { printResults } from "../machine-files.ts";
 import type { InstallationRecord } from "../record.ts";
 import {
   EXIT,
@@ -53,7 +53,7 @@ function reportedFailure(report: Report, refusal: Refusal): number {
   return exitCodeOf(code);
 }
 
-const exitAfter = (beside: readonly MachineResult[]): number =>
+const exitAfter = (beside: Changed["jobs"]): number =>
   beside.some(({ outcome }) => outcome === "failed") ? EXIT.refused : EXIT.done;
 
 /** Prints what became of the change, and gives the exit code: 1 when it holds and something beside it failed. */
