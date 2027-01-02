@@ -80,12 +80,13 @@ test.each<[string, Build | undefined, object]>([
       ["manifest", 404],
     ] as const)
       expect([who, others[who]?.status]).toEqual([who, status]);
+    // The whole number: an answer's random names can hold a part of it.
     for (const [who, { told }] of Object.entries(others))
-      expect([who, told.includes(COMMIT), /512|0\.0\.0/.test(told)]).toEqual([
+      expect([
         who,
-        false,
-        false,
-      ]);
+        told.includes(COMMIT),
+        /0\.512\.3|0\.0\.0-dev/.test(told),
+      ]).toEqual([who, false, false]);
   },
   60_000,
 );
