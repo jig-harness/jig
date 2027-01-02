@@ -1,6 +1,6 @@
 # Releases: versions, builds and upgrades
 
-**What problem this solves.** Jig began as one [plugin](../GLOSSARY.md#plugin)
+**What problem this solves.** Jig began as one [plugin](../GLOSSARY.md)
 that Claude Code and Codex install. It is now several programs: the plugin, the
 `jig` program its skills run on, a [dispatcher](../GLOSSARY.md) on each machine
 that takes work, and a [hub](../GLOSSARY.md#hub) with its dashboard. Only the
@@ -185,7 +185,7 @@ can still be upgraded.
    them. Files that differ stop the release.
 4. It signs the list, publishes the files, downloads them again and checks
    them.
-5. **It moves the `latest` [channel](../GLOSSARY.md#release-channel) last.** A
+5. **It moves the `latest` [channel](../GLOSSARY.md) last.** A
    run that stopped at any earlier step leaves everybody on the previous
    release, and the next run finishes it.
 6. **Once a week a person promotes one early release to `stable`.** It is the
@@ -247,7 +247,7 @@ machine before `jig` has checked it. Apple's approval of downloaded programs
 fetched with a browser.
 
 **Default:** each file also carries GitHub's own
-[build record](../GLOSSARY.md#provenance): which workflow built it from which
+[build record](../GLOSSARY.md): which workflow built it from which
 commit. That is a second, public proof from another party. `jig`'s check does
 not depend on it and works offline.
 
@@ -373,7 +373,7 @@ replaces it, and no operator keeps a list.
 
 **This check prevents accidents, not fraud.** A machine reports its own build,
 and a dishonest one can report any. What a machine may do rests on its
-enrollment, its keys and its [grant](../GLOSSARY.md#grant), which this design
+enrollment, its keys and its [grant](../GLOSSARY.md), which this design
 leaves as they are. Likewise a hub can name a release, but a machine installs
 only what Jig's key signed.
 
