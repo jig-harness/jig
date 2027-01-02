@@ -13,6 +13,7 @@ import { checkHubCompatibility } from "./check.ts";
 import { compareSnapshots } from "./compare.ts";
 import { parseDeclarations } from "./declarations.ts";
 import { recordReleaseSnapshot } from "./record.ts";
+import { extractCurrentSnapshot } from "./snapshot.ts";
 import type {
   ContractSnapshot,
   DeclaredAddition,
@@ -271,25 +272,20 @@ test("declaration fails when the stored older copy already knows its gate (capab
   ).toEqual([]);
 });
 
-test("declaration that matches no difference against any active release fails as stale", () => {
+test("declaration that matches no difference against any stored release fails as stale", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-compat-stale-decl-"));
   try {
     const compatDir = join(dir, "packages", "protocol", "compatibility");
     const releasesDir = join(compatDir, "releases");
     mkdirSync(releasesDir, { recursive: true });
-    // Copy baseline (needs reviewLogins), plus add a second unused declaration on a path with no difference.
-    const baseline = readFileSync(
-      join(
-        REPO_ROOT,
-        "packages",
-        "protocol",
-        "compatibility",
-        "releases",
-        "baseline-5f77882da9.json",
-      ),
-      "utf8",
-    );
-    writeFileSync(join(releasesDir, "baseline-5f77882da9.json"), baseline);
+    // Self-contained snapshot matching current contract -> any declaration matches nothing and fails.
+    const snap = extractCurrentSnapshot({
+      id: "hub-v0.500.0",
+      kind: "release",
+      commit: "a".repeat(40),
+      releasedAt: "2027-01-01",
+    });
+    writeFileSync(join(releasesDir, "hub-v0.500.0.json"), JSON.stringify(snap));
     writeFileSync(
       join(compatDir, "declared-additions.json"),
       JSON.stringify(
@@ -300,19 +296,10 @@ test("declaration that matches no difference against any active release fails as
               route: "viewer.hello",
               version: 1,
               message: "viewer.hello",
-              path: "$.payload.reviewLogins",
-              change: "field",
-              gate: { kind: "header", name: "x-jig-review-logins", value: "1" },
-              reason: "Used by baseline diff.",
-            },
-            {
-              route: "viewer.hello",
-              version: 1,
-              message: "viewer.hello",
               path: "$.payload.staleUnusedField",
               change: "field",
               gate: { kind: "header", name: "x-jig-review-logins", value: "1" },
-              reason: "Matches nothing in baseline vs main.",
+              reason: "Matches nothing in any stored copy.",
             },
           ],
         },
@@ -484,6 +471,17 @@ test("extract-from-worktree fails loudly when BESIDE_ROUTES, TOKEN_ONLY_ROUTES, 
     const noBeside = runExtractor();
     expect(noBeside.status).not.toBe(0);
     expect(noBeside.stderr).toContain("missing required export BESIDE_ROUTES");
+
+    // 4. With BESIDE_ROUTES present, missing TOKEN_ONLY_ROUTES fails loudly.
+    writeFileSync(
+      join(dir, "packages", "protocol", "src", "token-calls.ts"),
+      "export const BESIDE_ROUTES = {};\n",
+    );
+    const noTokenOnly = runExtractor();
+    expect(noTokenOnly.status).not.toBe(0);
+    expect(noTokenOnly.stderr).toContain(
+      "missing required export TOKEN_ONLY_ROUTES",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -538,4 +536,56 @@ test("GLOSSARY.md defines declared addition, gated addition, and release copy", 
   expect(glossary).toContain("**Declared addition**");
   expect(glossary).toContain("**Gated addition**");
   expect(glossary).toContain("**Release copy**");
+});
+
+test("V4: viewer rights do not count as sign-in capabilities and declaration message kind is verified", () => {
+  const current = extractCurrentSnapshot({
+    id: "current",
+    kind: "release",
+    commit: "a".repeat(40),
+    releasedAt: "2027-01-02",
+  });
+  // Hub-granted viewer rights like "work.read" are NOT sign-in capabilities.
+  const viewerRight = parseDeclarations(
+    {
+      version: 1,
+      additions: [
+        {
+          route: "viewer.hello",
+          version: 1,
+          message: "viewer.hello",
+          path: "$.payload.extra",
+          change: "field",
+          gate: { kind: "capability", name: "work.read" },
+          reason: "Viewer right is not a sign-in capability.",
+        },
+      ],
+    },
+    current,
+  );
+  expect(
+    viewerRight.errors.some((e) => e.includes('capability "work.read"')),
+  ).toBe(true);
+
+  // Unknown hub message kind on a real route is refused.
+  const badMessage = parseDeclarations(
+    {
+      version: 1,
+      additions: [
+        {
+          route: "viewer.hello",
+          version: 1,
+          message: "viewer.nonexistent",
+          path: "$.payload.extra",
+          change: "field",
+          gate: { kind: "header", name: "x-jig-review-logins", value: "1" },
+          reason: "Wrong message kind.",
+        },
+      ],
+    },
+    current,
+  );
+  expect(
+    badMessage.errors.some((e) => e.includes('kind "viewer.nonexistent"')),
+  ).toBe(true);
 });

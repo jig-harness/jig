@@ -5,9 +5,15 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
+import type { RouteBinding } from "@jig/protocol/binding-runtime";
+import {
+  extendHostHelloV2Schema,
+  HOST_BESIDE_ROUTES,
+  HOST_HELLO_V2_SPEC,
+} from "@jig/protocol/host-beside-routes";
+import { BESIDE_ROUTES, TOKEN_ONLY_ROUTES } from "@jig/protocol/token-calls";
 import { bindingPlan } from "../../../packages/protocol/scripts/contract/bindings.ts";
 import { jsonForm } from "../../../packages/protocol/scripts/contract/json.ts";
-import type { RouteBinding } from "../../../packages/protocol/src/contract/binding-runtime.ts";
 import {
   type ContractDocument,
   DOCUMENTS,
@@ -15,15 +21,6 @@ import {
   registry,
 } from "../../../packages/protocol/src/contract/index.ts";
 import { SIGN_IN_CAPABILITIES } from "../../../packages/protocol/src/contract/opt-in.ts";
-import {
-  extendHostHelloV2Schema,
-  HOST_BESIDE_ROUTES,
-  HOST_HELLO_V2_SPEC,
-} from "../../../packages/protocol/src/host-beside-routes.ts";
-import {
-  BESIDE_ROUTES,
-  TOKEN_ONLY_ROUTES,
-} from "../../../packages/protocol/src/token-calls.ts";
 import { collectKnownHeadersFromRoot } from "./headers.ts";
 import {
   type ContractGates,

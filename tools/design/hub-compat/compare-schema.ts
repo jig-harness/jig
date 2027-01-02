@@ -527,6 +527,43 @@ function compareAdditionalProps(
   ];
 }
 
+function compareBareRequired(
+  oldReq: ReadonlySet<string>,
+  newReq: ReadonlySet<string>,
+  oldProps: Readonly<Record<string, JsonSchema>>,
+  newProps: Readonly<Record<string, JsonSchema>>,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue[] {
+  const issues: SchemaIssue[] = [];
+  if (ctx.direction === "machine-to-hub") {
+    for (const key of newReq) {
+      if (
+        oldReq.has(key) ||
+        Object.hasOwn(oldProps, key) ||
+        Object.hasOwn(newProps, key)
+      ) {
+        continue;
+      }
+      issues.push({
+        path: `${path}.${key}`,
+        problem: `required request field "${key}" added`,
+        remedy: keepRequestRemedy(ctx, `do not require "${key}"`),
+      });
+    }
+    return issues;
+  }
+  for (const key of oldReq) {
+    if (newReq.has(key) || Object.hasOwn(oldProps, key)) continue;
+    issues.push({
+      path: `${path}.${key}`,
+      problem: `required hub answer field "${key}" is no longer required`,
+      remedy: keepReplyRemedy(ctx, `keep "${key}" required`),
+    });
+  }
+  return issues;
+}
+
 function compareObjectFields(
   before: SchemaObject,
   after: SchemaObject,
@@ -567,6 +604,9 @@ function compareObjectFields(
     );
     if (issue !== undefined) issues.push(issue);
   }
+  issues.push(
+    ...compareBareRequired(oldReq, newReq, oldProps, newProps, path, ctx),
+  );
   issues.push(...compareAdditionalProps(before, after, path, ctx, visited));
   return issues;
 }
