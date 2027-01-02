@@ -193,7 +193,7 @@ The exit code tells the ends apart.
 
 | `end` | Exit code | When |
 | --- | --- | --- |
-| `answered` | 0 | Three minutes after the last answer, message or request for an explanation, so that several in a row come back together. A wait for named questions and tasks (`jig topic wait 3 T4 --lead <name>`) ends at once when none of them is open any more and your person said something new about one. |
+| `answered` | 0 | Three minutes after the last thing your person said or did (an answer, a message, a request for an explanation, a finished task), so that several in a row come back together. A wait for named questions and tasks (`jig topic wait 3 T4 --lead <name>`) ends at once when none of them is open any more and your person said something new about one. |
 | `questions-ended` | 20 | No question or task is open any more, and there is nothing new from your person about one: it was withdrawn, has expired or was closed. What your person said to other questions is not printed and stays unread, and `say` tells how to read it. |
 | `time-limit` | 21 | 30 seconds before the token ends, after 24 hours, or after `--for <minutes>`. Act on the `entries` first. The same command goes on where this one stopped. |
 | `lead-lost` | 22 | Another session leads the topic. |

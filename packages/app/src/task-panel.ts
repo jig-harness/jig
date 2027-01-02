@@ -164,9 +164,9 @@ export class TaskPanel {
   #askId: string | undefined;
   #built = "";
   #draft: TaskDraft | undefined;
-  /** The task of which nobody can have read yet what came to stand there. */
-  #unread: string | undefined;
-  #rest: ReturnType<typeof setTimeout> | undefined;
+  /** The tasks of which nobody can have read yet what came to stand there, each
+   * with the timer that ends its second. */
+  readonly #unread = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(tasks: TopicTasks) {
     this.#tasks = tasks;
@@ -278,12 +278,12 @@ export class TaskPanel {
       (askId) => void this.#tasks.done(askId),
     );
     this.#look = this.#control("", "look-now", (askId) => {
-      clearTimeout(this.#rest);
-      this.#unread = askId;
-      this.#rest = setTimeout(() => {
-        this.#unread = undefined;
+      clearTimeout(this.#unread.get(askId));
+      const ends = setTimeout(() => {
+        this.#unread.delete(askId);
         this.#allowDone();
       }, UNREAD_MS);
+      this.#unread.set(askId, ends);
       this.#tasks.showNow(askId);
       this.root.querySelector<HTMLElement>("h2")?.focus();
     });
@@ -350,7 +350,7 @@ export class TaskPanel {
   }
 
   #allowDone(): void {
-    const isRead = this.#unread === undefined || this.#unread !== this.#askId;
+    const isRead = !this.#unread.has(this.#askId ?? "");
     allow(this.#done, isRead && !!this.#draft && canEnd(this.#draft));
   }
 

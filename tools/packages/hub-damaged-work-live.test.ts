@@ -288,7 +288,15 @@ for (const repository of [WIDGETS, SECRETS])
     }
   }, 60_000);
 
-test("a request for one more round that can't be read holds back no other pull request", async () => {
+/** Whole JSON, at a time that no clock gives. */
+const AT_NO_TIME = JSON.stringify({
+  args: { expectedInboxId: "one-more-round:x" },
+  attempt: 0,
+  recordedAtMs: 2 ** 53,
+});
+
+/** Pull request 31 has this request for one more round, and pays for it alone. */
+async function holdsBackNoOther(body: string, disposition: string) {
   using scratch = enrollmentScratch();
   const hub = await openPairs(scratch);
   await using _hub = hub;
@@ -300,7 +308,7 @@ test("a request for one more round that can't be read holds back no other pull r
   ]);
   for (const text of [
     `INSERT INTO work_order VALUES ('work','${opened}','${own}',1,1,NULL,1,'{}')`,
-    `INSERT INTO control_request VALUES ('work','again','${opened}','retry','person',1,'{ broken',NULL)`,
+    `INSERT INTO control_request VALUES ('work','again','${opened}','retry','person',1,'${body}',${disposition})`,
   ])
     write(hub, text);
   await change(hub, handed, scratch.clock.now(), "Changed");
@@ -351,7 +359,18 @@ test("a request for one more round that can't be read holds back no other pull r
     expect([status, rows.filter(isMarked)]).toEqual([200, []]);
     expect(rows.length).toBeGreaterThan(0);
   }
-}, 60_000);
+}
+
+for (const [name, body, disposition] of [
+  ["that can't be read", "{ broken", "NULL"],
+  ["that can't be read, and was ended,", "{ broken", "'superseded'"],
+  ["at an impossible time, and was ended,", AT_NO_TIME, "'superseded'"],
+] as const)
+  test(
+    `a request for one more round ${name} holds back no other pull request`,
+    () => holdsBackNoOther(body, disposition),
+    60_000,
+  );
 
 for (const repository of [WIDGETS, SECRETS])
   test(`a broken write that opened a pull request in ${repository.repoId} ends the updates and marks no healthy item`, async () => {
