@@ -174,53 +174,75 @@ function matchCompatibleBranches(
   }
 }
 
+function pairSingleUnmatched(
+  state: UnionState,
+  unmatchedBefore: readonly number[],
+  unmatchedAfter: readonly number[],
+  path: string,
+  ctx: CompareContext,
+  visited: Set<string>,
+): SchemaIssue[] | undefined {
+  if (unmatchedBefore.length !== 1 || unmatchedAfter.length !== 1) {
+    return undefined;
+  }
+  const i = unmatchedBefore[0];
+  const j = unmatchedAfter[0];
+  if (i === undefined || j === undefined) return undefined;
+  const b = state.beforeBranches[i];
+  const a = state.afterBranches[j];
+  if (b === undefined || a === undefined) return undefined;
+  state.matchedBefore.add(i);
+  state.matchedAfter.add(j);
+  return compareNode(b, a, path, ctx, visited);
+}
+
+function unmatchedBeforeIssue(
+  disc: VariantDiscriminator | undefined,
+  index: number,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue {
+  const label = disc
+    ? `${disc.field}=${JSON.stringify(disc.value)}`
+    : `alternative ${index + 1}`;
+  if (ctx.direction === "machine-to-hub") {
+    return {
+      path,
+      problem: `accepted request alternative (${label}) was removed or narrowed`,
+      remedy: keepRequestRemedy(ctx, `keep accepting ${label} at ${path}`),
+    };
+  }
+  return {
+    path,
+    problem: `hub answer alternative (${label}) was removed or changed`,
+    remedy: keepReplyRemedy(ctx, `keep ${label} at ${path}`),
+  };
+}
+
 function reportUnmatchedBefore(
   state: UnionState,
   path: string,
   ctx: CompareContext,
   visited: Set<string>,
 ): SchemaIssue[] {
-  const issues: SchemaIssue[] = [];
   const unmatchedBefore = state.beforeBranches
     .map((_, idx) => idx)
     .filter((idx) => !state.matchedBefore.has(idx));
   const unmatchedAfter = state.afterBranches
     .map((_, idx) => idx)
     .filter((idx) => !state.matchedAfter.has(idx));
-  if (unmatchedBefore.length === 1 && unmatchedAfter.length === 1) {
-    const i = unmatchedBefore[0];
-    const j = unmatchedAfter[0];
-    const b = i !== undefined ? state.beforeBranches[i] : undefined;
-    const a = j !== undefined ? state.afterBranches[j] : undefined;
-    if (
-      i !== undefined &&
-      j !== undefined &&
-      b !== undefined &&
-      a !== undefined
-    ) {
-      state.matchedBefore.add(i);
-      state.matchedAfter.add(j);
-      return compareNode(b, a, path, ctx, visited);
-    }
-  }
-  for (const i of unmatchedBefore) {
-    const bd = state.beforeDiscs[i];
-    const label = bd
-      ? `${bd.field}=${JSON.stringify(bd.value)}`
-      : `alternative ${i + 1}`;
-    issues.push({
-      path,
-      problem:
-        ctx.direction === "machine-to-hub"
-          ? `accepted request alternative (${label}) was removed or narrowed`
-          : `hub answer alternative (${label}) was removed or changed`,
-      remedy:
-        ctx.direction === "machine-to-hub"
-          ? keepRequestRemedy(ctx, `keep accepting ${label} at ${path}`)
-          : keepReplyRemedy(ctx, `keep ${label} at ${path}`),
-    });
-  }
-  return issues;
+  const paired = pairSingleUnmatched(
+    state,
+    unmatchedBefore,
+    unmatchedAfter,
+    path,
+    ctx,
+    visited,
+  );
+  if (paired !== undefined) return paired;
+  return unmatchedBefore.map((i) =>
+    unmatchedBeforeIssue(state.beforeDiscs[i], i, path, ctx),
+  );
 }
 
 function checkOneNewAfterBranch(
@@ -299,6 +321,59 @@ function compareUnions(
   return issues;
 }
 
+function removedPropertyIssue(
+  key: string,
+  childPath: string,
+  afterOpen: boolean,
+  ctx: CompareContext,
+): SchemaIssue[] {
+  if (ctx.direction === "machine-to-hub") {
+    if (afterOpen) return [];
+    return [
+      {
+        path: childPath,
+        problem: `request field "${key}" was removed`,
+        remedy: keepRequestRemedy(
+          ctx,
+          `keep accepting optional field "${key}"`,
+        ),
+      },
+    ];
+  }
+  return [
+    {
+      path: childPath,
+      problem: `hub answer field "${key}" was removed`,
+      remedy: keepReplyRemedy(ctx, `keep field "${key}" in the answer`),
+    },
+  ];
+}
+
+function requirednessIssue(
+  key: string,
+  childPath: string,
+  wasReq: boolean,
+  isReq: boolean,
+  ctx: CompareContext,
+): SchemaIssue | undefined {
+  if (ctx.direction === "machine-to-hub") {
+    return isReq && !wasReq
+      ? {
+          path: childPath,
+          problem: `optional request field "${key}" became required`,
+          remedy: keepRequestRemedy(ctx, `keep field "${key}" optional`),
+        }
+      : undefined;
+  }
+  return wasReq && !isReq
+    ? {
+        path: childPath,
+        problem: `required hub answer field "${key}" became optional`,
+        remedy: keepReplyRemedy(ctx, `keep field "${key}" required`),
+      }
+    : undefined;
+}
+
 function compareExistingProperty(
   key: string,
   oldChild: JsonSchema,
@@ -312,37 +387,11 @@ function compareExistingProperty(
 ): SchemaIssue[] {
   const childPath = `${path}.${key}`;
   if (newChild === undefined) {
-    if (ctx.direction === "machine-to-hub" && afterOpen) return [];
-    return [
-      {
-        path: childPath,
-        problem:
-          ctx.direction === "machine-to-hub"
-            ? `request field "${key}" was removed`
-            : `hub answer field "${key}" was removed`,
-        remedy:
-          ctx.direction === "machine-to-hub"
-            ? keepRequestRemedy(ctx, `keep accepting optional field "${key}"`)
-            : keepReplyRemedy(ctx, `keep field "${key}" in the answer`),
-      },
-    ];
+    return removedPropertyIssue(key, childPath, afterOpen, ctx);
   }
-  const issues: SchemaIssue[] = [];
-  if (ctx.direction === "machine-to-hub" && isReq && !wasReq) {
-    issues.push({
-      path: childPath,
-      problem: `optional request field "${key}" became required`,
-      remedy: keepRequestRemedy(ctx, `keep field "${key}" optional`),
-    });
-  } else if (ctx.direction === "hub-to-machine" && wasReq && !isReq) {
-    issues.push({
-      path: childPath,
-      problem: `required hub answer field "${key}" became optional`,
-      remedy: keepReplyRemedy(ctx, `keep field "${key}" required`),
-    });
-  }
-  issues.push(...compareNode(oldChild, newChild, childPath, ctx, visited));
-  return issues;
+  const reqIssue = requirednessIssue(key, childPath, wasReq, isReq, ctx);
+  const childIssues = compareNode(oldChild, newChild, childPath, ctx, visited);
+  return reqIssue !== undefined ? [reqIssue, ...childIssues] : childIssues;
 }
 
 function compareNewProperty(
@@ -384,6 +433,68 @@ function compareNewProperty(
   return checkFieldDeclared(ctx, childPath, key);
 }
 
+function checkAdditionalPropsToggle(
+  beforeVal: unknown,
+  afterVal: unknown,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue | undefined {
+  if (ctx.direction === "machine-to-hub") {
+    return beforeVal !== false && afterVal === false
+      ? {
+          path,
+          problem: "request object now refuses additionalProperties",
+          remedy: keepRequestRemedy(
+            ctx,
+            `keep accepting additionalProperties at ${path}`,
+          ),
+        }
+      : undefined;
+  }
+  return beforeVal === false && afterVal !== false
+    ? {
+        path,
+        problem:
+          "hub answer object opened additionalProperties (older machines refuse unknown keys)",
+        remedy: keepReplyRemedy(
+          ctx,
+          `keep additionalProperties: false at ${path}`,
+        ),
+      }
+    : undefined;
+}
+
+function compareAdditionalPropsSchema(
+  beforeVal: unknown,
+  afterVal: unknown,
+  path: string,
+  ctx: CompareContext,
+  visited: Set<string>,
+): SchemaIssue[] {
+  if (!isRecord(beforeVal) && !isRecord(afterVal)) return [];
+  const oldAdd = (beforeVal ?? true) as JsonSchema;
+  const newAdd = (afterVal ?? true) as JsonSchema;
+  if (oldAdd === false || newAdd === false) return [];
+  return compareNode(oldAdd, newAdd, `${path}.*`, ctx, visited);
+}
+
+function comparePropertyNames(
+  beforeVal: unknown,
+  afterVal: unknown,
+  path: string,
+  ctx: CompareContext,
+  visited: Set<string>,
+): SchemaIssue[] {
+  if (beforeVal === undefined && afterVal === undefined) return [];
+  return compareNode(
+    (beforeVal ?? true) as JsonSchema,
+    (afterVal ?? true) as JsonSchema,
+    `${path}.<key>`,
+    ctx,
+    visited,
+  );
+}
+
 function compareAdditionalProps(
   before: SchemaObject,
   after: SchemaObject,
@@ -391,57 +502,29 @@ function compareAdditionalProps(
   ctx: CompareContext,
   visited: Set<string>,
 ): SchemaIssue[] {
-  const issues: SchemaIssue[] = [];
-  if (
-    ctx.direction === "machine-to-hub" &&
-    before.additionalProperties !== false &&
-    after.additionalProperties === false
-  ) {
-    issues.push({
+  const toggle = checkAdditionalPropsToggle(
+    before.additionalProperties,
+    after.additionalProperties,
+    path,
+    ctx,
+  );
+  return [
+    ...(toggle !== undefined ? [toggle] : []),
+    ...compareAdditionalPropsSchema(
+      before.additionalProperties,
+      after.additionalProperties,
       path,
-      problem: "request object now refuses additionalProperties",
-      remedy: keepRequestRemedy(
-        ctx,
-        `keep accepting additionalProperties at ${path}`,
-      ),
-    });
-  } else if (
-    ctx.direction === "hub-to-machine" &&
-    before.additionalProperties === false &&
-    after.additionalProperties !== false
-  ) {
-    issues.push({
+      ctx,
+      visited,
+    ),
+    ...comparePropertyNames(
+      before.propertyNames,
+      after.propertyNames,
       path,
-      problem:
-        "hub answer object opened additionalProperties (older machines refuse unknown keys)",
-      remedy: keepReplyRemedy(
-        ctx,
-        `keep additionalProperties: false at ${path}`,
-      ),
-    });
-  }
-  if (
-    isRecord(before.additionalProperties) ||
-    isRecord(after.additionalProperties)
-  ) {
-    const oldAdd = (before.additionalProperties ?? true) as JsonSchema;
-    const newAdd = (after.additionalProperties ?? true) as JsonSchema;
-    if (oldAdd !== false && newAdd !== false) {
-      issues.push(...compareNode(oldAdd, newAdd, `${path}.*`, ctx, visited));
-    }
-  }
-  if (before.propertyNames !== undefined || after.propertyNames !== undefined) {
-    issues.push(
-      ...compareNode(
-        (before.propertyNames ?? true) as JsonSchema,
-        (after.propertyNames ?? true) as JsonSchema,
-        `${path}.<key>`,
-        ctx,
-        visited,
-      ),
-    );
-  }
-  return issues;
+      ctx,
+      visited,
+    ),
+  ];
 }
 
 function compareObjectFields(
@@ -564,6 +647,104 @@ function compareAllOf(
   return issues;
 }
 
+function enterRefPair(
+  beforeRef: string | undefined,
+  afterRef: string | undefined,
+  visited: Set<string>,
+): Set<string> | undefined {
+  if (beforeRef === undefined || afterRef === undefined) return visited;
+  const pair = `${beforeRef}|${afterRef}`;
+  if (visited.has(pair)) return undefined;
+  const next = new Set(visited);
+  next.add(pair);
+  return next;
+}
+
+function compareItems(
+  beforeItems: unknown,
+  afterItems: unknown,
+  path: string,
+  ctx: CompareContext,
+  visited: Set<string>,
+): SchemaIssue[] {
+  if (beforeItems === undefined && afterItems === undefined) return [];
+  return compareNode(
+    (beforeItems ?? true) as JsonSchema,
+    (afterItems ?? true) as JsonSchema,
+    `${path}[]`,
+    ctx,
+    visited,
+  );
+}
+
+const UNION_ONLY_KEYS = new Set([
+  "oneOf",
+  "anyOf",
+  "$schema",
+  "$id",
+  "$defs",
+  "title",
+  "description",
+  "$comment",
+  "default",
+  "examples",
+]);
+
+function hasSiblingKeywords(node: SchemaObject): boolean {
+  return Object.keys(node).some((key) => !UNION_ONLY_KEYS.has(key));
+}
+
+function compareNonUnionKeywords(
+  before: SchemaObject,
+  after: SchemaObject,
+  path: string,
+  ctx: CompareContext,
+  visited: Set<string>,
+): SchemaIssue[] {
+  return [
+    ...compareUnknownKeywords(before, after, path, ctx),
+    ...compareTypesAndEnums(before, after, path, ctx),
+    ...compareConstraints(before, after, path, ctx),
+    ...compareObjectFields(before, after, path, ctx, visited),
+    ...compareItems(before.items, after.items, path, ctx, visited),
+    ...compareAllOf(before.allOf, after.allOf, path, ctx, visited),
+  ];
+}
+
+function compareObjectNode(
+  before: SchemaObject,
+  after: SchemaObject,
+  path: string,
+  ctx: CompareContext,
+  visited: Set<string>,
+): SchemaIssue[] {
+  const bUnion = unionBranches(before);
+  const aUnion = unionBranches(after);
+  if (bUnion === undefined && aUnion === undefined) {
+    return compareNonUnionKeywords(before, after, path, ctx, visited);
+  }
+  if (bUnion !== undefined && aUnion !== undefined) {
+    return [
+      ...compareNonUnionKeywords(before, after, path, ctx, visited),
+      ...compareUnions(bUnion, aUnion, path, ctx, visited),
+    ];
+  }
+  const unionNode = bUnion !== undefined ? before : after;
+  if (!hasSiblingKeywords(unionNode)) {
+    return compareUnions(
+      bUnion ?? [before],
+      aUnion ?? [after],
+      path,
+      ctx,
+      visited,
+    );
+  }
+  return [
+    ...compareNonUnionKeywords(before, after, path, ctx, visited),
+    ...compareUnions(bUnion ?? [{}], aUnion ?? [{}], path, ctx, visited),
+  ];
+}
+
 function compareNode(
   rawBefore: JsonSchema,
   rawAfter: JsonSchema,
@@ -573,47 +754,12 @@ function compareNode(
 ): SchemaIssue[] {
   const bRes = resolveSchema(rawBefore, ctx.beforeDefs);
   const aRes = resolveSchema(rawAfter, ctx.afterDefs);
-  if (bRes.ref !== undefined && aRes.ref !== undefined) {
-    const pair = `${bRes.ref}|${aRes.ref}`;
-    if (visited.has(pair)) return [];
-    visited = new Set(visited);
-    visited.add(pair);
+  const nextVisited = enterRefPair(bRes.ref, aRes.ref, visited);
+  if (nextVisited === undefined) return [];
+  if (typeof bRes.schema === "boolean" || typeof aRes.schema === "boolean") {
+    return compareBooleanSchema(bRes.schema, aRes.schema, path, ctx);
   }
-  const before = bRes.schema;
-  const after = aRes.schema;
-  if (typeof before === "boolean" || typeof after === "boolean") {
-    return compareBooleanSchema(before, after, path, ctx);
-  }
-  const bUnion = unionBranches(before);
-  const aUnion = unionBranches(after);
-  if (bUnion !== undefined || aUnion !== undefined) {
-    return compareUnions(
-      bUnion ?? [before],
-      aUnion ?? [after],
-      path,
-      ctx,
-      visited,
-    );
-  }
-  const issues: SchemaIssue[] = [
-    ...compareUnknownKeywords(before, after, path, ctx),
-    ...compareTypesAndEnums(before, after, path, ctx),
-    ...compareConstraints(before, after, path, ctx),
-    ...compareObjectFields(before, after, path, ctx, visited),
-  ];
-  if (before.items !== undefined || after.items !== undefined) {
-    issues.push(
-      ...compareNode(
-        (before.items ?? true) as JsonSchema,
-        (after.items ?? true) as JsonSchema,
-        `${path}[]`,
-        ctx,
-        visited,
-      ),
-    );
-  }
-  issues.push(...compareAllOf(before.allOf, after.allOf, path, ctx, visited));
-  return issues;
+  return compareObjectNode(bRes.schema, aRes.schema, path, ctx, nextVisited);
 }
 
 export function compareSchemas(

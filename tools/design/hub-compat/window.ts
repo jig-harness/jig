@@ -56,35 +56,68 @@ export function activeSnapshots(
     );
 }
 
-export function validateSnapshot(
-  raw: unknown,
+function validateSnapshotMeta(
+  raw: Record<string, unknown>,
   file: string,
-): { snapshot?: ContractSnapshot; error?: string } {
-  if (!isRecord(raw)) return { error: `${file}: snapshot must be an object` };
-  if (raw.schemaVersion !== 1)
-    return { error: `${file}: unsupported schemaVersion` };
+): string | undefined {
+  if (raw.schemaVersion !== 1) return `${file}: unsupported schemaVersion`;
   if (typeof raw.id !== "string" || raw.id.trim().length === 0)
-    return { error: `${file}: missing non-empty string id` };
+    return `${file}: missing non-empty string id`;
   if (raw.kind !== "baseline" && raw.kind !== "release")
-    return { error: `${file}: kind must be "baseline" or "release"` };
+    return `${file}: kind must be "baseline" or "release"`;
   if (typeof raw.commit !== "string" || !/^[0-9a-f]{7,40}$/.test(raw.commit))
-    return { error: `${file}: commit must be a lowercase hex SHA` };
+    return `${file}: commit must be a lowercase hex SHA`;
   if (
     typeof raw.releasedAt !== "string" ||
     parsePlainDate(raw.releasedAt) === undefined
-  )
-    return { error: `${file}: releasedAt must be a valid YYYY-MM-DD date` };
+  ) {
+    return `${file}: releasedAt must be a valid YYYY-MM-DD date`;
+  }
+  return undefined;
+}
+
+function validateSnapshotBody(
+  raw: Record<string, unknown>,
+  file: string,
+): string | undefined {
   if (!isRecord(raw.definitions) || !isRecord(raw.routes))
-    return { error: `${file}: missing definitions or routes object` };
+    return `${file}: missing definitions or routes object`;
   if (
     !isRecord(raw.gates) ||
     !Array.isArray(raw.gates.capabilities) ||
     !Array.isArray(raw.gates.headers) ||
     !isRecord(raw.gates.versions)
   ) {
-    return { error: `${file}: missing or invalid gates object` };
+    return `${file}: missing or invalid gates object`;
   }
-  return { snapshot: raw as unknown as ContractSnapshot };
+  return undefined;
+}
+
+export function validateSnapshot(
+  raw: unknown,
+  file: string,
+): { snapshot?: ContractSnapshot; error?: string } {
+  if (!isRecord(raw)) return { error: `${file}: snapshot must be an object` };
+  const err =
+    validateSnapshotMeta(raw, file) ?? validateSnapshotBody(raw, file);
+  return err !== undefined
+    ? { error: err }
+    : { snapshot: raw as unknown as ContractSnapshot };
+}
+
+function readSnapshotFile(
+  releasesDir: string,
+  file: string,
+): { snapshot?: ContractSnapshot; error?: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(join(releasesDir, file), "utf8"));
+  } catch (error) {
+    return {
+      error: `${file}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  return validateSnapshot(parsed, file);
 }
 
 /** Read and validate all stored snapshots under `releasesDir`. */
@@ -105,27 +138,17 @@ export function loadSnapshots(releasesDir: string): {
   const errors: string[] = [];
   const seenIds = new Set<string>();
   for (const file of files) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(join(releasesDir, file), "utf8"));
-    } catch (error) {
-      errors.push(
-        `${file}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
-      );
+    const { snapshot, error } = readSnapshotFile(releasesDir, file);
+    if (error !== undefined || snapshot === undefined) {
+      if (error !== undefined) errors.push(error);
       continue;
     }
-    const validated = validateSnapshot(parsed, file);
-    if (validated.error !== undefined) {
-      errors.push(validated.error);
+    if (seenIds.has(snapshot.id)) {
+      errors.push(`${file}: duplicate snapshot id "${snapshot.id}"`);
       continue;
     }
-    const snap = validated.snapshot as ContractSnapshot;
-    if (seenIds.has(snap.id)) {
-      errors.push(`${file}: duplicate snapshot id "${snap.id}"`);
-      continue;
-    }
-    seenIds.add(snap.id);
-    snapshots.push(snap);
+    seenIds.add(snapshot.id);
+    snapshots.push(snapshot);
   }
   if (snapshots.length === 0 && errors.length === 0) {
     errors.push(`no release or baseline snapshots found in ${releasesDir}`);

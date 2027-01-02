@@ -8,7 +8,9 @@ import type {
   CompatFinding,
   ContractSnapshot,
   DeclaredAddition,
+  EndpointSnapshot,
   MessageSnapshot,
+  RouteSnapshot,
 } from "./types.ts";
 
 function declarationsFor(
@@ -44,21 +46,18 @@ function findNewMessageDeclaration(
   );
 }
 
-function compareHubMessages(
+function compareExistingHubMessages(
   baseline: ContractSnapshot,
   current: ContractSnapshot,
   routeKey: string,
   routeName: string,
   version: number,
   oldMessages: readonly MessageSnapshot[],
-  newMessages: readonly MessageSnapshot[],
+  newByKind: ReadonlyMap<string, MessageSnapshot>,
   declarations: readonly DeclaredAddition[],
   findings: CompatFinding[],
   matchedDeclarations?: Set<string>,
 ): void {
-  const newByKind = new Map(newMessages.map((m) => [m.kind, m]));
-  const oldKinds = new Set(oldMessages.map((m) => m.kind));
-
   for (const oldMsg of oldMessages) {
     const newMsg = newByKind.get(oldMsg.kind);
     if (newMsg === undefined) {
@@ -105,7 +104,19 @@ function compareHubMessages(
       });
     }
   }
+}
 
+function compareAddedHubMessages(
+  baseline: ContractSnapshot,
+  routeKey: string,
+  routeName: string,
+  version: number,
+  oldKinds: ReadonlySet<string>,
+  newMessages: readonly MessageSnapshot[],
+  declarations: readonly DeclaredAddition[],
+  findings: CompatFinding[],
+  matchedDeclarations?: Set<string>,
+): void {
   for (const newMsg of newMessages) {
     if (oldKinds.has(newMsg.kind)) continue;
     const found = findNewMessageDeclaration(
@@ -152,15 +163,117 @@ function compareHubMessages(
   }
 }
 
+function compareHubMessages(
+  baseline: ContractSnapshot,
+  current: ContractSnapshot,
+  routeKey: string,
+  routeName: string,
+  version: number,
+  oldMessages: readonly MessageSnapshot[],
+  newMessages: readonly MessageSnapshot[],
+  declarations: readonly DeclaredAddition[],
+  findings: CompatFinding[],
+  matchedDeclarations?: Set<string>,
+): void {
+  const newByKind = new Map(newMessages.map((m) => [m.kind, m]));
+  const oldKinds = new Set(oldMessages.map((m) => m.kind));
+  compareExistingHubMessages(
+    baseline,
+    current,
+    routeKey,
+    routeName,
+    version,
+    oldMessages,
+    newByKind,
+    declarations,
+    findings,
+    matchedDeclarations,
+  );
+  compareAddedHubMessages(
+    baseline,
+    routeKey,
+    routeName,
+    version,
+    oldKinds,
+    newMessages,
+    declarations,
+    findings,
+    matchedDeclarations,
+  );
+}
+
+function endpointKey(ep: EndpointSnapshot): string {
+  return `${ep.listener}|${ep.method}|${ep.path}|${ep.direction}|${ep.mcpTool ?? ""}`;
+}
+
+function endpointLabel(ep: EndpointSnapshot): string {
+  const tool = ep.mcpTool ? ` (mcpTool "${ep.mcpTool}")` : "";
+  return `${ep.listener} ${ep.method} ${ep.path}${tool}`;
+}
+
+function compareRouteEndpoints(
+  baseline: ContractSnapshot,
+  routeKey: string,
+  oldRoute: RouteSnapshot,
+  newRoute: RouteSnapshot,
+  findings: CompatFinding[],
+): void {
+  const currentKeys = new Set(newRoute.endpoints.map(endpointKey));
+  for (const ep of oldRoute.endpoints) {
+    if (currentKeys.has(endpointKey(ep))) continue;
+    const label = endpointLabel(ep);
+    findings.push({
+      releaseId: baseline.id,
+      releaseKind: baseline.kind,
+      releasedAt: baseline.releasedAt,
+      route: routeKey,
+      message: oldRoute.request?.kind ?? oldRoute.name,
+      direction: "machine-to-hub",
+      path: "$endpoint",
+      problem: `endpoint ${label} was removed or changed on route ${routeKey}`,
+      remedy: `keep serving ${label} until ${baseline.id} has left the 8-week compatibility window`,
+    });
+  }
+}
+
 function compareRouteRequest(
   baseline: ContractSnapshot,
   current: ContractSnapshot,
   routeKey: string,
-  oldReq: MessageSnapshot | undefined,
-  newReq: MessageSnapshot | undefined,
+  oldRoute: RouteSnapshot,
+  newRoute: RouteSnapshot,
   findings: CompatFinding[],
 ): void {
-  if (oldReq === undefined) return;
+  const oldReq = oldRoute.request;
+  const newReq = newRoute.request;
+  if (oldReq === undefined) {
+    if (newReq !== undefined) {
+      findings.push({
+        releaseId: baseline.id,
+        releaseKind: baseline.kind,
+        releasedAt: baseline.releasedAt,
+        route: routeKey,
+        message: newReq.kind,
+        direction: "machine-to-hub",
+        path: "$",
+        problem: `route ${routeKey} previously had no request body and now requires "${newReq.kind}"`,
+        remedy: `keep accepting bodiless requests on ${routeKey} until ${baseline.id} has left the 8-week compatibility window`,
+      });
+    } else if (oldRoute.bodiless === true && newRoute.bodiless !== true) {
+      findings.push({
+        releaseId: baseline.id,
+        releaseKind: baseline.kind,
+        releasedAt: baseline.releasedAt,
+        route: routeKey,
+        message: oldRoute.name,
+        direction: "machine-to-hub",
+        path: "$",
+        problem: `bodiless route ${routeKey} no longer accepts bodiless requests`,
+        remedy: `keep accepting bodiless requests on ${routeKey} until ${baseline.id} has left the 8-week compatibility window`,
+      });
+    }
+    return;
+  }
   if (newReq === undefined) {
     findings.push({
       releaseId: baseline.id,
@@ -229,12 +342,13 @@ export function compareSnapshots(
       });
       continue;
     }
+    compareRouteEndpoints(baseline, routeKey, oldRoute, newRoute, findings);
     compareRouteRequest(
       baseline,
       current,
       routeKey,
-      oldRoute.request,
-      newRoute.request,
+      oldRoute,
+      newRoute,
       findings,
     );
     compareHubMessages(

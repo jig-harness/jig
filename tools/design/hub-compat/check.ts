@@ -7,7 +7,12 @@ import { cli, strictOptions } from "../../../lib/cli.ts";
 import { compareSnapshots, formatFinding } from "./compare.ts";
 import { declarationKey, loadDeclarations } from "./declarations.ts";
 import { extractCurrentSnapshot } from "./snapshot.ts";
-import type { CompatibilityReport, CompatFinding } from "./types.ts";
+import type {
+  CompatibilityReport,
+  CompatFinding,
+  ContractSnapshot,
+  DeclaredAddition,
+} from "./types.ts";
 import { activeSnapshots, loadSnapshots, parsePlainDate } from "./window.ts";
 
 const USAGE =
@@ -16,6 +21,38 @@ const USAGE =
 export interface CheckOptions {
   readonly compatDir?: string;
   readonly today?: Temporal.PlainDate;
+}
+
+function classifyUnusedDeclarations(
+  additions: readonly DeclaredAddition[],
+  matchedActive: ReadonlySet<string>,
+  inactiveSnapshots: readonly ContractSnapshot[],
+  current: ContractSnapshot,
+): { unusedErrors: string[]; notes: string[] } {
+  const unmatched = additions
+    .map((entry, index) => ({ entry, index, key: declarationKey(entry) }))
+    .filter(({ key }) => !matchedActive.has(key));
+  if (unmatched.length === 0) return { unusedErrors: [], notes: [] };
+
+  const matchedHistorical = new Set<string>();
+  for (const snapshot of inactiveSnapshots) {
+    compareSnapshots(snapshot, current, additions, matchedHistorical);
+  }
+  const unusedErrors: string[] = [];
+  const notes: string[] = [];
+  for (const { entry, index, key } of unmatched) {
+    const label = `additions[${index}] (${entry.route}@v${entry.version} ${entry.message} ${entry.path})`;
+    if (matchedHistorical.has(key)) {
+      notes.push(
+        `${label}: no active release copy needs this declaration anymore (still matched by an inactive stored copy); remove it once that copy is pruned`,
+      );
+    } else {
+      unusedErrors.push(
+        `${label}: matches no difference against any stored release copy; remove it from declared-additions.json`,
+      );
+    }
+  }
+  return { unusedErrors, notes };
 }
 
 export function checkHubCompatibility(
@@ -42,28 +79,26 @@ export function checkHubCompatibility(
   );
   const active = activeSnapshots(snapshots, today);
   const activeIds = new Set(active.map((s) => s.id));
-  const skippedReleases = snapshots
-    .filter((s) => !activeIds.has(s.id))
-    .map((s) => s.id);
+  const inactiveSnapshots = snapshots.filter((s) => !activeIds.has(s.id));
+  const skippedReleases = inactiveSnapshots.map((s) => s.id);
 
   const findings: CompatFinding[] = [];
-  const matchedDeclarations = new Set<string>();
+  const matchedActive = new Set<string>();
   for (const snapshot of active) {
     findings.push(
-      ...compareSnapshots(snapshot, current, additions, matchedDeclarations),
+      ...compareSnapshots(snapshot, current, additions, matchedActive),
     );
   }
 
-  const unusedErrors: string[] = [];
-  if (snapshotErrors.length === 0) {
-    additions.forEach((entry, index) => {
-      if (!matchedDeclarations.has(declarationKey(entry))) {
-        unusedErrors.push(
-          `additions[${index}] (${entry.route}@v${entry.version} ${entry.message} ${entry.path}): matches no difference against any active release copy; remove it from declared-additions.json`,
-        );
-      }
-    });
-  }
+  const { unusedErrors, notes } =
+    snapshotErrors.length === 0
+      ? classifyUnusedDeclarations(
+          additions,
+          matchedActive,
+          inactiveSnapshots,
+          current,
+        )
+      : { unusedErrors: [], notes: [] };
 
   const allDeclarationErrors = [...declarationErrors, ...unusedErrors];
   const failures = [
@@ -79,7 +114,40 @@ export function checkHubCompatibility(
     snapshotErrors,
     findings,
     failures,
+    notes,
   };
+}
+
+function parseDateOption(
+  raw: string | undefined,
+): { ok: true; date?: Temporal.PlainDate } | { ok: false } {
+  if (raw === undefined) return { ok: true };
+  const date = parsePlainDate(raw);
+  if (date === undefined) {
+    console.error(`invalid --date "${raw}": expected YYYY-MM-DD`);
+    return { ok: false };
+  }
+  return { ok: true, date };
+}
+
+function reportCheckResult(report: CompatibilityReport): number {
+  const releases = report.comparedReleases.join(", ") || "none";
+  if (report.failures.length > 0) {
+    for (const failure of report.failures) console.error(`FAIL: ${failure}`);
+    console.error(
+      `hub-protocol-compat: FAILED (${report.failures.length} failure(s) across [${releases}])`,
+    );
+    return 1;
+  }
+  for (const note of report.notes) console.log(`NOTE: ${note}`);
+  const skipped =
+    report.skippedReleases.length > 0
+      ? ` (skipped outside window: ${report.skippedReleases.join(", ")})`
+      : "";
+  console.log(
+    `hub-protocol-compat: OK — compared against [${releases}]${skipped}`,
+  );
+  return 0;
 }
 
 function main(): number {
@@ -94,35 +162,16 @@ function main(): number {
     },
     USAGE,
   );
+  const parsedDate = parseDateOption(values.date);
+  if (!parsedDate.ok) return 2;
   const root = resolve(values.root ?? join(import.meta.dir, "..", "..", ".."));
-  let today: Temporal.PlainDate | undefined;
-  if (values.date !== undefined) {
-    today = parsePlainDate(values.date);
-    if (today === undefined) {
-      console.error(`invalid --date "${values.date}": expected YYYY-MM-DD`);
-      return 2;
-    }
-  }
-  const report = checkHubCompatibility(root, {
+  const options: CheckOptions = {
     ...(values["compat-dir"]
       ? { compatDir: resolve(values["compat-dir"]) }
       : {}),
-    ...(today !== undefined ? { today } : {}),
-  });
-  if (report.failures.length > 0) {
-    for (const failure of report.failures) console.error(`FAIL: ${failure}`);
-    console.error(
-      `hub-protocol-compat: FAILED (${report.failures.length} failure(s) across [${report.comparedReleases.join(", ") || "none"}])`,
-    );
-    return 1;
-  }
-  console.log(
-    `hub-protocol-compat: OK — compared against [${report.comparedReleases.join(", ") || "none"}]` +
-      (report.skippedReleases.length > 0
-        ? ` (skipped outside window: ${report.skippedReleases.join(", ")})`
-        : ""),
-  );
-  return 0;
+    ...(parsedDate.date !== undefined ? { today: parsedDate.date } : {}),
+  };
+  return reportCheckResult(checkHubCompatibility(root, options));
 }
 
 if (import.meta.main) cli(main);

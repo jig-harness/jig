@@ -42,6 +42,8 @@ const HANDLED = new Set([
   "maxItems",
   "minProperties",
   "maxProperties",
+  "x-jig-min-utf16",
+  "x-jig-max-utf16",
   "pattern",
   "uniqueItems",
 ]);
@@ -51,12 +53,14 @@ const LOWER_BOUNDS = [
   "minLength",
   "minItems",
   "minProperties",
+  "x-jig-min-utf16",
 ] as const;
 const UPPER_BOUNDS = [
   "maximum",
   "maxLength",
   "maxItems",
   "maxProperties",
+  "x-jig-max-utf16",
 ] as const;
 
 const same = (a: unknown, b: unknown): boolean => Bun.deepEquals(a, b, true);
@@ -258,6 +262,44 @@ function numOf(node: SchemaObject, key: string): number | undefined {
   return typeof node[key] === "number" ? (node[key] as number) : undefined;
 }
 
+function compareRequestLowerBound(
+  key: (typeof LOWER_BOUNDS)[number],
+  was: number | undefined,
+  now: number | undefined,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue | undefined {
+  if (now === undefined) return undefined;
+  const tightened =
+    was === undefined ? key === "minimum" || now > 0 : now > was;
+  if (!tightened) return undefined;
+  return {
+    path,
+    problem: `request ${key} narrowed from ${was ?? "unbounded"} to ${now}`,
+    remedy: keepRequestRemedy(
+      ctx,
+      `keep ${key} <= ${was ?? "unbounded"} at ${path}`,
+    ),
+  };
+}
+
+function compareReplyLowerBound(
+  key: (typeof LOWER_BOUNDS)[number],
+  was: number | undefined,
+  now: number | undefined,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue | undefined {
+  if (was === undefined) return undefined;
+  const relaxed = now === undefined ? key === "minimum" || was > 0 : now < was;
+  if (!relaxed) return undefined;
+  return {
+    path,
+    problem: `hub answer ${key} widened from ${was} to ${now ?? "unbounded"}`,
+    remedy: keepReplyRemedy(ctx, `keep ${key} >= ${was} at ${path}`),
+  };
+}
+
 function compareLowerBound(
   key: (typeof LOWER_BOUNDS)[number],
   was: number | undefined,
@@ -265,28 +307,41 @@ function compareLowerBound(
   path: string,
   ctx: CompareContext,
 ): SchemaIssue | undefined {
-  if (ctx.direction === "machine-to-hub") {
-    const narrowed =
-      now !== undefined &&
-      (was === undefined ? key === "minimum" || now > 0 : now > was);
-    if (!narrowed) return undefined;
-    return {
-      path,
-      problem: `request ${key} narrowed from ${was ?? "unbounded"} to ${now}`,
-      remedy: keepRequestRemedy(
-        ctx,
-        `keep ${key} <= ${was ?? "unbounded"} at ${path}`,
-      ),
-    };
-  }
-  const widened =
-    was !== undefined &&
-    (now === undefined ? key === "minimum" || was > 0 : now < was);
-  if (!widened) return undefined;
+  return ctx.direction === "machine-to-hub"
+    ? compareRequestLowerBound(key, was, now, path, ctx)
+    : compareReplyLowerBound(key, was, now, path, ctx);
+}
+
+function compareRequestUpperBound(
+  key: (typeof UPPER_BOUNDS)[number],
+  was: number | undefined,
+  now: number | undefined,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue | undefined {
+  if (now === undefined || (was !== undefined && now >= was)) return undefined;
+  return {
+    path,
+    problem: `request ${key} narrowed from ${was ?? "unbounded"} to ${now}`,
+    remedy: keepRequestRemedy(
+      ctx,
+      `keep ${key} >= ${was ?? "unbounded"} at ${path}`,
+    ),
+  };
+}
+
+function compareReplyUpperBound(
+  key: (typeof UPPER_BOUNDS)[number],
+  was: number | undefined,
+  now: number | undefined,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue | undefined {
+  if (was === undefined || (now !== undefined && now <= was)) return undefined;
   return {
     path,
     problem: `hub answer ${key} widened from ${was} to ${now ?? "unbounded"}`,
-    remedy: keepReplyRemedy(ctx, `keep ${key} >= ${was} at ${path}`),
+    remedy: keepReplyRemedy(ctx, `keep ${key} <= ${was} at ${path}`),
   };
 }
 
@@ -297,50 +352,42 @@ function compareUpperBound(
   path: string,
   ctx: CompareContext,
 ): SchemaIssue | undefined {
-  if (ctx.direction === "machine-to-hub") {
-    if (now === undefined || (was !== undefined && now >= was))
-      return undefined;
-    return {
-      path,
-      problem: `request ${key} narrowed from ${was ?? "unbounded"} to ${now}`,
-      remedy: keepRequestRemedy(
-        ctx,
-        `keep ${key} >= ${was ?? "unbounded"} at ${path}`,
-      ),
-    };
-  }
-  if (was === undefined || (now !== undefined && now <= was)) return undefined;
-  return {
-    path,
-    problem: `hub answer ${key} widened from ${was} to ${now ?? "unbounded"}`,
-    remedy: keepReplyRemedy(ctx, `keep ${key} <= ${was} at ${path}`),
-  };
+  return ctx.direction === "machine-to-hub"
+    ? compareRequestUpperBound(key, was, now, path, ctx)
+    : compareReplyUpperBound(key, was, now, path, ctx);
 }
 
-function comparePatternAndUnique(
+function compareRequestPatternAndUnique(
   before: SchemaObject,
   after: SchemaObject,
   path: string,
   ctx: CompareContext,
 ): SchemaIssue[] {
   const issues: SchemaIssue[] = [];
-  if (ctx.direction === "machine-to-hub") {
-    if (after.pattern !== undefined && after.pattern !== before.pattern) {
-      issues.push({
-        path,
-        problem: "request pattern changed or was added",
-        remedy: keepRequestRemedy(ctx, `keep previous pattern at ${path}`),
-      });
-    }
-    if (before.uniqueItems !== true && after.uniqueItems === true) {
-      issues.push({
-        path,
-        problem: "request now requires uniqueItems",
-        remedy: keepRequestRemedy(ctx, `do not require uniqueItems at ${path}`),
-      });
-    }
-    return issues;
+  if (after.pattern !== undefined && after.pattern !== before.pattern) {
+    issues.push({
+      path,
+      problem: "request pattern changed or was added",
+      remedy: keepRequestRemedy(ctx, `keep previous pattern at ${path}`),
+    });
   }
+  if (before.uniqueItems !== true && after.uniqueItems === true) {
+    issues.push({
+      path,
+      problem: "request now requires uniqueItems",
+      remedy: keepRequestRemedy(ctx, `do not require uniqueItems at ${path}`),
+    });
+  }
+  return issues;
+}
+
+function compareReplyPatternAndUnique(
+  before: SchemaObject,
+  after: SchemaObject,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue[] {
+  const issues: SchemaIssue[] = [];
   if (before.pattern !== undefined && after.pattern !== before.pattern) {
     issues.push({
       path,
@@ -359,6 +406,17 @@ function comparePatternAndUnique(
     });
   }
   return issues;
+}
+
+function comparePatternAndUnique(
+  before: SchemaObject,
+  after: SchemaObject,
+  path: string,
+  ctx: CompareContext,
+): SchemaIssue[] {
+  return ctx.direction === "machine-to-hub"
+    ? compareRequestPatternAndUnique(before, after, path, ctx)
+    : compareReplyPatternAndUnique(before, after, path, ctx);
 }
 
 export function compareConstraints(

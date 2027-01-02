@@ -3,6 +3,7 @@
 // MCP client), covering both `packages/protocol/src/contract/` and the routes
 // beside the frozen contract in `packages/protocol/src/`.
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
 import { bindingPlan } from "../../../packages/protocol/scripts/contract/bindings.ts";
 import { jsonForm } from "../../../packages/protocol/scripts/contract/json.ts";
@@ -13,8 +14,7 @@ import {
   type Registry,
   registry,
 } from "../../../packages/protocol/src/contract/index.ts";
-import * as contractEntry from "../../../packages/protocol/src/contract/opt-in.ts";
-import * as healthTotals from "../../../packages/protocol/src/health-totals.ts";
+import { SIGN_IN_CAPABILITIES } from "../../../packages/protocol/src/contract/opt-in.ts";
 import {
   extendHostHelloV2Schema,
   HOST_BESIDE_ROUTES,
@@ -24,8 +24,7 @@ import {
   BESIDE_ROUTES,
   TOKEN_ONLY_ROUTES,
 } from "../../../packages/protocol/src/token-calls.ts";
-import * as topicCalls from "../../../packages/protocol/src/topic-calls.ts";
-import * as workRounds from "../../../packages/protocol/src/work-rounds.ts";
+import { collectKnownHeadersFromRoot } from "./headers.ts";
 import {
   type ContractGates,
   type ContractSnapshot,
@@ -105,6 +104,19 @@ function canonicalizeField(
   return canonicalizeSchema(child, currentFile, nextPos(pos, key));
 }
 
+const UTF16_BOUNDS_RE = /^(\d+) to (\d+) UTF-16 code units$/;
+
+function preserveUtf16Bounds(
+  value: Readonly<Record<string, unknown>>,
+  copy: Record<string, unknown>,
+): void {
+  if (typeof value.description !== "string") return;
+  const match = UTF16_BOUNDS_RE.exec(value.description);
+  if (match === null) return;
+  copy["x-jig-min-utf16"] = Number(match[1]);
+  copy["x-jig-max-utf16"] = Number(match[2]);
+}
+
 function canonicalizeSchema(
   value: unknown,
   currentFile = "",
@@ -119,6 +131,7 @@ function canonicalizeSchema(
     if (pos === "schema" && STRIPPED_ANNOTATIONS.has(key)) continue;
     copy[key] = canonicalizeField(key, value[key], currentFile, pos);
   }
+  if (pos === "schema") preserveUtf16Bounds(value, copy);
   if (
     pos === "schema" &&
     Object.hasOwn(copy, "const") &&
@@ -275,39 +288,11 @@ export interface SnapshotMeta {
 
 export interface GateSources {
   readonly signInCapabilities?: readonly string[];
-  readonly headerModules: readonly Readonly<Record<string, unknown>>[];
+  readonly knownHeaders?: readonly string[];
 }
 
-function collectHeaders(
-  modules: readonly Readonly<Record<string, unknown>>[],
-): string[] {
-  const found = new Set<string>();
-  for (const mod of modules) {
-    for (const [key, value] of Object.entries(mod)) {
-      if (
-        key.endsWith("_HEADER") &&
-        typeof value === "string" &&
-        value.trim().length > 0
-      ) {
-        found.add(value.toLowerCase());
-      }
-    }
-  }
-  return [...found].sort(compareUnits);
-}
-
-function collectCapabilities(
-  allDefs: Readonly<Record<string, JsonSchema>>,
-  signInCapabilities: readonly string[],
-): string[] {
-  const found = new Set<string>(signInCapabilities);
-  const viewerCap = allDefs["common.schema.json#/$defs/viewerCapability"];
-  if (isRecord(viewerCap) && Array.isArray(viewerCap.enum)) {
-    for (const val of viewerCap.enum) {
-      if (typeof val === "string") found.add(val);
-    }
-  }
-  return [...found].sort(compareUnits);
+function collectCapabilities(signInCapabilities: readonly string[]): string[] {
+  return [...new Set(signInCapabilities)].sort(compareUnits);
 }
 
 function collectVersions(
@@ -585,11 +570,8 @@ export function buildSnapshotFromSources(
     if (route !== undefined) sortedRoutes[key] = route;
   }
   const gates: ContractGates = {
-    capabilities: collectCapabilities(
-      allDefs,
-      gateSources?.signInCapabilities ?? [],
-    ),
-    headers: collectHeaders(gateSources?.headerModules ?? []),
+    capabilities: collectCapabilities(gateSources?.signInCapabilities ?? []),
+    headers: [...new Set(gateSources?.knownHeaders ?? [])].sort(compareUnits),
     versions: collectVersions(sortedRoutes),
   };
 
@@ -606,7 +588,10 @@ export function buildSnapshotFromSources(
 }
 
 /** Extract the complete hub-machine contract snapshot from the current checkout. */
-export function extractCurrentSnapshot(meta: SnapshotMeta): ContractSnapshot {
+export function extractCurrentSnapshot(
+  meta: SnapshotMeta,
+  repoRoot = resolve(import.meta.dir, "..", "..", ".."),
+): ContractSnapshot {
   return buildSnapshotFromSources(
     meta,
     DOCUMENTS,
@@ -618,8 +603,8 @@ export function extractCurrentSnapshot(meta: SnapshotMeta): ContractSnapshot {
       rolloutSchema: HOST_HELLO_V2_SPEC.rolloutSchema,
     },
     {
-      signInCapabilities: contractEntry.SIGN_IN_CAPABILITIES,
-      headerModules: [contractEntry, healthTotals, workRounds, topicCalls],
+      signInCapabilities: SIGN_IN_CAPABILITIES,
+      knownHeaders: collectKnownHeadersFromRoot(repoRoot),
     },
   );
 }

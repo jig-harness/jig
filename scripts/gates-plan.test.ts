@@ -96,9 +96,41 @@ test("the hub protocol compatibility stage runs the check and blocks on failure"
   // On a root lacking any release snapshots, the gate fails closed (exit 1).
   const empty = mkdtempSync(join(tmpdir(), "jig-hub-compat-gate-"));
   try {
-    expect(checkHubProtocolCompat(empty)).toBe(1);
+    expect(await checkHubProtocolCompat(empty)).toBe(1);
   } finally {
     rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("gates.ts loads cleanly when packages/protocol/generated/ is absent", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-gates-no-gen-"));
+  try {
+    const preload = join(dir, "block-generated.ts");
+    writeFileSync(
+      preload,
+      `import { plugin } from "bun";
+plugin({
+  name: "block-protocol-generated",
+  setup(build) {
+    build.onResolve({ filter: /generated\\/contract/ }, (args) => {
+      throw new Error("forbidden static import before generate: " + args.path);
+    });
+  },
+});\n`,
+    );
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "--preload",
+        preload,
+        "-e",
+        `await import(${JSON.stringify(join(import.meta.dir, "gates.ts"))});`,
+      ],
+      { cwd: join(import.meta.dir, "..") },
+    );
+    expectSpawnExit(run, 0, "gates.ts without generated");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

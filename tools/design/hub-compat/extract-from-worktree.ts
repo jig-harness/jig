@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { cli, strictOptions } from "../../../lib/cli.ts";
+import { isRecord } from "../../../lib/record.ts";
 import type { RouteBinding } from "../../../packages/protocol/src/contract/binding-runtime.ts";
 import type {
   ContractDocument,
@@ -15,6 +16,7 @@ import {
   HOST_BESIDE_ROUTES,
   HOST_HELLO_V2_SPEC,
 } from "../../../packages/protocol/src/host-beside-routes.ts";
+import { collectKnownHeadersFromRoot } from "./headers.ts";
 import { buildSnapshotFromSources } from "./snapshot.ts";
 import { HubCompatError, type SnapshotKind } from "./types.ts";
 
@@ -88,45 +90,54 @@ async function loadHostBeside(wt: string): Promise<{
   };
 }
 
-async function loadGateSources(wt: string): Promise<{
-  signInCapabilities: readonly string[];
-  headerModules: Record<string, unknown>[];
-}> {
-  const headerModules: Record<string, unknown>[] = [];
-  let signInCapabilities: readonly string[] = [];
+async function loadSignInCapabilities(wt: string): Promise<readonly string[]> {
   const optInRel = "packages/protocol/src/contract/opt-in.ts";
-  if (existsSync(join(wt, optInRel))) {
-    const optInMod = await importFrom(wt, optInRel);
-    headerModules.push(optInMod);
-    if (Array.isArray(optInMod.SIGN_IN_CAPABILITIES)) {
-      signInCapabilities = optInMod.SIGN_IN_CAPABILITIES as readonly string[];
-    }
-  } else {
+  if (!existsSync(join(wt, optInRel))) {
     const entryPath = join(wt, "packages/protocol/src/contract/entry.ts");
-    if (existsSync(entryPath)) {
-      const source = readFileSync(entryPath, "utf8");
-      const extracted: Record<string, string> = {};
-      for (const match of source.matchAll(
-        /export\s+const\s+([A-Z0-9_]+_HEADER)\s*=\s*["']([^"']+)["']/g,
-      )) {
-        if (match[1] && match[2]) extracted[match[1]] = match[2];
-      }
-      headerModules.push(extracted);
+    if (!existsSync(entryPath)) {
+      throw new HubCompatError(
+        `historical commit lacks both opt-in.ts and ${entryPath}`,
+      );
     }
+    return [];
   }
-  for (const rel of [
-    "packages/protocol/src/health-totals.ts",
-    "packages/protocol/src/work-rounds.ts",
-    "packages/protocol/src/topic-calls.ts",
-  ]) {
-    if (existsSync(join(wt, rel))) {
-      headerModules.push(await importFrom(wt, rel));
-    }
-  }
-  return { signInCapabilities, headerModules };
+  const optInMod = await importFrom(wt, optInRel);
+  return Array.isArray(optInMod.SIGN_IN_CAPABILITIES)
+    ? (optInMod.SIGN_IN_CAPABILITIES as readonly string[])
+    : [];
 }
 
-async function main(): Promise<number> {
+async function loadGateSources(wt: string): Promise<{
+  signInCapabilities: readonly string[];
+  knownHeaders: readonly string[];
+}> {
+  const signInCapabilities = await loadSignInCapabilities(wt);
+  const knownHeaders = collectKnownHeadersFromRoot(wt);
+  return { signInCapabilities, knownHeaders };
+}
+
+function requireRouteMap(
+  mod: Record<string, unknown>,
+  exportName: string,
+): RouteBinding[] {
+  const value = mod[exportName];
+  if (!isRecord(value)) {
+    throw new HubCompatError(
+      `packages/protocol/src/token-calls.ts is missing required export ${exportName}`,
+    );
+  }
+  return Object.values(value) as RouteBinding[];
+}
+
+function parseWorktreeArgs():
+  | {
+      worktree: string;
+      id: string;
+      kind: SnapshotKind;
+      commit: string;
+      date: string;
+    }
+  | undefined {
   const { values } = strictOptions(
     {
       args: process.argv.slice(2),
@@ -148,9 +159,21 @@ async function main(): Promise<number> {
     !values.date
   ) {
     console.error(USAGE);
-    return 2;
+    return undefined;
   }
-  const wt = resolve(values.worktree);
+  return {
+    worktree: resolve(values.worktree),
+    id: values.id,
+    kind: values.kind as SnapshotKind,
+    commit: values.commit,
+    date: values.date,
+  };
+}
+
+async function main(): Promise<number> {
+  const args = parseWorktreeArgs();
+  if (args === undefined) return 2;
+  const wt = args.worktree;
   const contractMod = await importFrom(
     wt,
     "packages/protocol/src/contract/index.ts",
@@ -161,18 +184,14 @@ async function main(): Promise<number> {
   );
   const hostBeside = await loadHostBeside(wt);
   const gateSources = await loadGateSources(wt);
-  const besideRoutes = Object.values(
-    (tokenCallsMod.BESIDE_ROUTES ?? {}) as Record<string, RouteBinding>,
-  );
-  const tokenOnlyRoutes = Object.values(
-    (tokenCallsMod.TOKEN_ONLY_ROUTES ?? {}) as Record<string, RouteBinding>,
-  );
+  const besideRoutes = requireRouteMap(tokenCallsMod, "BESIDE_ROUTES");
+  const tokenOnlyRoutes = requireRouteMap(tokenCallsMod, "TOKEN_ONLY_ROUTES");
   const snapshot = buildSnapshotFromSources(
     {
-      id: values.id,
-      kind: values.kind as SnapshotKind,
-      commit: values.commit,
-      releasedAt: values.date,
+      id: args.id,
+      kind: args.kind,
+      commit: args.commit,
+      releasedAt: args.date,
     },
     contractMod.DOCUMENTS as readonly ContractDocument[],
     contractMod.registry as Registry,

@@ -122,4 +122,5 @@ export interface CompatibilityReport {
   readonly snapshotErrors: readonly string[];
   readonly findings: readonly CompatFinding[];
   readonly failures: readonly string[];
+  readonly notes: readonly string[];
 }
