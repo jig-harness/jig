@@ -426,6 +426,11 @@ or a proxy that ends the encryption on a company's machine, can keep a new
 release or withdrawal from a machine. They can't bring in a release, nor take
 back what the machine has seen.
 
+`jig doctor` has two checks for this. `trust:release` fails when the installed
+release was withdrawn or its key no longer counts. `trust:channel` asks the
+channel, and with `--offline` it does not. It fails when the answer is an old
+copy or not signed as it must be, and warns when there is no answer.
+
 **An agent tool that updated itself** does not stop an upgrade on a machine
 that follows a channel. The upgrade says so and records the program as it is.
 
