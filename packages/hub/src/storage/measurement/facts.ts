@@ -108,12 +108,8 @@ export function trimmedFacts(
     }));
 }
 
-/** The trimmed events of one item. Their names begin with the item's own. */
-export function trimmedEventsOf(
-  partition: string,
-  source: string,
-  item: string,
-) {
+/** The events of one item, by their names, which begin with the item's own. */
+export function eventsOf(partition: string, source: string, item: string) {
   const stem = canonicalJson([item]).slice(0, -1);
   return sql`p=${partition} AND source=${source} AND event_id>=${`${stem},`} AND event_id<${`${stem}-`}`;
 }

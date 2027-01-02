@@ -3,7 +3,7 @@
 // registered in design/hub-storage/families.ts and keeps one counter per
 // entity, so the highest revision is the current entry.
 import { decoded, eventKey, itemFacts } from "./item-facts.ts";
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import {
   first,
   HubStorageError,
@@ -180,6 +180,23 @@ export function recordProvenance(
       ...read,
     },
   });
+}
+
+/** The newest confirmation of a target that came from a read. A read is refused
+ * when the source answered later before, and takes a revision above every one
+ * given out, so this one holds the highest of both. An observation that came
+ * without a read names no time of the source and has no part in this. */
+export const newestRead = ({ partition, target }: SourceTarget, columns: SQL) =>
+  sql`SELECT ${columns} FROM event_record
+    WHERE p=${partition} AND family='trusted-confirmation' AND entity=${target}
+      AND json_extract(body,'$.sourceUpdatedAtMs') IS NOT NULL
+    ORDER BY revision DESC LIMIT 1`;
+
+/** When the source last changed the target, as the newest read says. */
+export function newestReadAt(db: Queries, target: SourceTarget): number {
+  const at = sql`json_extract(body,'$.sourceUpdatedAtMs') AS at`;
+  const row = first<{ at: bigint }>(db, newestRead(target, at));
+  return row ? Number(row.at) : -Infinity;
 }
 
 /** The confirmation of a target that carries its highest source revision. It

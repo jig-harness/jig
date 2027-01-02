@@ -6,7 +6,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import {
   publishScratchBase,
   scratchPolicyCommit,
@@ -512,22 +512,40 @@ describe("a base without the configuration file", () => {
 describe("a repository root below the top of the checkout", () => {
   const reviewer = (app: string) =>
     JSON.stringify({ review: { reviewer_app: app } });
+  const files = [
+    "app/.config/jig.yaml",
+    "app/deep/.config/jig.yaml",
+    "app/own.yaml",
+    "top.yaml",
+  ];
+  /** A checkout whose base and head differ in every file of `files`. */
+  const withFiles = (name: string) => {
+    const made = fixture(name);
+    const write = (side: string) => {
+      for (const file of files) {
+        mkdirSync(dirname(join(made.dir, file)), { recursive: true });
+        writeFileSync(join(made.dir, file), reviewer(`${side}:${file}`));
+      }
+    };
+    write("base");
+    made.git("add", ...files);
+    made.git("commit", "-qm", "configurations");
+    const base = made.git("rev-parse", "HEAD");
+    write("head");
+    return { ...made, base };
+  };
   let repo: ReturnType<typeof fixture>;
   let base: string;
   beforeAll(() => {
-    repo = fixture("root-below-top");
-    const files = ["app/.config/jig.yaml", "app/own.yaml", "top.yaml"];
-    const write = (side: string) => {
-      for (const file of files)
-        writeFileSync(join(repo.dir, file), reviewer(`${side}:${file}`));
-    };
-    mkdirSync(join(repo.dir, "app", ".config"), { recursive: true });
-    write("base");
-    repo.git("add", ...files);
-    repo.git("commit", "-qm", "configurations");
-    base = repo.git("rev-parse", "HEAD");
-    write("head");
+    repo = withFiles("root-below-top");
+    base = repo.base;
   });
+  /** The reviewer that a drive started in `dir` takes for the repository root `root`. */
+  const reviewerFor = (made: typeof repo, root: string, dir = made.dir) =>
+    read({ ...made, dir }, "o.reviewerApp()", {
+      ...passEnv(made),
+      JIG_CONSUMER_ROOT: root,
+    });
 
   for (const [overlay, file] of [
     ["", "app/.config/jig.yaml"],
@@ -561,18 +579,89 @@ describe("a repository root below the top of the checkout", () => {
   });
 
   test("is followed through a link that the host made in a checkout", () => {
-    const worktree = `${repo.dir}-worktree`;
+    const [worktree, clone] = [`${repo.dir}-worktree`, `${repo.dir}-copy`];
     repo.git("worktree", "add", "-q", "--detach", worktree, base);
+    repo.git("clone", "-q", "--no-hardlinks", repo.dir, clone);
     mkdirSync(join(repo.dir, "trees"));
-    symlinkSync(worktree, join(repo.dir, "trees", "host"));
-    expect(
-      read(repo, "o.reviewerApp()", {
-        ...passEnv({ base }),
-        JIG_CONSUMER_ROOT: join(repo.dir, "trees", "host", "app"),
-      }),
-    ).toBe("base:app/.config/jig.yaml");
-    rmSync(join(repo.dir, "trees"), { recursive: true });
+    for (const [name, target] of [
+      ["trees/host", worktree],
+      ["trees/host", clone],
+      ["trees/host", relative(join(repo.dir, "trees"), clone)],
+      [":x", clone],
+    ] as const) {
+      const link = join(repo.dir, name);
+      symlinkSync(target, link);
+      expect(reviewerFor(repo, join(link, "app"))).toBe(
+        "base:app/.config/jig.yaml",
+      );
+      rmSync(link);
+    }
   });
+
+  test("is followed through a link beside the worktrees of a bare store", () => {
+    const project = `${repo.dir}-project`;
+    const store = join(project, ".git");
+    const worktree = join(project, "feature");
+    repo.git("clone", "-q", "--bare", "--no-hardlinks", repo.dir, store);
+    repo.git("-C", store, "worktree", "add", "-q", "--detach", worktree, base);
+    symlinkSync("feature", join(project, "current"));
+    expect(reviewerFor(repo, join(project, "current", "app"), worktree)).toBe(
+      "base:app/.config/jig.yaml",
+    );
+  });
+
+  test("belongs to the innermost checkout of the drive's repository", () => {
+    for (const name of ["nested", 'odd "name"\n\\']) {
+      const nested = join(repo.dir, "trees", name);
+      repo.git("worktree", "add", "-q", "--detach", nested, base);
+      for (const startedIn of [nested, repo.dir])
+        expect(reviewerFor(repo, join(nested, "app"), startedIn)).toBe(
+          "base:app/.config/jig.yaml",
+        );
+      repo.git("worktree", "remove", "--force", nested);
+    }
+  });
+
+  test("is the same wherever the shell of a pass stands", () => {
+    const elsewhere = fixture("shell-elsewhere");
+    for (const place of [join(repo.dir, ".git"), elsewhere.dir, tmpRoot])
+      expect(
+        read({ ...repo, dir: place }, "o.reviewerApp()", {
+          ...passEnv(repo),
+          DRIVE_PR_WORKTREE: repo.dir,
+          JIG_CONSUMER_ROOT: join(repo.dir, "app"),
+        }),
+      ).toBe("base:app/.config/jig.yaml");
+  });
+
+  for (const store of ["in the checkout", "apart from it"])
+    test(`belongs to the checkout, with git's store ${store}, whatever its folder holds`, () => {
+      const own = withFiles(`root-of-its-own-${store.length}`);
+      if (store === "apart from it")
+        own.git("init", "-q", "--separate-git-dir", `${own.dir}-store`);
+      const holds = () => {
+        for (const root of ["app", "app/deep"])
+          expect(reviewerFor(own, join(own.dir, root))).toBe(
+            `base:${root}/.config/jig.yaml`,
+          );
+      };
+      const app = join(own.dir, "app");
+      for (const form of [["--no-hardlinks"], ["--no-hardlinks", "--bare"]]) {
+        rmSync(app, { recursive: true });
+        own.git("clone", "-q", ...form, own.dir, app);
+        own.git("-C", app, "config", "core.bare", "false");
+        if (form.includes("--bare"))
+          own.git("-C", app, "config", "core.worktree", ".");
+        symlinkSync(repo.dir, join(app, "deep"));
+        holds();
+        own.git("rm", "-rqf", "--cached", "app");
+        own.git("add", "-f", "app");
+        holds();
+      }
+      const index = own.git("rev-parse", "--git-path", "index");
+      writeFileSync(resolve(own.dir, index), "unreadable");
+      holds();
+    });
 
   test("stays where the host wrote it when the pull request links it elsewhere", () => {
     const app = join(repo.dir, "app");
@@ -596,21 +685,32 @@ describe("a repository root below the top of the checkout", () => {
   });
 
   test("is not led to another clone that alone holds the judging commit", () => {
-    const app = join(repo.dir, "app");
     const clone = `${repo.dir}-clone`;
     repo.git("clone", "-q", "--no-hardlinks", repo.dir, clone);
     const identity = ["-c", "user.name=p", "-c", "user.email=p@e.invalid"];
     const inClone = (...args: string[]) => repo.git("-C", clone, ...args);
     inClone(...identity, "commit", "-qnm", "moved on", "--allow-empty");
-    rmSync(app, { force: true });
-    symlinkSync(clone, app);
-    repo.git("add", "-A");
-    expect(
-      refusal(repo, {
-        ...passEnv({ base: inClone("rev-parse", "HEAD") }),
-        JIG_CONSUMER_ROOT: app,
-      }),
-    ).toContain("cannot read the base branch's configuration");
+    // Git's list still names the place that this worktree was moved from.
+    const [listed, moved] = [`${repo.dir}-listed`, `${repo.dir}-moved`];
+    repo.git("worktree", "add", "-q", "--detach", listed, "HEAD");
+    renameSync(listed, moved);
+    for (const checkout of [repo.dir, moved]) {
+      const app = join(checkout, "app");
+      rmSync(app, { recursive: true, force: true });
+      symlinkSync(clone, app);
+      repo.git("-C", checkout, "add", "-A");
+      const why = () =>
+        refusal(repo, {
+          ...passEnv({ base: inClone("rev-parse", "HEAD") }),
+          JIG_CONSUMER_ROOT: app,
+        });
+      const refused = "cannot read the base branch's configuration";
+      expect(why()).toContain(refused);
+      if (checkout === repo.dir) continue;
+      const index = repo.git("-C", moved, "rev-parse", "--git-path", "index");
+      writeFileSync(resolve(moved, index), "unreadable");
+      expect(why()).toContain(refused);
+    }
   });
 
   test("stops the drive when it lies in no repository", () => {
