@@ -2,7 +2,7 @@
 // home of its own: what it refuses and that a refusal leaves no trace, what it
 // asks, and what stands there afterwards. The channel is served on this
 // machine; `claude` and the download of Bun are stand-ins.
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -31,6 +31,9 @@ import {
 } from "../harness/trust-fixture.ts";
 import pin from "./bun-pin.json";
 import { checkingProgram, installScript } from "./install-script.ts";
+
+/** Each test starts `jig` several times and they run side by side, which a small machine does slowly. */
+setDefaultTimeout(120_000);
 
 const BASH = process.env.JIG_TEST_BASH ?? "/bin/bash";
 

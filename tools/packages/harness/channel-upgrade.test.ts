@@ -2,7 +2,7 @@
 // it takes, what it refuses and by which reason, and that a refusal leaves the
 // installed set as it was. The channel is served on this machine, and every
 // key is the test's own (trust-fixture.ts).
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   appendFileSync,
   existsSync,
@@ -26,6 +26,9 @@ import {
   trustMachine,
   withdrawal,
 } from "./trust-fixture.ts";
+
+/** Each test starts `jig` several times and they run side by side, which a small machine does slowly. */
+setDefaultTimeout(120_000);
 
 const DAY_MS = 24 * 60 * 60_000;
 
