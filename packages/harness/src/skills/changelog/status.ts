@@ -28,8 +28,9 @@ import {
 } from "../../../../../plugin/shared/changelog/change-notes.ts";
 import {
   describeMultiStatus,
-  multiStatus,
   type MultiStatus,
+  multiStatus,
+  releaseRunLine,
   type TagPicture,
 } from "./multi-status.ts";
 import {
@@ -185,7 +186,7 @@ function describe(s: Status): string[] {
       ...s.unreleased.map((f) => `  ${f}`),
     );
   lines.push(
-    `release run${s.integrationBranch ? ` on ${s.integrationBranch}` : ""}: ${s.releaseRun.state} (${s.releaseRun.detail})${s.releaseRun.url ? ` ${s.releaseRun.url}` : ""}`,
+    releaseRunLine(s.integrationBranch, s.releaseRun),
     ...describeTags(s.tags),
   );
   return lines;
@@ -237,6 +238,42 @@ function tryStatus(
   }
 }
 
+function runMultiStatus(
+  resolved: Resolved,
+  root: string,
+  json: boolean,
+  env: Env,
+  hosting: Hosting | null | undefined,
+  tags: PlanSources["tags"],
+): number {
+  let result: MultiStatus;
+  try {
+    result = multiStatus(
+      resolved,
+      hosting === undefined ? hostingFor(root) : hosting,
+      { unknownRun: UNKNOWN_RUN, tagPicture },
+      env,
+      tags,
+    );
+  } catch (error) {
+    if (errnoCode(error) !== undefined || error instanceof ConfigurationError)
+      throw error;
+    console.error(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+  if (json) console.log(JSON.stringify(result));
+  else
+    for (const line of describeMultiStatus(result, describeTags))
+      console.log(line);
+  const failedTag =
+    result.tags.known && result.tags.untagged.some((v) => v.state === "failed");
+  return result.errors.length ||
+    result.releaseRun.state === "failure" ||
+    failedTag
+    ? 1
+    : 0;
+}
+
 /** Report the status of the repository at `root`; the exit status for the command line. */
 export function runStatus(
   root: string,
@@ -250,35 +287,8 @@ export function runStatus(
     reportOff(json);
     return 0;
   }
-  if (resolved.products !== undefined) {
-    let result: MultiStatus;
-    try {
-      result = multiStatus(
-        resolved,
-        hosting === undefined ? hostingFor(root) : hosting,
-        { unknownRun: UNKNOWN_RUN, tagPicture },
-        env,
-        tags,
-      );
-    } catch (error) {
-      if (errnoCode(error) !== undefined || error instanceof ConfigurationError)
-        throw error;
-      console.error(error instanceof Error ? error.message : String(error));
-      return 1;
-    }
-    if (json) console.log(JSON.stringify(result));
-    else
-      for (const line of describeMultiStatus(result, describeTags))
-        console.log(line);
-    const failedTag =
-      result.tags.known &&
-      result.tags.untagged.some((v) => v.state === "failed");
-    return result.errors.length ||
-      result.releaseRun.state === "failure" ||
-      failedTag
-      ? 1
-      : 0;
-  }
+  if (resolved.products !== undefined)
+    return runMultiStatus(resolved, root, json, env, hosting, tags);
   const result = tryStatus(
     resolved,
     hosting === undefined ? hostingFor(root) : hosting,

@@ -89,9 +89,10 @@ import {
   settleMultiPlan,
 } from "./multi-tag.ts";
 import {
+  automaticOwedVersions,
+  buildTagEntries,
   commitChecksReader,
   describeTagEntry,
-  entryFor,
   judgeCheck,
   newestTag,
   originTags,
@@ -172,14 +173,7 @@ export function planTags(
     resolved.format,
     owed,
   );
-  const latest = released.toSorted((a, b) => Bun.semver.order(b, a))[0];
-  const automatic = new Set(
-    owed.filter((version) =>
-      newest === null
-        ? version === latest
-        : Bun.semver.order(version, newest) > 0,
-    ),
-  );
+  const automatic = automaticOwedVersions(released, owed, newest);
   const required =
     automatic.size > 0 ? requiredChecksFor(root, branch, ref, hosting) : null;
   if (required !== null)
@@ -188,28 +182,15 @@ export function planTags(
       names: required.checks.map((c) => c.name),
     };
   const checksOf = commitChecksReader(hosting, required?.checks ?? []);
-  plan.versions = owed.map((version) => {
-    const tag = `${prefix}${version}`;
-    const found = releasing.get(version);
-    if (!found)
-      throw new ChangelogError(
-        `${tag}: no commit on ${ref}'s first-parent line has its heading, which the branch's changelog holds`,
-      );
-    if (!automatic.has(version))
-      return {
-        version,
-        tag,
-        commit: found.commit,
-        state: "manual",
-        detail: "outside automatic tagging eligibility; tag it by hand",
-        checks: [],
-        rerun: [],
-      };
-    return entryFor(version, tag, found, () =>
-      (required?.checks ?? []).map((r) =>
-        judgeCheck(r, checksOf(found.commit), config.release.rerunFailedGates),
-      ),
-    );
+  plan.versions = buildTagEntries({
+    owed,
+    prefix,
+    ref,
+    releasing,
+    automatic,
+    requiredChecks: required?.checks ?? [],
+    checksOf,
+    rerunFailedGates: config.release.rerunFailedGates,
   });
   settle(plan);
   return plan;

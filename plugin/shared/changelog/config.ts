@@ -404,6 +404,54 @@ function commandSetting(value: unknown): string | null {
   return value;
 }
 
+function parseMultiProductConfig(
+  section: Record<string, unknown>,
+  shared: {
+    format: FormatId | null;
+    notesDir: string;
+    afterVersion: string | null;
+    unreleased: "write" | "wait" | null;
+    authors: boolean;
+    consumerActions: boolean;
+    release: ChangelogConfig["release"];
+  },
+): ChangelogConfig {
+  for (const key of SINGLE_PRODUCT_ONLY_KEYS) {
+    if (section[key] !== undefined)
+      throw new ChangelogError(
+        `changelog.${key} cannot be set beside changelog.products: set it on each product under changelog.products`,
+      );
+  }
+  const products = parseProductsSection(section.products, shared, {
+    place,
+    pathList,
+    placeholders,
+    versionSetting,
+    oneOf,
+    text,
+    flag,
+    recordSetting,
+    onlyKeys,
+  });
+  return {
+    file: products[0]?.file ?? "",
+    format: shared.format,
+    notesDir: shared.notesDir,
+    version: null,
+    releasePaths: [],
+    notePaths: [],
+    placeholders: [],
+    afterVersion: shared.afterVersion,
+    unreleased: shared.unreleased,
+    authors: shared.authors,
+    tagPrefix: products[0]?.tagPrefix ?? DEFAULTS.tagPrefix,
+    release: shared.release,
+    consumerActions: shared.consumerActions,
+    consumerActionsRecord: null,
+    products,
+  };
+}
+
 /**
  * The section as a configuration, validated; null when it does not set
  * `file`, which is what turns the skill on. A message opens with the field
@@ -417,67 +465,32 @@ export function parseChangelogSection(
     throw new ChangelogError("changelog must be a mapping");
   refuseUnknownKeys(section);
   const release = releaseSetting(section.release);
-  const format =
-    section.format === undefined
-      ? null
-      : oneOf("changelog.format", section.format, FORMAT_IDS);
-  const notesDir = place(
-    "changelog.notes_dir",
-    section.notes_dir ?? DEFAULTS.notesDir,
-    "folder",
-  );
-  const afterVersion = commandSetting(section.after_version);
-  const unreleased = unreleasedSetting(section.unreleased, release);
-  const authors = flag("changelog.authors", section.authors, DEFAULTS.authors);
-  const consumerActions = flag(
-    "changelog.consumer_actions",
-    section.consumer_actions,
-    DEFAULTS.consumerActions,
-  );
-  if (section.products !== undefined && section.products !== null) {
-    for (const key of SINGLE_PRODUCT_ONLY_KEYS) {
-      if (section[key] !== undefined)
-        throw new ChangelogError(
-          `changelog.${key} cannot be set beside changelog.products: set it on each product under changelog.products`,
-        );
-    }
-    const products = parseProductsSection(
-      section.products,
-      { format, unreleased, authors, consumerActions, release },
-      {
-        place,
-        pathList,
-        placeholders,
-        versionSetting,
-        oneOf,
-        text,
-        flag,
-        recordSetting,
-        onlyKeys,
-      },
-    );
-    return {
-      file: products[0]?.file ?? "",
-      format,
-      notesDir,
-      version: null,
-      releasePaths: [],
-      notePaths: [],
-      placeholders: [],
-      afterVersion,
-      unreleased,
-      authors,
-      tagPrefix: products[0]?.tagPrefix ?? DEFAULTS.tagPrefix,
-      release,
-      consumerActions,
-      consumerActionsRecord: null,
-      products,
-    };
-  }
+  const shared = {
+    format:
+      section.format === undefined
+        ? null
+        : oneOf("changelog.format", section.format, FORMAT_IDS),
+    notesDir: place(
+      "changelog.notes_dir",
+      section.notes_dir ?? DEFAULTS.notesDir,
+      "folder",
+    ),
+    afterVersion: commandSetting(section.after_version),
+    unreleased: unreleasedSetting(section.unreleased, release),
+    authors: flag("changelog.authors", section.authors, DEFAULTS.authors),
+    consumerActions: flag(
+      "changelog.consumer_actions",
+      section.consumer_actions,
+      DEFAULTS.consumerActions,
+    ),
+    release,
+  };
+  if (section.products !== undefined && section.products !== null)
+    return parseMultiProductConfig(section, shared);
   const config: ChangelogConfig = {
     file: "",
-    format,
-    notesDir,
+    format: shared.format,
+    notesDir: shared.notesDir,
     version:
       section.version === undefined ? null : versionSetting(section.version),
     releasePaths: pathList(
@@ -486,9 +499,9 @@ export function parseChangelogSection(
     ),
     notePaths: pathList("changelog.note_paths", section.note_paths ?? []),
     placeholders: placeholders(section.placeholders ?? []),
-    afterVersion,
-    unreleased,
-    authors,
+    afterVersion: shared.afterVersion,
+    unreleased: shared.unreleased,
+    authors: shared.authors,
     tagPrefix: text(
       "changelog.tag_prefix",
       section.tag_prefix,
@@ -497,7 +510,7 @@ export function parseChangelogSection(
       "text a tag name may start with",
     ),
     release,
-    consumerActions,
+    consumerActions: shared.consumerActions,
     consumerActionsRecord: recordSetting(section.consumer_actions_record),
   };
   if (section.file === undefined) return null;

@@ -11,10 +11,7 @@ import {
   nextVersion,
   rebaseLinks,
 } from "../../../../../plugin/shared/changelog/change-notes.ts";
-import type {
-  Placeholder,
-  Resolved,
-} from "../../../../../plugin/shared/changelog/config.ts";
+import type { Resolved } from "../../../../../plugin/shared/changelog/config.ts";
 import { ChangelogError } from "../../../../../plugin/shared/changelog/errors.ts";
 import { releasedVersions } from "../../../../../plugin/shared/changelog/formats.ts";
 import {
@@ -29,7 +26,6 @@ import {
   type ResolvedProduct,
   rewriteNoteForProducts,
 } from "../../../../../plugin/shared/changelog/products.ts";
-import { withVersion } from "../../../../../plugin/shared/changelog/versions.ts";
 import { errnoCode } from "../../../../../plugin/shared/errors.ts";
 import { banner } from "../../shared/changelog/banner.ts";
 import {
@@ -45,7 +41,10 @@ import {
   type ReleaseOptions,
   releaseDateOf,
   requireAfterVersionAllowed,
+  requireOneNotice,
   runAfterVersion,
+  stampPlaceholders,
+  versionFileWrites,
 } from "./release-shared.ts";
 
 export interface ProductReleaseResult {
@@ -151,30 +150,11 @@ function productChangelogWith(
       previous,
       firstRelease: isFirstProductRelease(product, before, previous),
     });
-  const withNotice = notesForProduct.filter((n) => n.lead);
-  if (withNotice.length > 1)
-    throw new MalformedNotes(
-      `a release has one notice, a single sentence, but ${withNotice.map((n) => n.file).join(" and ")} each have a summary: keep one and put the other's point in an entry`,
-    );
+  requireOneNotice(notesForProduct);
   return applyCommonChangelog(before, toChangelog, {
     ...settings,
     previous: releasedVersions(before, format)[0] ?? null,
   });
-}
-
-function productVersionWrites(
-  product: ResolvedProduct,
-  previous: string,
-  version: string,
-): [string, string][] {
-  if (product.version.kind !== "files") return [];
-  const texts = new Map<string, string>();
-  for (const file of product.version.files) {
-    const path = join(product.root, file.path);
-    const text = texts.get(path) ?? readFileSync(path, "utf8");
-    texts.set(path, withVersion(file, text, previous, version));
-  }
-  return [...texts];
 }
 
 function productRecordWrite(
@@ -190,44 +170,126 @@ function productRecordWrite(
     : [[join(product.root, path), update.value]];
 }
 
-function stampProduct(
-  root: string,
-  placeholders: Placeholder[],
-  version: string,
-  computed: Map<string, string>,
-): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const { files, from, to } of placeholders) {
-    const matched = files.flatMap((pattern) =>
-      [...new Bun.Glob(pattern).scanSync({ cwd: root })].map((f) =>
-        f.replaceAll("\\", "/"),
-      ),
-    );
-    const workflow = matched.find((f) => f.startsWith(".github/workflows/"));
-    if (workflow)
-      throw new ChangelogError(
-        `${workflow}: a placeholder is never filled in a workflow, which the release may not change`,
-      );
-    for (const file of matched) {
-      const full = join(root, file);
-      const text =
-        out.get(file) ?? computed.get(full) ?? readFileSync(full, "utf8");
-      const replaced = text.replaceAll(
-        from,
-        to.replaceAll("{version}", version),
-      );
-      if (replaced !== text) out.set(file, replaced);
-    }
-  }
-  return new Map([...out].sort(([a], [b]) => a.localeCompare(b)));
+function emptyProductResult(
+  product: ResolvedProduct,
+  previous: string,
+): ProductReleaseResult {
+  return {
+    version: null,
+    previous,
+    tag: null,
+    tagPrefix: product.tagPrefix,
+    changelog: product.changelog,
+    held: product.held,
+    notes: [],
+    stamped: [],
+    consumerAction: false,
+    breaksOlderReaders: false,
+  };
 }
 
-function planMulti(
+function planProductRelease(
+  root: string,
+  product: ResolvedProduct,
+  notes: readonly ChangeNote[],
+  date: string,
+  writes: Map<string, string>,
+  allStamped: Set<string>,
+): ProductReleaseResult {
+  const previous = currentVersionOf(product);
+  if (product.held) return emptyProductResult(product, previous);
+  const forProduct = notes
+    .filter((n) => n.products?.[product.name] !== undefined)
+    .map((n) => ({ ...n, release: n.products?.[product.name] as Bump }));
+  if (!forProduct.length) return emptyProductResult(product, previous);
+  const version = nextVersionWithFirst(
+    previous,
+    forProduct.map((n) => n.release),
+    product.firstVersion,
+    nextVersion,
+  );
+  if (!version)
+    throw new ChangelogError(
+      `product \`${product.name}\`: could not compute next version from ${previous}`,
+    );
+  const changelogPath = join(root, product.changelog);
+  const before = readFileSync(changelogPath, "utf8");
+  const changelog = productChangelogWith(
+    product,
+    before,
+    forProduct,
+    version,
+    previous,
+    date,
+  );
+  const computed = new Map<string, string>([
+    ...versionFileWrites(product.root, product.version, previous, version),
+    [changelogPath, changelog],
+    ...productRecordWrite(product, changelog),
+  ]);
+  const stamped = stampPlaceholders(
+    root,
+    product.product.placeholders,
+    version,
+    new Map([...writes, ...computed]),
+  );
+  for (const [full, text] of computed) writes.set(full, text);
+  for (const [rel, text] of stamped) {
+    writes.set(join(root, rel), text);
+    allStamped.add(rel);
+  }
+  return {
+    version,
+    previous,
+    tag: `${product.tagPrefix}${version}`,
+    tagPrefix: product.tagPrefix,
+    changelog: product.changelog,
+    held: false,
+    notes: forProduct.map((n) => n.file),
+    stamped: [...stamped.keys()],
+    consumerAction: forProduct.some(noteRequiresConsumerAction),
+    breaksOlderReaders: forProduct.some((n) => n.breaksOlderReaders === true),
+  };
+}
+
+function partitionNotesAfterRelease(
+  root: string,
+  notes: readonly ChangeNote[],
+  releasedProductNames: ReadonlySet<string>,
+): {
+  deleted: ChangeNote[];
+  rewritten: Map<string, string>;
+  waiting: string[];
+} {
+  const deleted: ChangeNote[] = [];
+  const rewritten = new Map<string, string>();
+  const waiting: string[] = [];
+  for (const note of notes) {
+    const entries = note.products ? Object.entries(note.products) : [];
+    const releasedHere = entries.filter(([name]) =>
+      releasedProductNames.has(name),
+    );
+    if (!releasedHere.length) {
+      waiting.push(note.file);
+      continue;
+    }
+    const remaining = Object.fromEntries(
+      entries.filter(([name]) => !releasedProductNames.has(name)),
+    );
+    if (!Object.keys(remaining).length) {
+      deleted.push(note);
+    } else {
+      const original = readFileSync(join(root, note.file), "utf8");
+      rewritten.set(note.file, rewriteNoteForProducts(original, remaining));
+    }
+  }
+  return { deleted, rewritten, waiting };
+}
+
+function readValidMultiNotes(
   options: ReleaseOptions,
-  withAfterVersion: boolean,
-): MultiPlan {
-  const date = releaseDateOf(options.date);
-  const products = options.products ?? [];
+  products: readonly ResolvedProduct[],
+): ChangeNote[] {
   const productNames = products.map((p) => p.name);
   const { notes, errors } = readNotes(options, { products: productNames });
   if (errors.length)
@@ -244,133 +306,42 @@ function planMulti(
     (notes.length && products.some((p) => p.format.credits))
   )
     requireHistory(options.root);
+  return notes;
+}
 
+function planMulti(
+  options: ReleaseOptions,
+  withAfterVersion: boolean,
+): MultiPlan {
+  const date = releaseDateOf(options.date);
+  const products = options.products ?? [];
+  const notes = readValidMultiNotes(options, products);
   const writes = new Map<string, string>();
   const productResults: Record<string, ProductReleaseResult> = {};
   const allStamped = new Set<string>();
   const releasedProductNames = new Set<string>();
-
   for (const product of products) {
-    const previous = currentVersionOf(product);
-    if (product.held) {
-      productResults[product.name] = {
-        version: null,
-        previous,
-        tag: null,
-        tagPrefix: product.tagPrefix,
-        changelog: product.changelog,
-        held: true,
-        notes: [],
-        stamped: [],
-        consumerAction: false,
-        breaksOlderReaders: false,
-      };
-      continue;
-    }
-    const forProduct = notes
-      .filter((n) => n.products?.[product.name] !== undefined)
-      .map((n) => ({
-        ...n,
-        release: n.products?.[product.name] as Bump,
-      }));
-    if (!forProduct.length) {
-      productResults[product.name] = {
-        version: null,
-        previous,
-        tag: null,
-        tagPrefix: product.tagPrefix,
-        changelog: product.changelog,
-        held: false,
-        notes: [],
-        stamped: [],
-        consumerAction: false,
-        breaksOlderReaders: false,
-      };
-      continue;
-    }
-    const bumps = forProduct.map((n) => n.release);
-    const version = nextVersionWithFirst(
-      previous,
-      bumps,
-      product.firstVersion,
-      nextVersion,
-    );
-    if (!version)
-      throw new ChangelogError(
-        `product \`${product.name}\`: could not compute next version from ${previous}`,
-      );
-    releasedProductNames.add(product.name);
-    const changelogPath = join(options.root, product.changelog);
-    const before = readFileSync(changelogPath, "utf8");
-    const changelog = productChangelogWith(
-      product,
-      before,
-      forProduct,
-      version,
-      previous,
-      date,
-    );
-    const computed = new Map<string, string>([
-      ...productVersionWrites(product, previous, version),
-      [changelogPath, changelog],
-      ...productRecordWrite(product, changelog),
-    ]);
-    const stamped = stampProduct(
+    const res = planProductRelease(
       options.root,
-      product.product.placeholders,
-      version,
-      new Map([...writes, ...computed]),
+      product,
+      notes,
+      date,
+      writes,
+      allStamped,
     );
-    for (const [full, text] of computed) writes.set(full, text);
-    for (const [rel, text] of stamped) {
-      writes.set(join(options.root, rel), text);
-      allStamped.add(rel);
-    }
-    productResults[product.name] = {
-      version,
-      previous,
-      tag: `${product.tagPrefix}${version}`,
-      tagPrefix: product.tagPrefix,
-      changelog: product.changelog,
-      held: false,
-      notes: forProduct.map((n) => n.file),
-      stamped: [...stamped.keys()],
-      consumerAction: forProduct.some(noteRequiresConsumerAction),
-      breaksOlderReaders: forProduct.some((n) => n.breaksOlderReaders === true),
-    };
+    productResults[product.name] = res;
+    if (res.version !== null) releasedProductNames.add(product.name);
   }
-
-  const deleted: ChangeNote[] = [];
-  const rewritten = new Map<string, string>();
-  const waiting: string[] = [];
-
-  for (const note of notes) {
-    const entries = note.products ? Object.entries(note.products) : [];
-    const releasedHere = entries.filter(([name]) =>
-      releasedProductNames.has(name),
-    );
-    if (!releasedHere.length) {
-      waiting.push(note.file);
-      continue;
-    }
-    const remaining = Object.fromEntries(
-      entries.filter(([name]) => !releasedProductNames.has(name)),
-    );
-    if (!Object.keys(remaining).length) {
-      deleted.push(note);
-    } else {
-      const full = join(options.root, note.file);
-      const original = readFileSync(full, "utf8");
-      rewritten.set(note.file, rewriteNoteForProducts(original, remaining));
-    }
-  }
-
+  const { deleted, rewritten, waiting } = partitionNotesAfterRelease(
+    options.root,
+    notes,
+    releasedProductNames,
+  );
   const afterVersion =
     releasedProductNames.size > 0 && withAfterVersion
       ? options.config.afterVersion
       : null;
   if (afterVersion && !options.dryRun) requireAfterVersionAllowed(options.env);
-
   return {
     result: {
       products: productResults,

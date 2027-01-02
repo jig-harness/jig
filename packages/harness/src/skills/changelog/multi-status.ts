@@ -20,7 +20,7 @@ import { banner } from "../../shared/changelog/banner.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import type { PlanSources, TagState } from "./tag-plan.ts";
 
-type Env = Record<string, string | undefined>;
+export type Env = Record<string, string | undefined>;
 
 /** A released version that waits for its tag. */
 export interface UntaggedVersion {
@@ -129,6 +129,13 @@ export function multiStatus(
   };
 }
 
+export function releaseRunLine(
+  integrationBranch: string | null,
+  releaseRun: ReleaseRun,
+): string {
+  return `release run${integrationBranch ? ` on ${integrationBranch}` : ""}: ${releaseRun.state} (${releaseRun.detail})${releaseRun.url ? ` ${releaseRun.url}` : ""}`;
+}
+
 export function describeMultiStatus(
   s: MultiStatus,
   describeTags: (tags: TagPicture) => string[],
@@ -162,7 +169,7 @@ export function describeMultiStatus(
       ...s.waiting.map((f) => `  ${f}`),
     );
   lines.push(
-    `release run${s.integrationBranch ? ` on ${s.integrationBranch}` : ""}: ${s.releaseRun.state} (${s.releaseRun.detail})${s.releaseRun.url ? ` ${s.releaseRun.url}` : ""}`,
+    releaseRunLine(s.integrationBranch, s.releaseRun),
     ...describeTags(s.tags),
   );
   return lines;

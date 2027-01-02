@@ -1,9 +1,19 @@
 // Shared release-step options, date validation, and `after_version` runner
 // used by both single-product (`release.ts`) and multi-product
 // (`multi-release.ts`) releases.
-import type { Resolved } from "../../../../../plugin/shared/changelog/config.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ChangeNote } from "../../../../../plugin/shared/changelog/change-notes.ts";
+import type {
+  Placeholder,
+  Resolved,
+} from "../../../../../plugin/shared/changelog/config.ts";
 import { ChangelogError } from "../../../../../plugin/shared/changelog/errors.ts";
 import { gitEnv } from "../../../../../plugin/shared/changelog/notes-dir.ts";
+import {
+  type VersionSource,
+  withVersion,
+} from "../../../../../plugin/shared/changelog/versions.ts";
 import { run } from "../../../../../plugin/shared/proc.ts";
 import {
   AFTER_VERSION_TIMEOUT_ENV,
@@ -136,3 +146,67 @@ export async function runAfterVersion(
 }
 
 export class MalformedNotes extends Error {}
+
+/** A release has one notice; refuses, naming the notes, when two have one. */
+export function requireOneNotice(notes: readonly ChangeNote[]): void {
+  const withNotice = notes.filter((n) => n.lead);
+  if (withNotice.length > 1)
+    throw new MalformedNotes(
+      `a release has one notice, a single sentence, but ${withNotice.map((n) => n.file).join(" and ")} each have a summary: keep one and put the other's point in an entry`,
+    );
+}
+
+/** Each version file's path with its text moved from `previous` to `version`. */
+export function versionFileWrites(
+  root: string,
+  versionSource: VersionSource,
+  previous: string,
+  version: string,
+): [string, string][] {
+  if (versionSource.kind !== "files") return [];
+  const texts = new Map<string, string>();
+  for (const file of versionSource.files) {
+    const path = join(root, file.path);
+    const text = texts.get(path) ?? readFileSync(path, "utf8");
+    texts.set(path, withVersion(file, text, previous, version));
+  }
+  return [...texts];
+}
+
+/** The files a placeholder's globs match, as repository paths; never a workflow. */
+function placeholderFiles(root: string, patterns: readonly string[]): string[] {
+  const files = patterns.flatMap((pattern) =>
+    [...new Bun.Glob(pattern).scanSync({ cwd: root })].map((f) =>
+      f.replaceAll("\\", "/"),
+    ),
+  );
+  const workflow = files.find((f) => f.startsWith(".github/workflows/"));
+  if (workflow)
+    throw new ChangelogError(
+      `${workflow}: a placeholder is never filled in a workflow, which the release may not change`,
+    );
+  return files;
+}
+
+/** Each file holding a placeholder, with the placeholder replaced by `version`. */
+export function stampPlaceholders(
+  root: string,
+  placeholders: readonly Placeholder[],
+  version: string,
+  computed: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const { files, from, to } of placeholders)
+    for (const file of placeholderFiles(root, files)) {
+      const text =
+        out.get(file) ??
+        computed.get(join(root, file)) ??
+        readFileSync(join(root, file), "utf8");
+      const replaced = text.replaceAll(
+        from,
+        to.replaceAll("{version}", version),
+      );
+      if (replaced !== text) out.set(file, replaced);
+    }
+  return new Map([...out].sort(([a], [b]) => a.localeCompare(b)));
+}

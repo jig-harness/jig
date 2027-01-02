@@ -117,130 +117,251 @@ function parseFirstVersion(field: string, value: unknown): string | null {
 }
 
 /** Parse and validate `changelog.products`. */
+export interface SharedProductDefaults {
+  format: FormatId | null;
+  unreleased: "write" | "wait" | null;
+  authors: boolean;
+  consumerActions: boolean;
+  release: ChangelogConfig["release"];
+}
+
+interface SeenProductValues {
+  files: Set<string>;
+  prefixes: Set<string>;
+  records: Set<string>;
+  versionFiles: Set<string>;
+}
+
+function parseProductUnreleased(
+  at: string,
+  rawUnreleased: unknown,
+  shared: SharedProductDefaults,
+  h: ProductParseHelpers,
+): "write" | "wait" | null {
+  if (rawUnreleased === undefined) return shared.unreleased;
+  const unreleased = h.oneOf(`${at}.unreleased`, rawUnreleased, [
+    "write",
+    "wait",
+  ]);
+  if (shared.release.push === "pull-request" && unreleased === "write")
+    throw new ChangelogError(
+      `${at}.unreleased cannot be write when changelog.release.push is pull-request`,
+    );
+  return unreleased;
+}
+
+function registerProductVersionFiles(
+  at: string,
+  version: VersionSource,
+  seenVersionFiles: Set<string>,
+): void {
+  if (version.kind !== "files") return;
+  for (const vf of version.files) {
+    const id = JSON.stringify([vf.path, vf.key ? parseField(vf.key) : []]);
+    if (seenVersionFiles.has(id))
+      throw new ChangelogError(
+        `${at}.version: ${vf.path}${vf.key ? ` ${vf.key}` : ""} is already owned by another product`,
+      );
+    seenVersionFiles.add(id);
+  }
+}
+
+function parseSingleProduct(
+  name: string,
+  raw: unknown,
+  shared: SharedProductDefaults,
+  seen: SeenProductValues,
+  h: ProductParseHelpers,
+): ProductConfig {
+  const at = `changelog.products.${name}`;
+  if (!PRODUCT_NAME.test(name))
+    throw new ChangelogError(
+      `${at}: product name must match ${PRODUCT_NAME.source}`,
+    );
+  if (!isMapping(raw)) throw new ChangelogError(`${at} must be a mapping`);
+  h.onlyKeys(at, raw, PRODUCT_KEYS);
+  if (raw.file === undefined)
+    throw new ChangelogError(`${at}.file is required`);
+  const file = h.place(`${at}.file`, raw.file, "file");
+  if (seen.files.has(file))
+    throw new ChangelogError(
+      `${at}.file: ${file} is already used by another product`,
+    );
+  seen.files.add(file);
+
+  if (raw.tag_prefix === undefined)
+    throw new ChangelogError(`${at}.tag_prefix is required`);
+  const tagPrefix = h.text(
+    `${at}.tag_prefix`,
+    raw.tag_prefix,
+    "",
+    /^[A-Za-z0-9._/-]+$/,
+    "nonempty text a tag name may start with",
+  );
+  if (seen.prefixes.has(tagPrefix))
+    throw new ChangelogError(
+      `${at}.tag_prefix: ${tagPrefix} is already used by another product`,
+    );
+  seen.prefixes.add(tagPrefix);
+
+  const version: VersionSource =
+    raw.version === undefined
+      ? { kind: "tags" }
+      : h.versionSetting(raw.version, `${at}.version`);
+  registerProductVersionFiles(at, version, seen.versionFiles);
+
+  const format =
+    raw.format === undefined
+      ? shared.format
+      : h.oneOf(`${at}.format`, raw.format, FORMAT_IDS);
+  const unreleased = parseProductUnreleased(at, raw.unreleased, shared, h);
+  const record = h.recordSetting(
+    raw.consumer_actions_record,
+    `${at}.consumer_actions_record`,
+  );
+  if (record !== null) {
+    if (seen.records.has(record))
+      throw new ChangelogError(
+        `${at}.consumer_actions_record: ${record} is already used by another product`,
+      );
+    seen.records.add(record);
+  }
+  return {
+    name,
+    file,
+    format,
+    version,
+    firstVersion: parseFirstVersion(`${at}.first_version`, raw.first_version),
+    held: h.flag(`${at}.held`, raw.held, false),
+    releasePaths: h.pathList(`${at}.release_paths`, raw.release_paths ?? []),
+    excludePaths: h.pathList(`${at}.exclude_paths`, raw.exclude_paths ?? []),
+    notePaths: h.pathList(`${at}.note_paths`, raw.note_paths ?? []),
+    placeholders: h.placeholders(raw.placeholders ?? [], `${at}.placeholders`),
+    unreleased,
+    authors: h.flag(`${at}.authors`, raw.authors, shared.authors),
+    tagPrefix,
+    consumerActions: h.flag(
+      `${at}.consumer_actions`,
+      raw.consumer_actions,
+      shared.consumerActions,
+    ),
+    consumerActionsRecord: record,
+  };
+}
+
 export function parseProductsSection(
   rawProducts: unknown,
-  shared: {
-    format: FormatId | null;
-    unreleased: "write" | "wait" | null;
-    authors: boolean;
-    consumerActions: boolean;
-    release: ChangelogConfig["release"];
-  },
+  shared: SharedProductDefaults,
   h: ProductParseHelpers,
 ): ProductConfig[] {
   if (!isMapping(rawProducts) || !Object.keys(rawProducts).length)
     throw new ChangelogError(
       "changelog.products must be a non-empty mapping of product names to configurations",
     );
-  const products: ProductConfig[] = [];
-  const seenFiles = new Set<string>();
-  const seenPrefixes = new Set<string>();
-  const seenRecords = new Set<string>();
-  const seenVersionFiles = new Set<string>();
+  const seen: SeenProductValues = {
+    files: new Set<string>(),
+    prefixes: new Set<string>(),
+    records: new Set<string>(),
+    versionFiles: new Set<string>(),
+  };
+  return Object.entries(rawProducts).map(([name, raw]) =>
+    parseSingleProduct(name, raw, shared, seen, h),
+  );
+}
 
-  for (const [name, raw] of Object.entries(rawProducts)) {
-    const at = `changelog.products.${name}`;
-    if (!PRODUCT_NAME.test(name))
-      throw new ChangelogError(
-        `${at}: product name must match ${PRODUCT_NAME.source}`,
-      );
-    if (!isMapping(raw)) throw new ChangelogError(`${at} must be a mapping`);
-    h.onlyKeys(at, raw, PRODUCT_KEYS);
-    if (raw.file === undefined)
-      throw new ChangelogError(`${at}.file is required`);
-    const file = h.place(`${at}.file`, raw.file, "file");
-    if (seenFiles.has(file))
-      throw new ChangelogError(
-        `${at}.file: ${file} is already used by another product`,
-      );
-    seenFiles.add(file);
+interface ProductPathSets {
+  allChangelogs: Set<string>;
+  allVersionFiles: Set<string>;
+  seenRecords: Set<string>;
+  allWritten: Set<string>;
+}
 
-    if (raw.tag_prefix === undefined)
-      throw new ChangelogError(`${at}.tag_prefix is required`);
-    const tagPrefix = h.text(
-      `${at}.tag_prefix`,
-      raw.tag_prefix,
-      "",
-      /^[A-Za-z0-9._/-]+$/,
-      "nonempty text a tag name may start with",
+function validateProductRecord(
+  at: string,
+  rec: string | null,
+  notesDir: string,
+  format: Format,
+  sets: ProductPathSets,
+): void {
+  if (rec === null) return;
+  if (format.credits)
+    throw new ChangelogError(
+      `${at}.consumer_actions_record is only supported with keep-a-changelog`,
     );
-    if (seenPrefixes.has(tagPrefix))
-      throw new ChangelogError(
-        `${at}.tag_prefix: ${tagPrefix} is already used by another product`,
-      );
-    seenPrefixes.add(tagPrefix);
+  const collides =
+    sets.allChangelogs.has(rec) ||
+    sets.allVersionFiles.has(rec) ||
+    sets.seenRecords.has(rec) ||
+    rec === OVERLAY_RELPATH ||
+    rec === ".git" ||
+    rec.startsWith(".git/") ||
+    posix.dirname(rec) === notesDir;
+  if (collides)
+    throw new ChangelogError(
+      `${at}.consumer_actions_record: ${rec} collides with a changelog, version file, another product's record, configuration, or notes directory`,
+    );
+  sets.seenRecords.add(rec);
+}
 
-    const version: VersionSource =
-      raw.version === undefined
-        ? { kind: "tags" }
-        : h.versionSetting(raw.version, `${at}.version`);
-    if (version.kind === "files") {
-      for (const vf of version.files) {
-        const id = JSON.stringify([vf.path, vf.key ? parseField(vf.key) : []]);
-        if (seenVersionFiles.has(id))
-          throw new ChangelogError(
-            `${at}.version: ${vf.path}${vf.key ? ` ${vf.key}` : ""} is already owned by another product`,
-          );
-        seenVersionFiles.add(id);
-      }
-    }
-
-    const format =
-      raw.format === undefined
-        ? shared.format
-        : h.oneOf(`${at}.format`, raw.format, FORMAT_IDS);
-    let unreleased: "write" | "wait" | null;
-    if (raw.unreleased === undefined) {
-      unreleased = shared.unreleased;
-    } else {
-      unreleased = h.oneOf(`${at}.unreleased`, raw.unreleased, [
-        "write",
-        "wait",
-      ]);
-      if (shared.release.push === "pull-request" && unreleased === "write")
+function validateProductPlaceholders(
+  at: string,
+  placeholders: readonly Placeholder[],
+  allWritten: ReadonlySet<string>,
+): void {
+  for (const { files } of placeholders)
+    for (const pattern of files) {
+      const glob = new Bun.Glob(pattern);
+      const claimed = [...allWritten].find((path) => glob.match(path));
+      if (claimed)
         throw new ChangelogError(
-          `${at}.unreleased cannot be write when changelog.release.push is pull-request`,
+          `${at}.placeholders: ${pattern} matches ${claimed}, which the release writes itself`,
         );
     }
+}
 
-    const record = h.recordSetting(
-      raw.consumer_actions_record,
-      `${at}.consumer_actions_record`,
+function resolveOneProduct(
+  p: ProductConfig,
+  root: string,
+  config: ChangelogConfig,
+  read: FileReader,
+  sets: ProductPathSets,
+  pullRequest: boolean,
+): ResolvedProduct {
+  const at = `changelog.products.${p.name}`;
+  const text = read(p.file);
+  if (text === null)
+    throw new ChangelogError(
+      `${at}.file: ${p.file} does not exist: create it, or point the field at the changelog`,
     );
-    if (record !== null) {
-      if (seenRecords.has(record))
-        throw new ChangelogError(
-          `${at}.consumer_actions_record: ${record} is already used by another product`,
-        );
-      seenRecords.add(record);
-    }
-
-    products.push({
-      name,
-      file,
-      format,
-      version,
-      firstVersion: parseFirstVersion(`${at}.first_version`, raw.first_version),
-      held: h.flag(`${at}.held`, raw.held, false),
-      releasePaths: h.pathList(`${at}.release_paths`, raw.release_paths ?? []),
-      excludePaths: h.pathList(`${at}.exclude_paths`, raw.exclude_paths ?? []),
-      notePaths: h.pathList(`${at}.note_paths`, raw.note_paths ?? []),
-      placeholders: h.placeholders(
-        raw.placeholders ?? [],
-        `${at}.placeholders`,
-      ),
-      unreleased,
-      authors: h.flag(`${at}.authors`, raw.authors, shared.authors),
-      tagPrefix,
-      consumerActions: h.flag(
-        `${at}.consumer_actions`,
-        raw.consumer_actions,
-        shared.consumerActions,
-      ),
-      consumerActionsRecord: record,
-    });
-  }
-  return products;
+  const format: Format | null =
+    p.format !== null ? formatOf(p.format) : detectFormat(text);
+  if (format === null)
+    throw new ChangelogError(
+      `${p.file} does not say which format it is in: set ${at}.format to ${FORMAT_IDS.join(" or ")}`,
+    );
+  validateProductRecord(
+    at,
+    p.consumerActionsRecord,
+    config.notesDir,
+    format,
+    sets,
+  );
+  validateProductPlaceholders(at, p.placeholders, sets.allWritten);
+  return {
+    name: p.name,
+    product: p,
+    root,
+    notes: config.notesDir,
+    changelog: p.file,
+    format,
+    version: p.version,
+    tagPrefix: p.tagPrefix,
+    firstVersion: p.firstVersion,
+    held: p.held,
+    unreleased: format.hasUnreleased
+      ? (p.unreleased ?? (pullRequest ? "wait" : "write"))
+      : "wait",
+  };
 }
 
 /** Resolve all products in a multi-product config against `read`. */
@@ -250,80 +371,27 @@ export function resolveProducts(
   read: FileReader,
 ): ResolvedProduct[] {
   const products = config.products ?? [];
-  const allChangelogs = new Set<string>();
-  const allVersionFiles = new Set<string>();
-  const seenRecords = new Set<string>();
-  const allWritten = new Set<string>();
+  const sets: ProductPathSets = {
+    allChangelogs: new Set<string>(),
+    allVersionFiles: new Set<string>(),
+    seenRecords: new Set<string>(),
+    allWritten: new Set<string>(),
+  };
   for (const p of products) {
-    allChangelogs.add(p.file);
-    allWritten.add(p.file);
+    sets.allChangelogs.add(p.file);
+    sets.allWritten.add(p.file);
     if (p.version.kind === "files")
       for (const vf of p.version.files) {
-        allVersionFiles.add(vf.path);
-        allWritten.add(vf.path);
+        sets.allVersionFiles.add(vf.path);
+        sets.allWritten.add(vf.path);
       }
     if (p.consumerActionsRecord !== null)
-      allWritten.add(p.consumerActionsRecord);
+      sets.allWritten.add(p.consumerActionsRecord);
   }
   const pullRequest = config.release.push === "pull-request";
-  return products.map((p) => {
-    const at = `changelog.products.${p.name}`;
-    const text = read(p.file);
-    if (text === null)
-      throw new ChangelogError(
-        `${at}.file: ${p.file} does not exist: create it, or point the field at the changelog`,
-      );
-    const format: Format | null =
-      p.format !== null ? formatOf(p.format) : detectFormat(text);
-    if (format === null)
-      throw new ChangelogError(
-        `${p.file} does not say which format it is in: set ${at}.format to ${FORMAT_IDS.join(" or ")}`,
-      );
-    if (p.consumerActionsRecord !== null && format.credits)
-      throw new ChangelogError(
-        `${at}.consumer_actions_record is only supported with keep-a-changelog`,
-      );
-    const rec = p.consumerActionsRecord;
-    if (rec !== null) {
-      if (
-        allChangelogs.has(rec) ||
-        allVersionFiles.has(rec) ||
-        seenRecords.has(rec) ||
-        rec === OVERLAY_RELPATH ||
-        rec === ".git" ||
-        rec.startsWith(".git/") ||
-        posix.dirname(rec) === config.notesDir
-      )
-        throw new ChangelogError(
-          `${at}.consumer_actions_record: ${rec} collides with a changelog, version file, another product's record, configuration, or notes directory`,
-        );
-      seenRecords.add(rec);
-    }
-    for (const { files } of p.placeholders)
-      for (const pattern of files) {
-        const glob = new Bun.Glob(pattern);
-        const claimed = [...allWritten].find((path) => glob.match(path));
-        if (claimed)
-          throw new ChangelogError(
-            `${at}.placeholders: ${pattern} matches ${claimed}, which the release writes itself`,
-          );
-      }
-    return {
-      name: p.name,
-      product: p,
-      root,
-      notes: config.notesDir,
-      changelog: p.file,
-      format,
-      version: p.version,
-      tagPrefix: p.tagPrefix,
-      firstVersion: p.firstVersion,
-      held: p.held,
-      unreleased: format.hasUnreleased
-        ? (p.unreleased ?? (pullRequest ? "wait" : "write"))
-        : "wait",
-    };
-  });
+  return products.map((p) =>
+    resolveOneProduct(p, root, config, read, sets, pullRequest),
+  );
 }
 
 /** Compute next version with optional configured `firstVersion` floor. */
@@ -349,16 +417,27 @@ const underPrefix = (file: string, prefix: string): boolean =>
     ? file.startsWith(prefix)
     : file === prefix || file.startsWith(`${prefix}/`);
 
+function matchesConfiguredPaths(
+  file: string,
+  changelogFile: string,
+  includePaths: readonly string[],
+  excludePaths: readonly string[],
+): boolean {
+  if (file === changelogFile) return false;
+  if (!includePaths.some((prefix) => underPrefix(file, prefix))) return false;
+  return !excludePaths.some((pattern) => new Bun.Glob(pattern).match(file));
+}
+
 /** Whether a changed path counts as a release input of `product`. */
 export function matchesProductReleasePaths(
   file: string,
   product: ProductConfig,
 ): boolean {
-  if (file === product.file) return false;
-  if (!product.releasePaths.some((prefix) => underPrefix(file, prefix)))
-    return false;
-  return !product.excludePaths.some((pattern) =>
-    new Bun.Glob(pattern).match(file),
+  return matchesConfiguredPaths(
+    file,
+    product.file,
+    product.releasePaths,
+    product.excludePaths,
   );
 }
 
@@ -367,11 +446,11 @@ export function matchesProductNotePaths(
   file: string,
   product: ProductConfig,
 ): boolean {
-  if (file === product.file) return false;
-  if (!product.notePaths.some((prefix) => underPrefix(file, prefix)))
-    return false;
-  return !product.excludePaths.some((pattern) =>
-    new Bun.Glob(pattern).match(file),
+  return matchesConfiguredPaths(
+    file,
+    product.file,
+    product.notePaths,
+    product.excludePaths,
   );
 }
 
@@ -389,6 +468,118 @@ export function noteRequiresConsumerAction(note: ChangeNote): boolean {
     }
   }
   return false;
+}
+
+const EMPTY_MULTI_FRONT_MATTER = {
+  release: null as Bump | null,
+  products: null as Record<string, Bump> | null,
+  breaksOlderReaders: false,
+  authors: null as string[] | null,
+};
+
+function parseReleaseMapping(
+  file: string,
+  raw: Record<string, unknown>,
+  productNames: readonly string[],
+  errors: string[],
+): Record<string, Bump> | null {
+  const entries = Object.entries(raw);
+  if (!entries.length) {
+    errors.push(
+      `${file}: \`release:\` must name at least one product (${productNames.join(", ")})`,
+    );
+    return null;
+  }
+  const map: Record<string, Bump> = {};
+  for (const [product, bump] of entries) {
+    if (!productNames.includes(product)) {
+      errors.push(
+        `${file}: unknown product \`${product}\` in \`release:\` (${productNames.join(", ")})`,
+      );
+      continue;
+    }
+    if (
+      typeof bump !== "string" ||
+      !(BUMPS as readonly string[]).includes(bump)
+    ) {
+      errors.push(
+        `${file}: release.${product} is one of ${BUMPS.join(", ")}, not \`${String(bump)}\``,
+      );
+      continue;
+    }
+    map[product] = bump as Bump;
+  }
+  return Object.keys(map).length ? map : null;
+}
+
+function parseReleaseFrontMatter(
+  file: string,
+  doc: Record<string, unknown>,
+  productNames: readonly string[],
+  errors: string[],
+): { release: Bump | null; products: Record<string, Bump> | null } {
+  if (!("release" in doc) || doc.release === undefined)
+    return { release: null, products: null };
+  if (typeof doc.release === "string") {
+    if ((BUMPS as readonly string[]).includes(doc.release))
+      return { release: doc.release as Bump, products: null };
+    errors.push(
+      `${file}: release is one of ${BUMPS.join(", ")}, not \`${doc.release}\``,
+    );
+    return { release: null, products: null };
+  }
+  if (isMapping(doc.release))
+    return {
+      release: null,
+      products: parseReleaseMapping(file, doc.release, productNames, errors),
+    };
+  errors.push(
+    `${file}: \`release:\` must map product names (${productNames.join(", ")}) to ${BUMPS.join(", ")}`,
+  );
+  return { release: null, products: null };
+}
+
+function parseBreaksOlderReaders(
+  file: string,
+  doc: Record<string, unknown>,
+  hasRelease: boolean,
+  errors: string[],
+): boolean {
+  if (
+    !("breaks_older_readers" in doc) ||
+    doc.breaks_older_readers === undefined
+  )
+    return false;
+  if (typeof doc.breaks_older_readers !== "boolean") {
+    errors.push(`${file}: \`breaks_older_readers\` must be true or false`);
+    return false;
+  }
+  if (doc.breaks_older_readers && !hasRelease)
+    errors.push(
+      `${file}: \`breaks_older_readers: true\` requires \`release:\``,
+    );
+  return doc.breaks_older_readers;
+}
+
+function parseAuthorsFrontMatter(
+  file: string,
+  doc: Record<string, unknown>,
+  format: Format,
+  parseAuthors: (file: string, raw: string, errors: string[]) => string[],
+  errors: string[],
+): string[] | null {
+  if (!format.credits || !("authors" in doc) || doc.authors === undefined)
+    return null;
+  if (Array.isArray(doc.authors))
+    return parseAuthors(
+      file,
+      `[${doc.authors.map((a) => String(a)).join(", ")}]`,
+      errors,
+    );
+  if (typeof doc.authors === "string")
+    return parseAuthors(file, doc.authors, errors);
+  errors.push(`${file}: \`authors\` must be a list or comma-separated text`);
+  return null;
 }
 
 /** Parse multi-product YAML front matter block. */
@@ -412,28 +603,12 @@ export function parseMultiFrontMatter(
     errors.push(
       `${file}: invalid front matter YAML: ${error instanceof Error ? error.message : String(error)}`,
     );
-    return {
-      release: null,
-      products: null,
-      breaksOlderReaders: false,
-      authors: null,
-    };
+    return { ...EMPTY_MULTI_FRONT_MATTER };
   }
-  if (doc === null || doc === undefined)
-    return {
-      release: null,
-      products: null,
-      breaksOlderReaders: false,
-      authors: null,
-    };
+  if (doc === null || doc === undefined) return { ...EMPTY_MULTI_FRONT_MATTER };
   if (!isMapping(doc)) {
     errors.push(`${file}: front matter must be a YAML mapping`);
-    return {
-      release: null,
-      products: null,
-      breaksOlderReaders: false,
-      authors: null,
-    };
+    return { ...EMPTY_MULTI_FRONT_MATTER };
   }
   const allowed = format.credits
     ? ["release", "breaks_older_readers", "authors"]
@@ -444,84 +619,25 @@ export function parseMultiFrontMatter(
         `${file}: front matter takes only ${allowed.map((k) => `\`${k}\``).join(", ")}, found \`${key}\``,
       );
   }
-
-  let release: Bump | null = null;
-  let products: Record<string, Bump> | null = null;
-  if ("release" in doc && doc.release !== undefined) {
-    if (typeof doc.release === "string") {
-      if ((BUMPS as readonly string[]).includes(doc.release)) {
-        release = doc.release as Bump;
-      } else {
-        errors.push(
-          `${file}: release is one of ${BUMPS.join(", ")}, not \`${doc.release}\``,
-        );
-      }
-    } else if (isMapping(doc.release)) {
-      const entries = Object.entries(doc.release);
-      if (!entries.length) {
-        errors.push(
-          `${file}: \`release:\` must name at least one product (${productNames.join(", ")})`,
-        );
-      } else {
-        const map: Record<string, Bump> = {};
-        for (const [product, bump] of entries) {
-          if (!productNames.includes(product)) {
-            errors.push(
-              `${file}: unknown product \`${product}\` in \`release:\` (${productNames.join(", ")})`,
-            );
-            continue;
-          }
-          if (
-            typeof bump !== "string" ||
-            !(BUMPS as readonly string[]).includes(bump)
-          ) {
-            errors.push(
-              `${file}: release.${product} is one of ${BUMPS.join(", ")}, not \`${String(bump)}\``,
-            );
-            continue;
-          }
-          map[product] = bump as Bump;
-        }
-        if (Object.keys(map).length) products = map;
-      }
-    } else {
-      errors.push(
-        `${file}: \`release:\` must map product names (${productNames.join(", ")}) to ${BUMPS.join(", ")}`,
-      );
-    }
-  }
-
-  let breaksOlderReaders = false;
-  if ("breaks_older_readers" in doc && doc.breaks_older_readers !== undefined) {
-    if (typeof doc.breaks_older_readers !== "boolean") {
-      errors.push(`${file}: \`breaks_older_readers\` must be true or false`);
-    } else {
-      breaksOlderReaders = doc.breaks_older_readers;
-    }
-  }
-  if (breaksOlderReaders && release === null && products === null) {
-    errors.push(
-      `${file}: \`breaks_older_readers: true\` requires \`release:\``,
-    );
-  }
-
-  let authors: string[] | null = null;
-  if (format.credits && "authors" in doc && doc.authors !== undefined) {
-    if (Array.isArray(doc.authors)) {
-      authors = parseAuthors(
-        file,
-        `[${doc.authors.map((a) => String(a)).join(", ")}]`,
-        errors,
-      );
-    } else if (typeof doc.authors === "string") {
-      authors = parseAuthors(file, doc.authors, errors);
-    } else {
-      errors.push(
-        `${file}: \`authors\` must be a list or comma-separated text`,
-      );
-    }
-  }
-
+  const { release, products } = parseReleaseFrontMatter(
+    file,
+    doc,
+    productNames,
+    errors,
+  );
+  const breaksOlderReaders = parseBreaksOlderReaders(
+    file,
+    doc,
+    release !== null || products !== null,
+    errors,
+  );
+  const authors = parseAuthorsFrontMatter(
+    file,
+    doc,
+    format,
+    parseAuthors,
+    errors,
+  );
   return { release, products, breaksOlderReaders, authors };
 }
 

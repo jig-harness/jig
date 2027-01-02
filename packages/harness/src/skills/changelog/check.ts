@@ -85,6 +85,7 @@ import {
   editedNoticesFor,
   paths,
   readBranch,
+  versionMoveFindings,
 } from "./check-branch.ts";
 import {
   checkMultiNotes,
@@ -105,10 +106,7 @@ import {
   tryGit,
   workingTree,
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
-import {
-  currentVersion,
-  versionIn,
-} from "../../../../../plugin/shared/changelog/versions.ts";
+import { currentVersion } from "../../../../../plugin/shared/changelog/versions.ts";
 
 export type { CheckResult };
 
@@ -135,16 +133,12 @@ export interface CheckOptions extends NotesConfig {
 }
 
 function versionFindings(options: CheckOptions, branch: Branch): string[] {
-  if (options.version.kind !== "files") return [];
-  return options.version.files.flatMap((file) => {
-    const before = versionIn(file, branch.atRelease(file.path));
-    const after = versionIn(file, branch.now(file.path));
-    return before !== null && before !== after
-      ? [
-          `${file.path}: the branch moves the version from ${before} to ${String(after)}; the release step sets it after the merge, so leave it and give the change note a \`release:\``,
-        ]
-      : [];
-  });
+  return versionMoveFindings(
+    options.version,
+    branch,
+    (path, before, after) =>
+      `${path}: the branch moves the version from ${before} to ${String(after)}; the release step sets it after the merge, so leave it and give the change note a \`release:\``,
+  );
 }
 
 function changelogFindings(options: CheckOptions, branch: Branch): string[] {
@@ -504,6 +498,54 @@ function proposalFindings(
   }
 }
 
+function runBranchNoteChecks(
+  root: string,
+  resolved: ReturnType<typeof resolveConfig>,
+  atBase: ChangelogConfig,
+  base: string,
+  env: Record<string, string | undefined>,
+  explicitAuthor: string | null,
+  findings: string[],
+  notices: string[],
+): BranchCheck {
+  try {
+    const result =
+      resolved.products !== undefined
+        ? checkMultiNotes(resolved, {
+            base,
+            releases: releaseRef(root, env),
+            squashAuthor: squashAuthor(explicitAuthor, env),
+          })
+        : checkNotes({
+            ...resolved,
+            releasePaths: atBase.releasePaths,
+            notePaths: atBase.notePaths,
+            authors: atBase.authors,
+            squashAuthor: squashAuthor(explicitAuthor, env),
+            base,
+            releases: releaseRef(root, env),
+            consumerActions: atBase.consumerActions,
+            record: atBase.consumerActionsRecord,
+          });
+    return {
+      findings: [...findings, ...result.findings],
+      notices: [...notices, ...result.notices],
+      skipped: result.skipped,
+      configured: true,
+      reproduced: null,
+    };
+  } catch (error) {
+    if (!(error instanceof GitReadError)) throw error;
+    return {
+      findings: [...findings, error.message],
+      notices,
+      skipped: null,
+      configured: true,
+      reproduced: null,
+    };
+  }
+}
+
 /**
  * The branch check of the repository at `root` against `base`: the
  * configuration is the base's, and the branch's own section is checked as a
@@ -576,42 +618,16 @@ export function checkBranch(
       reproduced: reproduction.reproduced,
     };
   }
-  try {
-    const result =
-      resolved.products !== undefined
-        ? checkMultiNotes(resolved, {
-            base,
-            releases: releaseRef(root, env),
-            squashAuthor: squashAuthor(explicitAuthor, env),
-          })
-        : checkNotes({
-            ...resolved,
-            releasePaths: atBase.releasePaths,
-            notePaths: atBase.notePaths,
-            authors: atBase.authors,
-            squashAuthor: squashAuthor(explicitAuthor, env),
-            base,
-            releases: releaseRef(root, env),
-            consumerActions: atBase.consumerActions,
-            record: atBase.consumerActionsRecord,
-          });
-    return {
-      findings: [...findings, ...result.findings],
-      notices: [...notices, ...result.notices],
-      skipped: result.skipped,
-      configured: true,
-      reproduced: null,
-    };
-  } catch (error) {
-    if (!(error instanceof GitReadError)) throw error;
-    return {
-      findings: [...findings, error.message],
-      notices,
-      skipped: null,
-      configured: true,
-      reproduced: null,
-    };
-  }
+  return runBranchNoteChecks(
+    root,
+    resolved,
+    atBase,
+    base,
+    env,
+    explicitAuthor,
+    findings,
+    notices,
+  );
 }
 
 /** Run the check and report it; the exit status for the command line. */

@@ -547,6 +547,40 @@ function creditProblems(
   return problems;
 }
 
+function parseNoteSections(
+  file: string,
+  parts: readonly { title: string; text: string }[],
+  format: Format,
+  errors: string[],
+): Map<string, string[]> {
+  const sections = new Map<string, string[]>();
+  for (const { title, text: sectionText } of parts) {
+    const found = entries(sectionText);
+    const problem = sectionProblem(title, sections, found, format);
+    if (problem) errors.push(`${file}: ${problem}`);
+    else sections.set(title, found.items);
+  }
+  if (!parts.length)
+    errors.push(
+      `${file}: a note lists its changes under at least one ### section (${format.sections.join(", ")})`,
+    );
+  return sections;
+}
+
+function verifyNoteLinkRewriting(
+  file: string,
+  lead: string,
+  sections: ReadonlyMap<string, readonly string[]>,
+  errors: string[],
+): void {
+  if (errors.length) return;
+  for (const chunk of [lead, ...[...sections.values()].flat()])
+    if (!rewritesExactly(chunk, PROBE))
+      errors.push(
+        `${file}: \`${chunk.trim().slice(0, 60)}\` — the release step reads its links differently from a renderer, so it could not rewrite them (a backtick inside a URL pairs with a later one, say): escape the backtick or write [text](<url>), and write an email address as <mailto:…>`,
+      );
+}
+
 /**
  * Read one change note: optional front matter (`release: patch|minor|major`,
  * and `authors:` where the format credits them), an optional lead, then
@@ -570,17 +604,7 @@ export function parseNote(
   );
   errors.push(...linkProblems(file, body));
   const { lead, parts } = blocks(body, 3);
-  const sections = new Map<string, string[]>();
-  for (const { title, text: sectionText } of parts) {
-    const found = entries(sectionText);
-    const problem = sectionProblem(title, sections, found, format);
-    if (problem) errors.push(`${file}: ${problem}`);
-    else sections.set(title, found.items);
-  }
-  if (!parts.length)
-    errors.push(
-      `${file}: a note lists its changes under at least one ### section (${format.sections.join(", ")})`,
-    );
+  const sections = parseNoteSections(file, parts, format, errors);
   if (lead && release === null && products === null)
     errors.push(
       `${file}: a lead summarises a release, so it needs \`release:\`; without one, list the change under a ### section`,
@@ -595,12 +619,7 @@ export function parseNote(
   if (format.credits) errors.push(...creditProblems(file, lead, sections));
   errors.push(...declarationProblems(file, [...sections.values()].flat()));
   // Only a note otherwise sound is released, so only its links need placing.
-  if (!errors.length)
-    for (const text of [lead, ...[...sections.values()].flat()])
-      if (!rewritesExactly(text, PROBE))
-        errors.push(
-          `${file}: \`${text.trim().slice(0, 60)}\` — the release step reads its links differently from a renderer, so it could not rewrite them (a backtick inside a URL pairs with a later one, say): escape the backtick or write [text](<url>), and write an email address as <mailto:…>`,
-        );
+  verifyNoteLinkRewriting(file, lead, sections, errors);
   if (errors.length) return { note: null, errors };
   const note: ChangeNote = {
     file,

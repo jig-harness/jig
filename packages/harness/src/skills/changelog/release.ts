@@ -57,7 +57,10 @@ import {
   type ReleaseOptions,
   releaseDateOf,
   requireAfterVersionAllowed,
+  requireOneNotice,
   runAfterVersion,
+  stampPlaceholders,
+  versionFileWrites,
 } from "./release-shared.ts";
 import {
   applyCommonChangelog,
@@ -77,8 +80,6 @@ import {
   tagsOf,
   tryGit,
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
-import { withVersion } from "../../../../../plugin/shared/changelog/versions.ts";
-
 type Env = ReleaseEnv;
 
 export {
@@ -338,15 +339,6 @@ function creditFor(options: ReleaseOptions, note: ChangeNote) {
   };
 }
 
-/** A release has one notice; refuses, naming the notes, when two have one. */
-function requireOneNotice(notes: ChangeNote[]): void {
-  const withNotice = notes.filter((n) => n.lead);
-  if (withNotice.length > 1)
-    throw new MalformedNotes(
-      `a release has one notice, a single sentence, but ${withNotice.map((n) => n.file).join(" and ")} each have a summary: keep one and put the other's point in an entry`,
-    );
-}
-
 /**
  * Refuses a root whose whole history git cannot read: notes are written in
  * the order their merges landed, which a shallow clone, or a directory
@@ -367,29 +359,7 @@ function versionWrites(
   previous: string,
   version: string,
 ): [string, string][] {
-  if (options.version.kind !== "files") return [];
-  const texts = new Map<string, string>();
-  for (const file of options.version.files) {
-    const path = join(options.root, file.path);
-    const text = texts.get(path) ?? readFileSync(path, "utf8");
-    texts.set(path, withVersion(file, text, previous, version));
-  }
-  return [...texts];
-}
-
-/** The files a placeholder's globs match, as repository paths; never a workflow. */
-function filesOf(root: string, patterns: string[]): string[] {
-  const files = patterns.flatMap((pattern) =>
-    [...new Bun.Glob(pattern).scanSync({ cwd: root })].map((f) =>
-      f.replaceAll("\\", "/"),
-    ),
-  );
-  const workflow = files.find((f) => f.startsWith(".github/workflows/"));
-  if (workflow)
-    throw new ChangelogError(
-      `${workflow}: a placeholder is never filled in a workflow, which the release may not change`,
-    );
-  return files;
+  return versionFileWrites(options.root, options.version, previous, version);
 }
 
 /**
@@ -402,20 +372,7 @@ function stamp(
   version: string,
   computed: Map<string, string>,
 ): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const { files, from, to } of placeholders)
-    for (const file of filesOf(root, files)) {
-      const text =
-        out.get(file) ??
-        computed.get(join(root, file)) ??
-        readFileSync(join(root, file), "utf8");
-      const replaced = text.replaceAll(
-        from,
-        to.replaceAll("{version}", version),
-      );
-      if (replaced !== text) out.set(file, replaced);
-    }
-  return new Map([...out].sort(([a], [b]) => a.localeCompare(b)));
+  return stampPlaceholders(root, placeholders, version, computed);
 }
 
 export async function main(): Promise<number> {

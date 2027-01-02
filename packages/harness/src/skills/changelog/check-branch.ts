@@ -14,7 +14,11 @@ import {
   tryGit,
   workingTree,
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
-import type { FileReader } from "../../../../../plugin/shared/changelog/versions.ts";
+import {
+  type FileReader,
+  versionIn,
+  type VersionSource,
+} from "../../../../../plugin/shared/changelog/versions.ts";
 
 export interface CheckResult {
   findings: string[];
@@ -237,4 +241,20 @@ export function editedNoticesFor(notesDir: string, branch: Branch): string[] {
       (f) =>
         `${f} was added by an earlier branch and this one ${branch.now(f) === null ? "deletes" : "changes"} it`,
     );
+}
+
+/** Findings when a branch manually moves any version file of `version`. */
+export function versionMoveFindings(
+  version: VersionSource,
+  branch: Branch,
+  formatFinding: (path: string, before: string, after: string | null) => string,
+): string[] {
+  if (version.kind !== "files") return [];
+  return version.files.flatMap((file) => {
+    const before = versionIn(file, branch.atRelease(file.path));
+    const after = versionIn(file, branch.now(file.path));
+    return before !== null && before !== after
+      ? [formatFinding(file.path, before, after)]
+      : [];
+  });
 }
