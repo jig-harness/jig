@@ -1,3 +1,8 @@
+---
+release:
+  hub: patch
+---
+
 ### Security
 
 - The dashboard no longer opens on the machine that the Hub's

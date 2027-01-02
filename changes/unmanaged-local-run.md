@@ -20,6 +20,5 @@ release:
   the owner has none. It works with repositories and issues on public GitHub,
   and with Claude Code; Codex skill runs are refused until a run can be held to the installed
   plugin
-  ([how it works](../packages/README.md#without-a-hub)). No release of the
-  harness is published yet.
+  ([how it works](../packages/README.md#without-a-hub)).
   **Consumer action:** none.

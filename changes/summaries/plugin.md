@@ -7,6 +7,7 @@ Release `0.500.0` separates the Jig plugin from the `jig` program so skill instr
 - **Drive a pull request locally with no hub or scheduler**. `/jig:drive-pr` adds `drive-local`, a foreground loop that runs conflict repair, CI repair, and review rounds with your own `git` and `gh` credentials.
 - **Let an agent close review threads it opened itself**. `/jig:resolve-review-comments` keeps local receipts for agent-opened threads and resolves them after a verified commit and test prove the change.
 - **Keep merged issues open while manual operator steps remain**. Issues with unticked operator steps move to `ops_pending` instead of closing after merge.
+- **File issues in a hub-managed repository**. In a local session, `/jig:file-issue` files issues and epics directly instead of handing drafts to a person. A person still starts the work from the hub.
 - **Opt a manual drive into targeted local checks**. Pass `--targeted-checks` to `/jig:drive-pr` so a drive you start by hand runs fast area checks and targeted tests on each round.
 
 #### What breaks, and what to do

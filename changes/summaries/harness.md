@@ -4,6 +4,7 @@ Release `0.500.0` is the first release of `jig`, a separate program that the Jig
 
 - **Run skill scripts and machine tools from one program**. `jig` runs skill scripts for your agent tool, cleans up session leftovers with `jig gc`, tracks spending with `jig budget`, and checks your machine with `jig doctor`.
 - **Guard unmanaged repositories from accidental local writes**. Before publishing locally, `jig` checks on GitHub whether a hub manages the repository, and refuses if it cannot tell.
+- **File issues in a hub-managed repository**. In a local session, `jig` lets agents file issues and epics with `do-item tracker create`, and still refuses every other tracker write and repository push.
 - **Check file access, model profiles, and agent client updates**. `jig doctor` reports which private files a drive pass can reach, `jig models` lists model limits and prices, and `jig clients` checks and updates installed agent tools.
 - **Control hub work and talk to people from the command line**. `jig hub` inspects and controls managed work. `jig topic`, `jig decision`, and `jig task` let an agent brief its owner, ask questions, and hand over manual tasks.
 - **Keep Claude Code drive guards active through every pass**. `drive-pr` checks that hooks run before starting a pass and keeps the turn-budget guard on until the pass ends.
