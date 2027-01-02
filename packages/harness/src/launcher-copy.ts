@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -32,6 +33,9 @@ export const LAUNCHER_ENTRY = "plugin/runtime/standalone-harness.ts";
 
 /** The startup configuration the launcher is started with: none from a checkout. */
 export const LAUNCHER_CONFIG = "plugin/runtime/bunfig.toml";
+
+/** The file that the dispatcher's entry loads. */
+const DISPATCHER_START = "plugin/runtime/standalone-dispatcher.ts";
 
 /** The digest that names the copy of this harness's launcher files. */
 const digest = (): string =>
@@ -105,6 +109,30 @@ export function writeLauncherCopy(home: string): void {
       LAUNCHER_SOURCES[name] ?? "",
       0o444,
     );
+}
+
+/** The one path a service starts the dispatcher by, whichever release is in force. */
+export const dispatcherEntry = (home: string): string =>
+  join(harnessDir(home), "dispatcher.js");
+
+const dispatcherEntryText = (home: string): string =>
+  `// jig: written by jig install. It starts the dispatcher of the installed
+// release, whichever that is, so a service that names this file needs no
+// change after an upgrade.
+const { startDispatcher } = await import(${JSON.stringify(join(launcherDirectory(home), DISPATCHER_START))});
+startDispatcher(import.meta.path);
+`;
+
+/** Brings the dispatcher's entry and the launcher copy it loads to this release's form; whether anything was written. */
+export function refreshDispatcherEntry(home: string): boolean {
+  const path = dispatcherEntry(home);
+  const text = dispatcherEntryText(home);
+  const isCopied = staleLauncherFiles(launcherDirectory(home)).length > 0;
+  // The copy lands before the entry that names it.
+  if (isCopied) writeLauncherCopy(home);
+  if (existsSync(path) && readFileSync(path, "utf8") === text) return isCopied;
+  writeMachineFile(path, text, 0o600);
+  return true;
 }
 
 /** Removes unfinished copies; a complete earlier copy stays for a start already reading it. */

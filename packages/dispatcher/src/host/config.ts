@@ -103,9 +103,11 @@ export interface GuidanceConfig {
 export interface HostConfig {
   readonly instance: string;
   readonly state: string;
-  readonly harness: HarnessRelease;
-  /** The harness's installation record. With it the dispatcher tells the Hub
-   * which packages it runs, as a rolling upgrade needs. */
+  /** The one harness this host starts, when it names no installation record. */
+  readonly harness?: HarnessRelease | undefined;
+  /** The harness's installation record. With it the host starts the release
+   * that the record names, whatever `harness` says (release-in-force.ts), and
+   * tells the Hub which packages it runs, as a rolling upgrade needs. */
   readonly installation?: string;
   /** A clone for each repository, which nobody else works in. */
   readonly repositories: Readonly<Record<string, string>>;
@@ -714,7 +716,9 @@ export function parseHostConfig(value: unknown): HostConfig {
   return {
     instance,
     state,
-    harness: readHarness(config.harness),
+    ...(config.harness === undefined && config.installation !== undefined
+      ? {}
+      : { harness: readHarness(config.harness) }),
     ...(config.installation === undefined
       ? {}
       : { installation: path(config, "installation") }),

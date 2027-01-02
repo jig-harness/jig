@@ -10,7 +10,7 @@ import { readRecord } from "../installed.ts";
 import { jigHome, recordPath } from "../record.ts";
 import { guidance, incompatible, ok, type Outcome } from "../refusal.ts";
 
-/** The plugin copy selected by the launcher or the sole installed copy. */
+/** The plugin copy selected by the launcher, or `jig`'s own, which has the texts of the scripts this program holds. */
 export function installedPlugin(): Outcome<string> {
   if (!runningCompiled())
     return ok(join(import.meta.dir, "..", "..", "..", "..", "plugin"));
@@ -21,7 +21,10 @@ export function installedPlugin(): Outcome<string> {
   if (!record.ok) return record;
   const caller = process.env[SKILL_PLUGIN_ROOT];
   const roots = new Set(
-    record.value.tools.flatMap(({ pluginRoot }) => {
+    [
+      record.value.plugin.path,
+      ...record.value.tools.map(({ pluginRoot }) => pluginRoot),
+    ].flatMap((pluginRoot) => {
       const found = attempt("missing", "installed plugin", () =>
         realpathSync(pluginRoot),
       );
@@ -29,7 +32,7 @@ export function installedPlugin(): Outcome<string> {
     }),
   );
   const root =
-    caller === undefined && roots.size === 1
+    caller === undefined
       ? roots.values().next().value
       : caller !== undefined && roots.has(caller)
         ? caller

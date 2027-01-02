@@ -1,6 +1,6 @@
 // Scope: the `jig` command line as a person types it: help, completion, an
 // unknown command or option, and the verbs that manage the installation
-// (`uninstall`, `upgrade`, `doctor`, `status`, `receipts`). The commands that
+// (`uninstall`, `upgrade`, `rollback`, `doctor`, `status`, `receipts`). The commands that
 // read their own arguments (`install`, `verify`, `version`, `run`, `skill`, `stdio`,
 // `hub`, `topic`, `decision`, `task`, `gc`, `budget`) run without this frame; the frame still lists them.
 import { MANAGED_MARK } from "./agent-env.ts";
@@ -11,7 +11,14 @@ import { exitCodeOf, guidance, refuse } from "./refusal.ts";
 import type { VerbArguments } from "./verb-commands.ts";
 
 /** The verbs this frame runs. */
-const VERBS = ["uninstall", "upgrade", "doctor", "status", "receipts"];
+const VERBS = [
+  "uninstall",
+  "upgrade",
+  "rollback",
+  "doctor",
+  "status",
+  "receipts",
+];
 
 /** What the verbs need to know about this machine. */
 export interface JigPlace {
@@ -38,7 +45,7 @@ async function parserFor(argv: readonly string[]) {
   return or(
     l.install,
     commands.uninstallCommand,
-    commands.upgradeCommand,
+    or(commands.upgradeCommand, commands.rollbackCommand),
     l.verify,
     l.version,
     commands.doctorCommand,
@@ -81,7 +88,7 @@ async function verbStatus(json: boolean): Promise<number> {
 function managedRefusal(verb: string): number | null {
   if (
     process.env[MANAGED_MARK] === undefined ||
-    !["uninstall", "upgrade"].includes(verb)
+    !["uninstall", "upgrade", "rollback"].includes(verb)
   )
     return null;
   process.stderr.write(
@@ -111,6 +118,10 @@ async function runVerb(verb: VerbArguments, where: JigPlace): Promise<number> {
     case "upgrade": {
       const { upgradeMain } = await import("./upgrade.ts");
       return upgradeMain(verb, where.at, where.install);
+    }
+    case "rollback": {
+      const { rollbackMain } = await import("./rollback.ts");
+      return rollbackMain(verb, where.at, where.install);
     }
   }
 }

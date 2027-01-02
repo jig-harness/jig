@@ -671,7 +671,11 @@ describe.skipIf(
       pluginRoot,
     };
     const installed = {
-      record: { tools: [tool], forges: FORGES.map((host) => ({ host })) },
+      record: {
+        tools: [tool],
+        forges: FORGES.map((host) => ({ host })),
+        plugin: { path: pluginRoot, digest: locked.value },
+      },
       manifest: {
         parts: { plugin: { tools: ["codex"], tree: locked.value } },
       },
@@ -688,7 +692,7 @@ describe.skipIf(
     expect(confirm()).toBeUndefined();
     for (const [path, changed, reason] of [
       [program, "another program", "changed after the install"],
-      [skill, "another skill", "codex plugin"],
+      [skill, "another skill", "was changed after the install"],
       [headFile, `${base}\n`, `is now at ${base}`],
     ] as const) {
       const saved = readFileSync(path);

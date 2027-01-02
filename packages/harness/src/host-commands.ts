@@ -80,7 +80,13 @@ export async function runHostCommand(
         return budgetMain(args);
       }
       const { gcMain } = await import("./gc/cli.ts");
-      return gcMain(args, { installedProgram: program });
+      const code = await gcMain(args, { installedProgram: program });
+      const { mode } = args as { readonly mode?: string };
+      if (mode === "scheduled" || mode === "collect") {
+        const { pruneEarlier } = await import("./switch/prune.ts");
+        await pruneEarlier(place());
+      }
+      return code;
     });
   } catch (error) {
     return ended(error);

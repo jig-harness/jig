@@ -104,7 +104,9 @@ describe.skipIf(
     ).toEqual({
       "jig-gc job": "refreshed",
       "jig-clients job": "skipped",
-      "jig command": "refreshed",
+      // The command and the dispatcher start from one copy, which the first of them wrote.
+      "dispatcher entry": "refreshed",
+      "jig command": "unchanged",
       "codex turn-budget hook": "refreshed",
     });
     const after = m.record();
@@ -116,7 +118,7 @@ describe.skipIf(
     expect(readFileSync(m.crontab, "utf8")).not.toContain(before.harness.path);
     expect(staleLauncherFiles(launcher)).toEqual([]);
     expect(readFileSync(join(hookDir, HOOK_NAMES.POINTER), "utf8")).toBe(
-      `${join(m.plugin, "hooks", "turn-budget-guard.ts")}\n`,
+      `${join(after.plugin.path, "hooks", "turn-budget-guard.ts")}\n`,
     );
     const verified = await runAs(suite, m, after.harness.path, ["verify"]);
     expectSpawnExit(verified, 0, "verifying the successor");
@@ -130,7 +132,7 @@ describe.skipIf(
     expectSpawnExit(again, 0, "repairing with the same release");
     expect(
       JSON.parse(again.stdout).jobs.map((j: { outcome: string }) => j.outcome),
-    ).toEqual(["unchanged", "skipped", "unchanged", "unchanged"]);
+    ).toEqual(["unchanged", "skipped", "unchanged", "unchanged", "unchanged"]);
   });
 
   test("a successor whose launcher differs brings its own launcher and leaves one copy in use", async () => {
@@ -356,7 +358,7 @@ describe.skipIf(
     }
   }, 300_000);
 
-  test("the frozen full plugin's layout is refused in place of the tested plugin, by an update of either", async () => {
+  test("the frozen full plugin's layout is refused where an upgrade names it, and stops nothing where a marketplace brings it back", async () => {
     const m = makeMachine(suite, "full-layout");
     await installMachine(suite, m);
     const bytes = readFileSync(m.recordFile, "utf8");
@@ -381,8 +383,11 @@ describe.skipIf(
     // A marketplace that moves the plugin's folder back to the full layout.
     rmSync(m.plugin, { recursive: true });
     cpSync(full, m.plugin, { recursive: true });
-    await refused(upgrade, "an upgrade over the full plugin");
-    await refused(["verify", "--managed"], "managed work with the full plugin");
+    const ran = await runAs(suite, m, programOf(m), upgrade);
+    expectSpawnExit(ran, 0, "an upgrade over the full plugin");
+    expect(m.record().sequence).toBe(4);
+    const managed = ["verify", "--managed"];
+    expectSpawnExit(await runAs(suite, m, programOf(m), managed), 0);
   });
 
   test("an upgrade refuses a non-regular release program before changing the record", async () => {

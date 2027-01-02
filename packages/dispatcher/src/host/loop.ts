@@ -33,6 +33,7 @@ import { keepLease, pause, untilAnswered } from "./lease.ts";
 import type { ClaimUndoLease } from "./linear-claim.ts";
 import { keepOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
+import { harnessOf, releaseName } from "./release-in-force.ts";
 import type { ResumePublication } from "./publication.ts";
 import { inputSweep } from "./failures.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
@@ -601,15 +602,38 @@ export async function runHost(
   }
 
   let nextProbe = 0;
+  let nextPostgresProbe = 0;
+  let learnedOf = releaseName(config);
+  /** An upgrade or a way back can bring another harness while this process
+   * runs. What the last one said of itself is asked again. */
+  function noticeRelease() {
+    const name = releaseName(config);
+    if (name === "" || name === learnedOf) return;
+    learnedOf = name;
+    nextProbe = 0;
+    nextPostgresProbe = 0;
+    hub.forgetQuestions();
+    status.forgetTestPostgres();
+    log("harness-changed", { manifest: name });
+  }
+  /** When to ask again: never, unless it could not say, or another release is
+   * in force by now. */
+  const askAgainAt = (isKnown: boolean, asked: string) =>
+    isKnown && asked === learnedOf
+      ? Number.POSITIVE_INFINITY
+      : clock.now() + PROBE_MS;
+
   let probing: Promise<void> | undefined;
   /** Carry questions once the installed harness says that its agents may ask:
    * those of pickups, and then those of follow-ups, which an older one does
-   * not know. It is the same one for as long as this process runs. */
+   * not know. */
   function learnQuestions() {
     if (probing || clock.now() < nextProbe) return;
-    probing = questionsTaken(config.harness, ending)
+    const asked = learnedOf;
+    probing = questionsTaken(harnessOf(config), ending)
       .then(({ words, isKnown }) => {
-        nextProbe = isKnown ? Number.POSITIVE_INFINITY : clock.now() + PROBE_MS;
+        nextProbe = askAgainAt(isKnown, asked);
+        if (asked !== learnedOf) return;
         for (const word of words) hub.enableQuestions(word);
       }, fail)
       .finally(() => {
@@ -617,7 +641,6 @@ export async function runHost(
       });
   }
 
-  let nextPostgresProbe = 0;
   let probingPostgres: Promise<void> | undefined;
   let saidPostgres = false;
   /** Advertise the configured PostgreSQL majors once the pinned harness takes
@@ -630,12 +653,11 @@ export async function runHost(
       clock.now() < nextPostgresProbe
     )
       return;
-    probingPostgres = harnessTakes(config.harness, "testPostgres", ending)
+    const asked = learnedOf;
+    probingPostgres = harnessTakes(harnessOf(config), "testPostgres", ending)
       .then((takes) => {
-        nextPostgresProbe =
-          takes === undefined
-            ? clock.now() + PROBE_MS
-            : Number.POSITIVE_INFINITY;
+        nextPostgresProbe = askAgainAt(takes !== undefined, asked);
+        if (asked !== learnedOf) return;
         if (takes) status.enableTestPostgres();
         else if (takes === false && !saidPostgres) {
           saidPostgres = true;
@@ -700,6 +722,7 @@ export async function runHost(
     status.checkPause();
     recoverNowAndThen();
     mergeNowAndThen();
+    noticeRelease();
     learnQuestions();
     learnTestPostgres();
     runners.lookAgain();

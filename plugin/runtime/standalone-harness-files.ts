@@ -60,15 +60,19 @@ function checkoutAbove(path: string): string | null {
  * Why a file at `path` may not be used for where it lies, or `null`. A
  * directory above it may be a symbolic link (the system's temporary directory
  * is one on macOS), so both the path as written and the one it resolves to
- * are held to the rules.
+ * are held to the rules. `cwd` is null for a program that a service manager
+ * starts: its working directory was chosen by nobody, and is often the home.
  */
-function placeProblem(path: string, cwd: string): string | null {
+function placeProblem(path: string, cwd: string | null): string | null {
   const real = realpathSync(path);
   for (const at of [resolve(path), real]) {
     const checkout = checkoutAbove(at);
     if (checkout !== null)
       return `lies in the checkout ${checkout}, which a branch can change`;
-    if (isBelow(at, resolve(cwd)) || isBelow(at, realpathSync(cwd)))
+    if (
+      cwd !== null &&
+      (isBelow(at, resolve(cwd)) || isBelow(at, realpathSync(cwd)))
+    )
       return "lies in the working directory, which a cloned repository can fill; start from another folder";
   }
   return null;
@@ -88,17 +92,20 @@ function folderOf(
     : { at, mode: stat.mode };
 }
 
-/** Why a directory above the file may not be used for where it lies, or `null`. */
-function aboveProblem(path: string, uid: number | undefined): string | null {
+/** Why `directory` or one above it may not hold a trusted file, or `null`. The installed `jig` asks the same. */
+export function foldersProblem(
+  directory: string,
+  uid: number | undefined,
+): string | null {
   if (uid === undefined) return null;
-  let at = dirname(realpathSync(path));
+  let at = realpathSync(directory);
   for (;;) {
     const folder = folderOf(at, uid);
     if (typeof folder === "string") return folder;
     // A folder another user can write is one that can rename or refill what
     // lies below it, unless its sticky bit protects the entries inside it.
     if ((folder.mode & 0o022) !== 0 && (folder.mode & 0o1000) === 0)
-      return `has a folder that can be written by its group or by everyone (mode ${(folder.mode & 0o7777).toString(8)}): ${folder.at}`;
+      return `has a folder that can be written by its group or by everyone (mode ${(folder.mode & 0o7777).toString(8)}, which \`chmod go-w\` closes): ${folder.at}`;
     const parent = dirname(at);
     if (parent === at) return null;
     at = parent;
@@ -132,7 +139,7 @@ function openFile(path: string): number {
 function withTrusted<T>(
   what: string,
   path: string,
-  cwd: string,
+  cwd: string | null,
   use: (fd: number) => Trusted<T>,
 ): Trusted<T> {
   if (!isAbsolute(path))
@@ -144,7 +151,7 @@ function withTrusted<T>(
       return refused(`${named} is a symbolic link`);
     const misplaced = placeProblem(path, cwd);
     if (misplaced !== null) return refused(`${named} ${misplaced}`);
-    const above = aboveProblem(path, process.getuid?.());
+    const above = foldersProblem(dirname(path), process.getuid?.());
     if (above !== null) return refused(`${named} ${above}`);
     fd = openFile(path);
     const problem = fileProblem(fstatSync(fd));
@@ -181,7 +188,7 @@ const digestOf = (hash: Hash): string => `sha256:${hash.digest("hex")}`;
 export function trustedDigest(
   what: string,
   path: string,
-  cwd: string,
+  cwd: string | null,
 ): Trusted<string> {
   return withTrusted(what, path, cwd, (fd) => {
     const hash = createHash("sha256");
@@ -198,7 +205,7 @@ export function trustedDigest(
 export function trustedText(
   what: string,
   path: string,
-  cwd: string,
+  cwd: string | null,
 ): Trusted<{ text: string; digest: string }> {
   return withTrusted(what, path, cwd, (fd) => {
     // One byte past the limit is asked for, so a longer file shows as one.

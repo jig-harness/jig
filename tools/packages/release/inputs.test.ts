@@ -133,10 +133,10 @@ describe("a change asks for a version of exactly what holds it", () => {
       ["plugin", "jig", "dispatcher", "hub"],
     ],
     [
-      "the maker of the archives",
+      "the maker of the archives, which `jig` unpacks them with",
       "packages/harness/src/archive.ts",
       ["plugin", "harness", "hub"],
-      without("jig"),
+      without(),
     ],
     [
       "the builder of the packages",

@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import type { LaunchPlace } from "../standalone-harness.ts";
 
@@ -171,7 +171,7 @@ export function signedManifest(
 /** An installation record for the fixture's files. */
 function recordBody(binary: string, manifestPath: string, manifest: string) {
   return {
-    schema: "jig-harness-installation/v1",
+    schema: "jig-harness-installation/v2",
     sequence: 3,
     harness: {
       path: binary,
@@ -179,6 +179,14 @@ function recordBody(binary: string, manifestPath: string, manifest: string) {
       version: "0.1.0",
     },
     manifest: { path: manifestPath, digest: sha256(manifest) },
+    plugin: {
+      path: join(dirname(binary), "plugin"),
+      digest: sha256("a plugin"),
+    },
+    dispatcher: {
+      path: join(dirname(binary), "dispatcher"),
+      digest: sha256("a dispatcher"),
+    },
     trustedKey: TRUSTED.publicKey,
     tools: [
       {

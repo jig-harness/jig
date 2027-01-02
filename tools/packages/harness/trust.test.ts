@@ -45,10 +45,10 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** A new directory under the scratch one. */
+/** A new directory under the scratch one, which only its owner can write whatever this process's file mode mask is. */
 const dir = (name: string): string => {
   const path = join(scratch, name);
-  mkdirSync(path, { recursive: true });
+  mkdirSync(path, { recursive: true, mode: 0o755 });
   return path;
 };
 
@@ -202,10 +202,12 @@ describe("a release manifest", () => {
 
 describe("an installation record", () => {
   const record: InstallationRecord = {
-    schema: "jig-harness-installation/v1",
+    schema: "jig-harness-installation/v2",
     sequence: 3,
     harness: { path: "/opt/jig", digest: digestOf("a"), version: "0.1.0" },
     manifest: { path: "/opt/manifest.json", digest: digestOf("b") },
+    plugin: { path: "/opt/release/plugin", digest: digestOf("d") },
+    dispatcher: { path: "/opt/release/dispatcher", digest: digestOf("e") },
     trustedKey: "AAAA",
     tools: [
       {
@@ -233,7 +235,7 @@ describe("an installation record", () => {
   });
 
   test.each<[string, Outcome<unknown>, string]>([
-    ["an unknown key", read({ extra: 1 }), "installation (an unknown key)"],
+    ["another schema", read({ schema: "other" }), "installation.schema"],
     [
       "a relative program",
       read({ programs: { git: "git" } }),
@@ -266,6 +268,10 @@ describe("an installation record", () => {
     ],
   ])("with %s is refused", (_name, outcome, at) => {
     expect(reasonOf(outcome)).toContain(at);
+  });
+
+  test("passes over what a later release wrote beside its fields", () => {
+    expect(read({ extra: 1 })).toEqual({ ok: true, value: record });
   });
 
   test("reads the dependency directories it names and omits none it was not given", () => {

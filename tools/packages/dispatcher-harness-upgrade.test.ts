@@ -4,7 +4,10 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { incompatibility } from "../../packages/dispatcher/src/host/harness.ts";
+import {
+  type HarnessRelease,
+  incompatibility,
+} from "../../packages/dispatcher/src/host/harness.ts";
 
 const EXPECTED = `sha256:${"a".repeat(64)}`;
 const OTHER = `sha256:${"b".repeat(64)}`;
@@ -20,22 +23,31 @@ const greeting = (harnessDigest: string, supportedWorkflows: string[]) => ({
 });
 const refusal = (payload: object) => ({ kind: "error", payload });
 
-/** Greet a stand-in harness that answers the handshake with `said`. */
-async function greeted(said: object) {
+/** Greet a stand-in harness that answers the handshake with `said`. With `later` another release is in force from its start on, whose harness says that. */
+async function greeted(said: object, later?: object) {
   const directory = mkdtempSync(join(tmpdir(), "jig-harness-upgrade-"));
   try {
-    const program = join(directory, "jig");
-    writeFileSync(
-      program,
-      `#!/bin/sh
+    const releases = [said, later ?? said].map((answer, at) => {
+      const program = join(directory, `jig-${at}`);
+      writeFileSync(
+        program,
+        `#!/bin/sh
 read -r _
-echo '${JSON.stringify({ v: 1, id: "answer", replyTo: "asked", ...said })}'
+echo '${JSON.stringify({ v: 1, id: "answer", replyTo: "asked", ...answer })}'
 while read -r _; do :; done
 `,
-    );
-    chmodSync(program, 0o755);
+      );
+      chmodSync(program, 0o755);
+      return {
+        program,
+        manifestDigest: at === 0 || later === undefined ? EXPECTED : OTHER,
+        packageDigest: EXPECTED,
+      };
+    });
+    let asked = 0;
+    const [first, second] = releases as [HarnessRelease, HarnessRelease];
     return await incompatibility(
-      { program, manifestDigest: EXPECTED, packageDigest: EXPECTED },
+      () => Promise.resolve(asked++ === 0 ? first : second),
       directory,
       "pickup",
     );
@@ -71,6 +83,19 @@ test.each([
     );
   },
 );
+
+test("a harness that another release replaced while it started is asked again, once", async () => {
+  const replaced = refusal({
+    code: "version-incompatible",
+    reason: "the running harness is not the installed one",
+  });
+  expect(
+    await greeted(replaced, greeting(EXPECTED, ["pickup"])),
+  ).toBeUndefined();
+  expect(
+    await greeted(replaced, greeting(EXPECTED, ["ci.repair"])),
+  ).toMatchObject({ reason: expect.stringContaining("pickup") });
+});
 
 test("a harness that fits is not refused", async () => {
   expect(await greeted(greeting(EXPECTED, ["pickup"]))).toBeUndefined();

@@ -15,7 +15,7 @@ const keyOf = ({ scope, name }: Hold) => `${scope}:${name}`;
 export const TOOL_RETRY_MS = 5 * 60_000;
 
 export function openToolHolds(
-  release: string,
+  inForce: () => string,
   storage: { state: string; instance: string } | undefined,
   now: () => number,
   log: (event: string, detail: object) => void,
@@ -23,6 +23,7 @@ export function openToolHolds(
 ) {
   const file =
     storage && join(storage.state, `${storage.instance}.tool-holds.json`);
+  let release = inForce();
   const text = file && readPrivate(file);
   const saved: { release: string; holds: Hold[] } | undefined = text
     ? JSON.parse(text)
@@ -48,6 +49,17 @@ export function openToolHolds(
         ),
       );
     changed();
+  }
+
+  /** What an earlier release could not start says nothing of this one. */
+  function noticeRelease() {
+    const name = inForce();
+    if (name === "" || name === release) return;
+    release = name;
+    if (holds.size === 0) return;
+    holds.clear();
+    installationRetryAt = -Infinity;
+    write();
   }
 
   return {
@@ -89,6 +101,7 @@ export function openToolHolds(
     },
     needsCheck: () => holds.size > 0,
     lookAgain() {
+      noticeRelease();
       const at = now();
       let expired = false;
       for (const [key, hold] of holds) {

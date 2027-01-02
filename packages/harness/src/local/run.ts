@@ -17,6 +17,7 @@ import { FRAME_BYTES } from "../frames.ts";
 import { Inbox, STOPS } from "../inbox.ts";
 import {
   driftedTools,
+  withOwnPlugin,
   type Installed,
   type Place,
   programProblem,
@@ -156,7 +157,8 @@ function toolOf(
         "effect-forbidden",
         `${tool.id} skill runs are refused until a run can be held to the installed plugin`,
       )
-    : (programProblem(tool.program, tool.id) ?? ok(tool));
+    : (programProblem(tool.program, tool.id) ??
+        ok(withOwnPlugin(tool, record)));
 }
 
 /** What the proof reads with: what the operator says of the registries and the person's own credential, for the public API only. */

@@ -32,6 +32,12 @@ import {
 import { pacePreparations } from "./write-pace.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
 import { accountWaitKey, quotaWindows, reportLimit } from "./quotas.ts";
+import {
+  admitted,
+  handOver,
+  reportUnusedPins,
+  stableEntry,
+} from "./release-in-force.ts";
 import { SIGN_IN_VARS, signInFile } from "./runners.ts";
 import { accountUses, followSignIns } from "./sign-in-moves.ts";
 import { openSlots } from "./slot.ts";
@@ -105,13 +111,14 @@ export async function follow(
   file?: string,
 ): Promise<void> {
   checkUnit(log);
+  reportUnusedPins(config, log);
   const signIn = takeSignIn();
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
+  using _alone = await admitted(config, digest, clock);
   const installed = config.installation
-    ? measureInstalled(config, digest)
+    ? measureInstalled(config.installation, digest)
     : undefined;
-  using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
   limitAgents(config.agentLimits, log);
   pacePreparations(config.preparationMiBPerSecond, log);
@@ -250,6 +257,7 @@ function perform(
           "invalid-arguments",
           "Only the unit starts the loop, because it ends what the loop cannot",
         );
+      handOver(config, process.argv[1] ?? "");
       return follow(
         config,
         (hub, time, hostId) => hostEffects(config, hostId, hub, time, log),
@@ -262,7 +270,11 @@ function perform(
       endPauses(config.pauseFile);
       return log("resumed");
     case "unit": {
-      const program = realpathSync(process.argv[1] ?? "");
+      // A release's own folder goes away some upgrades later.
+      const program =
+        config.installation === undefined
+          ? realpathSync(process.argv[1] ?? "")
+          : stableEntry(config.installation);
       const runtime = [process.execPath, "--no-install", "--no-env-file"];
       const command = [...runtime, program, "run", "--config", resolve(file)];
       const signInFile = join(config.state, "agent.env");

@@ -28,9 +28,12 @@ import { GcError } from "./gc-error.ts";
  */
 import { randomUUID } from "node:crypto";
 import {
-  mkdirSync,
-  readdirSync,
+  closeSync,
+  fsyncSync,
   linkSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -343,7 +346,15 @@ function publishWriter(writer: string, fixture = false): boolean {
     const identity = fixture
       ? JSON.stringify({ ...holder, fixturePublisher: randomUUID() })
       : encodeIdentity(holder);
-    writeFileSync(staged, identity, { flag: "wx", mode: 0o600 });
+    // Its bytes come to the disk first: after a power cut, an empty writer
+    // would name nobody and so could never be taken over.
+    const file = openSync(staged, "wx", 0o600);
+    try {
+      writeFileSync(file, identity);
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
     linkSync(staged, writer);
     return true;
   } catch (error) {

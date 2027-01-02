@@ -35,9 +35,8 @@ conditional until their prerequisites and update ownership have been proved.
 The requirements are observable; adoption priority is a maintainer decision,
 not a measured claim that setup friction outweighs discovery.
 
-Today `jig upgrade` installs signed releases of the standalone harness and
-updates no plugin, so "`jig upgrade`" below stands for the agent tools' own
-plugin updates. In [Releases](releases.md#upgrade) it asks the agent tool for
+`jig upgrade` installs a signed release and then asks each agent tool to update
+its own copy of the plugin ([Releases](releases.md#upgrade)). Below it stands for
 that update.
 
 | Order | Channel | Disposition and reason | Pinning and `jig upgrade` |

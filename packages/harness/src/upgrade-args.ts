@@ -10,6 +10,8 @@ export interface UpgradeArguments {
   readonly tools: readonly RequestedTool[];
   readonly bun: string | undefined;
   readonly json: boolean;
+  /** Leaves each agent tool's own copy of the plugin as it is. */
+  readonly keepToolPlugins: boolean;
 }
 
 /**

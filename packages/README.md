@@ -120,9 +120,10 @@ of it is published yet.
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and exits 0 whatever the state; another exit code means that the installed set does not verify. `windows` lists the used share and the reset time of each window that the account reports. `codex`, `claude`, `antigravity` and `opencode` can be asked. A Claude token from `claude setup-token` may not read usage, so its answer is `unknown`. |
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
-| `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
-| `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
-| `jig doctor [--offline] [--json]` | Checks the harness, each tool's program and plugin (including the active copy where the tool can list it), Claude scopes, Bun, the `jig` command, the Codex hook, what a drive's pass can reach (warnings only; opens one connection to `1.1.1.1:443` and sends nothing, `--offline` leaves it out), the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
+| `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it [removes everything](#upgrade-way-back-and-repair) that an install or upgrade wrote: the jobs, the `jig` command, the Codex hook and every installed release. |
+| `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--no-tool-update] [--json]` | [Switches the machine](#upgrade-way-back-and-repair) to a newer release signed by the recorded key: `jig`, its own plugin and the dispatcher together. The key, git, forges, dependency names and tools come from the record. |
+| `jig rollback [--json]` | Returns to the release that the last upgrade kept. |
+| `jig doctor [--offline] [--json]` | Checks the harness, the release's own plugin and dispatcher, each tool's program, whether the release offers what the plugin copy that the tool loads needs, Claude scopes, Bun, the `jig` command, the Codex hook, what a drive's pass can reach (warnings only; opens one connection to `1.1.1.1:443` and sends nothing, `--offline` leaves it out), the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
 | `jig status [--json]` | The daily job's state: where, schedule, next run, last receipt. |
 | `jig receipts gc [<date> or <run id>]` | Lists the collection receipts, or prints one. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -160,8 +161,10 @@ the budget report in `harness/src/budget/`.
 
 `jig skill` keeps its scripts' own exit codes, which each skill's text gives.
 Other commands use the codes below. Exit 1 from `jig doctor` signals a
-failed machine or configuration check. Exit 1 from `jig upgrade` means
-the new set is in force and a machine file still needs to be refreshed.
+failed machine or configuration check. Exit 1 from `jig upgrade` or
+`jig rollback` means one of two things: work waits or the lock is taken, and
+nothing changed; or the other set is in force and a machine file or a tool's
+own plugin still needs attention. `--json` tells them apart.
 
 | Code | Meaning |
 | --- | --- |
@@ -182,17 +185,15 @@ the program's digest and every folder above them before it starts a release's
 own installer
 ([how](../plugin/RECORDS.md#the-standalone-harness-installation)), so a
 program swapped into a downloaded folder never runs. `jig install` checks the
-signature against the public key it is given again, copies the release into
-`~/.jig/harness/<manifest digest>/` and writes the
-[installation record](../GLOSSARY.md#installation-record) last. Its rename
-activates the new set. A failure before that rename leaves the previous record
-in force. A directory sync or cleanup failure after it can leave the new
-record active. A release with a lower sequence number
+signature against the public key it is given again, puts `jig`, the plugin and
+the dispatcher of the release into one read-only folder,
+`~/.jig/harness/<manifest digest>/`, and then
+[switches to it](#upgrade-way-back-and-repair) by one rename of the
+[installation record](../GLOSSARY.md#installation-record). A release with a lower sequence number
 than the installed one is refused, and so is another release with the same
 number, or one signed with another key; installing the same release again
-stages repairs in a separate directory before switching the record. A record that cannot be read is never
-replaced: a person removes it to start over. The last two releases stay on
-disk. [plugin/RECORDS.md](../plugin/RECORDS.md#the-standalone-harness-installation)
+puts a whole copy in a separate folder and switches to that. A record that cannot be read is never
+replaced: a person removes it to start over. [plugin/RECORDS.md](../plugin/RECORDS.md#the-standalone-harness-installation)
 has the form of the record, and
 [the release list](../plugin/RECORDS.md#the-release-list) that of the manifest.
 
@@ -205,14 +206,146 @@ is the one the record names and its signature holds; and the running program
 has the digest the manifest gives for this platform. The program's digest and the
 folders above it are checked again right before the launcher starts it.
 So the harness does not start from the home directory itself, because the
-record is below it. Managed work also needs every installed agent plugin to
-have the digest in the manifest; one that differs refuses the order. The
+record is below it. Managed work uses the plugin in the release's own folder,
+whose digest the manifest gives; one that differs refuses the order. The copy
+that an agent tool keeps serves a person's sessions only, so a marketplace that
+updates it stops no work from a hub. The
 harness never looks a program up on `PATH`: the record names each agent tool,
 git and gh by absolute path. It refuses to start with `NODE_OPTIONS` or any
 variable whose name begins with `BUN_` set to something, because these change
 the program that runs or make it print what it sends, the credential
 included. `BUN_INSTALL` and the names that begin with `BUN_INSTALL_` are a
 shell's ordinary settings and are accepted.
+
+### Upgrade, way back and repair
+
+A machine runs one whole release: `jig`, the plugin it uses for work from a hub
+and the dispatcher, tested together. They change together too. Nothing is
+fetched: a release is a folder on this machine.
+
+```sh
+jig upgrade --release <folder of the newer release>
+jig rollback
+```
+
+**What an upgrade does.**
+
+1. It checks the release: the signature with the recorded key, a higher number,
+   and the digest of every file. A changed file or an unknown key refuses the
+   release.
+2. It puts the release into a folder of its own, beside the one in force.
+3. It asks the installed dispatcher what waits, when the release brings another
+   dispatcher (next paragraph).
+4. It writes `upgrade.json`: which release is kept and until when the check may
+   take, which is 30 minutes.
+5. It renames the installation record into place. That is the switch: before it
+   the earlier release is in force, after it the new one.
+6. The new `jig` checks the whole set. When that fails, or is not done within
+   the 30 minutes, the kept release comes back.
+7. It refreshes the collection job, the agent clients' job, the `jig` command,
+   the dispatcher's entry and the Codex hook, and asks Claude Code and Codex to
+   update their own copy of the plugin. `--no-tool-update` leaves those copies
+   alone. A tool that has no copy gets none.
+
+Each step is on the disk before the next one starts. Until the switch nothing
+that is in force has changed.
+
+**What stops it.** Another release's dispatcher may read the journal of effects
+differently. So when the two dispatchers differ, neither an upgrade nor a way
+back starts while the installed one runs or while work waits in its journal: an
+attempt, an effect without its outcome, a result that waits for an approval, or
+an answer that no publication took over. The command changes nothing and lists
+each of them. For a dispatcher that runs it names the command that stops it and
+the one that starts the new one. Releases with the same dispatcher switch
+while it runs, and its next agent starts with the new `jig`.
+
+An upgrade also stops before anything changes when the installed release is not
+as it was installed, because it could not return if the new one failed. The same
+release again, `jig upgrade --release <its folder>`, makes it whole first.
+
+If the installed dispatcher is damaged, nobody can say what waits, so nothing
+switches. Install the same release again, `jig upgrade --release <folder of the
+installed release>`, which makes it whole. Without that folder, move the
+dispatcher's state folder aside: what waited there is then not published.
+
+**What a program reads.** The command never reads standard input. `--json`
+prints one object:
+
+| Field | What it says |
+| --- | --- |
+| `outcome` | `done` or `failed`. |
+| `failed` | `before-switch`: nothing changed. `after-switch`: the record had been switched. |
+| `inForce` | After a failure: `before` when a start uses the earlier release, `new` when that one could not come back. |
+| `waiting` | What waits: the dispatcher, its kind and what it is. |
+| `harness` | The version and the number, `before` and `after`. |
+| `jobs`, `toolUpdates` | What became of each machine file, and of each agent tool's own copy. |
+
+**The way back.** `jig rollback` returns to the one release that the last
+upgrade kept, by the same steps. It is the only command that installs a lower
+number. Afterwards nothing is kept, and the next upgrade may bring the release
+that was left. Agent tools keep the copy of the plugin they have: when the
+earlier release lacks an operation that it needs, its skills stop and name the
+one command to run.
+
+**Repair.** A cut in the power or a killed command leaves `upgrade.json`. The
+next `jig` command finishes the change or takes it back, and so does the
+dispatcher when it starts and before it starts an agent, whichever comes first.
+The kept release's own program makes the repair, because it is known to work.
+Before the switch
+the change is taken back. After it the new release is checked; if the check
+fails, or the 30 minutes have passed, the kept release returns. A clock that
+was set back counts as past the deadline, and so does the time a machine slept:
+the release that is known to work wins. An upgrade that nothing cut off counts
+its own time, whatever the clock does. A release that failed goes away with its
+folder. A first install that was cut off is repaired by running it again. A
+repair that the older `jig` cannot read is left alone, with a message that says
+so. A repair does not ask the agent tools to update their own copies: it says
+so, and the next `jig upgrade` asks them.
+
+**When neither release is whole.** The kept release may have been damaged while
+the change was under way. Then a new release that passes its check stays, also
+after the deadline. When it does not pass either, nothing starts, and each
+refusal says so. Put a whole release in force with the `jig` that
+`installation.json` names under `harness`: `<that path> upgrade --release
+<folder>`, with the folder of the kept release, the same release or a later one.
+When that `jig` does not run, use `jig install` from the release's folder, with
+the options of the first install. The machine files and the work that waits are
+treated as in any upgrade.
+
+**Two at a time.** One lock admits one install, upgrade or way back. It belongs
+to its process and ends with it, so none is ever left behind, and a process
+that later gets the same number does not hold it. A link in the place of
+`install.lock` is refused. A dispatcher that starts while another one is being
+put in force waits for up to two minutes, so none begins work that the upgrade
+did not see; `start.lock` is what it waits for. A program that started at the
+moment of a switch may say that it is not the installed one; start it again.
+The dispatcher does so itself.
+
+**Who may write there.** An install, an upgrade and every start refuse when
+`~/.jig/harness`, a folder above it or a file of a release belongs to another
+user, or can be written by its group or by everyone. The message names the
+folder; `chmod go-w <folder>` closes it. A folder above may be a link, and is
+then held to the same rules where it leads.
+
+**What runs on.** A release's folder stays while a process runs from it,
+however many upgrades pass. `jig gc --collect` and each upgrade remove the
+folders that nothing uses, never the one in force nor the kept one. They also
+remove what a killed install left unfinished.
+
+**The dispatcher.** Its configuration names the installation record
+(`installation`), and then needs no change after an upgrade
+([how](hub/README.md#run-work-on-a-host)). The unit starts
+`~/.jig/harness/dispatcher.js`, which starts the dispatcher of the release in
+force.
+
+**Removal.** `jig uninstall --machine --yes` removes what an install or an
+upgrade wrote. It refuses while anything runs from a release. It first takes
+the installation out of force, so that nothing starts any more, and removes the
+files last. Cut off after that, no `jig` command starts; run
+`~/.jig/harness/<release>/jig uninstall --machine --yes` to remove the rest, or
+install again. The command prints that line before it begins. A file that an
+operator wrote, such as `registries.json`, stays and is named, and so does the
+dispatcher's state folder, which holds its enrollment and its journal.
 
 ### A work order
 

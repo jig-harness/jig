@@ -1570,10 +1570,10 @@ For each host, after the Hub's administrator has reserved its step:
    exactly the `packages` to install, and `expiresAtMs`. When the reservation
    runs out first, or you stop the command, the host goes on as before. A result
    that waits for an approval is work too: approve it or stop it first.
-2. Install those packages as always: the harness and its plugins with
-   `jig install --release`, and the dispatcher by replacing its directory. Put
-   the new digests into the configuration.
-3. Restart the dispatcher. It says what it now runs, and the event
+2. Stop the dispatcher, then install those packages with
+   `jig upgrade --release <folder>`. It brings `jig`, its plugin and the
+   dispatcher together, and the configuration stays as it is.
+3. Start the dispatcher again. It says what it now runs, and the event
    `packages-reported` shows the step that the host stands at.
 4. `main.js resume --config host.json`.
 
@@ -1621,11 +1621,7 @@ names another one as `state`. Name every program by its absolute path:
 ```json
 {
   "instance": "hub",
-  "harness": {
-    "program": "<harness.path of the installation record>",
-    "manifestDigest": "sha256:<the installed release's manifest>",
-    "packageDigest": "sha256:<the installed harness program>"
-  },
+  "installation": "/home/jig/.jig/harness/installation.json",
   "repositories": { "acme/app": "/srv/jig/clones/app" },
   "execution": {
     "model": "claude-opus-5-5",
@@ -1648,8 +1644,24 @@ A model name that begins with `gpt-` runs on Codex: start with `gpt-6.2-sol` at
 [a Codex sign-in of the hub's own](../README.md#the-agents-isolation), whose
 directory the dispatcher's environment names as `CODEX_HOME`.
 
-The program path and the two digests are in the harness's installation record,
-`~/.jig/harness/installation.json`. Each repository
+`installation` names the harness's installation record. At each start of an
+agent the dispatcher reads from it which `jig` is in force, and checks the
+signature of its release and its digest. So an
+[upgrade or a way back](../README.md#upgrade-way-back-and-repair) needs no change
+here. A configuration may also hold `harness` with `program`, `manifestDigest`
+and `packageDigest`: beside `installation` they are not used, which the dispatcher says in its log
+when it starts (`harness-pins-unused`). Without `installation` they pin one
+program, which you then change by hand at every upgrade.
+
+With `installation`, write the unit with the installed dispatcher and start it
+by the path that stays the same:
+`bun ~/.jig/harness/dispatcher.js unit --config host.json`. A dispatcher that
+was started from another folder hands over to the installed one. One that keeps
+running while the release changes, because both have the same dispatcher, writes
+`harness-changed` to its log and starts the next agent with the new `jig`. It
+tells the Hub its packages at its next start.
+
+Each repository
 names a clone that nobody else works in, whose `origin` is the repository on
 its forge. `state` must be the directory the host was enrolled with.
 

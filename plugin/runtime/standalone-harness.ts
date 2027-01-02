@@ -39,7 +39,6 @@
  * The options before the file keep the working directory's `.env` and
  * `bunfig.toml` from running code in the launcher itself.
  */
-import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   attempt,
@@ -57,6 +56,7 @@ import {
   OPERATION,
   recordPath,
   type ReleaseFolder,
+  type StartFailure,
   verifyHarness,
   verifyRelease,
 } from "./standalone-harness-release.ts";
@@ -65,8 +65,8 @@ import {
   handshake,
   harnessEnvironment,
   invoke,
-  type StartFailure,
 } from "./standalone-harness-session.ts";
+import { settleUpgrade } from "./standalone-harness-upgrade.ts";
 
 /** The hub protocol's codes a start can end with, and this command's exit for each. */
 const EXIT = {
@@ -102,27 +102,6 @@ export interface LaunchPlace {
   handshakeMs?: number;
 }
 
-/** Bind skill scripts to the verified plugin when the launcher can identify it. */
-function bindSkillPlugin(
-  args: readonly string[],
-  root: string | undefined,
-  env: NodeJS.ProcessEnv,
-  installedCommand: boolean,
-): Outcome<undefined, "version-incompatible"> {
-  if (args[0] !== "skill") return ok(undefined);
-  if (root !== undefined) {
-    env[SKILL_PLUGIN_ROOT] = root;
-    return ok(undefined);
-  }
-  const skill = args[1] === "--cwd" ? args[3] : args[1];
-  return skill === "audit" && !installedCommand
-    ? failed(
-        "version-incompatible",
-        "install the harness for this plugin before running its audit",
-      )
-    : ok(undefined);
-}
-
 /** Checks the harness, asks it to confirm itself and runs it: its exit code, or why it was not run. */
 export async function launch(
   request: LaunchRequest,
@@ -153,18 +132,14 @@ export async function launch(
         isRepairGiven: true,
       },
     };
+  const settled = settleUpgrade(recordPath(place.env), session.env, place.cwd);
+  if (!settled.ok) return settled;
   const harness = verifyHarness(named, required, place.env, place.cwd);
   if (!harness.ok) return harness;
-  const installedCommand =
-    dirname(dirname(dirname(import.meta.dir))) ===
-    join(dirname(recordPath(place.env)), "launcher");
-  const plugin = bindSkillPlugin(
-    args,
-    harness.value.pluginRoot,
-    session.env,
-    installedCommand,
-  );
-  if (!plugin.ok) return plugin;
+  // A copy of the plugin that the record does not name, as after an agent tool
+  // updated it into another folder, has its scripts from jig's own.
+  if (args[0] === "skill" && harness.value.pluginRoot !== undefined)
+    session.env[SKILL_PLUGIN_ROOT] = harness.value.pluginRoot;
   const ready = await handshake(harness.value, session);
   if (!ready.ok) return ready;
   return ready.value === true

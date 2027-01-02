@@ -52,6 +52,7 @@ test.skipIf(process.platform !== "linux").each([
       const agy = {
         record: {
           forges: [],
+          plugin: { path: pluginRoot, digest: digestOf("") },
           tools: [
             {
               id: "antigravity",

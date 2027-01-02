@@ -16,6 +16,8 @@ import { type AccountRefusal, accountWaits } from "./account-waits.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer } from "./harness.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { homeOf } from "./harness.ts";
+import { harnessInForce, releaseName } from "./release-in-force.ts";
 import {
   accountDigest,
   accountWaitKey,
@@ -203,7 +205,7 @@ function observedLook(seen: Look, startedAtMs: number): Look {
 }
 
 export interface RunnersOptions {
-  readonly config: Pick<HostConfig, "harness" | "runners"> &
+  readonly config: Pick<HostConfig, "harness" | "installation" | "runners"> &
     Partial<Pick<HostConfig, "state" | "instance">>;
   /** The sign-in the unit holds for Claude Code. */
   readonly unitSignIn: Env;
@@ -248,7 +250,7 @@ export function openRunners(options: RunnersOptions) {
   });
   const skips = new Map<string, Skip & { readonly stamp?: string }>();
   const tools = openToolHolds(
-    config.harness.manifestDigest,
+    () => releaseName(config),
     storage,
     () => clock.now(),
     log,
@@ -516,11 +518,16 @@ export function openRunners(options: RunnersOptions) {
       return undefined;
     }
     try {
-      const { program } = config.harness;
+      const harness = await harnessInForce(config);
       const startedAtMs = clock.now();
-      const limits = { cwd, signal, timeoutMs: LOOK_MS, env };
+      const limits = {
+        cwd,
+        signal,
+        timeoutMs: LOOK_MS,
+        env: { ...env, ...homeOf(harness) },
+      };
       const said: unknown = JSON.parse(
-        await runTool(program, ["limits", runner.kind], limits),
+        await runTool(harness.program, ["limits", runner.kind], limits),
       );
       if (isLook(said)) {
         limitsFailures.delete(runner);

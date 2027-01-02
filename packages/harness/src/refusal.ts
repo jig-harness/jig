@@ -32,12 +32,27 @@ export interface Refusal {
   /** A tool whose failure blocks the tested installation as a whole. */
   readonly installationTool?: string;
   readonly malformedHandIn?: true;
+  /** Of an upgrade or a way back that failed after the switch: which set is in force now. */
+  readonly afterSwitch?: "new-set" | "kept-set";
+  /** Of a change that was cut off: neither of its two sets can be in force, so only a whole release, installed again, ends it. */
+  readonly neitherSet?: true;
+  /** What a switch to another dispatcher waits for. */
+  readonly waiting?: readonly WaitingWork[];
   /** True when the refusal was specifically a patch that did not apply to the starting commit. */
   readonly patchInvalid?: true;
   /** Authority proof found a target managed by a hub. */
   readonly managedTarget?: true;
   /** Of a reached limit: when it starts again, or undefined inside when nobody said. */
   readonly limit?: { readonly resetsAtMs: number | undefined };
+}
+
+/** One piece of work that only the installed dispatcher is known to read. */
+export interface WaitingWork {
+  /** What the dispatcher's state folder and instance are. */
+  readonly dispatcher: string;
+  /** Which kind of record waits: `attempt`, `effect`, `result`, `answer` or `running`. */
+  readonly kind: string;
+  readonly detail: string;
 }
 
 /** What a step that may refuse returns. */

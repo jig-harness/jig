@@ -25,6 +25,8 @@ export type Fields = Readonly<Record<string, unknown>>;
 export type ClosedReader<T> = Reader<T> & {
   readonly fields: Shape;
   readonly optional: readonly string[];
+  /** It passes over a key it does not know. */
+  readonly isOpen: boolean;
 };
 /** A list's reader, with the reader of its entries. */
 export type ListReader<T> = Reader<readonly T[]> & {
@@ -123,6 +125,7 @@ function keyed<R extends Shape, O extends Shape>(
   return Object.assign(reader, {
     fields: known,
     optional: Object.keys(optional ?? {}),
+    isOpen: unknown === "left out",
   });
 }
 
@@ -143,7 +146,7 @@ export const open = <
 >(
   required: R,
   optional?: O,
-): Reader<Values<R> & Partial<Values<O>>> =>
+): ClosedReader<Values<R> & Partial<Values<O>>> =>
   keyed(required, optional, "left out");
 
 /** The JSON in `body` read by `reader`; `at` names the document in the answer. */

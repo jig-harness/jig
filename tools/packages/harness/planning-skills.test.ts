@@ -723,8 +723,6 @@ docs: {root: docs}
   });
 
   test("the audit reads the skills and lenses a configuration names from the installed plugin", async () => {
-    const skill = "skills/fix-ci/SKILL.md";
-    cpSync(join(ROOT, "plugin", skill), join(suite.pluginRoot, skill));
     const m = machine(`gates: {command: make check}
 ci: {repair_skill: "jig:fix-ci"}
 review: {lenses: {off: [jig.swallowed-failure]}}
@@ -782,7 +780,9 @@ do_item: {guidance: [{labels: [a], skills: ["jig:no-such-skill"]}]}
     const record = readFileSync(own, "utf8");
     writeFileSync(
       own,
-      record.replaceAll(suite.pluginRoot, join(m.root, "gone")),
+      record
+        .replaceAll(suite.pluginRoot, join(m.root, "gone"))
+        .replace(JSON.parse(record).plugin.path, join(m.root, "gone")),
     );
     expect(await report({})).toEqual({
       code: 1,

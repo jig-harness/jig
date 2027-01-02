@@ -1,91 +1,42 @@
 // Scope: which packages this host runs, as the dispatcher reports them during
-// a rolling upgrade. The dispatcher measures its own program and the harness.
-// The harness itself checks each plugin against its release before every order.
-import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+// a rolling upgrade. The dispatcher measures its own program. The rest is what
+// the installation record names, held to the signed list of that release.
 import { join } from "node:path";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import type { InstalledPackages } from "@jig/protocol/rolling-upgrade-host";
+import {
+  installedProgram,
+  installedRelease,
+} from "../../../../plugin/runtime/standalone-harness-release.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { HostConfig } from "./config.ts";
 
-const wrong = (what: string, cause?: unknown) =>
-  new EnrollmentFailure("invalid-arguments", what, cause);
+const wrong = (what: string) =>
+  new EnrollmentFailure("invalid-arguments", what);
 
-function bytesOf(path: string, what: string): Buffer {
-  try {
-    return readFileSync(path);
-  } catch (error) {
-    throw wrong(`${what} at ${path} cannot be read`, error);
-  }
-}
-
-const digestOf = (bytes: Buffer): string =>
-  `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-
-function measured(path: string, expected: string, what: string): Buffer {
-  const bytes = bytesOf(path, what);
-  if (digestOf(bytes) !== expected)
-    throw wrong(`${what} at ${path} is not the one the configuration names`);
-  return bytes;
-}
-
-interface Installation {
-  readonly harness: { readonly path: string };
-  readonly manifest: { readonly path: string };
-  readonly tools: readonly { readonly id: string }[];
-}
-interface Release {
-  readonly manifest: {
-    readonly parts: {
-      readonly plugin: {
-        readonly tools: readonly string[];
-        readonly tree: string;
-      };
-    };
-  };
-}
-
-/** What the harness's installation record names, measured against the digests
- * that this configuration expects. `dispatcher` is the digest this program
- * measured of itself. */
+/** What the installation record names, once every file of it was checked.
+ * `dispatcher` is the digest this program measured of itself. */
 export function measureInstalled(
-  { harness, installation = "" }: Pick<HostConfig, "harness" | "installation">,
+  installation: string,
   dispatcher: string,
 ): InstalledPackages {
-  const read = (bytes: Buffer): unknown => JSON.parse(bytes.toString("utf8"));
-  try {
-    // The harness wrote and checks both files, so only their bytes are checked.
-    const record = read(
-      bytesOf(installation, "The installation record"),
-    ) as Installation;
-    measured(record.harness.path, harness.packageDigest, "The harness");
-    const { manifest } = read(
-      measured(
-        record.manifest.path,
-        harness.manifestDigest,
-        "The harness's release manifest",
-      ),
-    ) as Release;
-    // A release has one plugin, tested with each tool it names.
-    const { plugin } = manifest.parts;
-    const plugins = record.tools.map(({ id }) => {
-      if (!plugin.tools.includes(id))
-        throw wrong(`The harness's release lists no plugin for ${id}`);
-      return [id, plugin.tree] as const;
-    });
-    return {
-      platform: `${process.platform}-${process.arch}`,
-      dispatcher: `sha256:${dispatcher}`,
-      // One release of the harness has a build for each platform. Its manifest
-      // names all of them, so the same release has one digest everywhere.
-      harness: harness.manifestDigest,
-      plugins: Object.fromEntries(plugins),
-    };
-  } catch (error) {
-    if (error instanceof EnrollmentFailure) throw error;
-    throw wrong("The installation record cannot be read", error);
-  }
+  const installed = installedRelease(installation, null);
+  if (!installed.ok) throw wrong(installed.failure.reason);
+  const program = installedProgram(installed.value, null);
+  if (!program.ok) throw wrong(program.failure.reason);
+  const { record, list } = installed.value;
+  const { tools, tree } = list.parts.plugin;
+  const unlisted = record.tools.find(({ id }) => !tools.includes(id));
+  if (unlisted)
+    throw wrong(`The installed release has no plugin for ${unlisted.id}`);
+  return {
+    platform: `${process.platform}-${process.arch}`,
+    dispatcher: `sha256:${dispatcher}`,
+    // One release of the harness has a build for each platform. Its manifest
+    // names all of them, so the same release has one digest everywhere.
+    harness: record.manifest.digest,
+    plugins: Object.fromEntries(record.tools.map(({ id }) => [id, tree])),
+  };
 }
 
 /** What the process that serves this host now reported. */

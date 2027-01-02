@@ -37,6 +37,8 @@ import {
   EXIT,
   exitCodeOf,
   guidance,
+  ok,
+  type Outcome,
   type Refusal,
   refuse,
 } from "./refusal.ts";
@@ -51,7 +53,14 @@ import { cwdGitCommonDir, isCommitSha } from "./patch-check.ts";
 import { handInPatchProblem, readHandIn } from "./proposal.ts";
 import type { OrderName } from "./protocol.ts";
 import { stdio } from "./session.ts";
+import { CHECK_COMMAND, FINISH_COMMAND } from "./switch/command-names.ts";
+import {
+  checkReleaseCommand,
+  finishUpgradeCommand,
+  repairFirst,
+} from "./switch/commands.ts";
 import { outliveReaders } from "./stdout.ts";
+import type { Caller } from "./trusted-file.ts";
 
 const USAGE = "usage: jig verify [--managed]";
 
@@ -84,6 +93,9 @@ function installPlace(): InstallPlace {
   return { home: jigHome(process.env.JIG_HOME), caller, running };
 }
 
+/** The caller of a command that jig, its launcher or the dispatcher starts by its path. */
+const internal = (caller: Caller): Caller => ({ ...caller, isInternal: true });
+
 async function installCommand(args: readonly string[]): Promise<number> {
   if (process.env[MANAGED_MARK] !== undefined)
     return refused(
@@ -99,15 +111,16 @@ async function installCommand(args: readonly string[]): Promise<number> {
     const free = checkCommandPath(at.home);
     if (!free.ok) return refused(free);
   }
-  const { publishInstallation, printResults, refreshThroughInstalled } =
-    await machineFiles();
-  const record = await publishInstallation(request.value, at);
-  if (!record.ok) return refused(record);
-  const { harness, sequence } = record.value;
-  print(`jig: installed harness ${harness.version}, release ${sequence}`);
-  print(harness.path);
-  // The machine files name this release's program, which a later install prunes.
-  printResults(await refreshThroughInstalled(record.value, request.value.bun));
+  const { install } = await import("./install.ts");
+  const installed = await install(request.value, at);
+  if (!installed.ok) return refused(installed);
+  const { record, jobs } = installed.value;
+  print(
+    `jig: installed harness ${record.harness.version}, release ${record.sequence}`,
+  );
+  print(record.harness.path);
+  const { printResults } = await machineFiles();
+  printResults(jobs);
   return EXIT.done;
 }
 
@@ -129,7 +142,8 @@ async function refreshCommand(args: readonly string[]): Promise<number> {
         `usage: jig ${REFRESH_COMMAND} <revision> [--bun <path>]`,
       ),
     );
-  const at = place();
+  const here = place();
+  const at = { ...here, caller: internal(here.caller) };
   const installed = readInstalled(at);
   if (!installed.ok) return refused(installed);
   const [drift] = driftedTools(installed.value);
@@ -143,7 +157,6 @@ async function refreshCommand(args: readonly string[]): Promise<number> {
   const results = await refreshMachineFiles({
     home: installPlace().home,
     record,
-    manifest: installed.value.manifest,
     bun,
     stillCurrent: () => stillRecordedRevision(at, revision),
   });
@@ -387,6 +400,15 @@ const COMMANDS: Readonly<
   budget: (args) => runHostCommand("budget", args),
   // Internal: what an install or an upgrade has the program it installed do.
   [REFRESH_COMMAND]: refreshCommand,
+  // Internal: what a change of sets has the new set do, and a cut-off one the kept set.
+  [CHECK_COMMAND]: (args) => {
+    const at = place();
+    return checkReleaseCommand(args, { ...at, caller: internal(at.caller) });
+  },
+  [FINISH_COMMAND]: (args) => {
+    const at = installPlace();
+    return finishUpgradeCommand(args, { ...at, caller: internal(at.caller) });
+  },
   install: installCommand,
   verify: verifyCommand,
   version: (args) => versionCommand("version", args),
@@ -396,6 +418,36 @@ const COMMANDS: Readonly<
   "merge-isolation-probe": mergeProbe,
   [MERGE_ISOLATION_INSIDE]: mergeProbeInside,
 };
+
+/** The commands that a change of sets starts itself, those that run inside an agent's isolation or beside it, and the one that removes an installation nothing can repair. */
+const DURING_A_CHANGE: readonly string[] = [
+  CHECK_COMMAND,
+  FINISH_COMMAND,
+  REFRESH_COMMAND,
+  ISOLATED_COMMAND,
+  GUARD_COMMAND,
+  MERGE_ISOLATION_INSIDE,
+  "check-handin",
+  "probe-places",
+  "protocol-steps",
+  "version",
+  "uninstall",
+];
+
+/** These settle it once more themselves and answer in their own form, and an install or an upgrade can end a change that nothing else can. */
+const CHANGES: readonly string[] = ["install", "upgrade", "rollback"];
+
+/** Settles a change that was cut off, unless the command does without or an agent asks. */
+async function repairedFor(name: string): Promise<Outcome<void>> {
+  if (DURING_A_CHANGE.includes(name) || process.env[MANAGED_MARK] !== undefined)
+    return ok(undefined);
+  const repaired = await repairFirst(installPlace());
+  return CHANGES.includes(name) ? ok(undefined) : repaired;
+}
+
+/** `stdio` takes nothing but a question for its help. */
+const isMisusedStdio = (args: readonly string[]): boolean =>
+  args[0] === "stdio" && args.length > 1 && !asksForHelp(args);
 
 async function main(args: readonly string[]): Promise<number> {
   outliveReaders();
@@ -409,8 +461,10 @@ async function main(args: readonly string[]): Promise<number> {
     );
   const [name, ...rest] = args;
   if (name === undefined) return identity();
-  if (name === "stdio" && rest.length > 0 && !asksForHelp(args))
+  if (isMisusedStdio(args))
     return refused(refuse("invalid-request", "usage: jig stdio"));
+  const repaired = await repairedFor(name);
+  if (!repaired.ok) return refused(repaired);
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   if (command !== undefined && !asksForHelp(args)) return command(rest);
   // Help, completion, an unknown command and the verbs that manage the installation.

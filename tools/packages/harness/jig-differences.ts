@@ -51,16 +51,16 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
       ],
     },
     reason:
-      "uninstall takes no component or repository: it removes the gc job, the command and the hook of this machine",
+      "uninstall takes no component or repository: it removes the installed harness and what it wrote on this machine",
   },
   {
     edit: {
       line: [
         "       jig upgrade ",
-        "       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version",
+        "       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update]\n       jig rollback [--json]\n       jig verify\n       jig version",
       ],
     },
-    reason: `${LIFECYCLE}; verify and version are the harness's own commands, listed beside the verbs`,
+    reason: `${LIFECYCLE}; rollback, verify and version are the harness's own commands, listed beside the verbs`,
   },
   {
     edit: {
@@ -95,10 +95,10 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "  upgrade ",
-        "  upgrade                     Install the signed successor of the installed release.\n  verify                      Check the installed set again; --managed also checks that managed work may start.\n  version                     Print the harness's version and source commit, as jig --version does.",
+        "  upgrade                     Install the signed successor of the installed release.\n  rollback                    Return to the release the last upgrade kept.\n  verify                      Check the installed set again; --managed also checks that managed work may start.\n  version                     Print the harness's version and source commit, as jig --version does.",
       ],
     },
-    reason: `${LIFECYCLE}; verify and version are the harness's own commands, listed beside the verbs`,
+    reason: `${LIFECYCLE}; rollback, verify and version are the harness's own commands, listed beside the verbs`,
   },
   {
     edit: {
@@ -142,7 +142,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       text: [
         "Checks Bun's version, that claude and codex resolve outside every git checkout, the plugin in each harness and the channel it follows, Claude Code's project- and local-scope installs of it (Claude Code loads the user-scope copy where both exist; one older than that copy, or whose directory is gone, fails), the jig command's launcher copy, each component's machine file, launcher copy, programs and last run, and the repository's configuration fit (offline). Each failure names the command that fixes it; exits 1 when any check fails.",
-        "Checks that the installed harness, its record and its signed manifest verify; each recorded agent tool's program, its plugin tree, and that the tool loads that very copy; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; what a drive's pass can reach from here, which only warns and opens one connection to 1.1.1.1:443, sending nothing (--offline leaves it out); each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.",
+        "Checks that the installed harness, its record and its signed manifest verify; the release's own plugin and dispatcher; each recorded agent tool's program, and that the release offers what the copy of the plugin it loads needs; Claude Code's project- and local-scope installs of the plugin; the jig command's Bun and launcher copy; what a drive's pass can reach from here, which only warns and opens one connection to 1.1.1.1:443, sending nothing (--offline leaves it out); each component's machine file, programs and last run; and the repository's configuration fit (offline). Each failure names what fixes it; exits 4 when the installed set is not the tested one, 1 when any other check fails.",
       ],
     },
     reason:
@@ -178,7 +178,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "Usage: jig upgrade ",
-        "Usage: jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]",
+        "Usage: jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update]",
       ],
     },
     reason: LIFECYCLE,
@@ -187,10 +187,10 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       text: [
         "Updates the plugin in Claude Code and Codex, whichever is on PATH, to the newest release of the channel each follows, and installs it where it is missing (following stable unless --channel says otherwise). Then the installed plugin copy refreshes each installed job's launcher copy and job, and the jig command, so a launcher change in the new release reaches them; what the install recorded (environment, schedule, programs) stays. Every command that changes state is printed before it runs.",
-        "Installs the signed successor release folder over the installed one. The installed set must verify first; the signing key, git, gh, forges and tools come from its record. Every plugin tree must be the one the successor's manifest tests, or nothing changes and the exit is 4. Then the gc job, the jig command and the Codex hook are refreshed.",
+        "Switches from the installed release to its signed successor in one step: jig, its own plugin for work from a hub, and the dispatcher. The installed set must verify first; the signing key, git, gh, forges and tools come from its record. When the release brings another dispatcher and work waits in the journal of the installed one, nothing changes and what waits is listed. The new set checks itself after the switch, and the earlier one returns when that fails. Then the gc job, the jig command and the Codex hook are refreshed, and each agent tool is asked to update its own copy of the plugin. It reads nothing from standard input.",
       ],
     },
-    reason: `${LIFECYCLE}: a marketplace channel never carries the tested plugin digest, so an upgrade takes the successor release folder and the recorded key; it updates no plugin, so Claude Code's project- and local-scope installs are no longer refreshed or removed either: doctor names each stale one`,
+    reason: `${LIFECYCLE}: a marketplace channel never carries the tested plugin digest, so an upgrade takes the successor release folder and the recorded key; each tool updates only the copy of its user scope, so doctor names each stale project- or local-scope install`,
   },
   {
     edit: {
@@ -224,7 +224,16 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       text: [
         "Print what became of each harness and job as JSON; progress goes to standard error.",
-        "Print what became of the harness, each tool and each machine file as JSON; progress goes to standard error.",
+        "Print what became of the harness, each tool and each machine file as JSON, or whether a failure came before the switch or after it; progress goes to standard error.",
+      ],
+    },
+    reason: LIFECYCLE,
+  },
+  {
+    edit: {
+      line: [
+        "  --json                      Print what became of",
+        "  --json                      Print what became of the harness, each tool and each machine file as JSON, or whether a failure came before the switch or after it; progress goes to standard error.\n  --no-tool-update            Leave each agent tool's own copy of the plugin as it is. Without it, each tool is asked to update its copy at the end.",
       ],
     },
     reason: LIFECYCLE,
@@ -257,11 +266,11 @@ export const REPLACED_HELP: Readonly<
       "install records the signed harness and the tested plugin copies; `jig gc install` schedules collection, `--bun` writes the command, and `--repo`, `--no-upgrade`, `--env`, `--yes` and the component operands are retired",
   },
   uninstall: {
-    help: "Remove what install wrote.\nUsage: jig uninstall [--machine] [--yes]\n\nWith --machine, previews removing (and with --yes as well, removes) the gc job and its entries, the jig command with its launcher copies, and the Codex hook. The installed harness folder stays.\n\n  --machine                   Remove the gc job and its entries, the jig command with its launcher copies, and the Codex hook.\n  --yes                       Make the change the preview shows. Without it, only the preview.\n\n",
+    help: "Remove what install wrote.\nUsage: jig uninstall [--machine] [--yes]\n\nWith --machine, previews removing (and with --yes as well, removes) the scheduled jobs and their entries, the jig command, the Codex hook, and the installed harness with every release. It stops while a program still runs from a release.\n\n  --machine                   Remove the scheduled jobs and their entries, the jig command, the Codex hook, and the installed harness with every release.\n  --yes                       Make the change the preview shows. Without it, only the preview.\n\n",
     refusal: {
       stdout: "",
       stderr:
-        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version\n       jig doctor [--offline] [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update]\n       jig rollback [--json]\n       jig verify\n       jig version\n       jig doctor [--offline] [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
     },
     reason:
       "uninstall acts on the machine only; `jig gc install --uninstall --repo PATH --yes` removes one repository from collection",

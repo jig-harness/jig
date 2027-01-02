@@ -42,14 +42,13 @@ export async function verifyLaunch(
       checkpoint,
     );
     if (!("ok" in checkout) || !checkout.ok) return checkout;
-    const { manifest } = installed;
     const { tool } = prepared;
     return ok({
       binding: checkout.value.binding,
       confirm: (at?: Checkpoint): Ending | undefined => {
         try {
           checkPoint(at);
-          const drift = toolSetDrift(manifest, tool, at);
+          const drift = toolSetDrift(installed, tool, at);
           if (drift !== undefined) return drift;
           return checkout.value.confirm(at);
         } catch (error) {

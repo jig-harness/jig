@@ -31,6 +31,7 @@ import {
   homeEnv,
   installInto,
   newHome,
+  releaseWith,
   type Suite,
 } from "./harness/suite.ts";
 import {
@@ -108,13 +109,14 @@ function scriptedFeed() {
   };
 }
 
-/** The loop's program as one bundle, whose digest the Hub admits. */
-async function buildProgram(directory: string) {
+/** The loop's program as one bundle, whose digest the Hub admits. `mark` makes it another one. */
+async function buildProgram(directory: string, mark = "") {
   const built = await Bun.build({
-    entrypoints: [join(import.meta.dir, "dispatcher-host-program.ts")],
+    entrypoints: [join(import.meta.dir, "dispatcher-released-program.ts")],
     outdir: directory,
     naming: "main.js",
     target: "bun",
+    banner: `// ${mark}`,
   });
   assert(built.success, built.logs.join("\n"));
   writeFileSync(join(directory, "package.json"), '{"type":"module"}');
@@ -224,23 +226,51 @@ function programScratchRoot(): string | undefined {
   }
 }
 
-const installs = new WeakMap<Suite, Promise<Home>>();
+/** A release of the suite's whose dispatcher is the loop's program. */
+export async function releaseWithLoop(
+  suite: Suite,
+  name: string,
+  sequence: number,
+) {
+  const program = join(suite.scratch, "dispatchers", name);
+  await buildProgram(program, name);
+  return {
+    program,
+    digest: measureProgram(program),
+    release: releaseWith(
+      suite,
+      name,
+      (list) => ({ ...list, sequence }),
+      suite.key,
+      program,
+    ),
+  };
+}
 
-async function installOnce(suite: Suite): Promise<Home> {
-  const { ran, ...home } = await installInto(suite, "host-installed");
+const installs = new WeakMap<
+  Suite,
+  Promise<Home & { readonly program: string }>
+>();
+
+async function installOnce(suite: Suite) {
+  const { program, release } = await releaseWithLoop(suite, "host", 3);
+  const { ran, ...home } = await installInto(suite, "host-installed", release);
   expectSpawnExit(ran, 0, "jig install");
-  return home;
+  return { ...home, program };
 }
 
 /** A home of its own for one host, with what `jig install` left in the suite's
  * first. An install copies the program and reads all of it again to check it,
  * so the hosts of a suite share that read-only file by a link instead. */
-async function installedHome(suite: Suite, name: string): Promise<Home> {
+async function installedHome(
+  suite: Suite,
+  name: string,
+): Promise<Home & { readonly program: string }> {
   const first = installs.get(suite) ?? installOnce(suite);
   installs.set(suite, first);
   const from = await first;
   const program = from.record().harness.path;
-  const home = newHome(suite, name);
+  const home = { ...newHome(suite, name), program: from.program };
   // A host that is opened again under its name has one already: the record is
   // written last, so what has one is whole.
   if (existsSync(home.recordFile)) return home;
@@ -291,6 +321,8 @@ export async function openExecutionHost(
     watched?: NonNullable<Parameters<typeof openHub>[2]>["watched"];
     recovery?: NonNullable<Parameters<typeof openHub>[2]>["recovery"];
     postgres?: NonNullable<Parameters<typeof openHub>[2]>["postgres"];
+    /** Dispatchers of later releases, which the Hub works with as well. */
+    laterHostPackages?: readonly string[];
   } = {},
 ) {
   const {
@@ -303,6 +335,7 @@ export async function openExecutionHost(
     watched,
     recovery,
     postgres,
+    laterHostPackages = [],
   } = options;
   const repo = liveRepo ?? REPO;
   // The Hub and the dispatcher flush each commit to disk, and on a busy disk
@@ -315,7 +348,7 @@ export async function openExecutionHost(
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
   const home = await installedHome(suite, `host-${name}`);
   const program = at("program");
-  await buildProgram(program);
+  cpSync(home.program, program, { recursive: true });
   const baseSha = createClone(at("clone"), files, repo);
 
   const targetOf = (item: number) => ({
@@ -336,6 +369,7 @@ export async function openExecutionHost(
     fleet?.hub ??
     (await openHub(scratch, "hub", {
       hostPackage,
+      laterHostPackages,
       ...(repositories ? { repositories } : {}),
       ...(spendCaps ? { spendCaps } : {}),
       ...(payingAccounts ? { payingAccounts } : {}),
@@ -455,11 +489,23 @@ export async function openExecutionHost(
   const started: Bun.Subprocess[] = [];
   const units = new Map<string, Disposable>();
   const executable = join(program, "main.js");
-  const command = [process.execPath, "--no-env-file", executable, configFile];
-  const eventIn = (output: string) => (event: string) =>
-    eventually(`the event ${event}`, () =>
-      readLines(output, names("event")).find((each) => each.event === event),
-    );
+  const ownCommand = [
+    process.execPath,
+    "--no-env-file",
+    executable,
+    configFile,
+  ];
+  /** The first such event after as many others as `after` says. */
+  const eventIn =
+    (output: string) =>
+    (event: string, after = 0) =>
+      eventually(
+        `the event ${event}`,
+        () =>
+          readLines(output, names("event")).filter(
+            (each) => each.event === event,
+          )[after],
+      );
 
   /** Start the dispatcher as its unit does, under a name of this test's own. */
   function startUnit() {
@@ -485,7 +531,7 @@ export async function openExecutionHost(
             `StandardOutput=append:${output}`,
             `StandardError=append:${at("errors-unit.txt")}`,
           ].flatMap((property) => ["-p", property]),
-          ...command,
+          ...ownCommand,
         ]);
         expectSpawnExit(ran, 0, "systemd-run");
       },
@@ -505,9 +551,12 @@ export async function openExecutionHost(
   }
 
   /** Start the dispatcher. Its events are read from its output file. */
-  function start(extraEnv: Record<string, string> = {}) {
+  function start(
+    extraEnv: Record<string, string> = {},
+    command: readonly string[] = ownCommand,
+  ) {
     const output = at(`events-${started.length}.jsonl`);
-    const child = Bun.spawn(command, {
+    const child = Bun.spawn([...command], {
       cwd: scratch.directory,
       env: homeEnv(suite, home.home, extraEnv),
       stdout: Bun.file(output),
@@ -522,6 +571,11 @@ export async function openExecutionHost(
         expectSpawnExit({ exitCode, stdout, stderr: "" }, code, "dispatcher");
       },
       event: eventIn(output),
+      /** Every such event until now. */
+      events: (event: string) =>
+        readLines(output, names("event")).filter(
+          (each) => each.event === event,
+        ),
     };
   }
 
@@ -548,6 +602,15 @@ export async function openExecutionHost(
     /** What the stand-in for Codex was asked. */
     codexCalls: () => readLines<Call>(at("codex.jsonl"), names("call")),
     start,
+    /** Start whichever dispatcher is installed, by the path its unit names. */
+    startInstalled: () =>
+      start({}, [
+        process.execPath,
+        "--no-env-file",
+        join(dirname(home.recordFile), "dispatcher.js"),
+        configFile,
+      ]),
+    home,
     startUnit,
     feed,
     clock: scratch.clock,

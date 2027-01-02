@@ -28,7 +28,9 @@ import {
   answerOrHalt,
   type Halt,
   type HarnessSession,
+  harnessTakes,
   type Order,
+  startGreeted,
   startHarness,
   type Workflow,
 } from "./harness.ts";
@@ -54,6 +56,7 @@ import {
   untilRead,
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
+import { harnessOf, releaseName } from "./release-in-force.ts";
 import { PROCEDURES, readRoundEvidence, roundOf, workflowOf } from "./round.ts";
 import { offerRoutes, routedLaunch, spendWait } from "./attempt-route.ts";
 import { launchGuidance } from "./guidance.ts";
@@ -231,7 +234,9 @@ export function hostAttempts(
   const { refuse, unfit, unroutable, unavailableRunner, checkHarness } =
     offerRefusals(ports, seats, runners, place);
   const withHolds = holdLabelReads(config);
-  const fitting = evidenceFor(config.harness);
+  const fitting = evidenceFor(harnessOf(config), harnessTakes, () =>
+    releaseName(config),
+  );
   const readGithubIssue = issueReads(config, withHolds, clock.now);
   const wishOf = offerRoutes(ports, readGithubIssue, {
     signal: shutdown,
@@ -527,29 +532,36 @@ export function hostAttempts(
           const launched = launchedHeld(offer, grant, claim, workspace);
           slot.write(launched);
           let group: Group | undefined;
+          let startedAtMs = clock.now();
           try {
             order = orderOf(frozen, seat.runner());
             group = openGroup(`attempt-${leaseId}`);
             // Charge the turn before any worker can start, even if the host
             // dies during the launch and the ledger must recover it.
             seat.started();
-            session = await startHarness(
-              config.harness,
-              rootOf(grant),
-              { ...signIn, ...usageRequest(rootOf(grant)) },
-              group && { group, clock },
-              config.git,
-              guidance.env,
-            );
+            ({ mismatch } = await startGreeted(
+              () =>
+                startHarness(
+                  harnessOf(config),
+                  rootOf(grant),
+                  { ...signIn, ...usageRequest(rootOf(grant)) },
+                  group && { group, clock },
+                  config.git,
+                  guidance.env,
+                ),
+              workflow,
+              (started) => {
+                session = started;
+                startedAtMs = clock.now();
+                const { name } = started;
+                if (name) slot.write({ ...launched, process: name });
+              },
+            ));
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;
             await group?.clear(clock);
             return notLaunched(error.message);
           }
-          const { name } = session;
-          if (name) slot.write({ ...launched, process: name });
-          const startedAtMs = clock.now();
-          mismatch = await session.handshake(workflow);
           return {
             applied: {
               kind: "launch-started",

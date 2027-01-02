@@ -186,7 +186,7 @@ describe.skipIf(
       expect(started?.args).toEqual([
         "-p",
         "--plugin-dir",
-        suite.pluginRoot,
+        installed.record().plugin.path,
         "/jig:do-item #12",
       ]);
       expect(started?.cwd).toBe(checkout);

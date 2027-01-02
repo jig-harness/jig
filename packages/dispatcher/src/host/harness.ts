@@ -58,13 +58,24 @@ const KILLED = 137;
 
 /** What a person does about a harness that is not the one this host names. */
 const UPGRADE =
-  "Install the release this host should run with `jig upgrade --release <folder>`, or with `jig install --release <folder> --trust-key <file> --git <absolute path>` and the options of the tested set if the installed one does not verify (plugin/RECORDS.md), and put its digests into the host's configuration";
+  "Install the release this host should run with `jig upgrade --release <folder>`, or with `jig install --release <folder> --trust-key <file> --git <absolute path>` and the options of the tested set if the installed one does not verify (plugin/RECORDS.md). A host whose configuration names `installation` then uses it. Any other one needs the digests of that release in its configuration";
 
 export interface HarnessRelease {
   readonly program: string;
   readonly manifestDigest: string;
   readonly packageDigest: string;
+  /** The Jig home whose installation record names it. Without one the harness uses the account's own. */
+  readonly home?: string;
 }
+
+/** What tells the harness which installation it belongs to. */
+export const homeOf = ({
+  home,
+}: Pick<HarnessRelease, "home">): Readonly<Record<string, string>> =>
+  home === undefined ? {} : { JIG_HOME: home };
+
+/** A harness, or how to find the one to start at that moment. */
+export type HarnessSource = HarnessRelease | (() => Promise<HarnessRelease>);
 
 /** The orders this host gives. */
 export type Order = Pick<
@@ -300,13 +311,14 @@ function nameLimit(answer: Answer, group: Group | undefined): Answer {
 /** Start the harness in `cwd`. It has no order yet, so it starts nothing.
  * `signIn` is the agent's, which no other program of this host is given. */
 export async function startHarness(
-  release: HarnessRelease,
+  source: HarnessSource,
   cwd: string,
   signIn: Readonly<Record<string, string>> = {},
   apart?: { readonly group: Group; readonly clock: HostClock },
   checkoutGit = "/usr/bin/git",
   extraEnv: Readonly<Record<string, string>> = {},
 ) {
+  const release = typeof source === "function" ? await source() : source;
   const { program } = release;
   const [command = program, ...args] = apart?.group.within(program, [
     "stdio",
@@ -317,6 +329,7 @@ export async function startHarness(
       ...process.env,
       ...extraEnv,
       ...signIn,
+      ...homeOf(release),
       JIG_CHECKOUT_GIT: checkoutGit,
       JIG_REVIEW_REJECTED: "1",
       ...(apart?.group.agentPath && {
@@ -445,6 +458,17 @@ export async function startHarness(
 
     output,
 
+    /** Whether another release was put in force since this one was looked up, so that it refuses to run and the next start goes well. */
+    async isReplaced(): Promise<boolean> {
+      if (typeof source !== "function") return false;
+      try {
+        return (await source()).manifestDigest !== release.manifestDigest;
+      } catch (error) {
+        if (error instanceof ProgramFailed) return false;
+        throw error;
+      }
+    },
+
     /** Why this harness may not run the host's orders, or undefined. */
     async handshake(
       workflow: Workflow,
@@ -547,7 +571,7 @@ export type HarnessSession = Awaited<ReturnType<typeof startHarness>>;
 
 /** Whether the pinned harness supports a feature. Undefined if it could not be checked. */
 export async function harnessTakes(
-  release: HarnessRelease,
+  release: HarnessSource,
   feature: Parameters<HarnessSession["takes"]>[0],
   ending?: AbortSignal,
 ): Promise<boolean | undefined> {
@@ -566,18 +590,40 @@ export async function harnessTakes(
   }
 }
 
+/**
+ * Starts a harness and greets it. One that another release replaced while it
+ * started refuses, and is started once more: it has no order yet, so nothing
+ * is lost. `started` is told of each.
+ */
+export async function startGreeted(
+  start: () => Promise<HarnessSession>,
+  workflow: Workflow,
+  started: (session: HarnessSession) => void = () => undefined,
+) {
+  for (let isAgain = false; ; isAgain = true) {
+    const session = await start();
+    started(session);
+    const mismatch = await session.handshake(workflow);
+    if (!mismatch || isAgain || !(await session.isReplaced()))
+      return { session, mismatch };
+    await session.end();
+  }
+}
+
 /** Why the installed harness may not run this host's orders, or undefined. */
 export async function incompatibility(
-  release: HarnessRelease,
+  release: HarnessSource,
   cwd: string,
   workflow: Workflow,
   signIn?: Readonly<Record<string, string>>,
 ): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
   try {
-    const session = await startHarness(release, cwd, signIn);
-    const refusal = await session.handshake(workflow);
+    const { session, mismatch } = await startGreeted(
+      () => startHarness(release, cwd, signIn),
+      workflow,
+    );
     await session.end();
-    return refusal;
+    return mismatch;
   } catch (error) {
     if (error instanceof ProgramFailed || error instanceof StillRunning)
       return {
@@ -628,7 +674,7 @@ export async function answerOrHalt(
  * pickups, and then those of follow-ups, which an older one does not know.
  * `isKnown` is false when it could not say it now. */
 export async function questionsTaken(
-  release: HarnessRelease,
+  release: HarnessSource,
   ending?: AbortSignal,
 ) {
   const words: ("questions" | "followupQuestions")[] = [];

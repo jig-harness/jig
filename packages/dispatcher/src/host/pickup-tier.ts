@@ -6,12 +6,14 @@ import { ENV_PREFIX } from "../../../../plugin/shared/config-layers.ts";
 import type { HostConfig, RunnerTier } from "./config.ts";
 import type { Issue } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
+import { homeOf } from "./harness.ts";
+import { harnessInForce } from "./release-in-force.ts";
 import { attemptWorkspace } from "./workspace.ts";
 
 const ROUTE_MS = 15_000;
 
 export async function tierOf(
-  config: Pick<HostConfig, "git" | "harness" | "repositories">,
+  config: Pick<HostConfig, "git" | "harness" | "installation" | "repositories">,
   repo: string,
   baseSha: string,
   issue: Issue & { nativeType: string | null },
@@ -25,8 +27,10 @@ export async function tierOf(
   try {
     const checkout = await workspace.checkout(baseSha, signal);
     const input = join(root, "issue.json");
+    const harness = await harnessInForce(config);
     // Hosted admission reads the offered repository's configuration alone.
     const env = {
+      ...homeOf(harness),
       ...Object.fromEntries(
         Object.keys(process.env)
           .filter((name) => name.startsWith(ENV_PREFIX))
@@ -41,7 +45,7 @@ export async function tierOf(
         mode: 0o600,
       });
       const output = await runTool(
-        config.harness.program,
+        harness.program,
         ["skill", "--cwd", checkout, "do-item", "determine_pickup_tier", input],
         { signal, timeoutMs: ROUTE_MS, env },
       );

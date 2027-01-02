@@ -1,16 +1,14 @@
-// Scope: a set that is not the tested one is never carried on from. `jig
-// upgrade` and `jig doctor` answer exit 4 with the reinstall instructions
-// when a marketplace update changed the plugin in place, when the agent tool
-// loads another version folder than the recorded one, and when the installed
-// harness is not the one the record names; so does a command typed through
-// the `jig` command on PATH. The earlier set stays in force and the record's
-// bytes do not change.
+// Scope: a set that is not the tested one is never carried on from. When the
+// installed harness is not the one the record names, every command answers exit
+// 4 with the reinstall instructions, one typed through the `jig` command on
+// PATH included; the earlier set stays in force and the record's bytes do not
+// change. The agent tool's own copy of the plugin is no part of that set: a
+// marketplace may change it, and `jig doctor` says only whether its skills fit.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
   cpSync,
   existsSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -87,43 +85,53 @@ describe.skipIf(
       expect(id).not.toMatch(/^(path:|upgrade$|command:launcher)/);
   });
 
-  test("upgrade refuses with exit 4 when a marketplace update changed the plugin tree in place", async () => {
+  test("an upgrade goes ahead over a tool's copy that a marketplace changed in place", async () => {
     const m = makeMachine(suite, "changed-in-place");
     await installMachine(suite, m);
-    const bytes = readFileSync(m.recordFile, "utf8");
-    const versions = readdirSync(join(m.jigHome, "harness")).sort();
     appendFileSync(join(m.plugin, "runtime", "bunfig.toml"), "# updated\n");
     const ran = await runAs(suite, m, programOf(m), [
       "upgrade",
       "--release",
       next("in-place-4"),
     ]);
-    expectSpawnExit(ran, 4, "upgrading over a changed plugin");
-    expect(ran.stderr).toContain("is not the one tested with this harness");
-    expect(ran.stderr).toContain(REINSTALL);
-    expect(readFileSync(m.recordFile, "utf8")).toBe(bytes);
-    expect(readdirSync(join(m.jigHome, "harness")).sort()).toEqual(versions);
-    const verified = await runAs(suite, m, programOf(m), ["verify"]);
-    expectSpawnExit(verified, 0, "the earlier set still verifies");
+    expectSpawnExit(ran, 0, "upgrading over a changed copy");
+    expect(m.record().sequence).toBe(4);
+    const verified = await runAs(suite, m, programOf(m), [
+      "verify",
+      "--managed",
+    ]);
+    expectSpawnExit(verified, 0, "the next set is whole without the copy");
   });
 
-  test("doctor answers 4 when the agent tool loads another version folder than the recorded one", async () => {
+  test("doctor answers 4 when the agent tool loads a later copy whose skills this release cannot serve", async () => {
     const m = makeMachine(suite, "another-folder");
     await installMachine(suite, m);
     const bytes = readFileSync(m.recordFile, "utf8");
     // A marketplace update installs beside the old folder and the tool moves to it.
     const updated = join(m.codexHome, "updated-copy");
     cpSync(m.plugin, updated, { recursive: true });
+    const needs = join(updated, "runtime", "operations.json");
+    const { requires } = JSON.parse(readFileSync(needs, "utf8"));
     loads(m, "2.0.0", updated);
     writeFileSync(m.list, codexList("2.0.0"));
+    // The same needs as the tested copy's: everything still works.
+    writeFileSync(join(updated, "release.txt"), "later\n");
+    const fits = await doctor(m);
+    expectSpawnExitNot(fits.ran, 4, "doctor over a later copy that fits");
+    expect(fits.byId.get("plugin:codex")?.status).toBe("pass");
+    writeFileSync(
+      needs,
+      JSON.stringify({ requires: [...requires, "skill.of.tomorrow"] }),
+    );
     const { ran, byId } = await doctor(m);
-    expectSpawnExit(ran, 4, "doctor over a plugin the tool no longer loads");
+    expectSpawnExit(ran, 4, "doctor over a later copy that does not fit");
     expect(byId.get("harness")?.status).toBe("pass");
     expect(byId.get("plugin:codex")?.status).toBe("fail");
     expect(byId.get("plugin:codex")?.detail).toContain(
       join(m.codexHome, "plugins", "cache", "jig", "jig", "2.0.0"),
     );
-    expect(ran.stderr).toContain(REINSTALL);
+    expect(byId.get("plugin:codex")?.detail).toContain("skill.of.tomorrow");
+    expect(ran.stderr).toContain("jig upgrade --release");
     expect(readFileSync(m.recordFile, "utf8")).toBe(bytes);
   });
 

@@ -4,6 +4,8 @@
 import { realpathSync } from "node:fs";
 import { sep } from "node:path";
 import type { HostConfig } from "../host/config.ts";
+import { homeOf } from "../host/harness.ts";
+import { harnessInForce } from "../host/release-in-force.ts";
 import type { MergeSettings } from "./merge-settings.ts";
 
 /** What this host has that no agent may see: the browser's state, and on a
@@ -40,15 +42,11 @@ export async function proveMergeIsolation(
   });
   if (paths.some((file) => exposed.some((root) => contains(root, file))))
     return false;
+  const harness = await harnessInForce(config);
   const proc = Bun.spawn(
-    [
-      config.harness.program,
-      "merge-isolation-probe",
-      merge.dashboardOrigin,
-      ...paths,
-    ],
+    [harness.program, "merge-isolation-probe", merge.dashboardOrigin, ...paths],
     {
-      env: {},
+      env: homeOf(harness),
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",

@@ -882,6 +882,7 @@ test("an issue left In Progress starts by itself after a retry, and not while it
  * agent may ask a person. */
 function pauseAfterCheck(world: ClaimWorld, nth: number) {
   const { harness, pauseFile } = world.host.config;
+  if (!harness) throw new Error("this host names its harness");
   const real = `${harness.program}.real`;
   const checks = `${harness.program}.checks`;
   renameSync(harness.program, real);
