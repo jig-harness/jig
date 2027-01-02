@@ -536,6 +536,29 @@ describe("where the issue is filed", () => {
       expect(await there(["hub:note"])).toContain("not in the label taxonomy");
     });
 
+    test("a label the checkout's repository alone forbids is refused", async () => {
+      estate.branchFiles.set(
+        "acme/app:label-taxonomy.yaml",
+        TAXONOMY.replace(", { id: note }", ""),
+      );
+      expect(await there(["hub:note"])).toContain(
+        "the default branch of acme/app",
+      );
+    });
+
+    test("each repository's taxonomy is read where its own configuration keeps it", async () => {
+      estate.branchFiles.set(
+        "acme/issues:.config/jig.yaml",
+        "issue_tracker: { by_hand_labels: [], taxonomy: docs/labels.yaml }\n",
+      );
+      estate.branchFiles.set(
+        "acme/issues:docs/labels.yaml",
+        TAXONOMY.replace(", { id: note }", ""),
+      );
+      expect(await there(["area:app"])).toBeNull();
+      expect(await there(["hub:note"])).toContain("not in the label taxonomy");
+    });
+
     test.each([
       [".config/jig.yaml", "of acme/issues does not say which labels"],
       ["label-taxonomy.yaml", "is not in the label taxonomy"],

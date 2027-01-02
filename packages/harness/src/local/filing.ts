@@ -268,11 +268,14 @@ async function policyOf(
   if (other === undefined) return ok([rules.value]);
   const config = await branchFile(github, other, OVERLAY_RELPATH, deadlineAt);
   if (!config.ok) return config;
+  // Each repository says for itself where its taxonomy is.
+  const kept = trackerOf(config.value, home, consumerRoot(cwd, env));
+  if (!kept.ok) return kept;
   const theirs = await rulesOf(
     github,
     other,
     config.value,
-    taxonomy,
+    kept.value.taxonomy,
     deadlineAt,
   );
   return theirs.ok ? ok([rules.value, theirs.value]) : theirs;
