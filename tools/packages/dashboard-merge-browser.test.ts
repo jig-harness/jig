@@ -265,6 +265,7 @@ async function browserMerge(standing: boolean) {
       const headers = new Headers(await request.allHeaders());
       headers.set("X-Forwarded-Host", new URL(ORIGIN).host);
       headers.set("Tailscale-User-Login", "alice@example.com");
+      headers.set("X-Forwarded-For", "192.0.2.7");
       try {
         if (path === "/feed/merge/show") await showHeld;
         // Keep retries held too, so the feed cannot go live before Merge answers.

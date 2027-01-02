@@ -70,6 +70,7 @@ export async function openFront(
             ...(init.headers as Record<string, string>),
             "X-Forwarded-Host": new URL(ORIGIN).host,
             "Tailscale-User-Login": tailnet,
+            "X-Forwarded-For": "192.0.2.7",
           },
         }),
     [Symbol.dispose]() {
