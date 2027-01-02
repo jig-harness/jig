@@ -226,45 +226,106 @@ describe("a registry kept elsewhere is found", () => {
   });
 });
 
-describe("no registry is a proof only to one who sees everything", () => {
-  const ORGANIZATION = "an organization may restrict what a token sees";
+describe("where no registry is found, the operator's word decides", () => {
+  /** A repository of each kind of owner whom the person's token is not. */
+  const OTHERS: [string, () => Estate][] = [
+    ["an organization's repository", () => new Estate()],
+    [
+      "another person's repository",
+      () => {
+        const made = new Estate({ ownerType: "User" });
+        made.account = { login: "other", id: 1 };
+        return made;
+      },
+    ],
+  ];
 
-  test("an organization's missing registry proves nothing, whoever asks", async () => {
-    for (const token of [PERSON, INSTALLATION])
-      expect(await problem({ token })).toContain("no registry was found, and");
-    expect(await problem()).toContain(ORGANIZATION);
-    expect(await problem()).toContain("explicit unmanaged record");
-  });
+  test.each(OTHERS)(
+    "%s is unmanaged when they say so, and not when they say nothing",
+    async (_, made) => {
+      estate = made();
+      expect(await problem()).toBeUndefined();
+      expect(await problem({ stated: said({}) })).toContain(
+        `only if nobody runs a hub for it, state that by adding ${JSON.stringify(NO_REGISTRY)}`,
+      );
+    },
+  );
 
-  test("a person's own account, with the whole repo scope, does", async () => {
+  test.each(OTHERS)(
+    "%s is refused all the same when GitHub shows a registry",
+    async (_, made) => {
+      estate = made();
+      const stated = said({ ownersWithoutRegistry: [NO_REGISTRY] });
+      estate.registry(await records({}));
+      expect(await problem({ stated })).toContain(MANAGED);
+      estate = made();
+      estate.registry(await records(UNMANAGED));
+      expect(await problem({ stated })).toContain(
+        "says that acme has no registry, but there is one at",
+      );
+    },
+  );
+
+  test("a fork of somebody else's repository needs their word for both owners", async () => {
     estate = new Estate({ ownerType: "User" });
-    expect(await problem()).toBeUndefined();
-  });
-
-  test("a hub's open pull request shows a binding that no registry has", async () => {
-    estate = new Estate({ ownerType: "User" });
-    const pull = (ref: string, id: number, body: string | null) => ({
-      body,
-      head: { ref, repo: { id } },
-    });
-    const own = `<!-- jig:publication ${"0".repeat(32)} -->`;
-    const mark = `Text.\n\n${own}\n<!-- jig:hub hub-a -->`;
-    // Only a branch the publisher names, in the repository itself, counts.
-    estate.pulls = [
-      pull("jig/issue-12-1", APP.id, null),
-      pull("jig/issue-12-1", 6006, mark),
-      pull("feature", APP.id, mark),
+    const maker = { login: "other", id: 7007 };
+    estate.repository("lib", 2002, maker);
+    estate.parents.set("acme/app", "other/lib");
+    const both = [
+      NO_REGISTRY,
+      { ...NO_REGISTRY, owner: maker.login, ownerId: String(maker.id) },
     ];
-    expect(await problem()).toBeUndefined();
-    estate.pulls.push(
-      pull("jig/issue-12-2", APP.id, `${own}\n<!-- jig:hub other -->\n${mark}`),
-    );
-    expect(await problem()).toContain("the hub hub-a opened a pull request");
-    estate.answers.set("repos/acme/app/pulls?state=open&per_page=100", () =>
-      Response.json({ message: "Forbidden" }, { status: 403 }),
-    );
-    expect(await problem()).toContain("open pull requests, which may show");
+    expect(
+      await problem({ stated: said({ ownersWithoutRegistry: both }) }),
+    ).toBeUndefined();
+    const reason = await problem();
+    expect(reason).toStartWith("github.com/other/lib: ");
+    expect(reason).toContain(JSON.stringify(both[1]));
   });
+
+  test("a registry that GitHub hides is passed over on their word alone", async () => {
+    estate.registry(await records({}));
+    estate.hide(`acme/${REGISTRY}`);
+    const stated = said({ ownersWithoutRegistry: [NO_REGISTRY] });
+    expect(await problem({ stated })).toBeUndefined();
+    expect(await problem({ stated: said({}) })).toContain(
+      "where GitHub hides a registry from you",
+    );
+    // One that they name is not passed over.
+    expect(await problem({ stated: said(NAMED()) })).toContain("is not shown");
+  });
+
+  test.each(["Organization", "User"] as const)(
+    "a hub's open pull request shows a binding that no registry has (%s)",
+    async (ownerType) => {
+      estate = new Estate({ ownerType });
+      const pull = (ref: string, id: number, body: string | null) => ({
+        body,
+        head: { ref, repo: { id } },
+      });
+      const own = `<!-- jig:publication ${"0".repeat(32)} -->`;
+      const mark = `Text.\n\n${own}\n<!-- jig:hub hub-a -->`;
+      // Only a branch the publisher names, in the repository itself, counts.
+      estate.pulls = [
+        pull("jig/issue-12-1", APP.id, null),
+        pull("jig/issue-12-1", 6006, mark),
+        pull("feature", APP.id, mark),
+      ];
+      expect(await problem()).toBeUndefined();
+      estate.pulls.push(
+        pull(
+          "jig/issue-12-2",
+          APP.id,
+          `${own}\n<!-- jig:hub other -->\n${mark}`,
+        ),
+      );
+      expect(await problem()).toContain("the hub hub-a opened a pull request");
+      estate.answers.set("repos/acme/app/pulls?state=open&per_page=100", () =>
+        Response.json({ message: "Forbidden" }, { status: 403 }),
+      );
+      expect(await problem()).toContain("open pull requests, which may show");
+    },
+  );
 
   test.each<[string, (seen: Estate) => void]>([
     ["a token without the repo scope", (seen) => (seen.scopes = "read:org")],
@@ -281,18 +342,33 @@ describe("no registry is a proof only to one who sees everything", () => {
         );
       },
     ],
-  ])("%s proves nothing for a person's account", async (_, change) => {
-    estate = new Estate({ ownerType: "User" });
-    change(estate);
-    expect(await problem()).toContain("no registry was found, and");
-  });
+  ])(
+    "%s works on their word, and not past a registry they name elsewhere",
+    async (_, change) => {
+      estate = new Estate({ ownerType: "User" });
+      estate.registry(await records(UNMANAGED), {
+        name: "hub-records",
+        id: 5005,
+      });
+      change(estate);
+      expect(await problem()).toBeUndefined();
+      expect(await problem({ stated: said({}) })).toBeDefined();
+      const stated = said(NAMED("hub-records", 5005));
+      expect(await problem({ stated })).toContain(
+        "does not show that it sees every repository of acme",
+      );
+    },
+  );
 
-  test("an App installation proves nothing, even on a person's account", async () => {
-    estate = new Estate({ ownerType: "User" });
-    expect(await problem({ token: INSTALLATION })).toContain(
-      "an App installation cannot show it",
-    );
-  });
+  test.each(["Organization", "User"] as const)(
+    "an App installation has no operator whose word could count (%s)",
+    async (ownerType) => {
+      estate = new Estate({ ownerType });
+      const reason = await problem({ token: INSTALLATION });
+      expect(reason).toContain("no registry was found, and");
+      expect(reason).toContain("an App installation cannot show it");
+    },
+  );
 
   test("a registry that fails to answer is not an absent one", async () => {
     estate.answers.set(`repos/acme/${REGISTRY}`, () =>
@@ -325,7 +401,7 @@ describe("an operator who does not say where the owner's registry is", () => {
       expect(reason).toContain(ELSEWHERE);
       // The step that makes a first setup possible, ready to copy.
       expect(reason).toContain(
-        `add ${JSON.stringify(NO_REGISTRY)} to "ownersWithoutRegistry"`,
+        `ask the owner first, and only if nobody runs a hub for it, state that by adding ${JSON.stringify(NO_REGISTRY)} to "ownersWithoutRegistry"`,
       );
     },
   );
@@ -347,7 +423,7 @@ describe("an operator who does not say where the owner's registry is", () => {
     };
     const entry = { forgeId: "github.com" as const, owner: owner.login };
     expect(await ask({ ...said({}), file })).toContain(
-      `add ${JSON.stringify({ ...entry, ownerId })} to "ownersWithoutRegistry"`,
+      `ask the owner first, and only if nobody runs a hub for it, state that by adding ${JSON.stringify({ ...entry, ownerId })} to "ownersWithoutRegistry"`,
     );
     const stated = said({ ownersWithoutRegistry: [{ ...entry, ownerId }] });
     expect(await ask({ ...stated, file })).toBeUndefined();

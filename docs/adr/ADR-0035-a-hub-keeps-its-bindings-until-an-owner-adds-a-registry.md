@@ -1,11 +1,11 @@
 ---
 title: "ADR-0035: A hub keeps its bindings until an owner adds a registry"
 type: adr
-status: approved
+status: amended
 description: "A hub records in its own store which repositories and tracker teams it works, so an owner starts with one command; a protected registry outside the hub is an optional, later tightening that then decides alone"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-12-21
+version: "1.1"
+last_updated: 2027-01-02
 owner: maintainers
 decision_date: 2026-12-21
 supersedes: ~
@@ -18,7 +18,7 @@ tags: [adr, hub, source-binding, registry, security, onboarding]
 
 # ADR-0035: A hub keeps its bindings until an owner adds a registry
 
-**Status:** Approved · **Date:** 2026-12-21 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-12-21 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -100,7 +100,8 @@ not exist.
   pull request, and a copy of a hub has the same name and is not noticed.
 - After a restore a person has to look for other hubs and confirm each owner.
 - A person's local run cannot see a binding in a hub's store, only an open pull
-  request of that hub.
+  request of that hub. Nor can it see a registry that GitHub hides from the
+  person's credential (v1.1).
 
 ## Implementation
 
@@ -117,3 +118,49 @@ The rules are behaviour, so tests hold them, not a pattern check:
 `tools/packages/hub-store-bindings-program.test.ts` cover a kill at each write,
 the pause after a restore, and a named registry that is never passed over.
 `tools/packages/hub-registry-moves.test.ts` covers the moves in both directions.
+
+## Amendments
+
+### 2027-01-02 — An operator's word counts where no registry is found (v1.1)
+
+Touches the Costs section's line on a person's local run. A person who works
+without a hub runs `jig` with their own credentials, and the run must not touch
+what a hub works. GitHub answers 404 both for a registry that does not exist and
+for one that the credential may not see. Until now a missing registry therefore
+counted only for a credential shown to see every repository of the owner. Only
+the owner of a personal account can show that. Members of an organization,
+collaborators and holders of a fine-grained token never could, so `jig` published
+nothing for them, and an organization without a hub had to create a protected
+registry to say that it has none.
+
+**The rule now.** Where a local run finds no registry, the operator's own
+statement decides: an entry in their file says of one owner, by its ID, that
+nobody runs a hub for it. This holds for an organization, for another person's
+account and for the operator's own.
+
+- **Silence refuses**, and the refusal prints the entry, says what adding it
+  states, and tells the operator to ask the owner first.
+- **The statement never overrules what is seen.** A registry that GitHub shows, a
+  `managed` record, an organization property that names a registry, and a hub's
+  mark on one of the newest 100 open pull requests refuse as before. So does an
+  answer that failed.
+- **An App installation has no operator** who could have asked, so it is still
+  refused.
+- **Nothing changes for a hub.** It never takes a missing registry as proof that
+  a source is unmanaged.
+
+**What this accepts.** A person whose credential cannot see a private registry can
+state that the owner has none, and `jig` then works beside a hub, even where that
+registry says `managed`. The worst realistic case is a person who adds the
+printed entry without asking: their run and the hub work the same issue and push
+over each other, until the hub has an open pull request among the newest 100. The
+statement gives nobody a new right on GitHub, where the same person can push by
+hand. An agent that runs as that person can write the file too; a cloned
+repository cannot, because the file is never read from a checkout.
+
+Rejected: keep the proof and have each organization create a registry. It costs
+an organization without a hub most, and protects it from nothing. Also rejected:
+take silence as "no hub". Then nobody would be asked at all.
+
+`tools/packages/harness/local-admission.test.ts` holds the rule and each
+refusal.

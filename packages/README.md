@@ -832,10 +832,9 @@ beforehand is proven not to be managed by a hub. The proof reads the owner's
 [registry](../GLOSSARY.md#binding-registry). A hub that keeps its
 [bindings in its own store](hub/README.md#binding-a-source) is noticed only by
 an open pull request it made, which names it in a hidden comment: the run is then
-refused. Before its first one it cannot be seen from here, and in the repository
-of a personal account the run starts, so do not run one on an issue that hub may
-pick up. In an organization's repository without a registry the run is always
-refused. What is proven:
+refused. Before its first one it cannot be seen from here, and the run starts
+when you have said that the owner has no registry, so do not run one on an issue
+that hub may pick up. What is proven:
 
 - every remote of the checkout, for fetching and for publishing, as git
   rewrites its address, and every remote a branch names by address;
@@ -906,9 +905,10 @@ repository. Every place that can name it is asked at every start:
    other registry. An owner's conventional registry is named here too, because
    a hub may use another name or branch all the same.
 
-   **A first setup, with no registry anywhere,** needs one explicit step: the
-   operator asks whoever runs a hub for that owner, and then says of the owner,
-   by the ID the refusal prints, that there is none:
+   **A first setup, with no registry anywhere,** needs one explicit step, for
+   your own account, an organization and another person's account alike. Ask the
+   owner whether anybody runs a hub for them. Only if nobody does, say so of the
+   owner, by the ID the refusal prints:
 
    ```json
    {
@@ -918,6 +918,12 @@ repository. Every place that can name it is asked at every start:
      ]
    }
    ```
+
+   **With this entry you state that nobody runs a hub for the owner.** GitHub
+   answers "not found" also for a private registry that your token may not see,
+   so `jig` cannot check it for you. If a hub does work there, your run and the
+   hub can work the same issue and push over each other. To work on your fork of
+   somebody else's repository, both owners need an entry.
 
    Such an entry is refused once a registry of that owner is found, and an
    owner cannot be in both lists. The hub's own configuration has no such list.
@@ -931,10 +937,10 @@ repository. Every place that can name it is asked at every start:
 
 Two that name different registries prove nothing. So a conventional registry
 kept on another branch than its repository's default is refused even when the
-operator names it, until its owner makes that branch the default. A
-conventional repository that GitHub does not show counts as not there only to a
-credential shown to see every repository of the owner, whichever other registry
-was found. An entry of the operator's file for another forge refuses the run,
+operator names it, until its owner makes that branch the default. When another
+registry was found, a conventional repository that GitHub does not show counts as
+not there only to a credential shown to see every repository of the owner: the
+token of a person's own account with the whole `repo` scope. An entry of the operator's file for another forge refuses the run,
 and so does one under `registries` with another `ownerId` than the owner has.
 An entry of `ownersWithoutRegistry` counts by its `ownerId` alone; the name in
 it is for the reader.
@@ -947,13 +953,11 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, the operator's file says that the owner has none, the
-  owner is a person's own account, the token is that account's own with the
-  whole `repo` scope (a fine-grained or unreadable scope does not do), and none
-  of the 100 newest open pull requests carries a hub's mark. An organization's missing registry proves nothing,
-  because an organization may restrict what a token sees; nor does an App
-  installation's, which cannot show it. There the owner's registry needs an
-  explicit `unmanaged` record.
+- no registry was found, the operator's file says that the owner has none, and
+  none of the 100 newest open pull requests carries a hub's mark. This rests on
+  the operator's word, whoever the owner is and whatever token is used. An App
+  installation has no operator, so for its token a missing registry proves
+  nothing and the owner's registry needs an explicit `unmanaged` record.
 
 Everything else is refused as `authority-unverified`, with nothing started and
 nothing published: a record that says `managed`, whatever the checkout's own

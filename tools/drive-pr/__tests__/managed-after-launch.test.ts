@@ -137,7 +137,12 @@ const PUBLISHERS: Readonly<Record<string, Publisher>> = {
 describe.skipIf(
   skipsOnWindows("file-system", "the fake programs are POSIX scripts"),
 )("a target that became managed after the run started", () => {
-  async function run(script: string, publisher: Publisher, managed: boolean) {
+  async function run(
+    script: string,
+    publisher: Publisher,
+    managed: boolean,
+    extra: Record<string, string> = {},
+  ) {
     rmSync(pushes, { force: true });
     const repo = makeScratchRepo(`managed-${made++}`);
     expectSpawnExit(
@@ -173,6 +178,7 @@ describe.skipIf(
           DRIVE_PR_HANDOFF_DIR: join(stateDir, "handoff"),
           ...publisher.env?.(repo.dir),
           ...(managed ? { JIG_TEST_BECOMES_MANAGED: "1" } : {}),
+          ...extra,
         },
         stdin: new TextEncoder().encode(publisher.input ?? ""),
         stdout: "pipe",
@@ -202,6 +208,24 @@ describe.skipIf(
       expect(r.sent).toBe(false);
     }, 60_000);
   }
+
+  for (const [says, sent] of [
+    ["none", true],
+    ["nothing", false],
+  ] as const)
+    it(`a drive's push to an organization without a registry is ${sent ? "sent" : "refused"} when the operator says ${says} of it`, async () => {
+      const publisher = PUBLISHERS["guarded-push"];
+      if (publisher === undefined) throw new Error("no such publisher");
+      const r = await run("guarded-push", publisher, false, {
+        JIG_TEST_OPERATOR_SAYS: says,
+      });
+      expect({ sent: r.sent, stderr: r.stderr }).toMatchObject({ sent });
+      if (sent) expect(r.stderr).not.toContain("authority-unverified");
+      else {
+        expectSpawnExitNot(r, 0);
+        expect(r.stderr).toContain("only if nobody runs a hub for it");
+      }
+    }, 60_000);
 
   type LoopMode = "unmanaged" | "managed" | "becomes-managed";
   async function runLoop(mode: LoopMode) {

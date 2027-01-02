@@ -493,21 +493,24 @@ describe.skipIf(
       expectSpawnExit(await jig(["run", "do-item", "12"]), 0, "jig run");
     });
 
-    test("a first setup with no registry anywhere, until the operator says so of the owner", async () => {
-      estate = new Estate({ ownerType: "User" });
-      const entry = JSON.stringify(NO_REGISTRY);
-      stateRegistries({ registries: [] });
-      expectRefused(
-        await jig(["run", "do-item", "12"]),
-        1,
-        `only when there is none, add ${entry} to "ownersWithoutRegistry"`,
-      );
-      stateRegistries({
-        registries: [],
-        ownersWithoutRegistry: [JSON.parse(entry)],
-      });
-      expectSpawnExit(await jig(["run", "do-item", "12"]), 0, "jig run");
-    });
+    test.each(["Organization", "User"] as const)(
+      "a first setup with no registry anywhere, until the operator says so of the owner (%s)",
+      async (ownerType) => {
+        estate = new Estate({ ownerType });
+        const entry = JSON.stringify(NO_REGISTRY);
+        stateRegistries({ registries: [] });
+        expectRefused(
+          await jig(["run", "do-item", "12"]),
+          1,
+          `only if nobody runs a hub for it, state that by adding ${entry} to "ownersWithoutRegistry"`,
+        );
+        stateRegistries({
+          registries: [],
+          ownersWithoutRegistry: [JSON.parse(entry)],
+        });
+        expectSpawnExit(await jig(["run", "do-item", "12"]), 0, "jig run");
+      },
+    );
 
     test("a run with no credential to ask with", async () => {
       expectRefused(

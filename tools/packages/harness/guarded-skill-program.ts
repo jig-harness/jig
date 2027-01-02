@@ -5,7 +5,9 @@
 // does anything; with `JIG_TEST_MANAGED_AFTER` it lets that many publications
 // through first; with `JIG_TEST_MANAGES_WHEN_FILE` naming a path it becomes
 // managed from the first proof made after that file exists, so a fixture can
-// change authority while a process runs. A script the script starts runs
+// change authority while a process runs. With `JIG_TEST_OPERATOR_SAYS` the
+// owner keeps no registry, and the operator says so (`none`) or says nothing of
+// the owner once the run is launched (`nothing`). A script the script starts runs
 // through this program too (`JIG_TEST_SKILL_PROGRAM`).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +21,7 @@ import { unmanagedRecordText } from "../../../packages/hub/src/core/source-bindi
 import { guardPublications } from "../../../plugin/shared/outbound/publication.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import { seed } from "../source-bindings/github-registry.ts";
-import { Estate, records, UNMANAGED } from "./github-estate.ts";
+import { Estate, records, said, UNMANAGED } from "./github-estate.ts";
 
 process.env.JIG_TEST_SKILL_PROGRAM = import.meta.path;
 
@@ -36,13 +38,17 @@ const trees = (await records(UNMANAGED, { authorityGeneration: 2 })).map(
     "repos/1002.json": unmanagedRecordText(),
   }),
 );
-const registry = estate.registry(trees.slice(0, 2));
+const says = process.env.JIG_TEST_OPERATOR_SAYS;
+const registry =
+  says === undefined ? estate.registry(trees.slice(0, 2)) : undefined;
 const home = process.env.HOME ?? "";
 const managesWhen = process.env.JIG_TEST_MANAGES_WHEN_FILE ?? "";
 let launched = false;
 let managed = false;
 const becomeManaged = (): void => {
   if (managed) return;
+  if (registry === undefined)
+    throw new Defect("there is no registry to change");
   managed = true;
   seed(registry, trees.slice(2), registry.refs.get("refs/heads/main") ?? null);
 };
@@ -65,7 +71,10 @@ const guard = unmanagedGuard(
         becomeManaged();
       return {
         ok: true,
-        value: { github: estate.github(), stated: estate.stated() },
+        value: {
+          github: estate.github(),
+          stated: launched && says === "nothing" ? said({}) : estate.stated(),
+        },
       };
     },
   },
