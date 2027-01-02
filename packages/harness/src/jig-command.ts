@@ -27,7 +27,7 @@ async function parserFor(argv: readonly string[]) {
     import("./verb-commands.ts"),
   ]);
   if (target !== undefined && VERBS.includes(target))
-    return commands.verbCommands();
+    return { parser: commands.verbCommands(), topLevel: false };
   const [{ gcCommand }, { budgetCommand }] = await Promise.all([
     import("./gc/command.ts"),
     import("./budget/command.ts"),
@@ -35,24 +35,27 @@ async function parserFor(argv: readonly string[]) {
   const own = <A>(definition: A) =>
     map(definition as never, () => ({ verb: "listed" }));
   const { listedCommands: l } = commands;
-  return or(
-    l.install,
-    commands.uninstallCommand,
-    commands.upgradeCommand,
-    l.verify,
-    l.version,
-    commands.doctorCommand,
-    commands.statusCommand,
-    commands.receiptsCommand,
-    l.run,
-    l.skill,
-    own(gcCommand),
-    l.hub,
-    // One entry, since the types of `or` end at fifteen.
-    or(l.topic, l.decision, l.task),
-    l.stdio,
-    own(budgetCommand),
-  );
+  return {
+    parser: or(
+      l.install,
+      commands.uninstallCommand,
+      commands.upgradeCommand,
+      l.verify,
+      l.version,
+      commands.doctorCommand,
+      commands.statusCommand,
+      commands.receiptsCommand,
+      l.run,
+      l.skill,
+      own(gcCommand),
+      l.hub,
+      // One entry, since the types of `or` end at fifteen.
+      or(l.topic, l.decision, l.task),
+      l.stdio,
+      own(budgetCommand),
+    ),
+    topLevel: true,
+  };
 }
 
 async function verbStatus(json: boolean): Promise<number> {
@@ -119,9 +122,15 @@ async function runVerb(verb: VerbArguments, where: JigPlace): Promise<number> {
 export async function runJig(
   argv: readonly string[],
   where: JigPlace,
+  version: string,
 ): Promise<number> {
   try {
-    const parsed = (await runFrame(await parserFor(argv), argv)) as {
+    const { parser, topLevel } = await parserFor(argv);
+    const parsed = (await runFrame(
+      parser,
+      argv,
+      topLevel ? { version } : {},
+    )) as {
       verb: string;
     };
     // A command that reads its own arguments never reaches the frame's result.

@@ -67,6 +67,17 @@ function refused(refusal: Refusal): number {
   return exitCodeOf(refusal.code);
 }
 
+/** The line `jig version` and `jig --version` print. */
+const versionLine = (): string =>
+  `jig ${manifest.version} (protocol ${PROTOCOL})`;
+
+function versionCommand(args: readonly string[]): number {
+  if (args.length > 0)
+    return refused(refuse("invalid-request", "usage: jig version"));
+  print(versionLine());
+  return EXIT.done;
+}
+
 function place(): Place {
   return {
     recordPath: recordPath(jigHome(process.env.JIG_HOME)),
@@ -378,12 +389,8 @@ const COMMANDS: Readonly<
   [REFRESH_COMMAND]: refreshCommand,
   install: installCommand,
   verify: verifyCommand,
-  version: (args) => {
-    if (args.length > 0)
-      return refused(refuse("invalid-request", "usage: jig version"));
-    print(`jig ${manifest.version} (protocol ${PROTOCOL})`);
-    return EXIT.done;
-  },
+  version: versionCommand,
+  "--version": versionCommand,
   "protocol-steps": stepsCommand,
   "merge-isolation-probe": mergeProbe,
   [MERGE_ISOLATION_INSIDE]: mergeProbeInside,
@@ -407,7 +414,7 @@ async function main(args: readonly string[]): Promise<number> {
   if (command !== undefined && !asksForHelp(args)) return command(rest);
   // Help, completion, an unknown command and the verbs that manage the installation.
   const { runJig } = await import("./jig-command.ts");
-  return runJig(args, { at: place(), install: installPlace() });
+  return runJig(args, { at: place(), install: installPlace() }, versionLine());
 }
 
 /** Where an unexpected error came from; its message may quote what it read, so it is left out. */
