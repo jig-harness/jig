@@ -110,7 +110,7 @@ const UNREAD_TAGS =
  * What coverage compares with, and why part of it could not be read: the
  * tags in the checkout's history, the version files.
  */
-export function coverageOfResolved(
+function coverageOfResolved(
   resolved: Pick<Resolved, "root" | "tagPrefix" | "version" | "format">,
   read: FileReader,
   changelog: string,
@@ -288,7 +288,10 @@ function runLint(root: string, json: boolean, env: Env = process.env): number {
     const read = repositoryReader(root);
     const resolved = resolveConfig(root, config, read);
     if (resolved.products !== undefined) {
-      const multi = lintMulti(resolved, read);
+      const multi = lintMulti(resolved, read, {
+        coverageOfResolved,
+        rules: RULES,
+      });
       if (json) console.log(JSON.stringify(multi));
       else reportMultiLint(multi);
       if (multi.findings.length) return 1;

@@ -39,7 +39,6 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import { errnoCode } from "../../../../../plugin/shared/errors.ts";
-import { run } from "../../../../../plugin/shared/proc.ts";
 import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { banner } from "../../shared/changelog/banner.ts";
@@ -51,13 +50,23 @@ import {
 import { nextVersionWithFirst } from "../../../../../plugin/shared/changelog/products.ts";
 import { isMultiResolved, runMultiRelease } from "./multi-release.ts";
 import {
+  AFTER_VERSION_IN_CI,
+  AFTER_VERSION_TIMEOUT,
+  isCalendarDay,
+  MalformedNotes,
+  type ReleaseEnv,
+  type ReleaseOptions,
+  releaseDateOf,
+  requireAfterVersionAllowed,
+  runAfterVersion,
+} from "./release-shared.ts";
+import {
   applyCommonChangelog,
   credited,
 } from "../../shared/changelog/common-changelog.ts";
 import {
   loadResolved,
   type Placeholder,
-  type Resolved,
 } from "../../../../../plugin/shared/changelog/config.ts";
 import { recordUpdate } from "./consumer-actions-record.ts";
 import { releasedVersions } from "../../../../../plugin/shared/changelog/formats.ts";
@@ -65,31 +74,21 @@ import { creditOf, originLinks } from "../../shared/changelog/history.ts";
 import { applyKeepAChangelog } from "../../shared/changelog/keep-a-changelog.ts";
 import {
   currentVersionOf,
-  gitEnv,
   readNotes,
   tagsOf,
   tryGit,
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
 import { withVersion } from "../../../../../plugin/shared/changelog/versions.ts";
-import {
-  currentIso,
-  isCalendarDate,
-} from "../../../../../plugin/shared/time.ts";
-import {
-  AFTER_VERSION_TIMEOUT_ENV,
-  DEFAULT_AFTER_VERSION_TIMEOUT_SEC,
-} from "../../../../../plugin/shared/repo-commands.ts";
 
-type Env = Record<string, string | undefined>;
+type Env = ReleaseEnv;
 
-export interface ReleaseOptions extends Resolved {
-  /** The release date; today in UTC by default. */
-  date?: string | undefined;
-  /** Report what would be written without writing it. */
-  dryRun?: boolean;
-  /** The environment the `after_version` command and its guard read; this process's by default. */
-  env?: Env;
-}
+export {
+  AFTER_VERSION_IN_CI,
+  AFTER_VERSION_TIMEOUT,
+  isCalendarDay,
+  MalformedNotes,
+  type ReleaseOptions,
+};
 
 export interface ReleaseResult {
   /** The version released; null when no note asked for one. */
@@ -105,28 +104,6 @@ export interface ReleaseResult {
   changelog: string;
 }
 
-/** The environment variable that lets `after_version` run inside a CI job. */
-export const AFTER_VERSION_IN_CI = "JIG_AFTER_VERSION_IN_CI";
-
-/** The environment variable that bounds `after_version`, in seconds. */
-export const AFTER_VERSION_TIMEOUT = AFTER_VERSION_TIMEOUT_ENV;
-
-/** How long `after_version` may run when the environment does not say. */
-const AFTER_VERSION_TIMEOUT_DEFAULT_SEC = DEFAULT_AFTER_VERSION_TIMEOUT_SEC;
-
-/** The `after_version` deadline in `env`, in seconds; throws on a value that is not one. */
-function afterVersionTimeoutSec(env: Env): number {
-  const raw = env[AFTER_VERSION_TIMEOUT];
-  if (raw === undefined || raw === "") return AFTER_VERSION_TIMEOUT_DEFAULT_SEC;
-  const seconds = /^[0-9]+$/.test(raw) ? Number.parseInt(raw, 10) : 0;
-  // setTimeout-style deadlines overflow past 2^31 - 1 milliseconds.
-  if (seconds < 1 || seconds * 1000 > 2_147_483_647)
-    throw new ChangelogError(
-      `${AFTER_VERSION_TIMEOUT} must be a whole number of seconds from 1 to 2147483, not ${JSON.stringify(raw)}`,
-    );
-  return seconds;
-}
-
 /** The notes waiting, read; throws, naming each, when one cannot be read. */
 function waitingNotes(options: ReleaseOptions): ChangeNote[] {
   const { notes, errors } = readNotes(options);
@@ -138,24 +115,6 @@ function waitingNotes(options: ReleaseOptions): ChangeNote[] {
   if (notes.length > 1 || (notes.length && options.format.credits))
     requireHistory(options.root);
   return notes;
-}
-
-/** Whether `date` is a real calendar day written YYYY-MM-DD. */
-export function isCalendarDay(date: string): boolean {
-  return isCalendarDate(date);
-}
-
-/**
- * The release date: `date` when it is a real calendar day written
- * YYYY-MM-DD, today in UTC when none is given. Throws otherwise.
- */
-export function releaseDateOf(date: string | undefined): string {
-  if (date === undefined) return currentIso().slice(0, 10);
-  if (!isCalendarDay(date))
-    throw new ChangelogError(
-      `the release date must be a calendar day written YYYY-MM-DD, not ${JSON.stringify(date)}`,
-    );
-  return date;
 }
 
 const releaseDate = releaseDateOf;
@@ -405,81 +364,6 @@ function requireHistory(root: string): void {
     );
 }
 
-/** The variables CI services set in a job; any one set to something but `false` or `0` marks a CI job. */
-const CI_MARKERS = [
-  "CI",
-  "GITHUB_ACTIONS",
-  "GITLAB_CI",
-  "BUILDKITE",
-  "CIRCLECI",
-  "TF_BUILD",
-  "JENKINS_URL",
-] as const;
-
-/** The CI markers `env` sets. */
-const ciMarkers = (env: Env): string[] =>
-  CI_MARKERS.filter((name) => {
-    const value = env[name];
-    return value !== undefined && value !== "" && !/^(false|0)$/i.test(value);
-  });
-
-/**
- * `after_version` is the repository's own command. Inside a CI job (any of
- * of the CI markers above) it would run beside whatever that job can reach, a key that
- * pushes the release included, so it runs there only when the job says it
- * holds none. Its deadline is checked here too, before any file is written.
- */
-export function requireAfterVersionAllowed(env: Env = process.env): void {
-  if (ciMarkers(env).length && env[AFTER_VERSION_IN_CI] !== "1")
-    throw new ChangelogError(
-      `changelog.after_version is a command of the repository's, and this is a CI job (${ciMarkers(env).join(", ")} set), which may hold the key that pushes the release: run the release in a job that holds none and set ${AFTER_VERSION_IN_CI}=1 there, or leave after_version out`,
-    );
-  afterVersionTimeoutSec(env);
-}
-
-/**
- * Run `after_version` through the platform shell, from the root, in `env`: the
- * environment the CI check above read, so what it allowed is what runs. Its
- * output goes to standard error, so standard output stays the report alone
- * (`--json` included); it reads no input, so a prompt ends rather than waits;
- * past its deadline it is stopped with everything it started; and on POSIX
- * whatever it leaves running in the background when it returns is stopped and
- * fails the release, so nothing it spawned goes on writing after the release
- * reports. A process that leaves the command's process group (`setsid`) is
- * beyond both, and so is a background process on Windows.
- */
-export async function runAfterVersion(
-  root: string,
-  command: string,
-  env: Env = process.env,
-): Promise<void> {
-  const timeoutSec = afterVersionTimeoutSec(env);
-  const argv =
-    process.platform === "win32"
-      ? ["cmd.exe", "/d", "/s", "/c", `(${command}) 1>&2`]
-      : ["sh", "-c", `exec 1>&2\n${command}`];
-  const result = await run(argv, {
-    cwd: root,
-    env: gitEnv(env),
-    stdout: "ignore",
-    stderr: "inherit",
-    timeoutSec,
-    reapGroup: true,
-  });
-  if (result.code !== 0 || result.groupSurvived) {
-    const why = result.timedOut
-      ? `still running after ${timeoutSec}s, stopped; ${AFTER_VERSION_TIMEOUT} sets the bound`
-      : result.spawnFailed
-        ? result.stderr
-        : result.code !== 0
-          ? `exit ${result.code}`
-          : "it returned with a process still running in the background, stopped; wait for it inside the command";
-    throw new ChangelogError(
-      `changelog.after_version \`${command}\` failed (${why}); the files it follows are written and the notes are still in place: discard the changes and fix it`,
-    );
-  }
-}
-
 /** Each version file's path with its text moved from `previous` to `version`. */
 function versionWrites(
   options: ReleaseOptions,
@@ -536,8 +420,6 @@ function stamp(
     }
   return new Map([...out].sort(([a], [b]) => a.localeCompare(b)));
 }
-
-export class MalformedNotes extends Error {}
 
 export async function main(): Promise<number> {
   try {

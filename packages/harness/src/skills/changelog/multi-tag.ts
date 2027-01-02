@@ -4,7 +4,6 @@
 import type { Resolved } from "../../../../../plugin/shared/changelog/config.ts";
 import { ChangelogError } from "../../../../../plugin/shared/changelog/errors.ts";
 import { releasedVersions } from "../../../../../plugin/shared/changelog/formats.ts";
-import type { Hosting } from "../../../../../plugin/shared/changelog/hosting.ts";
 import { fileAt } from "../../../../../plugin/shared/changelog/notes-dir.ts";
 import { banner } from "../../shared/changelog/banner.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
@@ -23,7 +22,7 @@ import {
   settleEntries,
   type TagEntry,
   type TagPlan,
-} from "./tag.ts";
+} from "./tag-plan.ts";
 
 export interface ProductTagPlan {
   tagPrefix: string;
@@ -223,5 +222,3 @@ export function describeMultiPlan(plan: MultiTagPlan): string[] {
     );
   return lines;
 }
-
-export type { Hosting };

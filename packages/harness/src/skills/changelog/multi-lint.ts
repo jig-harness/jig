@@ -6,8 +6,24 @@ import type { FormatId } from "../../../../../plugin/shared/changelog/formats.ts
 import type { FileReader } from "../../../../../plugin/shared/changelog/versions.ts";
 import { banner } from "../../shared/changelog/banner.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
-import { type Finding, readChangelog } from "./lint-structure.ts";
-import { coverageOfResolved, RULES } from "./lint.ts";
+import {
+  type Changelog,
+  type Coverage,
+  type Finding,
+  readChangelog,
+} from "./lint-structure.ts";
+
+export interface LintHelpers {
+  coverageOfResolved: (
+    resolved: Pick<Resolved, "root" | "tagPrefix" | "version" | "format">,
+    read: FileReader,
+    changelog: string,
+  ) => { coverage: Coverage; unchecked: string | null };
+  rules: Record<
+    FormatId,
+    (changelog: Changelog, coverage: Coverage) => Finding[]
+  >;
+}
 
 export interface ProductLintResult {
   format: FormatId;
@@ -27,6 +43,7 @@ export interface MultiLintResult {
 export function lintMulti(
   resolved: Resolved,
   read: FileReader,
+  helpers: LintHelpers,
 ): MultiLintResult {
   const products: Record<string, ProductLintResult> = {};
   const allFindings: Finding[] = [];
@@ -38,8 +55,12 @@ export function lintMulti(
       throw new ChangelogError(
         `changelog.products.${product.name}.file: ${product.changelog} does not exist`,
       );
-    const { coverage, unchecked } = coverageOfResolved(product, read, text);
-    const findings = RULES[product.format.id](
+    const { coverage, unchecked } = helpers.coverageOfResolved(
+      product,
+      read,
+      text,
+    );
+    const findings = helpers.rules[product.format.id](
       readChangelog(product.changelog, text),
       coverage,
     );

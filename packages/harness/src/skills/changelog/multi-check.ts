@@ -44,7 +44,7 @@ import {
   correctedUnreleasedFor,
   editedNoticesFor,
   readBranch,
-} from "./check.ts";
+} from "./check-branch.ts";
 import { releasedIds } from "./consumer-actions-record.ts";
 import { releaseMultiWithoutAfterVersion } from "./multi-release.ts";
 import {

@@ -18,15 +18,31 @@ import {
 import { nextVersionWithFirst } from "../../../../../plugin/shared/changelog/products.ts";
 import { banner } from "../../shared/changelog/banner.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
-import {
-  describeTags,
-  tagPictureOf,
-  type TagPicture,
-  UNKNOWN_RUN,
-} from "./status.ts";
-import type { PlanSources } from "./tag.ts";
+import type { PlanSources, TagState } from "./tag-plan.ts";
 
 type Env = Record<string, string | undefined>;
+
+/** A released version that waits for its tag. */
+export interface UntaggedVersion {
+  version: string;
+  tag: string;
+  state: TagState;
+  detail: string;
+  /** The releasing commit. */
+  commit: string;
+  /** The required checks that failed on it, for state `failed`. */
+  failing: string[];
+  failureLinks?: { name: string; detail: string; url: string }[];
+}
+
+export type TagPicture =
+  | { known: true; untagged: UntaggedVersion[] }
+  | { known: false; detail: string };
+
+export interface MultiStatusDeps {
+  unknownRun: ReleaseRun;
+  tagPicture: (root: string, sources: PlanSources, env: Env) => TagPicture;
+}
 
 export interface ProductStatus {
   format: string;
@@ -53,6 +69,7 @@ export interface MultiStatus {
 export function multiStatus(
   resolved: Resolved,
   hosting: Hosting | null,
+  deps: MultiStatusDeps,
   env: Env = process.env,
   tags: PlanSources["tags"] = undefined,
 ): MultiStatus {
@@ -93,7 +110,8 @@ export function multiStatus(
   }
 
   const branch = integrationBranch(resolved.root, env, hosting);
-  const run = hosting && branch ? hosting.lastReleaseRun(branch) : UNKNOWN_RUN;
+  const run =
+    hosting && branch ? hosting.lastReleaseRun(branch) : deps.unknownRun;
   return {
     plugin: pluginVersion(),
     configured: true,
@@ -103,7 +121,7 @@ export function multiStatus(
     errors,
     integrationBranch: branch,
     releaseRun: run,
-    tags: tagPictureOf(
+    tags: deps.tagPicture(
       resolved.root,
       { hosting, ...(tags ? { tags } : {}) },
       env,
@@ -111,7 +129,10 @@ export function multiStatus(
   };
 }
 
-export function describeMultiStatus(s: MultiStatus): string[] {
+export function describeMultiStatus(
+  s: MultiStatus,
+  describeTags: (tags: TagPicture) => string[],
+): string[] {
   const lines = [banner("status")];
   for (const [name, p] of Object.entries(s.products)) {
     lines.push(

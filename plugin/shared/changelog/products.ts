@@ -26,7 +26,7 @@ const BUMPS: readonly Bump[] = ["patch", "minor", "major"];
 const PLAIN_VERSION = /^\d+\.\d+\.\d+$/;
 const PRODUCT_NAME = /^[a-z][a-z0-9-]*$/;
 
-export const PRODUCT_KEYS = [
+const PRODUCT_KEYS = [
   "file",
   "format",
   "version",
@@ -339,7 +339,7 @@ export function nextVersionWithFirst(
 }
 
 /** Path prefix check (identical semantics to `check.ts`'s `under`). */
-export const underPrefix = (file: string, prefix: string): boolean =>
+const underPrefix = (file: string, prefix: string): boolean =>
   prefix.endsWith("/")
     ? file.startsWith(prefix)
     : file === prefix || file.startsWith(`${prefix}/`);

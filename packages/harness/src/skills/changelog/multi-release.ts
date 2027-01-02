@@ -46,7 +46,7 @@ import {
   releaseDateOf,
   requireAfterVersionAllowed,
   runAfterVersion,
-} from "./release.ts";
+} from "./release-shared.ts";
 
 export interface ProductReleaseResult {
   version: string | null;
@@ -398,7 +398,7 @@ function finalizeNotes(options: ReleaseOptions, planned: MultiPlan): void {
   for (const note of planned.deleted) rmSync(join(options.root, note.file));
 }
 
-export async function releaseMulti(
+async function releaseMulti(
   options: ReleaseOptions,
 ): Promise<MultiReleaseResult> {
   const planned = planMulti(options, true);

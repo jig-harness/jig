@@ -31,6 +31,8 @@ import {
   describeMultiStatus,
   multiStatus,
   type MultiStatus,
+  type TagPicture,
+  type UntaggedVersion,
 } from "./multi-status.ts";
 import {
   loadResolved,
@@ -45,7 +47,9 @@ import {
   currentVersionOf,
   readNotes,
 } from "../../../../../plugin/shared/changelog/notes-dir.ts";
-import { type PlanSources, planTags, type TagState } from "./tag.ts";
+import { type PlanSources, planTags } from "./tag.ts";
+
+export type { TagPicture, UntaggedVersion };
 
 type Env = Record<string, string | undefined>;
 
@@ -70,23 +74,6 @@ export interface Status {
   /** The released versions origin has no tag for, or why they cannot be told. */
   tags: TagPicture;
 }
-
-/** A released version that waits for its tag. */
-export interface UntaggedVersion {
-  version: string;
-  tag: string;
-  state: TagState;
-  detail: string;
-  /** The releasing commit. */
-  commit: string;
-  /** The required checks that failed on it, for state `failed`. */
-  failing: string[];
-  failureLinks?: { name: string; detail: string; url: string }[];
-}
-
-export type TagPicture =
-  | { known: true; untagged: UntaggedVersion[] }
-  | { known: false; detail: string };
 
 /**
  * Which versions wait for their tag, from tag.ts's plan; unknown when it
@@ -128,15 +115,7 @@ function tagPicture(root: string, sources: PlanSources, env: Env): TagPicture {
   }
 }
 
-export function tagPictureOf(
-  root: string,
-  sources: PlanSources,
-  env: Env,
-): TagPicture {
-  return tagPicture(root, sources, env);
-}
-
-export const UNKNOWN_RUN: ReleaseRun = {
+const UNKNOWN_RUN: ReleaseRun = {
   state: "unknown",
   detail:
     "not read: the repository's host has no adapter, or it has no origin remote",
@@ -217,7 +196,7 @@ function describe(s: Status): string[] {
 }
 
 /** The lines of the status that say which released versions wait for a tag. */
-export function describeTags(tags: Status["tags"]): string[] {
+function describeTags(tags: Status["tags"]): string[] {
   if (!tags.known) return [`tags: unknown (${tags.detail})`];
   if (tags.untagged.length === 0)
     return ["tags: no released version waits for its tag"];
@@ -281,6 +260,7 @@ export function runStatus(
       result = multiStatus(
         resolved,
         hosting === undefined ? hostingFor(root) : hosting,
+        { unknownRun: UNKNOWN_RUN, tagPicture },
         env,
         tags,
       );
@@ -291,7 +271,9 @@ export function runStatus(
       return 1;
     }
     if (json) console.log(JSON.stringify(result));
-    else for (const line of describeMultiStatus(result)) console.log(line);
+    else
+      for (const line of describeMultiStatus(result, describeTags))
+        console.log(line);
     const failedTag =
       result.tags.known &&
       result.tags.untagged.some((v) => v.state === "failed");
