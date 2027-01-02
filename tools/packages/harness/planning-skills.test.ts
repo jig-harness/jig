@@ -104,7 +104,10 @@ const normalise = (text: string, root: string): string =>
       /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
       "<id>",
     )
-    .replace(/(?<![\d.])\d+\.\d+\.\d+\b/g, "<version>")
+    .replace(
+      /(?<![\d.])\d+\.\d+\.\d+(?:-dev(?:\.g[0-9a-f]{40})?(?:\.changed)?)?\b/g,
+      "<version>",
+    )
     .replace(/\bjig-audit-\w{6}\b/g, "jig-audit-<id>");
 
 describe.skipIf(

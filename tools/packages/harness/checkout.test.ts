@@ -672,7 +672,9 @@ describe.skipIf(
     };
     const installed = {
       record: { tools: [tool], forges: FORGES.map((host) => ({ host })) },
-      manifest: { tools: [{ id: "codex", pluginDigest: locked.value }] },
+      manifest: {
+        parts: { plugin: { tools: ["codex"], tree: locked.value } },
+      },
     } as unknown as Installed;
     const prepared = {
       workspace: repository,

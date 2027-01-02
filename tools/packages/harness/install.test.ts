@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { openEnrollmentState } from "../../../packages/dispatcher/src/enrollment/state.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { install } from "../../../packages/harness/src/install.ts";
 import {
@@ -32,16 +33,33 @@ import {
   toolSetDrift,
   readInstalled,
 } from "../../../packages/harness/src/installed.ts";
-import {
-  OPERATIONS,
-  type ReleaseManifest,
-} from "../../../packages/harness/src/manifest.ts";
+import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import { pluginTreeDigest } from "../../../packages/harness/src/plugin-tree.ts";
 import { recordPath } from "../../../packages/harness/src/record.ts";
 import type { Outcome } from "../../../packages/harness/src/refusal.ts";
+import type { Enrollment } from "../../../packages/protocol/src/enrollment-file.ts";
+import { programNamed, sampleList } from "../release/list-fixture.ts";
 import { signedManifest } from "./release.ts";
 
 const PLATFORM = "test-x64";
+/** What a machine keeps of its enrollment with a hub, with no real key in it. */
+const ENROLLMENT: Enrollment = {
+  version: 1,
+  hubUrl: "https://hub.example",
+  instanceId: "hub-a",
+  hubKeyFingerprint: "sha256:hub",
+  recoveryEpoch: 1,
+  hostId: "host-a",
+  role: "dispatcher",
+  credentialId: "credential-a",
+  credentialSecret: "not a secret",
+  privateKey: "not a key",
+  incarnation: "first",
+  authorityGeneration: 1,
+  grantRevision: 1,
+  grantExpiresAtMs: 1_900_000_000_000,
+  scope: { repositories: ["sample/widgets"], queues: ["default"] },
+};
 const reasonOf = (outcome: Outcome<unknown>): string =>
   outcome.ok ? "accepted" : `${outcome.code}: ${outcome.reason}`;
 
@@ -80,23 +98,14 @@ describe.skipIf(
     const dir = join(scratch, `release-${uses++}`);
     mkdirSync(dir);
     writeFileSync(join(dir, `jig-${PLATFORM}`), harness);
-    const manifest = edit({
-      sequence,
-      protocolVersion: 1,
-      harness: {
-        version: `0.${sequence}.0`,
-        operations: [...OPERATIONS],
-        builds: [{ platform: PLATFORM, digest: digestOf(harness) }],
-      },
-      tools: [
-        {
-          id: "claude-code",
-          pluginVersion: "1.0.0",
-          pluginDigest: pluginDigest(),
-          requires: ["harness.handshake"],
-        },
-      ],
-    });
+    const manifest = edit(
+      sampleList({
+        sequence,
+        platform: PLATFORM,
+        program: harness,
+        tree: pluginDigest(),
+      }),
+    );
     writeFileSync(join(dir, "manifest.json"), signedManifest(manifest, key));
     const der = publicKey.export({ format: "der", type: "spki" });
     writeFileSync(join(dir, "release.pub"), der.toString("base64"));
@@ -319,9 +328,9 @@ describe.skipIf(
         h.install(
           release(4, "h", (m) => ({
             ...m,
-            harness: {
-              ...m.harness,
-              builds: [{ platform: "other-x64", digest: digestOf("h") }],
+            parts: {
+              ...m.parts,
+              jig: { ...m.parts.jig, files: [programNamed("other-x64", "h")] },
             },
           })),
         ),
@@ -332,7 +341,10 @@ describe.skipIf(
       (h) => {
         const dir = release(4, "h", (m) => ({
           ...m,
-          tools: m.tools.map((t) => ({ ...t, pluginDigest: digestOf("old") })),
+          parts: {
+            ...m.parts,
+            plugin: { ...m.parts.plugin, tree: digestOf("old") },
+          },
         }));
         return h.install(dir);
       },
@@ -367,6 +379,59 @@ describe.skipIf(
     const home = newHome();
     expect(reasonOf(home.install(release(3)))).toBe("accepted");
     expectKept(home, () => act(home), reason);
+  });
+
+  describe("over an installation from before the first release", () => {
+    /** A machine whose list is in the format that no published release had. */
+    function oldHome() {
+      const home = newHome();
+      expect(reasonOf(home.install(release(3)))).toBe("accepted");
+      const record = JSON.parse(readFileSync(home.path, "utf8"));
+      const list = JSON.stringify({
+        schema: "jig-release-manifest/v1",
+        manifest: { sequence: 3 },
+      });
+      chmodSync(record.manifest.path, 0o644);
+      writeFileSync(record.manifest.path, list);
+      record.manifest.digest = digestOf(list);
+      writeFileSync(home.path, JSON.stringify(record));
+      return home;
+    }
+    /** A release signed by a key this machine has never seen, as the first published one is. */
+    function firstRelease(sequence: number): string {
+      const published = generateKeyPairSync("ed25519");
+      const dir = release(sequence, "h", (m) => m, published.privateKey);
+      const der = published.publicKey.export({ format: "der", type: "spki" });
+      writeFileSync(join(dir, "release.pub"), der.toString("base64"));
+      return dir;
+    }
+    const anew = (home: TestHome) =>
+      `remove ${home.path} and install jig anew. The machine stays enrolled with its hub`;
+
+    test("says to install anew, and then the machine is still enrolled", () => {
+      const home = oldHome();
+      const enrollment = openEnrollmentState(
+        join(home.home, "dispatcher"),
+        "hub-a",
+      );
+      const enrolled = enrollment.write(ENROLLMENT);
+      expect(reasonOf(home.read())).toContain(anew(home));
+      const first = firstRelease(1);
+      const before = readFileSync(home.path, "utf8");
+      expect(reasonOf(home.install(first))).toContain(anew(home));
+      expect(readFileSync(home.path, "utf8")).toBe(before);
+
+      rmSync(home.path);
+      expect(reasonOf(home.install(first))).toBe("accepted");
+      expect(reasonOf(home.read())).toBe("accepted");
+      expect(enrollment.current()).toEqual(enrolled);
+    });
+
+    test("takes a newer one of the same key, as the hub's installer makes them", () => {
+      const home = oldHome();
+      expect(reasonOf(home.install(release(4)))).toBe("accepted");
+      expect(reasonOf(home.read())).toBe("accepted");
+    });
   });
 
   test("an install interrupted before the record changed is as if it never ran", () => {

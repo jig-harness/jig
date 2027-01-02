@@ -37,8 +37,8 @@ import {
   runAs,
   scheduleJob,
 } from "./jig-fixture.ts";
-import { buildName, makeRelease } from "./release.ts";
-import { releaseWith, startSuite, type Suite } from "./suite.ts";
+import { buildName, makeRelease, today } from "./release.ts";
+import { releaseWith, startSuite, type Suite, SUITE_TOOLS } from "./suite.ts";
 
 describe.skipIf(
   skipsOnWindows("file-system", "the installed files carry POSIX modes"),
@@ -150,7 +150,9 @@ describe.skipIf(
       out: release,
       key: suite.key,
       sequence: 4,
-      tools: suite.manifest.tools,
+      date: today(),
+      plugin: suite.pluginRoot,
+      tools: SUITE_TOOLS,
       edit: (bundle) => {
         expect(bundle).toContain(from);
         return bundle.replaceAll(from, to);
@@ -276,7 +278,7 @@ describe.skipIf(
     const manifest = join(altered, "manifest.json");
     writeFileSync(
       manifest,
-      readFileSync(manifest, "utf8").replace('"sequence": 4', '"sequence": 5'),
+      readFileSync(manifest, "utf8").replace('"sequence":4', '"sequence":5'),
     );
     const swapped = successor("swapped-program", 4);
     const program = join(swapped, buildName());
@@ -319,7 +321,9 @@ describe.skipIf(
       out: release,
       key: suite.key,
       sequence: 4,
-      tools: suite.manifest.tools,
+      date: today(),
+      plugin: suite.pluginRoot,
+      tools: SUITE_TOOLS,
       edit: (bundle) => `${bundle}\nglobalThis.name = "the next build";\n`,
     });
     expectSpawnExit(

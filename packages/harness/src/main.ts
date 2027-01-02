@@ -14,6 +14,7 @@ import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
 import { cli } from "@jig/protocol/bindings/cli";
 import { mcp } from "@jig/protocol/bindings/mcp";
 import { runSteps, worker } from "@jig/protocol/bindings/worker";
+import { buildLine } from "@jig/protocol/build-identity";
 import manifest from "../package.json";
 import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
 import { GUARD_COMMAND, guardAttempt } from "./guard.ts";
@@ -216,6 +217,9 @@ function identity(): number {
   return EXIT.done;
 }
 
+/** Which build this is, as `jig version` says it: its version, its commit and the protocol it speaks. */
+const versionLine = (): string => buildLine("jig", PROTOCOL);
+
 /** The commands that read their own arguments, whose `--help` the command frame prints. */
 const FRAMED_HELP: readonly string[] = [
   "install",
@@ -381,7 +385,7 @@ const COMMANDS: Readonly<
   version: (args) => {
     if (args.length > 0)
       return refused(refuse("invalid-request", "usage: jig version"));
-    print(`jig ${manifest.version} (protocol ${PROTOCOL})`);
+    print(versionLine());
     return EXIT.done;
   },
   "protocol-steps": stepsCommand,

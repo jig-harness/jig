@@ -65,10 +65,15 @@ function installedAs(dir: string, version: string): boolean {
   );
 }
 
-/** Compare two `major.minor.patch` versions; `next` sorts last, a malformed one first. */
+/**
+ * Compare two `major.minor.patch` versions; `next` and a build from a checkout
+ * sort last, since a checkout holds what its next release will, and a
+ * malformed one first.
+ */
 export function compareVersions(a: string, b: string): number {
   const parts = (v: string) => {
-    if (v === NEXT_VERSION) return [Number.POSITIVE_INFINITY, 0, 0];
+    if (v === NEXT_VERSION || DEVELOPMENT_PATTERN.test(v))
+      return [Number.POSITIVE_INFINITY, 0, 0];
     const match = /^(\d+)\.(\d+)\.(\d+)/.exec(v);
     return match ? match.slice(1).map(Number) : [-1, -1, -1];
   };
@@ -81,6 +86,15 @@ export function compareVersions(a: string, b: string): number {
 }
 
 export const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+/** The version of a plugin built, or run, from a checkout. */
+const DEVELOPMENT_PATTERN = /^0\.0\.0-dev(?:\.g[0-9a-f]{40})?(?:\.changed)?$/;
+/** Whether `value` is a version an audit can have run with: a release's, or a checkout's. */
+export function isPluginVersion(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    (VERSION_PATTERN.test(value) || DEVELOPMENT_PATTERN.test(value))
+  );
+}
 /**
  * What a `since` names before its release: a branch cannot know the version
  * it ships in, so the release step (changes/README.md) writes it.

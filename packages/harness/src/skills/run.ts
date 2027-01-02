@@ -79,6 +79,14 @@ export async function scriptCall(
     : ok({ skill, script, load, args: rest });
 }
 
+/** Every script there is, as `<skill>.<script>`. It loads every table, so only Jig's own build asks. */
+export async function everyScript(): Promise<readonly string[]> {
+  const named = Object.entries(SKILLS).map(async ([skill, table]) =>
+    Object.keys(await table()).map((script) => `${skill}.${script}`),
+  );
+  return (await Promise.all(named)).flat().sort();
+}
+
 /** Runs the script and returns its exit code. It reads its arguments where Bun puts them for a script of its own. */
 export async function runScript(call: Call): Promise<number> {
   process.argv = [

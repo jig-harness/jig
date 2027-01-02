@@ -98,7 +98,10 @@ const normalise = (text: string, root: string): string =>
       /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
       "<id>",
     )
-    .replace(/\b\d+\.\d+\.\d+\b/g, "<version>");
+    .replace(
+      /\b\d+\.\d+\.\d+(?:-dev(?:\.g[0-9a-f]{40})?(?:\.changed)?)?\b/g,
+      "<version>",
+    );
 
 describe.skipIf(
   skipsOnWindows(

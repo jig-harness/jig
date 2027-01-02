@@ -1,7 +1,9 @@
 // Scope: building one workspace package into a self-contained artifact: the
 // bundle of `src/main.ts` with the protocol inlined, and a manifest that
 // has no scripts and no dependencies. The output holds no timestamps and no
-// absolute paths, so the same inputs give the same bytes in any directory.
+// absolute paths, so the same inputs give the same bytes in any directory. A
+// build that is to be installed is given its identity, the version and commit
+// it says; the builds of the checks have none, so they can be cached.
 import type { BunPlugin } from "bun";
 import { createHash } from "node:crypto";
 import {
@@ -14,6 +16,10 @@ import {
   readFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import {
+  type Build,
+  versionOf,
+} from "../../packages/protocol/src/build-identity.ts";
 import { artifactDigest, listPackages, npmAllowed } from "./evidence.ts";
 import {
   allowedDirs,
@@ -33,10 +39,11 @@ export class UndeclaredInputError extends BuildError {
   override name = "UndeclaredInputError";
 }
 
-/** The files a build wrote, and their combined digest. */
+/** The files a build wrote and their combined digest, with the source files it took in. */
 export interface BuildResult {
   files: string[];
   digest: string;
+  inputs: string[];
 }
 
 const staticFiles = [
@@ -141,7 +148,7 @@ function binCommands(dir: string, bin: Record<string, string> | undefined) {
 }
 
 /** Write the dependency-free manifest and its command mapping. */
-function writeManifest(root: string, dir: string, out: string) {
+function writeManifest(root: string, dir: string, out: string, build?: Build) {
   const source: unknown = JSON.parse(
     readFileSync(join(root, dir, "package.json"), "utf8"),
   );
@@ -157,7 +164,7 @@ function writeManifest(root: string, dir: string, out: string) {
     `${JSON.stringify(
       {
         name,
-        version,
+        version: build === undefined ? version : versionOf(build),
         type: "module",
         main: "main.js",
         ...(commands.length === 0 ? {} : { bin: Object.fromEntries(commands) }),
@@ -258,6 +265,7 @@ export async function buildPackage(
   root: string,
   dir: string,
   out: string = join(root, dir, "dist"),
+  build?: Build,
 ): Promise<BuildResult> {
   const packages = listPackages(root);
   const self = packages.find((p) => p.dir === dir);
@@ -274,8 +282,11 @@ export async function buildPackage(
   const worker = dir === "packages/hub" ? await sessionWorker(root) : undefined;
   inputs.push(
     ...(worker?.inputs ?? []),
+    // Only the program says its build: what a hub serves to a browser that
+    // is not signed in must not name its version.
     ...(await bundleEntry(root, dir, out, "main", {
       plugins: worker ? [worker.plugin] : [],
+      ...(build && { define: { __JIG_BUILD__: JSON.stringify(build) } }),
     })),
   );
   if (beside) {
@@ -287,8 +298,9 @@ export async function buildPackage(
       })),
     );
   }
+  const taken = rootRelative(root, inputs);
   const outside = outsideInputs(
-    rootRelative(root, inputs),
+    taken,
     allowed,
     npmAllowed(root, packages, self?.name ?? ""),
     observedInput(root, packages, allowed),
@@ -299,6 +311,10 @@ export async function buildPackage(
       `${dir}: ${outsideProblem("the bundle", outside, allowed).join(" ")}`,
     );
   }
-  writeManifest(root, dir, out);
-  return { files: artifactFiles(dir), digest: artifactDigest(out) };
+  writeManifest(root, dir, out, build);
+  return {
+    files: artifactFiles(dir),
+    digest: artifactDigest(out),
+    inputs: taken,
+  };
 }

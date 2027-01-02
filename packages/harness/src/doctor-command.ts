@@ -54,6 +54,9 @@ function scopedProblem(
   if (comparison < 0) return `older than the user-scope ${userVersion}`;
   if (comparison > 0)
     return `newer than the user-scope ${userVersion}, which is the tested copy`;
+  // Two builds from a checkout, or one and a release, compare as equal.
+  if (version !== userVersion)
+    return `another build than the user-scope ${userVersion}, which is the tested copy`;
   return null;
 }
 

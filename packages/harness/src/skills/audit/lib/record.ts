@@ -44,7 +44,7 @@ import {
 } from "./criteria.ts";
 import { attainmentText, scoresOf } from "./compare.ts";
 import { readdirSync } from "node:fs";
-import { isDate, run, VERSION_PATTERN } from "./repo.ts";
+import { isDate, isPluginVersion, run } from "./repo.ts";
 
 export {
   attainmentText,
@@ -248,10 +248,7 @@ export function parseRecord(source: string, file: string): AuditRecord {
   const raw = load(source);
   if (!isRecord(raw)) throw new Error(`${file}: must be a mapping`);
   if (raw.version !== 1) throw new Error(`${file}: version must be 1`);
-  if (
-    typeof raw.plugin_version !== "string" ||
-    !VERSION_PATTERN.test(raw.plugin_version)
-  )
+  if (!isPluginVersion(raw.plugin_version))
     throw new Error(`${file}: plugin_version must be a version such as 0.13.0`);
   const date = isoDate(raw.date);
   if (typeof date !== "string" || !isDate(date))

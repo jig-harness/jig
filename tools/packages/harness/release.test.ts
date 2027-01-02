@@ -31,8 +31,13 @@ test.each([
   ["a sequence that is none", [], "a whole number from 1"],
   [
     "a plugin's source tree",
+    ["--sequence", "1"],
+    "pass the plugin/ folder that bun tools/packages/release/plugin.ts",
+  ],
+  [
+    "a tool that Jig does not know",
     ["--sequence", "1", "--tool", "claude-code=<plugin>"],
-    "pass the plugin/ folder of the built plugin artifact",
+    "is none of claude-code",
   ],
 ])("%s makes no release", async (_name, args, reason) => {
   const ran = await runProgram(
@@ -41,6 +46,7 @@ test.each([
       "--no-env-file",
       join(import.meta.dir, "release.ts"),
       ...["--key", key, "--out", join(scratch, "out")],
+      ...["--plugin", join(scratch, "plugin")],
       ...args.map((arg) => arg.replace("<plugin>", join(scratch, "plugin"))),
     ],
     { cwd: scratch, env: { PATH: process.env.PATH ?? "", HOME: scratch } },
@@ -60,6 +66,7 @@ test("a folder that holds anything is refused, and what it holds stays", async (
       "--no-env-file",
       join(import.meta.dir, "release.ts"),
       ...["--key", key, "--out", out, "--sequence", "1"],
+      ...["--plugin", join(scratch, "plugin")],
     ],
     { cwd: scratch, env: { PATH: process.env.PATH ?? "", HOME: scratch } },
   );

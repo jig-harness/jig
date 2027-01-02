@@ -59,8 +59,8 @@ import {
   runAs,
   scheduleJob,
 } from "./jig-fixture.ts";
-import { buildName, lockedTool } from "./release.ts";
-import { releaseWith, startSuite, type Suite } from "./suite.ts";
+import { buildName } from "./release.ts";
+import { releaseWith, startSuite, type Suite, testedWith } from "./suite.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..", "..");
 
@@ -333,9 +333,8 @@ describe.skipIf(
     const m = makeMachine(suite, "every-tool");
     const every = (sequence: number) =>
       releaseWith(suite, `every-tool-${sequence}`, (manifest) => ({
-        ...manifest,
+        ...testedWith(manifest, TOOL_IDS),
         sequence,
-        tools: TOOL_IDS.map((id) => lockedTool(id, suite.pluginRoot)),
       }));
     await installMachine(suite, m, every(3));
     await scheduleJob(m, m.command);

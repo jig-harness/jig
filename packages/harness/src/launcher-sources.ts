@@ -5,6 +5,9 @@
 import * as files from "../../../plugin/runtime/standalone-harness-files.ts" with {
   type: "text",
 };
+import * as list from "../../../plugin/runtime/standalone-harness-list.ts" with {
+  type: "text",
+};
 import * as release from "../../../plugin/runtime/standalone-harness-release.ts" with {
   type: "text",
 };
@@ -41,6 +44,7 @@ const textOf = (module: unknown): string =>
 export const LAUNCHER_SOURCES: Readonly<Record<string, string>> = {
   "plugin/runtime/standalone-harness.ts": textOf(launcher),
   "plugin/runtime/standalone-harness-files.ts": textOf(files),
+  "plugin/runtime/standalone-harness-list.ts": textOf(list),
   "plugin/runtime/standalone-harness-release.ts": textOf(release),
   "plugin/runtime/standalone-harness-session.ts": textOf(session),
   "plugin/shared/outcome.ts": textOf(outcome),

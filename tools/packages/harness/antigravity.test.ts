@@ -34,7 +34,6 @@ import {
   planAgent,
   signalIsolatedAgent,
 } from "./session.ts";
-import { lockedTool } from "./release.ts";
 import {
   type Home,
   homeEnv,
@@ -43,6 +42,7 @@ import {
   runProgram,
   startSuite,
   type Suite,
+  testedWith,
 } from "./suite.ts";
 
 const MODEL = { model: "gemini-4-neon-high", effort: "high" };
@@ -60,10 +60,9 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
   let profile: string;
   beforeAll(async () => {
     suite = await startSuite({ managed: true });
-    const release = releaseWith(suite, "with-antigravity", (manifest) => ({
-      ...manifest,
-      tools: [...manifest.tools, lockedTool("antigravity", suite.pluginRoot)],
-    }));
+    const release = releaseWith(suite, "with-antigravity", (manifest) =>
+      testedWith(manifest, [...manifest.parts.plugin.tools, "antigravity"]),
+    );
     const made = await installInto(suite, "agy", release, {
       tools: ["claude-code", "antigravity"],
     });
@@ -357,10 +356,9 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
   test("a hung version check refuses the managed pickup as a tool startup failure", async () => {
     const program = join(suite.agentDir, "hung-version");
     writeFileSync(program, "#!/bin/sh\nexec /bin/sleep 30\n", { mode: 0o700 });
-    const release = releaseWith(suite, "hung-version", (manifest) => ({
-      ...manifest,
-      tools: [...manifest.tools, lockedTool("antigravity", suite.pluginRoot)],
-    }));
+    const release = releaseWith(suite, "hung-version", (manifest) =>
+      testedWith(manifest, [...manifest.parts.plugin.tools, "antigravity"]),
+    );
     const harness = await installInto(
       { ...suite, isolatedAgent: program },
       "hung-version",

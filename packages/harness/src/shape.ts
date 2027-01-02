@@ -1,6 +1,7 @@
 // Scope: reading JSON the harness did not write itself (a manifest, a record,
 // a request, an agent's result) against a closed shape: an unknown key, a
-// missing key or a wrong type is refused. The answer names the place in the
+// missing key or a wrong type is refused. A shape that is `open` passes over an
+// unknown key. The answer names the place in the
 // document, never the value found there.
 
 export type Parsed<T> =
@@ -91,17 +92,21 @@ export function listOf<T>(
   return Object.assign(reader, { item });
 }
 
-/** An object with every `required` key, any `optional` one, and no other. */
-export function closed<
-  R extends Shape,
-  O extends Shape = Readonly<Record<never, never>>,
->(required: R, optional?: O): ClosedReader<Values<R> & Partial<Values<O>>> {
+/** The keys of `known` read from an object; `unknown` says what becomes of one with any other key. */
+function keyed<R extends Shape, O extends Shape>(
+  required: R,
+  optional: O | undefined,
+  unknown: "refused" | "left out",
+): ClosedReader<Values<R> & Partial<Values<O>>> {
   const known: Shape = { ...required, ...optional };
   const reader: Reader<Values<R> & Partial<Values<O>>> = (value, at) => {
     const object = fields(value, at);
     if (!object.ok) return object;
     const given = object.value;
-    if (Object.keys(given).some((key) => !Object.hasOwn(known, key)))
+    if (
+      unknown === "refused" &&
+      Object.keys(given).some((key) => !Object.hasOwn(known, key))
+    )
       return wrong(`${at} (an unknown key)`);
     const out: Record<string, unknown> = {};
     for (const [key, reader] of Object.entries(known)) {
@@ -120,6 +125,26 @@ export function closed<
     optional: Object.keys(optional ?? {}),
   });
 }
+
+/** An object with every `required` key, any `optional` one, and no other. */
+export const closed = <
+  R extends Shape,
+  O extends Shape = Readonly<Record<never, never>>,
+>(
+  required: R,
+  optional?: O,
+): ClosedReader<Values<R> & Partial<Values<O>>> =>
+  keyed(required, optional, "refused");
+
+/** The same for a document a later writer may add keys to: one this reader does not know is left out of what it reads. */
+export const open = <
+  R extends Shape,
+  O extends Shape = Readonly<Record<never, never>>,
+>(
+  required: R,
+  optional?: O,
+): Reader<Values<R> & Partial<Values<O>>> =>
+  keyed(required, optional, "left out");
 
 /** The JSON in `body` read by `reader`; `at` names the document in the answer. */
 export function parseJson<T>(

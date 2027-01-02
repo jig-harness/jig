@@ -105,7 +105,7 @@ describe.skipIf(
   beforeAll(async () => {
     desk = new Desk();
     await desk.open();
-    suite = await startSuite({ withClaudePlugin: true });
+    suite = await startSuite({ wholePlugin: true });
     const made = await installInto(suite, "scripts", suite.release, {
       tools: ["codex"],
       forge: "github.com=https://api.github.com",
@@ -126,8 +126,7 @@ describe.skipIf(
   test(
     "finds guidance in the installed plugin that launched the skill",
     async () => {
-      const root = suite.claudePluginRoot;
-      if (root === undefined) throw new Error("Missing Claude plugin fixture");
+      const root = suite.pluginRoot;
       const made = await installInto(suite, "two-tools", suite.release, {
         tools: ["codex"],
         extra: ["--tool", `claude-code=${root},${suite.agent}`],

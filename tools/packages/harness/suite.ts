@@ -25,14 +25,11 @@ import { certificateFor } from "../../../packages/harness/src/held-hosts.ts";
 import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
 import type { ToolId } from "../../../packages/harness/src/tools.ts";
+import { checkoutBuild } from "../release/identity.ts";
+import { stampPlugin } from "../release/plugin.ts";
 import { writeSignIn } from "./codex-account.ts";
-import {
-  buildName,
-  lockedTool,
-  makeRelease,
-  ReleaseError,
-  signedManifest,
-} from "./release.ts";
+import { ReleaseError } from "./compile.ts";
+import { buildName, makeRelease, signedManifest, today } from "./release.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..", "..");
 const AGENT_PROGRAM = join(import.meta.dir, "agent-program.ts");
@@ -245,6 +242,7 @@ function writeDecoys(dir: string): void {
 
 const PLUGIN_PARTS = [
   "plugin/.claude-plugin",
+  "plugin/.codex-plugin",
   "plugin/hooks",
   "plugin/runtime",
   "plugin/shared/agent-harness/port.ts",
@@ -261,7 +259,7 @@ const PLUGIN_PARTS = [
 ];
 
 /** The parts of this repository's plugin the suite's workflows name, copied out of it. */
-function copyPlugin(to: string, parts: readonly string[] = PLUGIN_PARTS): void {
+function copyPlugin(to: string, parts: readonly string[]): void {
   const files = git(ROOT, ["ls-files", "-z", "--", ...parts])
     .split("\0")
     .filter((path) => isShipped(path) && existsSync(join(ROOT, path)));
@@ -277,7 +275,6 @@ export interface Suite {
   readonly manifest: ReleaseManifest;
   readonly key: KeyObject;
   readonly pluginRoot: string;
-  readonly claudePluginRoot?: string;
   /** Where the agent's program, plan and log are. */
   readonly agentDir: string;
   readonly agent: string;
@@ -292,14 +289,29 @@ export interface Suite {
   stop(): void;
 }
 
-/** Builds everything once; `managed` adds what isolated agents need, `withClaudePlugin` gives Claude Code a whole plugin of its own. */
+/** The tools the suite's release was tested with. */
+export const SUITE_TOOLS: readonly ToolId[] = ["claude-code", "codex"];
+
+/** The list of a release that was tested with `tools`. */
+export const testedWith = (
+  manifest: ReleaseManifest,
+  tools: readonly string[],
+): ReleaseManifest => ({
+  ...manifest,
+  parts: {
+    ...manifest.parts,
+    plugin: { ...manifest.parts.plugin, tools },
+  },
+});
+
+/** Builds everything once; `managed` adds what isolated agents need, `wholePlugin` takes all of the plugin and not only what the suite names. */
 export async function startSuite({
   managed = false,
-  withClaudePlugin = false,
+  wholePlugin = false,
   editHarness,
 }: {
   managed?: boolean;
-  withClaudePlugin?: boolean;
+  wholePlugin?: boolean;
   editHarness?: (bundle: string) => string;
 } = {}): Promise<Suite> {
   const scratch = realpathSync.native(
@@ -311,9 +323,8 @@ export async function startSuite({
     return dir;
   };
   const pluginRoot = at("plugin");
-  copyPlugin(pluginRoot);
-  const claudePluginRoot = withClaudePlugin ? at("claude-plugin") : undefined;
-  if (claudePluginRoot !== undefined) copyPlugin(claudePluginRoot, ["plugin"]);
+  copyPlugin(pluginRoot, wholePlugin ? ["plugin"] : PLUGIN_PARTS);
+  stampPlugin(pluginRoot, checkoutBuild(ROOT));
   const started = performance.now();
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
@@ -323,10 +334,9 @@ export async function startSuite({
     key,
     sequence: 3,
     ...(editHarness && { edit: editHarness }),
-    tools: [
-      lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
-      lockedTool("codex", pluginRoot),
-    ],
+    date: today(),
+    plugin: pluginRoot,
+    tools: SUITE_TOOLS,
   });
   const buildMs = performance.now() - started;
   const agentDir = at("agent");
@@ -353,7 +363,6 @@ export async function startSuite({
     manifest,
     key,
     pluginRoot,
-    ...(claudePluginRoot === undefined ? {} : { claudePluginRoot }),
     agentDir,
     agent,
     checkout,

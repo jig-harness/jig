@@ -1,7 +1,7 @@
 // The trust chain without the program: which files are believed, which
 // manifests, which records and which plugin trees.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -19,6 +19,7 @@ import {
   digestOf,
 } from "../../../packages/harness/src/digest.ts";
 import {
+  fitProblem,
   readManifest,
   type ReleaseManifest,
   trustedKey,
@@ -32,6 +33,7 @@ import {
 } from "../../../packages/harness/src/record.ts";
 import type { Outcome } from "../../../packages/harness/src/refusal.ts";
 import { readTrusted } from "../../../packages/harness/src/trusted-file.ts";
+import { sampleList } from "../release/list-fixture.ts";
 import { signedManifest } from "./release.ts";
 
 const reasonOf = (outcome: Outcome<unknown>): string =>
@@ -132,108 +134,36 @@ describe.skipIf(
   });
 });
 
+// Which lists are believed stands in ../release/list.test.ts.
 describe("a release manifest", () => {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const der = publicKey.export({ format: "der", type: "spki" });
-  const build = digestOf("a harness");
-  const manifest: ReleaseManifest = {
-    sequence: 3,
-    protocolVersion: 1,
-    harness: {
-      version: "0.1.0",
-      operations: ["harness.handshake"],
-      builds: [{ platform: "linux-x64", digest: build }],
-    },
-    tools: [
-      {
-        id: "claude-code",
-        pluginVersion: "0.1.0",
-        pluginDigest: digestOf("a plugin"),
-        requires: ["harness.handshake"],
-      },
-    ],
-  };
+  const manifest = sampleList();
   const readBytes = (bytes: Uint8Array) => {
     const key = trustedKey(der.toString("base64"));
     return key.ok ? readManifest(bytes, key.value) : key;
   };
-  const read = (text: string) => readBytes(Buffer.from(text));
-  const signed = (
-    edit: Partial<ReleaseManifest> = {},
-    key: KeyObject = privateKey,
-  ): string => signedManifest({ ...manifest, ...edit }, key);
+  const signed = (): string => signedManifest(manifest, privateKey);
 
   test("is believed when the trusted key signed it", () => {
-    expect(read(signed())).toEqual({ ok: true, value: manifest });
-    // Only the contents are signed, not how the file is laid out.
-    expect(read(JSON.stringify(JSON.parse(signed()))).ok).toBe(true);
+    expect(readBytes(Buffer.from(signed()))).toEqual({
+      ok: true,
+      value: manifest,
+    });
   });
 
-  test.each<[string, () => string, string]>([
-    [
-      "altered after signing",
-      () => signed().replace('"sequence": 3', '"sequence": 9'),
-      "signature is wrong",
-    ],
-    [
-      "signed by another key",
-      () => signed({}, generateKeyPairSync("ed25519").privateKey),
-      "signed by another key",
-    ],
-    [
-      "with an unknown key",
-      () => signed().replace('"schema"', '"extra": 1, "schema"'),
-      "an unknown key",
-    ],
-    [
-      "of another schema",
-      () => signed().replace("manifest/v1", "manifest/v2"),
-      "not valid at manifest.schema",
-    ],
-    ["that is not JSON", () => "{", "not valid at manifest (not JSON)"],
-    [
-      "that opens with a byte order mark",
-      () => `\ufeff${signed()}`,
-      "not valid at manifest (not JSON)",
-    ],
-    [
-      "for another protocol",
-      () => signed({ protocolVersion: 2 }),
-      "speaks protocol 2",
-    ],
-    [
-      "of sequence zero",
-      () => signed({ sequence: 0 }),
-      "not valid at manifest.manifest.sequence",
-    ],
-    [
-      "whose tool needs an operation it lacks",
-      () =>
-        signed({
-          tools: manifest.tools.map((t) => ({
-            ...t,
-            requires: ["owner.duty"],
-          })),
-        }),
-      "needs an operation the release does not have",
-    ],
+  test.each<[string, Partial<ReleaseManifest>, string]>([
+    ["for another protocol", { protocolVersion: 2 }, "speaks protocol 2"],
     [
       "that promises an operation this harness lacks",
-      () =>
-        signed({
-          harness: { ...manifest.harness, operations: ["harness.teleport"] },
-        }),
-      "does not implement",
+      { operations: ["harness.teleport"] },
+      "promises harness.teleport, which this harness does not implement",
     ],
-    [
-      "that names a tool twice",
-      () => signed({ tools: [...manifest.tools, ...manifest.tools] }),
-      "twice",
-    ],
-  ])("%s is refused", (_name, text, reason) => {
-    const told = reasonOf(read(text()));
-    expect(told).toStartWith("version-incompatible: ");
-    expect(told).toContain(reason);
+  ])("%s does not fit this program", (_name, edit, reason) => {
+    expect(fitProblem(manifest)).toBeUndefined();
+    const problem = fitProblem({ ...manifest, ...edit });
+    expect(problem).toMatchObject({ code: "version-incompatible" });
+    expect(problem?.reason).toContain(reason);
   });
 
   test("bytes that are not UTF-8 are refused, not read as something near", () => {
