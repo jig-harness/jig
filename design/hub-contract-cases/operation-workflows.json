@@ -25,6 +25,7 @@
     "OP-ID-10": ["dispatcher:owner-notices-and-duties", "skill:drive-pr"],
     "OP-ID-12": ["cli:hub status"],
     "OP-ID-13": ["cli:hub"],
+    "OP-ID-15": ["cli:hub"],
     "OP-SRC-01": ["skill:do-item", "skill:drive-pr"],
     "OP-SRC-02": ["skill:do-item", "skill:drive-pr"],
     "OP-VIEW-09": ["skill:operator"],
