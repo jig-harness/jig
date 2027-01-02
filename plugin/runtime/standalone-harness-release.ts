@@ -68,6 +68,7 @@ const toolName = s.string({
 const isKnown = (tool: { id: string }): boolean =>
   KNOWN_TOOLS.includes(tool.id);
 
+const key = s.string({ minLength: 1, maxLength: 1024 });
 const part = s.object({ path: location, digest });
 /** One release on this machine, in a folder of its own. */
 const SET = {
@@ -86,7 +87,7 @@ const SET = {
 export const INSTALLATION_RECORD = s.object({
   schema: s.literal(RECORD_SCHEMA),
   ...SET,
-  trustedKey: s.string({ minLength: 1, maxLength: 1024 }),
+  trustedKey: key,
   tools: s.array(
     s.object({
       id: toolName,
@@ -105,8 +106,9 @@ export const INSTALLATION_RECORD = s.object({
   dependencyDirs: s.optional(
     s.array(dependencyDir, { ...MOST, uniqueItems: true }),
   ),
-  kept: s.optional(s.object(SET)),
+  kept: s.optional(s.object({ ...SET, trustedKey: s.optional(key) })),
   left: s.optional(sequence),
+  keyChanges: s.optional(s.integer({ minimum: 0 })),
 });
 
 type InstallationRecord = Infer<typeof INSTALLATION_RECORD>;

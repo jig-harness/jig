@@ -132,8 +132,8 @@ export const claudeAsked = (
   offline ? { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } : undefined;
 
 /** The copy the tool loads, asked of the recorded program itself. */
-function loadedCopy(
-  tool: InstalledTool,
+export function loadedCopy(
+  tool: Pick<InstalledTool, "id" | "program">,
   offline: boolean,
 ): LoadedCopy | null | "unasked" {
   if (tool.id === "antigravity" || tool.id === "opencode") return "unasked";

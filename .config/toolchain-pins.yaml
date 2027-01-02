@@ -19,5 +19,7 @@ tools:
         with: bun-version
       # `jig doctor` fails a Bun older than the one Jig tests.
       - { files: packages/harness/src/path-command.ts, pattern: '^export const TESTED_BUN = "(.+)";$' }
+      # The install script brings this Bun to a machine without one.
+      - { files: tools/packages/release/bun-pin.json, json: version }
       # The change-note check names the Bun Jig tests with when `Bun.markdown` is absent.
       - { files: plugin/shared/changelog/change-notes.ts, pattern: '^export const MARKDOWN_BUN = "(.+)";$' }

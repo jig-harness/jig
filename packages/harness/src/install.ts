@@ -23,7 +23,6 @@ import {
   programDigest,
   programProblem,
   readRecord,
-  type Running,
   testedProblem,
   toolDrift,
 } from "./installed.ts";
@@ -32,7 +31,6 @@ import {
   installAnew,
   isBeforeReleases,
   programFile,
-  readManifest,
   RELEASE_TEXT_MAX,
   type ReleaseManifest,
   type TrustedKey,
@@ -76,14 +74,25 @@ import {
   setProblem,
   stageRelease,
 } from "./switch/stage.ts";
+import {
+  believedList,
+  knownFor,
+  learnBeside,
+  notNewer,
+  nowKnown,
+  uncounted,
+} from "./trust/believe.ts";
+import { readKey } from "./trust/key-file.ts";
+import { type Known, writeSeen } from "./trust/seen.ts";
 import { type Caller, placeProblem, readTrusted } from "./trusted-file.ts";
 
 export type InstallPlace = ChangePlace;
 
-/** A release whose list was checked, with the key that signed it. */
+/** A release whose list was checked, with the key that signed it, and what this machine knows of Jig's keys when it follows a channel. */
 interface Verified {
   readonly release: Release;
   readonly key: TrustedKey;
+  readonly known: Known | undefined;
 }
 
 function releaseFile(path: string, what: string): Outcome<Buffer> {
@@ -93,29 +102,26 @@ function releaseFile(path: string, what: string): Outcome<Buffer> {
 
 function verifiedRelease(
   request: InstallRequest,
-  running: Running,
+  at: InstallPlace,
 ): Outcome<Verified> {
-  const written =
-    "text" in request.key
-      ? ok(request.key.text)
-      : releaseFile(resolve(request.key.file), "the trusted key");
-  if (!written.ok) return written;
-  const key = trustedKey(
-    typeof written.value === "string"
-      ? written.value
-      : written.value.toString("utf8"),
-  );
-  if (!key.ok) return key;
+  const given = readKey(request.key, "the trusted key");
+  if (!given.ok) return given;
   const bytes = releaseFile(
     join(resolve(request.release), "manifest.json"),
     "the release manifest",
   );
   if (!bytes.ok) return bytes;
-  const manifest = readManifest(bytes.value, key.value);
-  if (!manifest.ok) return manifest;
-  const problem = fitProblem(manifest.value);
+  const known = knownFor(request, given.value, at);
+  if (!known.ok) return known;
+  const believed = believedList(bytes.value, given.value, known.value);
+  if (!believed.ok) return believed;
+  const { key, manifest } = believed.value;
+  // A successor may have work that this jig does not know. It holds itself to
+  // its own list when it checks the set after the switch.
+  const problem =
+    request.expectedRecord === undefined ? fitProblem(manifest) : undefined;
   if (problem !== undefined) return problem;
-  const build = programFile(manifest.value, running.platform);
+  const build = programFile(manifest, at.running.platform);
   if (!build.ok) return build;
   return ok({
     release: {
@@ -123,9 +129,10 @@ function verifiedRelease(
       bytes: bytes.value,
       digest: digestOf(bytes.value),
       build: build.value,
-      manifest: manifest.value,
+      manifest,
     },
-    key: key.value,
+    key,
+    known: known.value,
   });
 }
 
@@ -142,6 +149,7 @@ const isRecorded = (
 function pinnedTools(
   request: InstallRequest,
   manifest: ReleaseManifest,
+  isFollowing: boolean,
 ): Outcome<readonly InstalledTool[]> {
   const { git, gh } = request.programs;
   const missing =
@@ -153,8 +161,9 @@ function pinnedTools(
     const problem =
       programProblem(tool.program, tool.id) ??
       // What the agent tool made of its copy since is its own affair: that
-      // copy serves a person's sessions, and work from a hub has jig's.
-      (isRecorded(request, tool)
+      // copy serves a person's sessions, and work from a hub has jig's. A
+      // channel may also have moved on since the release was read.
+      (isFollowing || isRecorded(request, tool)
         ? testedProblem(manifest, tool)
         : toolDrift(manifest, tool));
     if (problem !== undefined) return problem;
@@ -169,11 +178,15 @@ function pinnedTools(
 function successionProblem(
   before: InstallationRecord,
   release: Release,
-  key: TrustedKey,
+  { key, known }: Pick<Verified, "key" | "known">,
   { caller, home }: InstallPlace,
   ends: Pending | undefined,
 ): Refusal | undefined {
-  if (before.trustedKey !== key.text) {
+  const installedKey = trustedKey(before.trustedKey);
+  const isSuccessor =
+    before.trustedKey === key.text ||
+    (installedKey.ok && known?.trust.everKnown.has(installedKey.value.id));
+  if (isSuccessor !== true) {
     const list = readTrusted(before.manifest.path, "-", caller);
     return incompatible(
       list.ok && isBeforeReleases(list.value)
@@ -188,9 +201,7 @@ function successionProblem(
   const isReturn = release.digest === ends?.kept.manifest;
   return sequence > before.sequence || isRepair || isReturn
     ? undefined
-    : incompatible(
-        `release ${sequence} is not newer than the installed release ${before.sequence}`,
-      );
+    : notNewer(sequence, before, known);
 }
 
 /** Whether `path` names anything, a link that leads nowhere included. */
@@ -259,9 +270,12 @@ async function putInPlace(
   place: ReturnType<typeof placeFor>,
   at: InstallPlace,
   before: string | undefined,
+  firstKnown: Known | undefined,
 ): Promise<Outcome<Changed>> {
   const provided = provide(release, place);
   if (!provided.ok) return provided;
+  // The keys first: a record that counts on them never stands alone.
+  if (firstKnown !== undefined) writeSeen(at.home, firstKnown.seen);
   makeStartLock(harnessDir(at.home));
   const written = await replaceRecord(at.home, before, recordText(record));
   if (!written.ok) return written;
@@ -272,6 +286,19 @@ async function putInPlace(
     jobs,
     ...(request.updatesTools ? { toolUpdates: updateTools(record) } : {}),
   });
+}
+
+/** The set to go back to after this install, with its key when another one signed this release. */
+function keptBeside(
+  last: InstallationRecord | undefined,
+  { release, key }: Pick<Verified, "release" | "key">,
+): InstallationRecord["kept"] {
+  if (last === undefined) return undefined;
+  if (last.manifest.digest === release.digest) return last.kept;
+  return {
+    ...setOf(last),
+    ...(last.trustedKey === key.text ? {} : { trustedKey: last.trustedKey }),
+  };
 }
 
 /** What comes before this install: the record in force, and the set that passed its check last, which the next one keeps. They differ when a change is ended of which neither set can be in force. */
@@ -298,46 +325,74 @@ function setsBefore(
   return last.ok ? ok({ inForce: before.value, last: last.value }) : last;
 }
 
+/** The record of this install, with its files in `folder`. */
+function nextRecord(
+  { programs, forges, dependencyDirs }: InstallRequest,
+  { release, key, known }: Verified,
+  tools: readonly InstalledTool[],
+  last: InstallationRecord | undefined,
+  folder: string,
+): Outcome<InstallationRecord> {
+  const kept = keptBeside(last, { release, key });
+  return parseRecord(
+    recordText({
+      schema: RECORD_SCHEMA,
+      ...setIn(folder, release),
+      trustedKey: key.text,
+      tools,
+      programs,
+      forges,
+      ...(dependencyDirs === undefined ? {} : { dependencyDirs }),
+      ...(kept === undefined ? {} : { kept }),
+      ...(known === undefined
+        ? {}
+        : { keyChanges: known.trust.changes.length }),
+    }),
+  );
+}
+
 async function replaceInstalled(
   request: InstallRequest,
-  { release, key }: Verified,
+  verified: Verified,
   tools: readonly InstalledTool[],
   at: InstallPlace,
   ends: Pending | undefined,
 ): Promise<Outcome<Changed>> {
+  const { release, key } = verified;
   const beforeText = recordBytes(at.home);
   const sets = setsBefore(request, at, ends);
   if (!sets.ok) return sets;
   const { inForce, last } = sets.value;
-  const problem = inForce && successionProblem(inForce, release, key, at, ends);
+  const problem =
+    inForce && successionProblem(inForce, release, verified, at, ends);
   if (problem !== undefined) return problem;
+  const known = nowKnown(request, { ...verified, bytes: release.bytes }, at);
+  if (!known.ok) return known;
   const place = placeFor(release, key.text, inForce, at);
   const isOther = last !== undefined && last.manifest.digest !== release.digest;
-  const kept = isOther ? setOf(last) : last?.kept;
-  const record = parseRecord(
-    recordText({
-      schema: RECORD_SCHEMA,
-      ...setIn(place.folder, release),
-      trustedKey: key.text,
-      tools,
-      programs: request.programs,
-      forges: request.forges,
-      ...(request.dependencyDirs === undefined
-        ? {}
-        : { dependencyDirs: request.dependencyDirs }),
-      ...(kept === undefined ? {} : { kept }),
-    }),
-  );
+  const now = { ...verified, known: known.value };
+  const record = nextRecord(request, now, tools, last, place.folder);
   if (!record.ok) return record;
   if (
     (!isOther && ends === undefined) ||
     last === undefined ||
     beforeText === undefined
   )
-    return putInPlace(request, release, record.value, place, at, beforeText);
+    return putInPlace(
+      request,
+      release,
+      record.value,
+      place,
+      at,
+      beforeText,
+      inForce === undefined ? known.value : undefined,
+    );
   return makeChange(at, {
     action: "upgrade",
     before: last,
+    isGone:
+      known.value !== undefined &&
+      uncounted(known.value, last, last.trustedKey) !== undefined,
     beforeText,
     ends,
     next: record.value,
@@ -413,9 +468,16 @@ export async function install(
   request: InstallRequest,
   at: InstallPlace,
 ): Promise<Outcome<Changed>> {
-  const verified = verifiedRelease(request, at.running);
-  if (!verified.ok) return verified;
-  const tools = pinnedTools(request, verified.value.release.manifest);
+  const verified = verifiedRelease(request, at);
+  if (!verified.ok) {
+    await learnBeside(request, at);
+    return verified;
+  }
+  const tools = pinnedTools(
+    request,
+    verified.value.release.manifest,
+    verified.value.known !== undefined,
+  );
   if (!tools.ok) return tools;
   const dir = harnessDir(at.home);
   try {

@@ -44,6 +44,8 @@ export interface Refusal {
   readonly managedTarget?: true;
   /** Of a reached limit: when it starts again, or undefined inside when nobody said. */
   readonly limit?: { readonly resetsAtMs: number | undefined };
+  /** A release was turned down and the installed one is as it was, so nothing has to be installed again. */
+  readonly isOfAnother?: true;
 }
 
 /** One piece of work that only the installed dispatcher is known to read. */
@@ -108,6 +110,12 @@ export const limitReached = (
 export const incompatible = (reason: string): Refusal =>
   refuse("version-incompatible", reason);
 
+/** A release, a key change or a withdrawal is not believed. The installed set has nothing to do with it. */
+export const declined = (reason: string): Refusal => ({
+  ...incompatible(reason),
+  isOfAnother: true,
+});
+
 /** The exit codes a caller reads (packages/README.md § The standalone harness). */
 export const EXIT = {
   done: 0,
@@ -136,7 +144,7 @@ export const REINSTALL =
 
 /** The lines a person reads on standard error. */
 export const guidance = (refusal: Refusal): string =>
-  `jig: ${refusal.code}: ${refusal.reason}\n${refusal.code === "version-incompatible" ? `${REINSTALL}\n` : ""}`;
+  `jig: ${refusal.code}: ${refusal.reason}\n${refusal.code === "version-incompatible" && refusal.isOfAnother !== true ? `${REINSTALL}\n` : ""}`;
 
 /** An operating system error's code (`ENOENT`), or its kind; never its message, which may quote a path's contents. */
 export function errorName(error: unknown): string {

@@ -4,8 +4,9 @@
  * the newest release of the channel the machine follows, and reading what is
  * installed and what it follows. `tools/plugin/setup.ts` and
  * `tools/plugin/bootstrap.ts` call it from a checkout for the first install,
- * before the standalone harness is installed; the harness's own commands
- * (`jig install`, `jig upgrade`) never call it.
+ * before the standalone harness is installed, and the install script's
+ * `first-install/set-up.ts` does so without a checkout. `jig install` and
+ * `jig upgrade` never call it.
  *
  * Claude Code also keeps an install per directory it was installed for
  * (project and local scope); `scoped-installs.ts` refreshes those after the

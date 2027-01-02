@@ -121,7 +121,7 @@ of it is published yet.
 | `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and exits 0 whatever the state; another exit code means that the installed set does not verify. `windows` lists the used share and the reset time of each window that the account reports. `codex`, `claude`, `antigravity` and `opencode` can be asked. A Claude token from `claude setup-token` may not read usage, so its answer is `unknown`. |
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it [removes everything](#upgrade-way-back-and-repair) that an install or upgrade wrote: the jobs, the `jig` command, the Codex hook and every installed release. |
-| `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--no-tool-update] [--json]` | [Switches the machine](#upgrade-way-back-and-repair) to a newer release signed by the recorded key: `jig`, its own plugin and the dispatcher together. The key, git, forges, dependency names and tools come from the record. |
+| `jig upgrade [<release number>] [--channel stable or latest] [--release <folder>] [--tool id=root,program]... [--bun path] [--no-tool-update] [--json]` | [Switches the machine](#upgrade-way-back-and-repair) to a newer release: `jig`, its own plugin and the dispatcher together. It [downloads](#a-release-from-a-channel) the newest one of the machine's channel, or the one with that number; `--release` takes a folder instead. The key, git, forges, dependency names and tools come from the record. |
 | `jig rollback [--json]` | Returns to the release that the last upgrade kept. |
 | `jig doctor [--offline] [--json]` | Checks the harness, the release's own plugin and dispatcher, each tool's program, whether the release offers what the plugin copy that the tool loads needs, Claude scopes, Bun, the `jig` command, the Codex hook, what a drive's pass can reach (warnings only; opens one connection to `1.1.1.1:443` and sends nothing, `--offline` leaves it out), the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
 | `jig status [--json]` | The daily job's state: where, schedule, next run, last receipt. |
@@ -220,17 +220,19 @@ shell's ordinary settings and are accepted.
 ### Upgrade, way back and repair
 
 A machine runs one whole release: `jig`, the plugin it uses for work from a hub
-and the dispatcher, tested together. They change together too. Nothing is
-fetched: a release is a folder on this machine.
+and the dispatcher, tested together. They change together too.
 
 ```sh
+jig upgrade
+jig upgrade <release number>
 jig upgrade --release <folder of the newer release>
 jig rollback
 ```
 
 **What an upgrade does.**
 
-1. It checks the release: the signature with the recorded key, a higher number,
+1. It [downloads the release](#a-release-from-a-channel), unless a folder is
+   named, and checks it: the signature with a key that counts, a higher number,
    and the digest of every file. A changed file or an unknown key refuses the
    release.
 2. It puts the release into a folder of its own, beside the one in force.
@@ -339,13 +341,99 @@ remove what a killed install left unfinished.
 force.
 
 **Removal.** `jig uninstall --machine --yes` removes what an install or an
-upgrade wrote. It refuses while anything runs from a release. It first takes
-the installation out of force, so that nothing starts any more, and removes the
-files last. Cut off after that, no `jig` command starts; run
+upgrade wrote, the Bun that the install script brought included. It refuses
+while anything runs from a release. It first takes the installation out of
+force, so that nothing starts any more, and removes the files last. Cut off
+after that, no `jig` command starts; run
 `~/.jig/harness/<release>/jig uninstall --machine --yes` to remove the rest, or
 install again. The command prints that line before it begins. A file that an
 operator wrote, such as `registries.json`, stays and is named, and so does the
-dispatcher's state folder, which holds its enrollment and its journal.
+dispatcher's state folder, which holds its enrollment and its journal. The
+plugin in an agent tool is that tool's: `claude plugin uninstall jig@jig` and
+`codex plugin remove jig@jig` take it away.
+
+### A release from a channel
+
+**The first install.** One script installs `jig` on Linux and macOS. It holds
+the two public keys that a machine trusts from its first day. It downloads a
+Bun whose digest it names, unless the machine has one that is new enough, and
+checks the release with it before anything of that release runs. Then it says
+what it will do, and asks before it changes anything that was there: a `jig`
+command of an earlier install, or a plugin that an agent tool already has.
+Claude Code and Codex add the plugin from the same channel. At the end the skill
+`code-stats` runs once through the new command. No scheduled job is installed
+and no shell profile changes.
+
+When the script, a key, the list or the program of the release is refused, or the
+person says no, nothing is left behind and nothing was changed. Two things can
+still go wrong after that. The installation itself can be refused: then no
+`jig` is installed, and a plugin that an agent tool added or updated stays,
+which the script says. Or
+`code-stats` or a plugin fails: then `jig` stays installed, the script says what
+is missing, and it ends with an error.
+
+| Option | What it does |
+| --- | --- |
+| `--channel stable` or `latest` | The channel to follow. `stable` when left out. |
+| `--release <number>` | That release, not the newest. |
+| `--from <folder>` | A release that somebody carried here. Nothing is asked of the channel, and no agent tool gets the plugin. Bun is still downloaded when the machine has none that is new enough, so install that first on a machine without a network. |
+| `--yes` | Agrees to what it would ask. |
+
+The script is not published yet, and until both keys are in
+`packages/harness/release-keys.json` it refuses to run.
+
+**What counts.** `jig upgrade` fetches the release's list, then the channel's
+[withdrawals and key changes](../plugin/RECORDS.md#key-changes-and-withdrawals).
+In this order it also sees a key change that was published with the list. It
+believes the list only after it has followed every key change and read every
+withdrawal. Withdrawals are kept even when the list cannot be had. It turns a
+release down, with the reason, when
+
+- a file was changed, or the download stopped halfway;
+- the list names a file on another host than GitHub;
+- its list is signed with a key this machine never trusted, with the
+  [spare key](../GLOSSARY.md#spare-signing-key), or with a withdrawn key whose
+  [key change](../GLOSSARY.md#key-change) does not name this list;
+- a [withdrawal notice](../GLOSSARY.md#withdrawal-notice) names its number;
+- the channel is an old copy: it shows an older list or fewer key changes than
+  this machine has seen, or leaves out a withdrawal that this machine has seen
+  and that still counts. One that a key signed which was withdrawn since may be
+  left out;
+- a key change is missing, or was signed with the main key.
+
+What is installed stays as it was. What was learnt from signed lines is kept,
+so a withdrawn release is refused from a folder too.
+
+**When there is no other release,** nothing is downloaded. `jig upgrade` still
+takes `--bun` and `--tool`, writes the machine files again and asks each agent
+tool to update its plugin, so an upgrade that failed at one of these is repaired
+by the same command.
+
+**A release that was forged with a stolen key** and is installed cannot be
+repaired by `jig upgrade`, since the forged program would do it. After the key
+change `jig upgrade` refuses a lower number and says so. Set the machine up
+anew.
+
+**A withdrawn release that is installed** keeps working. `jig doctor` fails
+with the reason and names `jig upgrade`, or `jig rollback` for the time when no
+newer release is there. `jig rollback` does not return to a withdrawn one.
+
+**Without contact.** When the last successful check is more than 14 days old,
+`jig run`, `jig verify`, `jig rollback`, `jig status` and `jig doctor` say so.
+Nothing is blocked. A check succeeds when the channel answers and shows
+everything that this machine has seen. So a channel that somebody froze is not
+noticed, however long it stands still: whoever can write the channel's branch,
+or a proxy that ends the encryption on a company's machine, can keep a new
+release or withdrawal from a machine. They can't bring in a release, nor take
+back what the machine has seen.
+
+`jig doctor` has two checks for this. `trust:release` fails when the installed
+release was withdrawn or its key no longer counts. `trust:channel` asks the
+channel, and with `--offline` it does not. It fails when the answer is an old
+copy or not signed as it must be, and warns when there is no answer.
+
+**An agent tool that updated itself** does not stop an upgrade on a machine
+that follows a channel. The upgrade says so and records the program as it is.
 
 ### A work order
 

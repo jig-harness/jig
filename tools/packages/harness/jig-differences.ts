@@ -57,7 +57,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "       jig upgrade ",
-        "       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update]\n       jig rollback [--json]\n       jig verify\n       jig version",
+        "       jig upgrade [--channel CHANNEL] [--release FOLDER] [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update] [RELEASE]\n       jig rollback [--json]\n       jig verify\n       jig version",
       ],
     },
     reason: `${LIFECYCLE}; rollback, verify and version are the harness's own commands, listed beside the verbs`,
@@ -95,7 +95,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "  upgrade ",
-        "  upgrade                     Install the signed successor of the installed release.\n  rollback                    Return to the release the last upgrade kept.\n  verify                      Check the installed set again; --managed also checks that managed work may start.\n  version                     Print the harness's version and source commit, as jig --version does.",
+        "  upgrade                     Download and install a newer signed release.\n  rollback                    Return to the release the last upgrade kept.\n  verify                      Check the installed set again; --managed also checks that managed work may start.\n  version                     Print the harness's version and source commit, as jig --version does.",
       ],
     },
     reason: `${LIFECYCLE}; rollback, verify and version are the harness's own commands, listed beside the verbs`,
@@ -169,7 +169,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       text: [
         "Update the plugin in each agent harness, then refresh the installed jobs.",
-        "Install the signed successor of the installed release.",
+        "Download and install a newer signed release.",
       ],
     },
     reason: LIFECYCLE,
@@ -178,7 +178,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "Usage: jig upgrade ",
-        "Usage: jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update]",
+        "Usage: jig upgrade [--channel CHANNEL] [--release FOLDER] [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update] [RELEASE]",
       ],
     },
     reason: LIFECYCLE,
@@ -187,23 +187,23 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       text: [
         "Updates the plugin in Claude Code and Codex, whichever is on PATH, to the newest release of the channel each follows, and installs it where it is missing (following stable unless --channel says otherwise). Then the installed plugin copy refreshes each installed job's launcher copy and job, and the jig command, so a launcher change in the new release reaches them; what the install recorded (environment, schedule, programs) stays. Every command that changes state is printed before it runs.",
-        "Switches from the installed release to its signed successor in one step: jig, its own plugin for work from a hub, and the dispatcher. The installed set must verify first; the signing key, git, gh, forges and tools come from its record. When the release brings another dispatcher and work waits in the journal of the installed one, nothing changes and what waits is listed. The new set checks itself after the switch, and the earlier one returns when that fails. Then the gc job, the jig command and the Codex hook are refreshed, and each agent tool is asked to update its own copy of the plugin. It reads nothing from standard input.",
+        "Reads the key changes and the withdrawn releases, then downloads the release and checks every file beside the running set. Then it switches from the installed release to its signed successor in one step: jig, its own plugin for work from a hub, and the dispatcher. The installed set must verify first; git, gh, forges and tools come from its record. When the release brings another dispatcher and work waits in the journal of the installed one, nothing changes and what waits is listed. The new set checks itself after the switch, and the earlier one returns when that fails. Then the gc job, the jig command and the Codex hook are refreshed, and each agent tool is asked to update its own copy of the plugin. It reads nothing from standard input.",
       ],
     },
-    reason: `${LIFECYCLE}: a marketplace channel never carries the tested plugin digest, so an upgrade takes the successor release folder and the recorded key; each tool updates only the copy of its user scope, so doctor names each stale project- or local-scope install`,
+    reason: `${LIFECYCLE}: a marketplace channel never carries the tested plugin digest, so an upgrade takes a signed release, from a folder or from the harness's own release channel, and the keys this machine trusts; each tool updates only the copy of its user scope, so doctor names each stale project- or local-scope install`,
   },
   {
     edit: {
       line: [
-        "  --claude ",
-        "  --release FOLDER            The successor release folder: its signed manifest and its program.\n  --tool ID=ROOT,PROGRAM      Replace a recorded tool's plugin root and program, or add one (claude-code=ROOT,PROGRAM). Repeat for more.\n  --bun PATH                  Also write or rewrite the jig command with this Bun, an absolute path outside every checkout.",
+        "  --channel ",
+        "  --channel CHANNEL           The channel to follow from now on, stable or latest. (choices: stable, latest)\n  --release FOLDER            A folder that somebody carried here, with the release's signed list and its files. Nothing is downloaded then.\n  --tool ID=ROOT,PROGRAM      Replace a recorded tool's plugin root and program, or add one (claude-code=ROOT,PROGRAM). Repeat for more.\n  --bun PATH                  Also write or rewrite the jig command with this Bun, an absolute path outside every checkout.",
       ],
     },
     reason: LIFECYCLE,
   },
   ...[
+    "--claude",
     "--codex",
-    "--channel",
     "--source",
     "--jobs-only",
     "--scheduled",
@@ -233,7 +233,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "  --json                      Print what became of",
-        "  --json                      Print what became of the harness, each tool and each machine file as JSON, or whether a failure came before the switch or after it; progress goes to standard error.\n  --no-tool-update            Leave each agent tool's own copy of the plugin as it is. Without it, each tool is asked to update its copy at the end.",
+        "  --json                      Print what became of the harness, each tool and each machine file as JSON, or whether a failure came before the switch or after it; progress goes to standard error.\n  --no-tool-update            Leave each agent tool's own copy of the plugin as it is. Without it, each tool is asked to update its copy at the end.\n  RELEASE                     The release to install. Without it, and without --release, the newest one on the channel this machine follows.",
       ],
     },
     reason: LIFECYCLE,
@@ -260,7 +260,7 @@ export const REPLACED_HELP: Readonly<
     refusal: {
       stdout: "",
       stderr:
-        "jig: invalid-request: Unknown option '--hub-parity-unknown-argument'; usage: jig install --release <directory> --trust-key <file> --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]... [--bun <absolute path>]\n",
+        "jig: invalid-request: Unknown option '--hub-parity-unknown-argument'; usage: jig install --release <directory> (--trust-key <file> | --channel <stable|latest> [--trust-key <file> --spare-key <file>]) --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]... [--bun <absolute path>]\n",
     },
     reason:
       "install records the signed harness and the tested plugin copies; `jig gc install` schedules collection, `--bun` writes the command, and `--repo`, `--no-upgrade`, `--env`, `--yes` and the component operands are retired",
@@ -270,7 +270,7 @@ export const REPLACED_HELP: Readonly<
     refusal: {
       stdout: "",
       stderr:
-        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update]\n       jig rollback [--json]\n       jig verify\n       jig version\n       jig doctor [--offline] [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade [--channel CHANNEL] [--release FOLDER] [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json] [--no-tool-update] [RELEASE]\n       jig rollback [--json]\n       jig verify\n       jig version\n       jig doctor [--offline] [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
     },
     reason:
       "uninstall acts on the machine only; `jig gc install --uninstall --repo PATH --yes` removes one repository from collection",

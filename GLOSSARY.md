@@ -3215,15 +3215,15 @@ make, use the entry's term instead.
   than its *hub* a machine's release may be and still get work: 8 weeks,
   counted between the dates of the two releases
   ([ADR-0040](docs/adr/ADR-0040-a-hub-works-with-older-machines.md)).
-- <a id="spare-signing-key"></a>**Spare signing key** (planned) — a
-  second key that every installation trusts from its first day and that signs
-  nothing in normal times. Kept offline, it can withdraw and replace the main key
+- <a id="spare-signing-key"></a>**Spare signing key** — a
+  second key that an installation which follows a *release channel* trusts from
+  its first day, and that signs nothing in normal times. Kept offline, it can withdraw and replace the main key
   if that one leaks.
-- <a id="key-change"></a>**Key change** (planned) — a numbered, published file,
+- <a id="key-change"></a>**Key change** — a numbered, published file,
   signed with the *spare signing key*, that replaces the keys Jig's releases are
   signed with and names the earlier releases that still count
   ([design](design/releases.md#two-keys)).
-- <a id="withdrawal-notice"></a>**Withdrawal notice** (planned) — a small signed
+- <a id="withdrawal-notice"></a>**Withdrawal notice** — a small signed
   file that names releases nobody should install or run any more, and why. It
   reaches every *release channel* at once
   ([design](design/releases.md#withdrawing-a-release)).

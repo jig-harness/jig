@@ -86,7 +86,9 @@ const SET = {
   plugin: open({ path, digest }),
   dispatcher: open({ path, digest }),
 };
-const KEPT_SET = open(SET);
+const key = text(/^[A-Za-z0-9+/=]{1,512}$/);
+/** The set before, with the key that signed its list when that is another one. */
+const KEPT_SET = open(SET, { trustedKey: key });
 
 /**
  * The whole record. The plugin's launcher reads the same one, and a test holds
@@ -97,7 +99,8 @@ export const RECORD = open(
   {
     schema: literal(RECORD_SCHEMA),
     ...SET,
-    trustedKey: text(/^[A-Za-z0-9+/=]{1,512}$/),
+    /** The key that signed the list in force. Which keys count is in `trust.json`. */
+    trustedKey: key,
     tools: listOf(toolEntry),
     programs: programEntries,
     forges: listOf(forgeEntry),
@@ -108,6 +111,8 @@ export const RECORD = open(
     kept: KEPT_SET,
     /** The release a way back left. Nothing installs it again by itself. */
     left: whole(1),
+    /** How many key changes were followed when this release was put in force. Absent: this machine follows no channel. */
+    keyChanges: whole(0),
   },
 );
 

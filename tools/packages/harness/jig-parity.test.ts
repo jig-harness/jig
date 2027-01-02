@@ -198,7 +198,6 @@ describe.skipIf(
 
     test("an option the verbs retired is an unknown option", async () => {
       for (const option of [
-        "--channel",
         "--source",
         "--claude",
         "--codex",

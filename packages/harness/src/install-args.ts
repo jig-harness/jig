@@ -10,6 +10,8 @@ import {
   requestedTool,
 } from "./record.ts";
 import { ok, type Outcome, refuse } from "./refusal.ts";
+import { releaseKeys } from "./trust/release-keys.ts";
+import { CHANNELS, type Channel } from "./trust/seen.ts";
 
 /** The internal command the program just installed refreshes the machine files with. */
 export const REFRESH_COMMAND = "refresh-machine-files";
@@ -22,6 +24,13 @@ export interface InstallRequest {
   readonly release: string;
   /** The release signer's public key. */
   readonly key: KeySource;
+  /** The channel a first install follows, and the spare key it trusts beside `key`. */
+  readonly follow?: {
+    readonly channel: Channel;
+    readonly spare: KeySource;
+    /** The release folder was read from that channel just now, so this counts as a check. */
+    readonly isFresh: boolean;
+  };
   /** The installation record an upgrade was built from, which must still be the one in force. */
   readonly expectedRecord?: InstallationRecord;
   readonly tools: readonly RequestedTool[];
@@ -36,7 +45,7 @@ export interface InstallRequest {
 }
 
 const USAGE =
-  "usage: jig install --release <directory> --trust-key <file> --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]... [--bun <absolute path>]";
+  "usage: jig install --release <directory> (--trust-key <file> | --channel <stable|latest> [--trust-key <file> --spare-key <file>]) --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]... [--bun <absolute path>]";
 
 const malformed = (problem: string) =>
   refuse("invalid-request", `${problem}; ${USAGE}`);
@@ -91,6 +100,8 @@ function optionsOf(args: readonly string[]) {
     options: {
       release: { type: "string" },
       "trust-key": { type: "string" },
+      "spare-key": { type: "string" },
+      channel: { type: "string" },
       git: { type: "string" },
       gh: { type: "string" },
       tool: { type: "string", multiple: true },
@@ -111,23 +122,53 @@ function parsedOptions(
   }
 }
 
+/** The keys a first install trusts: one that was made for this folder, or the pair of a channel, which is Jig's own unless files are named. */
+function keysFrom({
+  "trust-key": main,
+  "spare-key": spare,
+  channel,
+}: ReturnType<typeof optionsOf>): Outcome<
+  Pick<InstallRequest, "key" | "follow">
+> {
+  if (channel === undefined) {
+    if (spare !== undefined)
+      return malformed("--spare-key goes with a --channel");
+    return main
+      ? ok({ key: { file: main } })
+      : malformed("a release and its key are needed");
+  }
+  const followed = CHANNELS.find((each) => each === channel);
+  if (followed === undefined)
+    return malformed("--channel is neither stable nor latest");
+  if ((main === undefined) !== (spare === undefined))
+    return malformed(
+      "--trust-key and --spare-key go together when a channel is followed",
+    );
+  // Nothing here asked the channel, so a folder never counts as a check.
+  const follow = { channel: followed, isFresh: false };
+  if (main !== undefined && spare !== undefined)
+    return ok({
+      key: { file: main },
+      follow: { ...follow, spare: { file: spare } },
+    });
+  const own = releaseKeys();
+  return own.ok
+    ? ok({
+        key: { text: own.value.mainKey },
+        follow: { ...follow, spare: { text: own.value.spareKey } },
+      })
+    : own;
+}
+
 export function installRequest(
   args: readonly string[],
 ): Outcome<InstallRequest> {
   const options = parsedOptions(args);
   if (!options.ok) return options;
-  const {
-    release,
-    "trust-key": trustKey,
-    git,
-    gh,
-    tool,
-    forge,
-    dependencies,
-    bun,
-  } = options.value;
-  if (!release || !trustKey)
-    return malformed("a release and its key are needed");
+  const { release, git, gh, tool, forge, dependencies, bun } = options.value;
+  if (!release) return malformed("a release and its key are needed");
+  const keys = keysFrom(options.value);
+  if (!keys.ok) return keys;
   const programs = programEntries(
     gh === undefined ? { git } : { git, gh },
     "-",
@@ -145,7 +186,7 @@ export function installRequest(
   if (!dirs.ok) return dirs;
   return ok({
     release,
-    key: { file: trustKey },
+    ...keys.value,
     ...(bun === undefined ? {} : { bun }),
     tools,
     programs: programs.value,

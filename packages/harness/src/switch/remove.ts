@@ -19,6 +19,8 @@ import { harnessDir, recordPath } from "../record.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { pause } from "../time.ts";
+import { downloadsDir } from "../trust/fetch-release.ts";
+import { trustPath } from "../trust/seen.ts";
 import { isWithin } from "../trusted-file.ts";
 import { recordBytes, RELEASE_FOLDER } from "./change.ts";
 import { registrations } from "./dispatcher.ts";
@@ -40,6 +42,8 @@ function contentOf(home: string): { ours: string[]; others: string[] } {
     launcherRoot(home),
     registrations(home),
     startLockFile(dir),
+    downloadsDir(home),
+    trustPath(home),
   ];
   const lock = installLockFile(dir);
   const found = existsSync(dir)

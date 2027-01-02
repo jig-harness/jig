@@ -53,6 +53,9 @@ function reportedFailure(report: Report, refusal: Refusal): number {
   return exitCodeOf(code);
 }
 
+const exitAfter = (beside: Changed["jobs"]): number =>
+  beside.some(({ outcome }) => outcome === "failed") ? EXIT.refused : EXIT.done;
+
 /** Prints what became of the change, and gives the exit code: 1 when it holds and something beside it failed. */
 export function reported(report: Report, outcome: Outcome<Changed>): number {
   if (!outcome.ok) return reportedFailure(report, outcome);
@@ -78,7 +81,28 @@ export function reported(report: Report, outcome: Outcome<Changed>): number {
     );
     printResults([...jobs, ...toolUpdates]);
   }
-  return [...jobs, ...toolUpdates].some((job) => job.outcome === "failed")
-    ? EXIT.refused
-    : EXIT.done;
+  return exitAfter([...jobs, ...toolUpdates]);
+}
+
+/** Prints that the release in force stays, and why, with what was done beside it. */
+export function unchanged(
+  report: Report,
+  why: string,
+  { jobs, toolUpdates = [] }: Changed,
+): number {
+  const now = beforeIt(report);
+  if (report.json)
+    print({
+      action: report.action,
+      outcome: "unchanged",
+      reason: why,
+      harness: { before: now, after: now },
+      jobs,
+      toolUpdates,
+    });
+  else {
+    console.log(`jig: no other release: ${why}`);
+    printResults([...jobs, ...toolUpdates]);
+  }
+  return exitAfter([...jobs, ...toolUpdates]);
 }

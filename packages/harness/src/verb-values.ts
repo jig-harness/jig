@@ -22,6 +22,21 @@ export const absoluteDirectory: ValueParser<"sync", string> = {
   format: (value) => value,
 };
 
+/** A release's number. */
+export const releaseNumber: ValueParser<"sync", number> = {
+  mode: "sync",
+  metavar: "RELEASE",
+  placeholder: 1,
+  parse: (input) =>
+    /^[1-9]\d*$/.test(input) && Number.isSafeInteger(Number(input))
+      ? { success: true, value: Number(input) }
+      : {
+          success: false,
+          error: message`Expected the number of a release, such as 7, but got ${input}.`,
+        },
+  format: String,
+};
+
 /** `ID=PLUGIN-ROOT,PROGRAM`, as `jig install --tool` reads it. */
 export const requestedToolValue: ValueParser<"sync", RequestedTool> = {
   mode: "sync",

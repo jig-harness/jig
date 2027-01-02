@@ -1484,6 +1484,10 @@ areas:
       - "packages/harness/src/skills/code-stats/**"
       # What builds the hub's dashboard for the live demo.
       - "tools/packages/{boundaries,build-package,evidence,inputs}.ts"
+      # The public keys on the install page, and what checks them.
+      - "packages/harness/release-keys.json"
+      - "packages/harness/src/{digest,manifest,operations,refusal,shape,time}.ts"
+      - "packages/harness/src/trust/{keys,release-keys,signed-line}.ts"
       # What reads the version the stable channel carries.
       - "tools/plugin/{artifact,channel}.ts"
       - ".config/jig.yaml"

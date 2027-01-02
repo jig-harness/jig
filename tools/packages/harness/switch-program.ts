@@ -6,6 +6,7 @@
 // makes to the disk, or halfway through the bytes of it.
 //
 //   bun tools/packages/harness/switch-program.ts <rig.json> <program> <argument…>
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 
@@ -30,6 +31,8 @@ export interface Rig {
   readonly nowMs?: number;
   /** How far the clock is set each time it was read. */
   readonly jumpMs?: number;
+  /** A server on this machine that stands for every other: `https://host/path` is asked of it as `/host/path`. */
+  readonly web?: string;
 }
 
 /** The text of a stand-in program. It is Bun itself when it is asked to be, as a compiled program is. */
@@ -152,6 +155,23 @@ function countChanges({ steps, cut }: Rig): void {
   }
 }
 
+/**
+ * Sends every request to the server of the test. Anything but TLS is refused, as
+ * no release is read without it. `isWhole`: an answer is handed on in one piece,
+ * since each piece is written by itself and a counted step must not depend on
+ * how many of them the network made.
+ */
+function ask(web: string, isWhole: boolean): void {
+  const real = globalThis.fetch;
+  const asked = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    assert.equal(url.protocol, "https:", `asked ${url.href}`);
+    const answer = await real(`${web}/${url.host}${url.pathname}`, init);
+    return isWhole ? new Response(await answer.arrayBuffer(), answer) : answer;
+  };
+  globalThis.fetch = Object.assign(asked, real);
+}
+
 /** Where Linux says which program runs. */
 const RUNNING = "/proc/self/exe";
 
@@ -171,8 +191,10 @@ const rigIn = (path: string): Rig => JSON.parse(fs.readFileSync(path, "utf8"));
 if (import.meta.main) {
   const [rigFile = "", program = "", ...args] = process.argv.slice(2);
   const rig = rigIn(rigFile);
-  const { nowMs, jumpMs = 0 } = rig;
+  const { nowMs, jumpMs = 0, web } = rig;
   let readings = 0;
+  if (web !== undefined)
+    ask(web, rig.count !== undefined || rig.cut !== undefined);
   if (nowMs !== undefined)
     Object.assign(Temporal.Now, {
       instant: () =>

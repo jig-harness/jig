@@ -7,11 +7,12 @@ import { alone } from "./install.ts";
 import { type Place, readInstalled } from "./installed.ts";
 import {
   type InstallationRecord,
+  type InstalledSet,
   parseRecord,
   recordPath,
   recordText,
 } from "./record.ts";
-import { incompatible, type Outcome, refuse } from "./refusal.ts";
+import { declined, type Outcome, type Refusal, refuse } from "./refusal.ts";
 import {
   type Changed,
   makeChange,
@@ -20,9 +21,23 @@ import {
 } from "./switch/change.ts";
 import { setProblem } from "./switch/stage.ts";
 import { type Report, reported } from "./switch/report.ts";
+import { uncounted } from "./trust/believe.ts";
+import { readKnown } from "./trust/seen.ts";
 
 export interface RollbackArguments {
   readonly json: boolean;
+}
+
+/** Why the kept set may not come back by what this machine knows of withdrawn keys and releases. */
+function keptUncounted(
+  before: InstallationRecord,
+  kept: InstalledSet,
+  key: string,
+  { home, caller }: InstallPlace,
+): Refusal | undefined {
+  const known = readKnown(home, caller, before);
+  if (!known.ok) return known;
+  return known.value && uncounted(known.value, kept, key);
 }
 
 /** Switches to the kept set when it is whole. */
@@ -48,16 +63,25 @@ function goBack(
         "dependency-unavailable",
         `no earlier release is kept beside release ${before.sequence}`,
       );
-    const problem = setProblem(kept, before.trustedKey, {
-      caller: place.caller,
-      platform: place.running.platform,
-    });
+    const key = kept.trustedKey ?? before.trustedKey;
+    const problem =
+      setProblem(kept, key, {
+        caller: place.caller,
+        platform: place.running.platform,
+      }) ?? keptUncounted(before, kept, key, place);
     if (problem !== undefined)
-      return incompatible(
+      // The release in force has nothing to do with it.
+      return declined(
         `the kept release ${kept.sequence} cannot return: ${problem.reason}`,
       );
     const next = parseRecord(
-      recordText(recordWith(before, kept, { left: before.sequence })),
+      recordText(
+        recordWith(
+          before,
+          { ...kept, trustedKey: key },
+          { left: before.sequence },
+        ),
+      ),
     );
     if (!next.ok) return next;
     return makeChange(place, {

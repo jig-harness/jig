@@ -36,7 +36,7 @@ import {
   type Refusal,
   refuse,
 } from "../refusal.ts";
-import { open, parseJson, text } from "../shape.ts";
+import { open, parseJson, type Read, text } from "../shape.ts";
 import { isBeforeReleases } from "../manifest.ts";
 import { type Caller, readTrusted } from "../trusted-file.ts";
 import { STAGING, writeDurably } from "./durable.ts";
@@ -304,11 +304,24 @@ async function finish(
     : record;
 }
 
+const KEY = text(/^.{1,1024}$/);
 /** The little that a repair reads of a record which a newer release may have written. */
-const IN_FORCE = open({
-  manifest: open({ digest: text(DIGEST) }),
-  trustedKey: text(/^.{1,1024}$/),
-});
+const IN_FORCE = open(
+  {
+    manifest: open({ digest: text(DIGEST) }),
+    trustedKey: KEY,
+  },
+  { kept: open({}, { trustedKey: KEY }) },
+);
+
+/** Whether both records are of one change: the same key signed both sets, or the newer record names the other set's key beside it. */
+const isOneChange = (
+  left: Read<typeof IN_FORCE>,
+  right: Read<typeof IN_FORCE>,
+): boolean =>
+  left.trustedKey === right.trustedKey ||
+  left.kept?.trustedKey === right.trustedKey ||
+  right.kept?.trustedKey === left.trustedKey;
 
 /** What a repair did. */
 export type Settled =
@@ -336,10 +349,10 @@ export async function settle(at: ChangePlace): Promise<Outcome<Settled>> {
     return incompatible(
       `the installation record is not valid at ${inForce.at}, so an upgrade that was cut off cannot be finished; to start over, remove ${recordPath(at.home)}`,
     );
-  const { manifest, trustedKey } = inForce.value;
+  const { manifest } = inForce.value;
   const kept = parseJson(pending.kept.record, IN_FORCE, "installation");
-  // A change never brings another key, so a file that does was not written by one.
-  if (!kept.ok || kept.value.trustedKey !== trustedKey)
+  // A change says so when it brings another key, so a file that does not was not written by one.
+  if (!kept.ok || !isOneChange(inForce.value, kept.value))
     return incompatible(
       "the record of the upgrade does not belong to the installation record",
     );
@@ -372,6 +385,8 @@ export interface Change {
   readonly action: Pending["action"];
   /** The record of the set that was in force and checked last, which is kept. */
   readonly before: InstallationRecord;
+  /** Whether `before` was withdrawn or its key was, so that no way back may return to it. */
+  readonly isGone?: boolean;
   /** The text of the record in force: of `before`, unless an earlier change is ended. */
   readonly beforeText: string;
   /** The earlier change that this one ends, because neither of its sets can be in force. */
@@ -395,12 +410,12 @@ const nothingWaits = (
     ? Promise.resolve(ok({ release: () => Promise.resolve() }))
     : ports.holdWhenNothingWaits(at.home, before, at.caller);
 
-/** Why an upgrade would leave nothing to return to, or `undefined`. A way back leads away from a damaged set, so it does not ask. */
+/** Why an upgrade would leave nothing to return to, or `undefined`. A way back leads away from a damaged set, so it does not ask. Nor is a set asked for that may not return: the release that would repair it is refused. */
 function keptProblem(
   at: ChangePlace,
-  { action, before, ends }: Change,
+  { action, before, isGone, ends }: Change,
 ): Refusal | undefined {
-  if (action === "back" || ends !== undefined) return undefined;
+  if (action === "back" || isGone || ends !== undefined) return undefined;
   const problem = problemOf(at, before);
   if (problem === undefined) return undefined;
   // A set from before the first release never returns, and has no folder that would repair it.
@@ -408,7 +423,7 @@ function keptProblem(
   return list.ok && isBeforeReleases(list.value)
     ? undefined
     : incompatible(
-        `release ${before.sequence} is not as it was installed, so it could not return if the next one failed: ${problem.reason.slice(0, 200)}. Make it whole with \`jig upgrade --release <the folder of release ${before.sequence}>\`, then run this again`,
+        `release ${before.sequence} is not as it was installed, so it could not return if the next one failed: ${problem.reason.slice(0, 200)}. Make it whole with \`jig upgrade ${before.keyChanges === undefined ? `--release <the folder of release ${before.sequence}>` : before.sequence}\`, then run this again`,
       );
 }
 
@@ -532,9 +547,14 @@ export async function makeChange(
 /** The record of `next`, with what this machine's record says beside its set. */
 export function recordWith(
   before: InstallationRecord,
-  next: Parameters<typeof setOf>[0],
+  next: Parameters<typeof setOf>[0] & Pick<InstallationRecord, "trustedKey">,
   extra: Pick<InstallationRecord, "kept" | "left">,
 ): InstallationRecord {
   const { kept: _kept, left: _left, ...rest } = before;
-  return { ...rest, ...setOf(next), ...extra };
+  return {
+    ...rest,
+    ...setOf(next),
+    trustedKey: next.trustedKey,
+    ...extra,
+  };
 }
