@@ -418,21 +418,17 @@ function checkPlatforms({ sequence, parts }: ReleaseManifest): void {
     );
 }
 
-/** What is built: everything in a checkout, and in a numbered release what changed. */
-function planOf(request: ReleaseRequest, checkout: Build): Plan {
-  const { root, numbered, sequence } = request;
-  if (numbered === undefined)
-    return {
-      built: [...PRODUCTS.plugin, ...PRODUCTS.harness],
-      kept: {},
-      versions: {},
-    };
-  const { versions, previous } = numbered;
-  if (request.plugin !== undefined)
+/** Refuses a release with versions that is not built from one commit, as a whole, after the release before. */
+function checkNumbered(
+  { plugin, sequence }: ReleaseRequest,
+  { versions, previous }: Numbered,
+  { changed }: Build,
+): void {
+  if (plugin !== undefined)
     throw new ReleaseError(
       "a release with a version builds the plugin from its commit, and takes no folder for it",
     );
-  if (checkout.changed || checkout.commit === null)
+  if (changed)
     throw new ReleaseError(
       "a release with a version is built from a commit, and this checkout has changes",
     );
@@ -445,6 +441,21 @@ function planOf(request: ReleaseRequest, checkout: Build): Plan {
     throw new ReleaseError(
       `release ${sequence} does not come after release ${previous.manifest.sequence}`,
     );
+}
+
+/** What is built: everything in a checkout, and in a numbered release what changed. */
+function planOf(request: ReleaseRequest, checkout: Build): Plan {
+  const { root, numbered } = request;
+  if (numbered === undefined)
+    return {
+      built: [...PRODUCTS.plugin, ...PRODUCTS.harness],
+      kept: {},
+      versions: {},
+    };
+  checkNumbered(request, numbered, checkout);
+  if (checkout.commit === null)
+    throw new ReleaseError("a release needs the commit it is built from");
+  const { versions, previous } = numbered;
   const plan = planRelease(
     root,
     commitTree(root, checkout.commit),
