@@ -26,7 +26,9 @@ version chosen after the merge, a tag only on verified code).
 ## Turning it on
 
 The skill is on in a repository whose **own** `.config/jig.yaml` sets
-`changelog.file`. Nothing else turns it on: not a user file in `~/.jig/`, not an
+`changelog.file` (one product) or `changelog.products` (several products, each
+with its own changelog, tag prefix, version source, `first_version`, `held`
+flag, `release_paths` and `exclude_paths`). Nothing else turns it on: not a user file in `~/.jig/`, not an
 environment variable (the commands refuse those and name where they were set).
 Off, every command says `not configured` and does nothing, and the audit never
 marks a repository down for not using it.
@@ -60,9 +62,12 @@ release: minor
 - A missing configuration file is reported instead of crashing the command.
 ```
 
-- `release` is `patch`, `minor` or `major`, judged from what the change does to
-  someone who uses the released artifact. Leave the front matter out for a change
-  that ships in no release.
+- `release` is `patch`, `minor` or `major` for a single-product repository, or
+  a mapping of product names to bumps (`release: { hub: patch, harness: minor }`)
+  where `changelog.products` is set, judged from what the change does to
+  someone who uses each released artifact. Leave the front matter out for a
+  change that ships in no release. Add `breaks_older_readers: true` when the
+  change makes a product write something an older release cannot read.
 - Each change is one list item under a change type: `Added`, `Changed`,
   `Deprecated`, `Removed`, `Fixed`, `Security` in Keep a Changelog; `Changed`,
   `Added`, `Removed`, `Fixed` in Common Changelog.
@@ -371,6 +376,7 @@ call that reads `origin`'s tags.
 | `start`, `commit` | `release` | the commit it ran on and the release commit on top of it |
 | `bundle` | `release` | a git bundle holding that commit, for the job that pushes |
 | `push`, `release-branch` | `release` | `changelog.release.push` and `changelog.release.branch` |
+| `products` | `release` | compact JSON of per-product release results in multi-product mode (empty for one product) |
 | `plan` | `tag` | the path of the tag plan as JSON |
 | `ready` | `tag` | the versions that can be tagged now, `[{ tag, commit, message }]` |
 | `failed` | `tag` | `true` when a releasing commit failed its checks |
@@ -409,11 +415,6 @@ turn the skill on is never asked for a note.
 
 ## What it will not do
 
-It keeps one changelog and one version per repository: a repository that
-releases several artifacts at their own versions (a monorepo's packages)
-needs a tool that keeps one per artifact, such as Changesets or
-release-please
-([M16's mappings](https://github.com/jig-harness/jig/blob/main/modules/M16-releases-versions/mappings.md#several-artifacts-in-one-repository)).
 It does not publish anywhere (a GitHub Release, a package registry), or write
 entries from commit messages (a commit subject is written for a reviewer, a note
 for the changelog's reader). Its commands never commit, tag or push: in CI the
