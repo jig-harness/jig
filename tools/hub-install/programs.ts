@@ -11,10 +11,19 @@ import { HubInstallError } from "./staging.ts";
 
 if (import.meta.main)
   cli(async () => {
-    const [out, keyFile] = process.argv.slice(2);
-    if (out === undefined || keyFile === undefined)
+    const [out, keyFile, sequenceText] = process.argv.slice(2);
+    if (
+      out === undefined ||
+      keyFile === undefined ||
+      sequenceText === undefined
+    )
       throw new HubInstallError(
-        "The build needs an output directory and a signing key",
+        "The build needs an output directory, a signing key and a release sequence",
+      );
+    const sequence = Number(sequenceText);
+    if (!Number.isSafeInteger(sequence) || sequence < 1)
+      throw new HubInstallError(
+        `The release sequence ${sequenceText} is not a whole number from 1`,
       );
 
     const root = process.cwd();
@@ -26,7 +35,7 @@ if (import.meta.main)
       root,
       out: join(out, "harness"),
       key: createPrivateKey(readFileSync(keyFile)),
-      sequence: 1,
+      sequence,
       tools: TOOL_IDS.map((id) => lockedTool(id, pluginRoot)),
     });
     for (const name of ["hub", "front", "dispatcher", "app"])
