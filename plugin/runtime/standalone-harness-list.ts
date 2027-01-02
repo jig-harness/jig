@@ -187,10 +187,8 @@ export function isBeforeReleases(text: string): boolean {
 const hasRepeats = (names: readonly unknown[]): boolean =>
   new Set(names).size !== names.length;
 
-const isDay = (text: string): boolean => {
-  const at = Date.parse(`${text}T00:00:00Z`);
-  return !Number.isNaN(at) && new Date(at).toISOString().startsWith(text);
-};
+const isDay = (text: string): boolean =>
+  attempt("invalid", "a day", () => Temporal.PlainDate.from(text)).ok;
 
 /** Whether a file may be fetched from `url`: it is written as a browser would write it, with no name and no fragment. */
 function isAddress(url: string): boolean {

@@ -2,6 +2,7 @@
  * The commands as an agent or CI runs them: a process with the repository as
  * its working directory and the environment it was given.
  */
+import pluginManifest from "../../../../plugin/.claude-plugin/plugin.json";
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -125,7 +126,7 @@ describe("the commands", () => {
       changelog: "CHANGELOG.md",
       release: { push: "direct", branch: "changelog-release" },
     });
-    expect(JSON.parse(dry.out).plugin).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(JSON.parse(dry.out).plugin).toBe(pluginManifest.version);
     expect(existsSync(join(dir, "changes/a.md"))).toBe(true);
     const real = run("release.ts", [], dir);
     expect(real.out).toContain("jig changelog release (plugin ");

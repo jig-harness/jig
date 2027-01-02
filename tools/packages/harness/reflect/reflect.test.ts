@@ -3,6 +3,7 @@
  * store: the switch, the journal, the pending folder for removed worktrees,
  * an unavailable store, and escalation.
  */
+import pluginManifest from "../../../../plugin/.claude-plugin/plugin.json";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   appendFileSync,
@@ -118,7 +119,7 @@ describe("the journal", () => {
     expect(noted.session.skills).toEqual(["drive-pr"]);
     expect(noted.session.model).toBe("a-model");
     expect(noted.session.stated).toEqual(["model"]);
-    expect(noted.session.jig_version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(noted.session.jig_version).toBe(pluginManifest.version);
     expect(journal(repo)).toContain(
       join(".git", "jig", "reflection-journal.jsonl"),
     );

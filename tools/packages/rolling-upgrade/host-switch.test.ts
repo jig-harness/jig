@@ -326,13 +326,10 @@ test("the packages are measured against what the configuration expects", async (
     return `sha256:${createHash("sha256").update(content).digest("hex")}`;
   };
   const packageDigest = put("jig", "the harness");
-  const tools = [
-    { id: "claude-code", pluginDigest: old.plugin },
-    { id: "codex", pluginDigest: next.plugin },
-  ];
+  const plugin = { tools: ["claude-code", "codex"], tree: old.plugin };
   const manifestDigest = put(
     "release.json",
-    JSON.stringify({ manifest: { tools } }),
+    JSON.stringify({ manifest: { parts: { plugin } } }),
   );
   const record = (...ids: string[]) =>
     put(

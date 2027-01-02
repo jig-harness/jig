@@ -62,7 +62,7 @@ test.skipIf(process.platform !== "linux").each([
           ],
         },
         manifest: {
-          tools: [{ id: "antigravity", pluginDigest: digestOf("") }],
+          parts: { plugin: { tools: ["antigravity"], tree: digestOf("") } },
         },
       } as unknown as Installed;
       const line = await limitsLine("antigravity", agy, {
