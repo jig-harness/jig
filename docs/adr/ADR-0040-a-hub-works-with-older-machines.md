@@ -189,6 +189,8 @@ may write, and an older hub will take that one first. A break that cannot wait
 is the exception, and a person starts it. When the hub goes back, a machine will
 return to the set it kept, and never download a lower release.
 
-Evergreen raises the price of a stolen signing key: a forged release would no
-longer wait for a person. [The design](../../design/releases.md#evergreen) says
-what limits this and what stays open.
+With evergreen a bad release no longer waits for a person. So evergreen also
+demands GitHub's record of which workflow built each file, and a copied signing
+key alone is not enough. An update that a person starts needs Jig's key alone.
+[The design](../../design/releases.md#the-second-proof) says what this does not
+stop.

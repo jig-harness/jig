@@ -274,9 +274,10 @@ a marketplace installs. Apple's approval of downloaded programs (notarization)
 is not part of this design, so macOS may warn about a copy fetched with a
 browser.
 
-**Default:** each file also carries GitHub's own
-[build record](../GLOSSARY.md#build-record): which workflow built it from which commit. That
-is a second proof from another party. `jig`'s own check does not need it.
+Each file also carries GitHub's own [build record](../GLOSSARY.md#build-record):
+which workflow built it from which commit. That is a second proof from another
+party. `jig`'s own check does not need it, and only
+[evergreen](#the-second-proof) demands it.
 
 **The first download rests on GitHub and HTTPS.** Nobody can check a signature
 with a key that came the same way as the file. Both public keys are in the
@@ -849,6 +850,33 @@ first public hub release.
 - **It never goes to a lower number by itself,** and it pauses during a
   [signed transition](#what-stays-of-the-signed-transitions).
 
+#### The second proof
+
+**Evergreen installs only files with a valid
+[build record](../GLOSSARY.md#build-record).** The updater of the hub and that of
+each machine check it themselves before every evergreen update, and the hub's word
+does not replace it. The record has to name this repository, the release workflow
+on `main`, and the commit that the signed list gives for that part. A part that a
+list names again keeps the record of the run that built it, and the list still
+gives that run's commit.
+
+**When a record is missing, wrong or cannot be checked,** evergreen installs
+nothing and waits, and the dashboard tells a person. A person can still start the
+update by hand, under the normal signature check. Updates that a person starts,
+and `jig`'s check without a network, need Jig's key alone.
+
+GitHub documents the check
+[with its command-line tool](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations),
+for files and for container images, and
+[without a network](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/verify-attestations-offline),
+from a saved record and the public keys behind it. Those keys change a few times
+a year. **Default:**
+
+- The records lie beside the files of the release. A name can pass to another
+  repository, so the updater compares the repository's ID as well.
+- The signed list has a record too. Otherwise a thief of the key could name our
+  own old files again under a higher number.
+
 **A withdrawal of the running release** stops new work on every machine that has
 it, as [always](#withdrawing-a-release), and the dashboard says so at the top.
 So a replacement must not wait out the day:
@@ -867,13 +895,16 @@ So a replacement must not wait out the day:
   to the set it kept. It can also ignore the day. It cannot send a program, nor
   a release that is unsigned, lower or withdrawn. Since a hub gives out the work
   anyway, this adds little.
-- **A stolen main key becomes much more dangerous.** Without evergreen a forged
-  release waits for a person at each hub. With it, the release reaches every
-  evergreen hub and the machines that allow it within days, and runs with the
-  accounts there. The thief also has to move a channel, but the key for that lies
-  in the same `release` environment. The day helps only if somebody looks, so the
-  maintainers get a message for each release that appears. A
-  [key change](#two-keys) then stops it.
+- **A bad release from our own workflow spreads by itself.** Without evergreen it
+  waits for a person at each hub. With it, it reaches every evergreen hub and the
+  machines that allow it within days, and runs with the accounts there. A copied
+  signing key alone is not enough for that, since a forged file has no
+  [record](#the-second-proof). Whoever can change what the release workflow on
+  `main` runs still can. That includes a thief who also copied the key of the
+  release App: it lies in the same `release` environment, and the App may push to
+  `main` without a review. The day helps only if somebody looks, so the
+  maintainers get a message for each release that appears. They then withdraw it,
+  and a [key change](#two-keys) follows when a key was copied.
 
 ### Going back, and where the database ends it
 
@@ -994,7 +1025,9 @@ the first publication is a decision of the owner after it, made by
    a test channel. Before the merge that covers a release, a promotion, a
    withdrawal without its approval, and a key change. The environments accept
    only `main`, so the real approval of a withdrawal is rehearsed after the
-   merge, while the daily run is still off.
+   merge, while the daily run is still off. Every file gets its build record from
+   the first publication on. The record names the commit at which its run started,
+   so the build runs in a run that starts at the release's commit.
 
 **Then: the first public hub release**
 
@@ -1028,8 +1061,8 @@ the first publication is a decision of the owner after it, made by
 
 1. Evergreen, on the parts of an update that is started from the hub: the
    setting, the day's wait, the time window, the alerts to a person, the updater
-   on the hub's machine, and the message to the maintainers for each release that
-   appears.
+   on the hub's machine, the check of the build records, and the message to the
+   maintainers for each release that appears.
 2. The maintainers' hosts move to published builds.
 3. The dashboard changes without a restart of the hub.
 4. Two dispatchers side by side.
@@ -1049,9 +1082,6 @@ an attempt or a result.
 
 - **An urgent fix.** The promotion rule asks for 72 hours on `latest`. May a
   person shorten that for a security fix, and what has to be shown instead?
-- **A second proof for evergreen.** Should it also demand GitHub's
-  [build record](../GLOSSARY.md#build-record) for each file? A copied key alone
-  would then not be enough. `jig` would have to check the record by itself.
 - **Identical builds on two machines.** One machine gives the same files twice.
   Two have not been compared, above all for macOS.
 - **The container image in the signed list:** named there by its digest, or
