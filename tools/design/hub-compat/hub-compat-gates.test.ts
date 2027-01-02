@@ -589,3 +589,137 @@ test("V4: viewer rights do not count as sign-in capabilities and declaration mes
     badMessage.errors.some((e) => e.includes('kind "viewer.nonexistent"')),
   ).toBe(true);
 });
+
+test("oneOf identity preserves annotation-named wire properties and disjointness respects patternProperties", () => {
+  const emptyGates: ContractSnapshot["gates"] = {
+    headers: [],
+    capabilities: [],
+    versions: {},
+  };
+  const reqRoute = (payload: JsonSchema): RouteSnapshot => ({
+    ...routeOf("work.check", {}),
+    request: { kind: "work.check", schema: payload },
+  });
+
+  // 1. Wire field named "description" widened in branch 1 -> overlaps branch 2.
+  const descBefore = snap(
+    {
+      "work.check@v1": reqRoute({
+        oneOf: [
+          {
+            type: "object",
+            properties: { description: { const: "a" } },
+            required: ["description"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { description: { const: "b" } },
+            required: ["description"],
+            additionalProperties: false,
+          },
+        ],
+      }),
+    },
+    emptyGates,
+  );
+  const descAfter = snap(
+    {
+      "work.check@v1": reqRoute({
+        oneOf: [
+          {
+            type: "object",
+            properties: { description: { enum: ["a", "b"] } },
+            required: ["description"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { description: { const: "b" } },
+            required: ["description"],
+            additionalProperties: false,
+          },
+        ],
+      }),
+    },
+    emptyGates,
+  );
+  const descFindings = compareSnapshots(descBefore, descAfter, []);
+  expect(descFindings.some((f) => f.problem.includes("overlap"))).toBe(true);
+
+  // 2. Branch with patternProperties + additionalProperties: false can accept
+  // another branch's required key ("y"), so widening x causes real overlap.
+  const patBefore = snap(
+    {
+      "work.check@v1": reqRoute({
+        oneOf: [
+          {
+            type: "object",
+            properties: { x: { const: "a" } },
+            patternProperties: { "^y$": {} },
+            required: ["x"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { x: { const: "b" }, y: { type: "string" } },
+            required: ["x", "y"],
+            additionalProperties: false,
+          },
+        ],
+      }),
+    },
+    emptyGates,
+  );
+  const patAfter = snap(
+    {
+      "work.check@v1": reqRoute({
+        oneOf: [
+          {
+            type: "object",
+            properties: { x: { enum: ["a", "b"] } },
+            patternProperties: { "^y$": {} },
+            required: ["x"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { x: { const: "b" }, y: { type: "string" } },
+            required: ["x", "y"],
+            additionalProperties: false,
+          },
+        ],
+      }),
+    },
+    emptyGates,
+  );
+  const patFindings = compareSnapshots(patBefore, patAfter, []);
+  expect(patFindings.some((f) => f.problem.includes("overlap"))).toBe(true);
+
+  // 3. Control: adding a pure schema annotation (description string on schema
+  // itself) on an unchanged oneOf branch does not trigger a false overlap failure.
+  const annotated = snap(
+    {
+      "work.check@v1": reqRoute({
+        oneOf: [
+          {
+            description: "First branch",
+            type: "object",
+            properties: { description: { const: "a" } },
+            required: ["description"],
+            additionalProperties: false,
+          },
+          {
+            description: "Second branch",
+            type: "object",
+            properties: { description: { const: "b" } },
+            required: ["description"],
+            additionalProperties: false,
+          },
+        ],
+      }),
+    },
+    emptyGates,
+  );
+  expect(compareSnapshots(descBefore, annotated, [])).toEqual([]);
+});

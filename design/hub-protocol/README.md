@@ -618,9 +618,15 @@ scope:
    strings or unauthorized viewer tiers.
 9. **Incompatible versions and tested package sets.** `harness.handshake`
    verifies the signed release manifest's exact package digests on one
-   machine. `host.hello` and `viewer.hello` verify that the caller's package
-   is one the hub works with, and all of them verify supported message
-   versions (`v`) and required capabilities. Today the hub's configuration
+   machine and checks supported workflows for the requested order. `host.hello`
+   requires the caller to name its package and verifies that the hub works with
+   it; `viewer.hello` checks the caller's package when named, and may leave it
+   out, in which case only supported protocol versions are checked. All three
+   greetings verify supported protocol versions (`v`). None checks a required
+   sign-in capability list yet: `host.hello` checks enrollment claims against
+   the host record, and `viewer.hello` checks that the authenticated viewer
+   grant carries at least one capability (individual routes enforce their
+   required viewer capabilities). Today the hub's configuration
    names those packages. [Releases up to 8 weeks older](../releases.md#a-hub-and-its-machines)
    will be accepted by their signature. Any mismatch fails closed with
    `426 version-incompatible` (or

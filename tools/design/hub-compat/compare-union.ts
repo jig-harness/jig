@@ -178,55 +178,12 @@ function valuesDisjoint(a: SchemaObject, b: SchemaObject): boolean {
   const va = closedValuesOf(a);
   const vb = closedValuesOf(b);
   if (va === undefined || vb === undefined) return false;
-  return !va.some((x) => vb.some((y) => same(x, y)));
-}
-
-function numericBounds(node: SchemaObject): { min?: number; max?: number } {
-  const out: { min?: number; max?: number } = {};
-  if (typeof node.const === "number")
-    return { min: node.const, max: node.const };
-  if (typeof node.minimum === "number") out.min = node.minimum;
-  if (typeof node.maximum === "number") out.max = node.maximum;
-  return out;
-}
-
-function numericDisjoint(a: SchemaObject, b: SchemaObject): boolean {
-  const ta = possibleTypes(a);
-  const tb = possibleTypes(b);
-  if (!ta || !tb || ta.size !== 1 || tb.size !== 1) return false;
-  if (!ta.has("number") || !tb.has("number")) return false;
-  const ba = numericBounds(a);
-  const bb = numericBounds(b);
-  if (ba.max !== undefined && bb.min !== undefined && ba.max < bb.min) {
-    return true;
-  }
-  return bb.max !== undefined && ba.min !== undefined && bb.max < ba.min;
+  return !va.some((x) => vb.some((y) => Bun.deepEquals(x, y, false)));
 }
 
 function isObjectTyped(node: SchemaObject, outerIsObject: boolean): boolean {
   if (outerIsObject) return true;
   return node.type === "object";
-}
-
-function closedKeysDisjoint(
-  a: SchemaObject,
-  b: SchemaObject,
-  reqA: ReadonlySet<string>,
-  reqB: ReadonlySet<string>,
-): boolean {
-  const propsA = objectMap(a.properties);
-  const propsB = objectMap(b.properties);
-  if (a.additionalProperties === false) {
-    for (const k of reqB) {
-      if (!Object.hasOwn(propsA, k)) return true;
-    }
-  }
-  if (b.additionalProperties === false) {
-    for (const k of reqA) {
-      if (!Object.hasOwn(propsB, k)) return true;
-    }
-  }
-  return false;
 }
 
 function objectsDisjoint(
@@ -242,7 +199,6 @@ function objectsDisjoint(
   }
   const reqA = new Set([...outerRequired, ...stringSet(a.required)]);
   const reqB = new Set([...outerRequired, ...stringSet(b.required)]);
-  if (closedKeysDisjoint(a, b, reqA, reqB)) return true;
   const propsA = objectMap(a.properties);
   const propsB = objectMap(b.properties);
   for (const key of reqA) {
@@ -261,8 +217,11 @@ function objectsDisjoint(
 }
 
 /**
- * Sound check: returns `true` only when no JSON value can satisfy both `rawA`
- * and `rawB`. When unsure, returns `false` (fail-closed).
+ * Sound, deliberately simple check: returns `true` only when no JSON value can
+ * satisfy both `rawA` and `rawB`, using only three proofs needed by the real
+ * contract: disjoint JSON `type` (nullable/scalar unions), disjoint `const`/
+ * `enum` values, or a shared required property whose schemas are disjoint.
+ * Everything else returns `false` (fail-closed).
  */
 export function areSchemasDisjoint(
   rawA: JsonSchema,
@@ -290,9 +249,7 @@ export function areSchemasDisjoint(
       areSchemasDisjoint(a, br, defs, outerRequired, outerIsObject, depth + 1),
     );
   }
-  if (typesDisjoint(a, b) || valuesDisjoint(a, b) || numericDisjoint(a, b)) {
-    return true;
-  }
+  if (typesDisjoint(a, b) || valuesDisjoint(a, b)) return true;
   return objectsDisjoint(a, b, defs, outerRequired, outerIsObject, depth);
 }
 
@@ -309,6 +266,108 @@ const SKIP_IDENTITY_KEYS = new Set([
   "examples",
 ]);
 
+const SCHEMA_MAP_KEYS = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+]);
+
+const SCHEMA_ARRAY_KEYS = new Set(["oneOf", "anyOf", "allOf", "prefixItems"]);
+
+const SINGLE_SCHEMA_KEYS = new Set([
+  "items",
+  "additionalProperties",
+  "propertyNames",
+  "not",
+  "if",
+  "then",
+  "else",
+  "contains",
+  "unevaluatedProperties",
+  "unevaluatedItems",
+]);
+
+function hasRefSiblings(node: JsonSchema): boolean {
+  if (typeof node === "boolean" || typeof node.$ref !== "string") return false;
+  return Object.keys(node).some(
+    (k) => k !== "$ref" && !SKIP_IDENTITY_KEYS.has(k),
+  );
+}
+
+function sameSchemaMap(
+  a: unknown,
+  b: unknown,
+  beforeDefs: Readonly<Record<string, JsonSchema>>,
+  afterDefs: Readonly<Record<string, JsonSchema>>,
+  visited: Set<string>,
+): boolean {
+  if (!isRecord(a) || !isRecord(b)) return same(a, b);
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) return false;
+  return keysA.every(
+    (key) =>
+      Object.hasOwn(b, key) &&
+      sameResolvedSchema(
+        a[key] as JsonSchema,
+        b[key] as JsonSchema,
+        beforeDefs,
+        afterDefs,
+        visited,
+      ),
+  );
+}
+
+function sameSchemaArray(
+  a: unknown,
+  b: unknown,
+  beforeDefs: Readonly<Record<string, JsonSchema>>,
+  afterDefs: Readonly<Record<string, JsonSchema>>,
+  visited: Set<string>,
+): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+    return false;
+  }
+  return a.every((v, i) =>
+    sameResolvedSchema(
+      v as JsonSchema,
+      b[i] as JsonSchema,
+      beforeDefs,
+      afterDefs,
+      visited,
+    ),
+  );
+}
+
+function sameSchemaKeyword(
+  key: string,
+  va: unknown,
+  vb: unknown,
+  beforeDefs: Readonly<Record<string, JsonSchema>>,
+  afterDefs: Readonly<Record<string, JsonSchema>>,
+  visited: Set<string>,
+): boolean {
+  if (SCHEMA_MAP_KEYS.has(key)) {
+    return sameSchemaMap(va, vb, beforeDefs, afterDefs, visited);
+  }
+  if (SCHEMA_ARRAY_KEYS.has(key)) {
+    return sameSchemaArray(va, vb, beforeDefs, afterDefs, visited);
+  }
+  if (
+    SINGLE_SCHEMA_KEYS.has(key) &&
+    (typeof va === "boolean" || isRecord(va)) &&
+    (typeof vb === "boolean" || isRecord(vb))
+  ) {
+    return sameResolvedSchema(
+      va as JsonSchema,
+      vb as JsonSchema,
+      beforeDefs,
+      afterDefs,
+      visited,
+    );
+  }
+  return same(va, vb);
+}
+
 function sameResolvedObject(
   a: SchemaObject,
   b: SchemaObject,
@@ -319,33 +378,23 @@ function sameResolvedObject(
   const keysA = Object.keys(a).filter((k) => !SKIP_IDENTITY_KEYS.has(k));
   const keysB = Object.keys(b).filter((k) => !SKIP_IDENTITY_KEYS.has(k));
   if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (!Object.hasOwn(b, key)) return false;
-    if (!sameResolvedValue(a[key], b[key], beforeDefs, afterDefs, visited)) {
-      return false;
-    }
-  }
-  return true;
+  return keysA.every(
+    (key) =>
+      Object.hasOwn(b, key) &&
+      sameSchemaKeyword(key, a[key], b[key], beforeDefs, afterDefs, visited),
+  );
 }
 
-function sameResolvedValue(
-  a: unknown,
-  b: unknown,
+function sameResolvedSchema(
+  a: JsonSchema,
+  b: JsonSchema,
   beforeDefs: Readonly<Record<string, JsonSchema>>,
   afterDefs: Readonly<Record<string, JsonSchema>>,
   visited: Set<string>,
 ): boolean {
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-    return a.every((v, i) =>
-      sameResolvedValue(v, b[i], beforeDefs, afterDefs, visited),
-    );
-  }
-  if (!isRecord(a) || !isRecord(b)) return same(a, b);
-  const ra = resolveSchema(a as JsonSchema, beforeDefs);
-  const rb = resolveSchema(b as JsonSchema, afterDefs);
+  if (hasRefSiblings(a) || hasRefSiblings(b)) return false;
+  const ra = resolveSchema(a, beforeDefs);
+  const rb = resolveSchema(b, afterDefs);
   if (ra.ref !== undefined && rb.ref !== undefined) {
     const pair = `${ra.ref}|${rb.ref}`;
     if (visited.has(pair)) return true;
@@ -375,7 +424,7 @@ function branchesIdentical(
     const a = afterBranches[idx];
     return (
       a !== undefined &&
-      sameResolvedValue(b, a, beforeDefs, afterDefs, new Set())
+      sameResolvedSchema(b, a, beforeDefs, afterDefs, new Set())
     );
   });
 }
