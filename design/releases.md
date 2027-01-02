@@ -69,16 +69,19 @@ not ruled on by itself; it holds until somebody changes it here.
   [release manifest](../GLOSSARY.md#release-manifest) has a place for the
   plugin, `jig`, the dispatcher and the hub's parts
   ([its form](../plugin/RECORDS.md#the-release-list)). No release has been
-  published with it. An installation trusts one key, accepts a list signed with no other, and
-  accepts only a higher release number, apart from a repair of the same
-  release. So it can neither change its key nor go back.
+  published with it. An installation that was made from a clone trusts one key and
+  accepts a list signed with no other. One that follows a channel trusts the
+  main key and the spare, and follows [key changes](#two-keys).
 - **Hub work runs from the plugin folder that the installation records.** `jig`
   compares that folder with the signed list each time it takes such work. The
   folder is the agent tool's own copy. When a marketplace changes it, work from
   the hub stops, and `jig upgrade` is refused too, so only a new installation
   repairs it. The copy that an agent tool loads in a person's own session is
   compared by `jig doctor` alone.
-- **`jig upgrade` reads a local folder.** Nothing downloads a release. The
+- **`jig` can install and upgrade itself from a channel, and no channel has a
+  release yet.** One script installs it, and `jig upgrade` downloads the next
+  release ([how](../packages/README.md#a-release-from-a-channel)). Both refuse
+  until the two public keys are in `packages/harness/release-keys.json`. The
   [hub's installer](hub-install.md) builds from a clone, signs with a key made
   on that machine, and refuses to install over another commit.
 - **The hub checks a dispatcher's build at sign-in.** Every message carries

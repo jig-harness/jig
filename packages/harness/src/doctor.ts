@@ -24,6 +24,7 @@ import {
 } from "./installed.ts";
 import { passReachChecks } from "./pass-reach.ts";
 import { EXIT } from "./refusal.ts";
+import { trustChecks } from "./trust/doctor.ts";
 
 const label = { pass: "pass", fail: "FAIL", skip: "skip", warn: "WARN" };
 
@@ -117,6 +118,9 @@ async function checksOf(
   const claude = tools.find((check) => check.id === "program:claude-code");
   return [
     harness,
+    ...(installed === undefined
+      ? [skip("trust:release", why)]
+      : await trustChecks(installed, { home, caller: at.caller }, offline)),
     ...(installed === undefined
       ? ["release:plugin", "release:dispatcher"].map((id) => skip(id, why))
       : partChecks(installed, at.caller)),

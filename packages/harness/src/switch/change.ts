@@ -36,7 +36,7 @@ import {
   type Refusal,
   refuse,
 } from "../refusal.ts";
-import { open, parseJson, text } from "../shape.ts";
+import { open, parseJson, type Read, text } from "../shape.ts";
 import { isBeforeReleases } from "../manifest.ts";
 import { type Caller, readTrusted } from "../trusted-file.ts";
 import { STAGING, writeDurably } from "./durable.ts";
@@ -304,11 +304,24 @@ async function finish(
     : record;
 }
 
+const KEY = text(/^.{1,1024}$/);
 /** The little that a repair reads of a record which a newer release may have written. */
-const IN_FORCE = open({
-  manifest: open({ digest: text(DIGEST) }),
-  trustedKey: text(/^.{1,1024}$/),
-});
+const IN_FORCE = open(
+  {
+    manifest: open({ digest: text(DIGEST) }),
+    trustedKey: KEY,
+  },
+  { kept: open({}, { trustedKey: KEY }) },
+);
+
+/** Whether both records are of one change: the same key signed both sets, or the newer record names the other set's key beside it. */
+const isOneChange = (
+  left: Read<typeof IN_FORCE>,
+  right: Read<typeof IN_FORCE>,
+): boolean =>
+  left.trustedKey === right.trustedKey ||
+  left.kept?.trustedKey === right.trustedKey ||
+  right.kept?.trustedKey === left.trustedKey;
 
 /** What a repair did. */
 export type Settled =
@@ -336,10 +349,10 @@ export async function settle(at: ChangePlace): Promise<Outcome<Settled>> {
     return incompatible(
       `the installation record is not valid at ${inForce.at}, so an upgrade that was cut off cannot be finished; to start over, remove ${recordPath(at.home)}`,
     );
-  const { manifest, trustedKey } = inForce.value;
+  const { manifest } = inForce.value;
   const kept = parseJson(pending.kept.record, IN_FORCE, "installation");
-  // A change never brings another key, so a file that does was not written by one.
-  if (!kept.ok || kept.value.trustedKey !== trustedKey)
+  // A change says so when it brings another key, so a file that does not was not written by one.
+  if (!kept.ok || !isOneChange(inForce.value, kept.value))
     return incompatible(
       "the record of the upgrade does not belong to the installation record",
     );
@@ -532,9 +545,14 @@ export async function makeChange(
 /** The record of `next`, with what this machine's record says beside its set. */
 export function recordWith(
   before: InstallationRecord,
-  next: Parameters<typeof setOf>[0],
+  next: Parameters<typeof setOf>[0] & Pick<InstallationRecord, "trustedKey">,
   extra: Pick<InstallationRecord, "kept" | "left">,
 ): InstallationRecord {
   const { kept: _kept, left: _left, ...rest } = before;
-  return { ...rest, ...setOf(next), ...extra };
+  return {
+    ...rest,
+    ...setOf(next),
+    trustedKey: next.trustedKey,
+    ...extra,
+  };
 }

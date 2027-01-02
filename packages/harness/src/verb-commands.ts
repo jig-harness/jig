@@ -17,7 +17,12 @@ import {
   or,
   string,
 } from "../../../plugin/shared/vendor/optique.mjs";
-import { absoluteDirectory, requestedToolValue } from "./verb-values.ts";
+import { CHANNELS } from "./trust/seen.ts";
+import {
+  absoluteDirectory,
+  releaseNumber,
+  requestedToolValue,
+} from "./verb-values.ts";
 
 /** The components the lifecycle verbs act on. */
 const COMPONENTS = ["gc"] as const;
@@ -51,9 +56,21 @@ export const upgradeCommand = command(
   "upgrade",
   object({
     verb: constant("upgrade"),
-    release: option("--release", absoluteDirectory, {
-      description: message`The successor release folder: its signed manifest and its program.`,
-    }),
+    sequence: optional(
+      argument(releaseNumber, {
+        description: message`The release to install. Without it, and without --release, the newest one on the channel this machine follows.`,
+      }),
+    ),
+    channel: optional(
+      option("--channel", choice(CHANNELS, { metavar: "CHANNEL" }), {
+        description: message`The channel to follow from now on, stable or latest.`,
+      }),
+    ),
+    release: optional(
+      option("--release", absoluteDirectory, {
+        description: message`A folder that somebody carried here, with the release's signed list and its files. Nothing is downloaded then.`,
+      }),
+    ),
     tools: multiple(
       option("--tool", requestedToolValue, {
         description: message`Replace a recorded tool's plugin root and program, or add one (claude-code=ROOT,PROGRAM). Repeat for more.`,
@@ -72,8 +89,8 @@ export const upgradeCommand = command(
     }),
   }),
   {
-    brief: message`Install the signed successor of the installed release.`,
-    description: message`Switches from the installed release to its signed successor in one step: jig, its own plugin for work from a hub, and the dispatcher. The installed set must verify first; the signing key, git, gh, forges and tools come from its record. When the release brings another dispatcher and work waits in the journal of the installed one, nothing changes and what waits is listed. The new set checks itself after the switch, and the earlier one returns when that fails. Then the gc job, the jig command and the Codex hook are refreshed, and each agent tool is asked to update its own copy of the plugin. It reads nothing from standard input.`,
+    brief: message`Download and install a newer signed release.`,
+    description: message`Reads the key changes and the withdrawn releases, then downloads the release and checks every file beside the running set. Then it switches from the installed release to its signed successor in one step: jig, its own plugin for work from a hub, and the dispatcher. The installed set must verify first; git, gh, forges and tools come from its record. When the release brings another dispatcher and work waits in the journal of the installed one, nothing changes and what waits is listed. The new set checks itself after the switch, and the earlier one returns when that fails. Then the gc job, the jig command and the Codex hook are refreshed, and each agent tool is asked to update its own copy of the plugin. It reads nothing from standard input.`,
   },
 );
 

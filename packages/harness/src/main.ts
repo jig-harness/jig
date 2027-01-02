@@ -42,6 +42,7 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
+import { FIRST_INSTALL_COMMAND } from "./first-install/command.ts";
 import type { HostCommand } from "./host-commands.ts";
 import { ISOLATED_COMMAND, runIsolated } from "./isolated-agent.ts";
 import {
@@ -410,6 +411,15 @@ const COMMANDS: Readonly<
     return finishUpgradeCommand(args, { ...at, caller: internal(at.caller) });
   },
   install: installCommand,
+  // Internal: what the install script starts once it has checked the release.
+  [FIRST_INSTALL_COMMAND]: async (args) => {
+    if (process.env[MANAGED_MARK] !== undefined)
+      return refused(
+        refuse("effect-forbidden", "a managed worker installs nothing"),
+      );
+    const { firstInstall } = await import("./first-install/set-up.ts");
+    return firstInstall(args, installPlace());
+  },
   verify: verifyCommand,
   version: (args) => versionCommand("version", args),
   // The form most programs answer. Only alone: behind a mistyped command it stays a refusal.
@@ -449,6 +459,9 @@ async function repairedFor(name: string): Promise<Outcome<void>> {
 const isMisusedStdio = (args: readonly string[]): boolean =>
   args[0] === "stdio" && args.length > 1 && !asksForHelp(args);
 
+/** The commands a person gives that say first when this machine has not heard of withdrawn releases for long. `jig upgrade` and `jig doctor` ask for them. */
+const WARNED_FIRST: readonly string[] = ["run", "verify", "rollback", "status"];
+
 async function main(args: readonly string[]): Promise<number> {
   outliveReaders();
   const altering = alteringName();
@@ -465,6 +478,14 @@ async function main(args: readonly string[]): Promise<number> {
     return refused(refuse("invalid-request", "usage: jig stdio"));
   const repaired = await repairedFor(name);
   if (!repaired.ok) return refused(repaired);
+  if (
+    WARNED_FIRST.includes(name) &&
+    process.env[MANAGED_MARK] === undefined &&
+    !args.includes("--help")
+  ) {
+    const { warnOfSilence } = await import("./trust/silence.ts");
+    warnOfSilence(installPlace());
+  }
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   if (command !== undefined && !asksForHelp(args)) return command(rest);
   // Help, completion, an unknown command and the verbs that manage the installation.

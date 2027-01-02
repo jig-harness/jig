@@ -242,6 +242,15 @@ function onPath(directory: string): boolean {
     .some((entry) => entry !== "" && resolve(entry) === target);
 }
 
+/** What a person does when the command's folder is not on PATH, or undefined when it is. */
+export function pathHint(
+  directory: string = dirname(commandPath()),
+): string | undefined {
+  return onPath(directory)
+    ? undefined
+    : `${directory} is not on PATH: add it to your shell's PATH to run jig by name`;
+}
+
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -255,11 +264,9 @@ function refreshDetail(
   return [
     copied ? `copied the launcher to ${directory}` : null,
     wrote ? `wrote ${path}` : null,
-    wrote && !onPath(dirname(path))
-      ? `${dirname(path)} is not on PATH: add it to your shell's PATH to run jig by name`
-      : null,
+    wrote ? pathHint(dirname(path)) : null,
   ]
-    .filter((part) => part !== null)
+    .filter((part) => part !== null && part !== undefined)
     .join("; ");
 }
 

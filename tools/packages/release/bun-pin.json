@@ -1,0 +1,7 @@
+{
+  "version": "1.5.0",
+  "linux-x64": "ad27ca7de655a39872dbc6827bb41cd1bdc321eeeacb6d84861d28908784f7b6",
+  "linux-arm64": "ede5afe3192cab3d7cfcb808735136e214ee831e062695aeabec5c056aed9a28",
+  "darwin-x64": "0e6cc1a5b78e5b49bf6a05ff357fe5e68558db6c69880271d33959039bc7c30d",
+  "darwin-arm64": "e3d35bfaf0357970b42e86afecd4d7fce02a9be7e3b3434de5de71fec75f2f9e"
+}

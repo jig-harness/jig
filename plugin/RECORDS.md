@@ -286,6 +286,7 @@ directory.
 | `fleet-health-snapshot`                                                                                                                                                                                                                                                                                                                                                                                                                                  | `<fleet_health.snapshot_dir>/fleet-health.json`                                                                                                                                                                                                                                                                                    | JSON, `version: 1`                                                                                                                                                                                                                                                                                          | outside Jig: the repository's own dashboard; read by `harness:skills/drive-pr/lib/fleet-health-advisory.ts`                                                                                                                                                                       | none on Jig's side                                                                                                                                                                                                                                                                                                                                   |
 | `harness-installation` | `~/.jig/harness/installation.json` (`JIG_HOME` moves `~/.jig`) | JSON, `jig-harness-installation/v2` ([its form](#the-standalone-harness-installation)) | outside the plugin: the standalone harness's installer (`jig install`); read by `runtime/standalone-harness-release.ts` | the installer stages it and renames it into place; a reader refuses one that another user could have written or a checkout could hold |
 | `harness-release-manifest` | `~/.jig/harness/<digest>/manifest.json` | JSON, `jig-release-manifest/v2` ([its form](#the-release-list)) | outside the plugin: the standalone harness's installer (`jig install`), as the release signed it; read by `runtime/standalone-harness-release.ts` | the installer renames a release's whole folder into place and never edits it; the record holds the manifest's digest, and the signature is checked again before every start |
+| `harness-trust` | `~/.jig/harness/trust.json`, on a machine that follows a release channel | JSON, `jig-release-trust/v1` ([its form](#the-keys-and-withdrawals-a-machine-has-seen)) | outside the plugin: the first install, `jig upgrade`, `jig install` and `jig doctor`; read by the same commands | flushed and renamed into place under the install lock; signed lines are only ever added |
 | `harness-upgrade` | `~/.jig/harness/upgrade.json`, while a change is under way | JSON, `jig-upgrade/v1` ([its form](#the-record-of-an-upgrade)) | outside the plugin: `jig install`, `jig upgrade` and `jig rollback`; read by `runtime/standalone-harness-upgrade.ts` and the dispatcher | flushed and renamed into place under the install lock (`install.lock`, which ends with its process), and removed last |
 | `dispatcher-registration` | `~/.jig/harness/dispatchers/<hash of the state folder>.json` | JSON, `jig-dispatcher-registration/v1`: `state`, the dispatcher's state folder | outside the plugin: the dispatcher at its start, when its configuration names the installation record; read by `jig upgrade` and `jig rollback` | each dispatcher writes its own file, renamed into place |
 | `path-command` | `~/.local/bin/jig`, and its launcher copy under `~/.jig/harness/launcher/` | a script carrying the line `jig: written by jig install` | outside the plugin: the standalone harness's installer (`jig install`, `jig upgrade`); the script runs `runtime/standalone-harness.ts` | a file without that line is never replaced |
@@ -304,6 +305,8 @@ published yet). Its installer, `jig install`, keeps these files below
 | `<digest>/dispatcher/` | The dispatcher |
 | `<digest>/manifest.json` | The **release manifest**: what one tested release consists of, signed by whoever released it |
 | `installation.json` | The **installation record**: which of the installed releases this machine runs, and with which programs |
+| `trust.json` | [The keys and withdrawals this machine has seen](#the-keys-and-withdrawals-a-machine-has-seen), when it follows a release channel |
+| `downloads/` | A release while `jig upgrade` downloads and checks it. What a killed download left goes with the next one |
 | `upgrade.json` | [The change under way](#the-record-of-an-upgrade), only while there is one |
 | `install.lock` | The lock of an install, upgrade or way back. It is held by its process, so the file alone says nothing |
 | `start.lock` | Held by a dispatcher while it starts, and by a switch to another dispatcher from before it asks what waits until the new release is in force. The file alone says nothing |
@@ -383,7 +386,8 @@ and to install anew. The machine stays enrolled with its hub.
 | `plugin`, `dispatcher` | The release's own plugin and dispatcher, each by its folder and the digest of its tree. Work from a hub starts from these |
 | `kept` | Optional. The release before this one, which `jig rollback` returns to |
 | `left` | Optional. The number of the release that the last way back left |
-| `trustedKey` | The public key releases are checked with, the base64 of its SPKI (SubjectPublicKeyInfo) DER form. The first install sets it; a later one must be signed with the same key |
+| `trustedKey` | The public key releases are checked with, the base64 of its SPKI (SubjectPublicKeyInfo) DER form. The first install sets it. A later release must be signed with the same key, or with one that a [key change](#key-changes-and-withdrawals) put in its place. `kept` has a `trustedKey` of its own when another key signed that release |
+| `keyChanges` | Optional. How many key changes this installation has followed. It is there only on a machine that follows a release channel; `trust.json` must then hold at least as many |
 | `tools` | Each agent tool on this machine: the folder of its plugin copy and its program, by absolute path, and the digest the program had at the install. Managed work is refused once the program's bytes changed, as they do when the tool updates itself. The plugin copy may change: it serves a person's sessions, and a marketplace updates it by itself; installing again pins the program as it is then. `clientVersion` is optional: the version of a program that `jig clients update` or `rollback` put in use (`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`). An install or upgrade leaves it out again |
 | `programs` | Git and, when the install named it, GitHub's `gh`, by absolute path |
 | `forges` | Each code host the harness may read, with the address of its API: `https`, or `http` on the machine's own loopback address |
@@ -422,7 +426,55 @@ it. The installer keeps the harness's own folder, `~/.jig/harness/`, private
 to the user; a folder above it that its group or everyone can write to
 refuses the start until the person closes it.
 
-#### The record of an upgrade
+#### The keys and withdrawals a machine has seen
+
+`trust.json` is written by the first install of a machine that follows a
+release channel. A `jig` that was built and installed from a clone trusts the
+one key it was given and has no such file.
+
+| Field | What it says |
+| --- | --- |
+| `channel` | The channel this machine follows, `stable` or `latest` |
+| `first` | `mainKey` and `spareKey`: the two public keys of the first day, in the form of `trustedKey` |
+| `keyChanges`, `withdrawals` | Every signed line this machine has read, as it was written |
+| `newest` | For each channel, the number and digest of the newest list read since the last key change |
+| `checkedAtMs` | When the channel last answered with everything this machine knew. Absent before the first time |
+
+What counts is worked out from `first` and the signed lines at every reading,
+so nothing else in the file can add a key. Without the file, or with fewer key
+changes than the installation record names, `jig upgrade` refuses and nothing
+is made anew: restore the file, or remove Jig with
+`jig uninstall --machine --yes` and install again.
+
+### Key changes and withdrawals
+
+Two files stand beside the release list of each channel, one signed line for
+each entry. They may also lie in a release folder that somebody carries to a
+machine.
+
+| File | A line | Signed by |
+| --- | --- | --- |
+| `key-changes.jsonl` | `{"schema":"jig-key-change/v1","keyChange":{…},"signature":{…}}` | the spare key in force before it |
+| `withdrawals.jsonl` | `{"schema":"jig-withdrawal/v1","withdrawal":{…},"signature":{…}}` | the main key or the spare in force |
+
+The signature has the form of [the release list](#the-release-list)'s, and a
+line is one line of canonical JSON.
+
+| Field of a key change | What it says |
+| --- | --- |
+| `number` | 1 for the first, and one more for each later one |
+| `date` | The day, `YYYY-MM-DD` |
+| `withdraws` | The digest of the main key that it ends |
+| `mainKey`, `spareKey` | The two keys from now on. Neither was ever used before |
+| `releases` | The releases signed with an earlier main key that still count, each by `sequence` and `digest` |
+| `reason` | At most 300 characters, shown as it is |
+
+A withdrawal has `date`, `releases` (1 to 64, by `sequence` and `digest`) and
+`reason`. Its number decides: no list with that number is installed, whatever
+its digest. A withdrawal signed with a key that was withdrawn since no longer
+counts, so whoever changes the keys signs the ones that should stay again.
+
+### The record of an upgrade
 
 `upgrade.json` (`jig-upgrade/v1`) is on the disk before the switch and goes away
 once the change is done. So whoever comes next can finish a change that was cut

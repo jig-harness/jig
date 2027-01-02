@@ -4,7 +4,7 @@
 // plugin with the real launcher, and a dispatcher that answers what waits from
 // a file. So the whole command line runs, and nothing is compiled.
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -64,6 +64,8 @@ export interface ReleaseEdit {
   readonly list?: (list: ReleaseManifest) => ReleaseManifest;
   /** Signed with a key this machine does not know. */
   readonly foreign?: boolean;
+  /** Signed with this key, whatever the machine knows. */
+  readonly key?: KeyObject;
 }
 
 interface Folder {
@@ -226,7 +228,7 @@ esac`,
       join(folder, "manifest.json"),
       signedManifest(
         edit.list?.(whole) ?? whole,
-        edit.foreign ? other.privateKey : keys.privateKey,
+        edit.key ?? (edit.foreign ? other.privateKey : keys.privateKey),
       ),
     );
     return folder;
@@ -287,6 +289,8 @@ esac`,
     keyFile,
     /** The key of a `foreign` release. */
     otherKeyFile,
+    /** The key that signs this machine's releases. */
+    signer: keys,
     recordFile,
     pendingFile,
     record,

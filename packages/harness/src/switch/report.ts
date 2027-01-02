@@ -82,3 +82,26 @@ export function reported(report: Report, outcome: Outcome<Changed>): number {
     ? EXIT.refused
     : EXIT.done;
 }
+
+/** Prints that the release in force stays, and why. */
+export function unchanged(
+  { action, json, before }: Report,
+  why: string,
+): number {
+  const now = before === undefined ? null : released(before);
+  if (json)
+    console.log(
+      JSON.stringify(
+        {
+          action,
+          outcome: "unchanged",
+          reason: why,
+          harness: { before: now, after: now },
+        },
+        null,
+        2,
+      ),
+    );
+  else console.log(`jig: nothing to do: ${why}`);
+  return EXIT.done;
+}

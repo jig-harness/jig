@@ -16,6 +16,7 @@ import {
 } from "../../../plugin/shared/liveness.ts";
 import { removeClientsJob } from "./clients/timer.ts";
 import { removeCodexHook } from "./codex-hook.ts";
+import { removeBun } from "./first-install/bun.ts";
 import { install as gcInstall } from "./gc/install.ts";
 import { jobNotToRemove } from "./gc/refresh-job.ts";
 import { isDefaultHome, removeCommand } from "./path-command.ts";
@@ -153,7 +154,12 @@ async function removeAll(
     await step("the Codex hook", () => uninstallHook(confirm, home)),
   ];
   const blocked = steps.some(({ blocks }) => blocks);
+  // Jobs and the command run with this Bun, so it goes after them.
   steps.push(
+    await step("Bun", () => {
+      console.log(blocked ? "Bun stays as well" : removeBun(home, confirm));
+      return Promise.resolve(DONE);
+    }),
     await step("the installed harness", () => {
       if (blocked) {
         putBack();

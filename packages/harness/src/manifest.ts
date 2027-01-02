@@ -60,7 +60,7 @@ const version = that(
 );
 
 /** A day of the calendar. Ages are counted in whole days, so a list holds no time. */
-const day = that((value): value is string => {
+export const day = that((value): value is string => {
   if (typeof value !== "string") return false;
   const parts = /^(\d{4})-(?!00)(\d{2})-(?!00)(\d{2})$/.exec(value);
   if (parts === null) return false;
@@ -287,7 +287,7 @@ const missingOperation = (
 const DEEPEST = 32;
 
 /** Whether `value` holds only what has one spelling: every number is whole and exact, unknown fields included. */
-function isPlain(value: unknown, depth = 0): boolean {
+export function isPlain(value: unknown, depth = 0): boolean {
   if (typeof value === "number") return Number.isSafeInteger(value);
   if (typeof value !== "object" || value === null) return true;
   return (
@@ -362,6 +362,26 @@ function envelopeOf(text: string): Outcome<Read<typeof MANIFEST_FILE>> {
     : incompatible(
         "the release manifest is not written in its one form, so it was changed after signing",
       );
+}
+
+/**
+ * Which release a list says it is and which key it says signed it, to find the
+ * key to hold it to. Nothing of it is believed before `readManifest` read it.
+ */
+export function claimOf(
+  bytes: Uint8Array,
+): Outcome<{ sequence: number; keyId: string }> {
+  const text = textOf(bytes);
+  if (!text.ok) return text;
+  const file = envelopeOf(text.value);
+  if (!file.ok) return file;
+  const named = open({ sequence: whole(1) })(file.value.manifest, "manifest");
+  return named.ok
+    ? ok({
+        sequence: named.value.sequence,
+        keyId: file.value.signature.keyId,
+      })
+    : incompatible(`the release manifest is not valid at ${named.at}`);
 }
 
 /** The list in `bytes` when `trusted` signed it, whichever program it describes. */

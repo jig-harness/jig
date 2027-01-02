@@ -25,10 +25,14 @@ interface ReleaseKeys {
 
 class MissingKeysError extends Error {}
 
+const isKey = (value: unknown): value is string =>
+  typeof value === "string" && KEY.test(value);
+
 /** The keys in `text`, or an error while either place holds none. */
 export function keysFrom(text: string): ReleaseKeys {
-  const { main, spare } = JSON.parse(text) as ReleaseKeys;
-  if (![main, spare].every((key) => KEY.test(key)) || main === spare)
+  const written: unknown = JSON.parse(text);
+  const { main, spare } = Object(written);
+  if (!isKey(main) || !isKey(spare) || main === spare)
     throw new MissingKeysError(
       "packages/harness/release-keys.json does not hold both public keys, so the install page cannot be published",
     );
