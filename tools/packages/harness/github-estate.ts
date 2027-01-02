@@ -120,6 +120,11 @@ export class Estate {
   readonly parents = new Map<string, string>();
   /** The files on default branches, each by `owner/name:path`; any other path is not there. */
   readonly branchFiles = new Map<string, string>();
+  /** What GitHub answers for the label IDs a filing sets. */
+  labels = (ids: readonly string[]): unknown[] =>
+    ids.map((id) => ({
+      name: Buffer.from(id.slice(3), "base64url").toString("utf8"),
+    }));
   readonly #ownerType: "Organization" | "User";
 
   constructor(
@@ -187,10 +192,7 @@ export class Estate {
     if (asksHomes(request)) return this.#nodeHomes(request);
     if (asksLabels(request)) {
       const { variables } = request.body as { variables: { ids: string[] } };
-      const nodes = variables.ids.map((id) => ({
-        name: Buffer.from(id.slice(3), "base64url").toString("utf8"),
-      }));
-      return json(200, { data: { nodes } });
+      return json(200, { data: { nodes: this.labels(variables.ids) } });
     }
     if (method !== "GET") return serve();
     if (route.endsWith("/properties/values")) return json(200, this.properties);

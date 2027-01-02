@@ -23,12 +23,12 @@ export interface FilingStep {
   /** The input of the request that creates the issue; none for a relation. */
   readonly input: Readonly<Record<string, unknown>> | undefined;
   /**
-   * Uses the step up, before the request is sent: the same request is no part
-   * of the filing again, however it ends. A write is never repeated on its own,
-   * since one without an answer may have landed. Whoever wants to try again
-   * starts a new filing.
+   * Uses the step up, before the request is sent, and says whether it was still
+   * there: the same request is no part of the filing again, however it ends. A
+   * write is never repeated on its own, since one without an answer may have
+   * landed. Whoever wants to try again starts a new filing.
    */
-  readonly take: () => void;
+  readonly take: () => boolean;
 }
 
 const MUTATIONS = {
@@ -76,7 +76,9 @@ export class Filing {
             filing: this,
             input: fields,
             take: () => {
+              const isLeft = !this.#sent;
               this.#sent = true;
+              return isLeft;
             },
           };
     const relation = [...this.#left].find(({ type, id }) => {
@@ -93,9 +95,7 @@ export class Filing {
       : {
           filing: this,
           input: undefined,
-          take: () => {
-            this.#left.delete(relation);
-          },
+          take: () => this.#left.delete(relation),
         };
   }
 }

@@ -41,6 +41,7 @@ categories:
   - { id: area, prefix: "area:", labels: [{ id: app }] }
   - { id: hub, prefix: "hub:", labels: [{ id: routine }, { id: note }] }
   - { id: start, prefix: "start:", open: "[a-z]+" }
+  - { id: pattern, prefix: "pattern:", open: "[a-z-]+" }
 flags:
   - { id: go, fires: x, scope: shipping-item, apply_when: [y] }
 `;
@@ -105,8 +106,11 @@ async function managingBoth(name: string): Promise<Estate> {
   return both;
 }
 
+let environment: Record<string, string>;
+
 /** Installs the guard of a process working in `dir` with `extra` in its environment. */
 function install(extra: Record<string, string> = {}): void {
+  environment = extra;
   guardPublications(
     unmanagedGuard(
       {
@@ -162,15 +166,17 @@ const input = (labels: string[] = [], more: object = {}) => ({
 });
 const filing = (relations: FilingRelation[] = [], draft = DRAFT) =>
   new Filing("acme/app", draft, relations);
-/** Sends the request that creates the issue, as a filing of its own. */
-const create = (labels: string[] = [], more: object = {}) =>
-  withFiling(filing(), () => sent(CREATE, input(labels, more)));
+/** Sends the request that creates the issue, as the filing of a process of its own. */
+const create = (labels: string[] = [], more: object = {}, one = filing()) => {
+  install(environment);
+  return withFiling(one, () => sent(CREATE, input(labels, more)));
+};
 
 const MANAGED = "it is managed by a hub";
 
 describe("the request that creates the issue", () => {
   test("is sent with what a filing may hold, and only by a filing", async () => {
-    const whole = input(["area:app", "bug", "small", "priority: high"], {
+    const whole = input(["area:app", "bug", "small"], {
       issueTypeId: "IT_1",
       issueFields: [{ fieldId: "F_1", singleSelectOptionId: "o" }],
       parentIssueId: "I_1",
@@ -185,6 +191,41 @@ describe("the request that creates the issue", () => {
       expect(await sent(CREATE, input())).toBeNull();
       expect(await sent(CREATE, input())).toContain(MANAGED);
     });
+  });
+
+  test("is sent once when it is asked for twice at the same moment", async () => {
+    const answers = await withFiling(filing(), () =>
+      Promise.all([sent(CREATE, input()), sent(CREATE, input())]),
+    );
+    expect(answers.filter((answer) => answer === null)).toHaveLength(1);
+  });
+
+  test("is sent for the first filing of a process alone", async () => {
+    expect(await create()).toBeNull();
+    const second = filing();
+    const reason = await withFiling(second, () => sent(CREATE, input()));
+    expect(reason).toContain("this process has filed an issue already");
+    expect(second.refusal).toContain("a command of its own");
+  });
+
+  test("is not sent once its caller gave up", async () => {
+    const publication = graphqlPublication(CREATE, input(["area:app"]), {
+      system: "github",
+      act: "GitHub GraphQL",
+      repositories: [],
+    });
+    if (publication === null) throw new Error("the document writes nothing");
+    const caller = new AbortController();
+    const reading = estate.labels;
+    estate.labels = (ids) => {
+      caller.abort();
+      return reading(ids);
+    };
+    const refused = await withFiling(filing(), () =>
+      publicationRefusal({ ...publication, signal: caller.signal }),
+    );
+    expect(caller.signal.aborted).toBe(true);
+    expect(refused?.reason).toContain("publication was cancelled");
   });
 
   test("has to be the draft's own", async () => {
@@ -227,6 +268,7 @@ describe("the request that creates the issue", () => {
 
   test.each([
     ["an assignee", { assigneeIds: ["U_1"] }, "assigneeIds"],
+    ["a board", { projectIds: ["PVT_1"] }, "projectIds"],
     ["a project", { milestoneId: "MI_1" }, "a project"],
     ["a template", { issueTemplate: null }, "issueTemplate"],
   ])("is refused with %s", async (_name, more, named) => {
@@ -268,6 +310,34 @@ describe("the request that creates the issue", () => {
     });
     expect(await create()).toStartWith("authority-unverified: ");
   });
+
+  test("is no surer of that through a text in a pull request", async () => {
+    const { branchFiles, nodes } = estate;
+    const personal = (ownersWithoutRegistry: object[]) => {
+      estate = new Estate({ ownerType: "User" });
+      estate.nodes = nodes;
+      for (const [path, file] of branchFiles)
+        estate.branchFiles.set(path, file);
+      estate.pulls = [
+        {
+          body: `<!-- jig:publication ${"a".repeat(32)} -->\n<!-- jig:hub some-hub -->`,
+          head: { ref: "jig/issue-12-2", repo: { id: 1001 } },
+        },
+      ];
+      estate.stated = () => ({
+        file: "registries.json",
+        registries: [],
+        ownersWithoutRegistry: ownersWithoutRegistry as never,
+      });
+    };
+    personal([]);
+    for (const labels of [[], ["area:app"]])
+      expect(await create(labels)).toContain("does not say whether acme");
+    // Where the operator says that there is no registry, the text takes rights away and gives none.
+    personal([{ forgeId: "github.com", owner: "acme", ownerId: "9001" }]);
+    expect(await create(["hub:routine"])).toContain("is set by hand only");
+    expect(await create(["area:app"])).toBeNull();
+  });
 });
 
 test("a binding that cannot be read is a doubt, and nothing is filed", async () => {
@@ -294,11 +364,15 @@ describe("the labels of a filing", () => {
     ["ready-to-build", UNLISTED],
     ["todo", UNLISTED],
     ["area:other", UNLISTED],
-  ])("%s is refused", async (label, why) => {
+    [" area:app ", UNLISTED],
+    ["are\u0430:app", UNLISTED],
+    ["hub:r\u043eutine", UNLISTED],
+    ["hub:routine\u200b", UNLISTED],
+    ["hub:\u00a0routine", UNLISTED],
+    ["pattern:Bad_Slug", UNLISTED],
+  ])("%j is refused", async (label, why) => {
     const one = filing();
-    const reason = await withFiling(one, () =>
-      sent(CREATE, input(["area:app", label])),
-    );
+    const reason = await create(["area:app", label], {}, one);
     expect(reason).toContain(`the label '${label}' ${why}`);
     expect(one.refusal).toContain(why);
     expect(await create(["hub:note"])).toBeNull();
@@ -329,6 +403,38 @@ describe("the labels of a filing", () => {
     expect(await create(["hub:routine"])).toContain(BY_HAND);
   });
 
+  test("a label a facet is written as has to be in the taxonomy too", async () => {
+    expect(await create(["priority: high"])).toContain(UNLISTED);
+    estate.branchFiles.set(
+      "acme/app:label-taxonomy.yaml",
+      TAXONOMY.replace(
+        "categories:\n",
+        'categories:\n  - { id: priority, prefix: "priority: ", labels: [{ id: high }] }\n',
+      ),
+    );
+    expect(await create(["priority: high"])).toBeNull();
+  });
+
+  test("that GitHub does not show refuse", async () => {
+    estate.labels = () => [null];
+    expect(await create(["area:app"])).toContain("does not show every label");
+  });
+
+  test.each([403, 500])(
+    "are refused when a file of the default branch is answered with %i",
+    async (status) => {
+      for (const file of ["label-taxonomy.yaml", ".config/jig.yaml"]) {
+        estate.answers.set(
+          `repos/acme/app/contents/${file}?ref=main`,
+          () => new Response("{}", { status }),
+        );
+        expect(await create()).toContain("could not be read");
+        estate.answers.delete(`repos/acme/app/contents/${file}?ref=main`);
+      }
+      expect(await create()).toBeNull();
+    },
+  );
+
   test("without a taxonomy no label is taken, and an issue without one is filed", async () => {
     estate.branchFiles.delete("acme/app:label-taxonomy.yaml");
     expect(await create(["area:app"])).toContain(UNLISTED);
@@ -344,6 +450,9 @@ describe("the labels of a filing", () => {
     ],
     ["is empty of a value", /(by_hand_labels:) .*/, "$1", "is not a list"],
     ["is a text", /(by_hand_labels:) .*/, '$1 "hub:routine"', "is not a list"],
+    ["is a map", /(by_hand_labels:) .*/, "$1 { hub: true }", "is not a list"],
+    ["is a number", /(by_hand_labels:) .*/, "$1 42", "is not a list"],
+    ["holds a number", /(by_hand_labels:) .*/, "$1 [123]", "is not a list"],
     ["has an empty entry", '"start:"', '""', "is not a list"],
     ["is misspelt", '"hub:routine"', '"hub:rutine"', "names 'hub:rutine'"],
   ])(
@@ -392,29 +501,50 @@ describe("where the issue is filed", () => {
     expect(await create()).toBeNull();
   });
 
-  test("both taxonomies hold when the issues are kept in another repository", async () => {
-    estate = await managingBoth("issues");
-    estate.nodes = (ids) =>
-      ids.map(() => ({
-        __typename: "Issue",
-        repository: { nameWithOwner: "acme/issues" },
-      }));
-    const config =
-      "issue_tracker: { by_hand_labels: [], github: { repository: acme/issues } }\n";
-    writeFileSync(join(dir, ".config", "jig.yaml"), config);
-    estate.branchFiles.set("acme/app:.config/jig.yaml", config);
+  describe("when the issues are kept in another repository", () => {
+    const RULES = "issue_tracker: { by_hand_labels: [] }\n";
     const there = (labels: string[]) =>
-      withFiling(new Filing("acme/issues", DRAFT, []), () =>
-        sent(CREATE, input(labels)),
+      create(labels, {}, new Filing("acme/issues", DRAFT, []));
+
+    beforeEach(async () => {
+      estate = await managingBoth("issues");
+      estate.nodes = (ids) =>
+        ids.map(() => ({
+          __typename: "Issue",
+          repository: { nameWithOwner: "acme/issues" },
+        }));
+      estate.branchFiles.set(
+        "acme/app:.config/jig.yaml",
+        "issue_tracker: { by_hand_labels: [], github: { repository: acme/issues } }\n",
       );
-    expect(await there(["area:app"])).toBeNull();
-    estate.branchFiles.set("acme/issues:label-taxonomy.yaml", TAXONOMY);
-    estate.branchFiles.set(
-      "acme/issues:.config/jig.yaml",
-      'issue_tracker: { by_hand_labels: ["area:app"] }\n',
-    );
-    expect(await there(["area:app"])).toContain("is set by hand only");
-    expect(await there(["hub:note"])).toBeNull();
+      estate.branchFiles.set("acme/issues:label-taxonomy.yaml", TAXONOMY);
+      estate.branchFiles.set("acme/issues:.config/jig.yaml", RULES);
+    });
+
+    test("a label has to pass the rules of both", async () => {
+      expect(await there(["area:app"])).toBeNull();
+      estate.branchFiles.set(
+        "acme/issues:.config/jig.yaml",
+        'issue_tracker: { by_hand_labels: ["area:app"] }\n',
+      );
+      expect(await there(["area:app"])).toContain("is set by hand only");
+      expect(await there(["hub:note"])).toBeNull();
+      estate.branchFiles.set(
+        "acme/issues:label-taxonomy.yaml",
+        TAXONOMY.replace(", { id: note }", ""),
+      );
+      expect(await there(["hub:note"])).toContain("not in the label taxonomy");
+    });
+
+    test.each([
+      [".config/jig.yaml", "of acme/issues does not say which labels"],
+      ["label-taxonomy.yaml", "is not in the label taxonomy"],
+    ])("no label is taken when it has no %s", async (file, why) => {
+      estate.branchFiles.delete(`acme/issues:${file}`);
+      for (const label of ["hub:routine", "area:app"])
+        expect(await there([label])).toContain(why);
+      expect(await there([])).toBeNull();
+    });
   });
 });
 
@@ -448,6 +578,17 @@ describe("the relations of the new issue", () => {
     expect(
       await sent(RELATE, { issueId: "I_4", relatedIssueId: "I_2" }),
     ).toContain(MANAGED);
+  });
+
+  test("are sent once when asked for twice at the same moment", async () => {
+    const one = filing([blocked]);
+    const block = { issueId: "I_4", blockingIssueId: "I_1" };
+    const answers = await withFiling(one, async () => {
+      expect(await sent(CREATE, input())).toBeNull();
+      one.created("I_4");
+      return Promise.all([sent(BLOCK, block), sent(BLOCK, block)]);
+    });
+    expect(answers.filter((answer) => answer === null)).toHaveLength(1);
   });
 
   test.each([

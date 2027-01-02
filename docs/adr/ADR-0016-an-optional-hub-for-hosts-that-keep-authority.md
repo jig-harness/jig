@@ -467,13 +467,15 @@ handed finished drafts to a person, who copied them by hand.
 
 - **One act.** `do-item tracker create` sends the request that creates the issue,
   then the relations its draft names: the issues that block it and the ones it is
-  related to. Each request is allowed once, and the relations only on the new
-  issue. Claiming, assigning, starting, closing, commenting, editing, a push and
+  related to. Each request is allowed once, one issue for each process, and the
+  relations only on the new issue, as GitHub's own answers show it. Claiming, assigning, starting, closing, commenting, editing, a push and
   a pull request stay refused, and so does a relation in which the new issue
   blocks an existing one: it would hold up work that is already planned.
-- **Nothing that starts work.** Labels come from the label taxonomy, and
+- **Nothing that starts work.** Labels come from the label taxonomy, those that a
+  type, a priority or a size is written as included, and
   `issue_tracker.by_hand_labels` lists those that only a person sets. Such a
-  label is refused, and every label while that list is missing or wrong. So are
+  label is refused, and every label while that list is missing or wrong. Where the
+  issues are kept in another repository, its own list and taxonomy count too. So are
   an assignee, a project and an issue of another repository. The list is in the
   configuration and not in the taxonomy, because a release that does not know it
   goes on reading the configuration and would refuse the whole taxonomy.

@@ -83,6 +83,11 @@ groups:
     labels:
       - id: small
         notes: a day at most
+categories:
+  - id: priority
+    prefix: "priority: "
+    labels:
+      - id: high
 `;
 const RUN = {
   schema: 1,

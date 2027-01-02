@@ -1070,15 +1070,20 @@ board is also refused until the board has its own authority proof.
 One act is allowed where the proof shows that a hub manages the repository:
 `do-item tracker create`. It sends the one request that creates the issue, then
 one for each blocker and each related issue the draft names, on the new issue
-alone. Any other request of the same process is refused as before.
+alone. Any other request of the same process is refused as before, a second
+issue included. A relation is recorded only when GitHub's answers show the new
+issue itself, in the configured repository, under one ID throughout.
 
 - The issue goes into the repository that the checkout's repository names for
   its issues. Its parent, blockers and related issues have to be there too.
 - It holds a title, a text, labels, a type, a priority, a size and a parent. An
   assignee or a project is refused.
 - Every label has to be in the label taxonomy, and none may be one that only a
-  person sets (`issue_tracker.by_hand_labels`). Until the configuration has that
+  person sets (`issue_tracker.by_hand_labels`). That holds for a label that a
+  type, a priority or a size is written as, too. Until the configuration has the
   list, an issue takes no label. The labels' names are read from GitHub.
+- When the issues are kept in another repository, both repositories need the
+  list and the taxonomy, and a label has to pass in both.
 - The configuration and the taxonomy are read from the default branch on
   GitHub, not from the checkout. With several remotes, `jig.policyRemote` in the
   clone's Git configuration names the one that counts.

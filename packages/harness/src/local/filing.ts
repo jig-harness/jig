@@ -4,7 +4,8 @@
 // size and a parent, and every issue it names is in that repository. A label
 // has to be in the label taxonomy and may not be one that only a person sets
 // (`issue_tracker.by_hand_labels`), since such a label starts work. Where the
-// configuration does not say which those are, no label is taken. The
+// configuration does not say which those are, no label is taken. Where the
+// issues are kept in another repository, its rules hold beside the checkout's. The
 // configuration and the taxonomy are read from the default branch on GitHub:
 // whoever files can change the files of the checkout. What cannot be read
 // refuses.
@@ -19,14 +20,9 @@ import {
   type Taxonomy,
 } from "../../../../plugin/shared/taxonomy/taxonomy.ts";
 import {
-  facetInputs,
   type TrackerConfig,
   trackerConfigFromBranch,
 } from "../../../../plugin/shared/tracker/config.ts";
-import {
-  resolveFacets,
-  usable,
-} from "../../../../plugin/shared/tracker/facets/config.ts";
 import {
   parseRef,
   repoFromRemote,
@@ -183,16 +179,12 @@ function trackerOf(
 
 /** What one repository says of labels on its default branch. */
 interface LabelRules {
+  /** The repository, `owner/name`. */
+  readonly where: string;
   /** None when it has no label taxonomy. */
   readonly taxonomy: Taxonomy | undefined;
   /** What only a person sets: labels, or a category's prefix for all of its labels; nothing when it does not say. */
   readonly byHand: readonly string[] | undefined;
-}
-
-interface FilingPolicy {
-  readonly tracker: TrackerConfig;
-  /** Those of the checkout's repository first, then those of the issues' own where it is another one. */
-  readonly rules: readonly [LabelRules, ...LabelRules[]];
 }
 
 const BY_HAND_KEY = "issue_tracker.by_hand_labels";
@@ -233,21 +225,21 @@ async function rulesOf(
   const file = await branchFile(github, proof, taxonomy, deadlineAt);
   if (!file.ok) return file;
   if (file.value === null)
-    return ok({ taxonomy: undefined, byHand: byHand.value });
+    return ok({ where, taxonomy: undefined, byHand: byHand.value });
   const read = lintTaxonomyText(file.value).taxonomy;
   return read === null
     ? unverified(
         `the label taxonomy on the default branch of ${where} fails its check`,
       )
-    : ok({ taxonomy: read, byHand: byHand.value });
+    : ok({ where, taxonomy: read, byHand: byHand.value });
 }
 
-/** What the default branches say of a filing in `home`. */
+/** What the default branches say of the labels of a filing in `home`: that of the checkout's repository, and that of the issues' own where it is another one. */
 async function policyOf(
   home: string,
   place: FilingPlace,
   deadlineAt: number,
-): Promise<Outcome<FilingPolicy>> {
+): Promise<Outcome<readonly LabelRules[]>> {
   const { github, proofs, cwd, env } = place;
   const own = await policyRepository(place);
   if (!own.ok) return own;
@@ -273,8 +265,7 @@ async function policyOf(
     (proof) =>
       proof !== own.value && isSame(`${proof.owner}/${proof.name}`, home),
   );
-  if (other === undefined)
-    return ok({ tracker: tracker.value, rules: [rules.value] });
+  if (other === undefined) return ok([rules.value]);
   const config = await branchFile(github, other, OVERLAY_RELPATH, deadlineAt);
   if (!config.ok) return config;
   const theirs = await rulesOf(
@@ -284,31 +275,7 @@ async function policyOf(
     taxonomy,
     deadlineAt,
   );
-  return theirs.ok
-    ? ok({ tracker: tracker.value, rules: [rules.value, theirs.value] })
-    : theirs;
-}
-
-const taxonomiesOf = ({ rules }: FilingPolicy): readonly Taxonomy[] =>
-  rules.flatMap(({ taxonomy }) => taxonomy ?? []);
-
-/** The labels the type, the priority and the size of an issue are written as. */
-function facetLabels(policy: FilingPolicy): readonly string[] {
-  const { tracker } = policy;
-  const [first] = taxonomiesOf(policy);
-  const facets = resolveFacets(
-    facetInputs(tracker),
-    first === undefined
-      ? null
-      : {
-          path: tracker.taxonomy,
-          types: first.types,
-          sizes: first.groups.find(({ id }) => id === "size")?.labels ?? null,
-        },
-  );
-  return [facets.type, facets.priority, facets.size].flatMap((slot) =>
-    usable(slot) ? (slot.labels ?? []).flatMap(([, labels]) => labels) : [],
-  );
+  return theirs.ok ? ok([rules.value, theirs.value]) : theirs;
 }
 
 /** The names GitHub has for the labels the request sets. */
@@ -342,51 +309,50 @@ const isNamedIn = (taxonomy: Taxonomy, entry: string): boolean =>
   declaresLabel(taxonomy, entry) ||
   taxonomy.categories.some(({ prefix }) => prefix === entry);
 
-/** Why one of `labels` may not be set by a filing, or nothing. */
-function labelProblem(
-  labels: readonly string[],
-  policy: FilingPolicy,
+/** Why `label` may not be set by a filing where `rules` hold, or nothing. */
+function ruleProblem(
+  label: string,
+  { where, taxonomy, byHand }: LabelRules,
 ): Refusal | undefined {
-  if (labels.length === 0) return undefined;
-  const taxonomies = taxonomiesOf(policy);
-  if (policy.rules[0].byHand === undefined)
+  if (byHand === undefined)
     return forbidden(
-      `the configuration on the default branch does not say which labels only a person sets, and a hub manages the repository, so an issue takes no label; set ${BY_HAND_KEY} there, to [] when no label starts work`,
+      `the configuration on the default branch of ${where} does not say which labels only a person sets, and a hub manages the repository, so an issue takes no label; set ${BY_HAND_KEY} there, to [] when no label starts work`,
     );
-  const byHand = policy.rules.flatMap((rules) => rules.byHand ?? []);
-  const prefixes = taxonomies.flatMap(({ categories }) =>
-    categories.map(({ prefix }) => prefix),
+  const prefixes = (taxonomy?.categories ?? []).map(({ prefix }) => prefix);
+  const isByHand = byHand.some(
+    (entry) =>
+      isSame(entry, label) ||
+      (prefixes.includes(entry) &&
+        label.toLowerCase().startsWith(entry.toLowerCase())),
   );
-  const isByHand = (label: string): boolean =>
-    byHand.some(
-      (entry) =>
-        isSame(entry, label) ||
-        (prefixes.includes(entry) &&
-          label.toLowerCase().startsWith(entry.toLowerCase())),
+  if (isByHand)
+    return forbidden(
+      `the label '${label}' is set by hand only, because it starts work or clears an issue for it; take it out of the draft, and a person can add it to the issue`,
     );
-  const written = facetLabels(policy);
-  for (const label of labels) {
-    if (isByHand(label))
-      return forbidden(
-        `the label '${label}' is set by hand only, because it starts work or clears an issue for it; take it out of the draft, and a person can add it to the issue`,
-      );
-    const isListed =
-      taxonomies.length > 0 &&
-      taxonomies.every((taxonomy) => declaresLabel(taxonomy, label));
-    if (!isListed && !written.some((name) => isSame(name, label)))
-      return forbidden(
-        `the label '${label}' is not in the label taxonomy on the default branch, and a hub manages the repository; take it out of the draft`,
-      );
-  }
+  if (taxonomy === undefined || !declaresLabel(taxonomy, label))
+    return forbidden(
+      `the label '${label}' is not in the label taxonomy on the default branch of ${where}, and a hub manages the repository; take it out of the draft, or add it to the taxonomy when a type, a priority or a size is written as it`,
+    );
   // A misspelt entry would leave the label it means free.
-  const stray = byHand.find(
-    (entry) => !taxonomies.some((taxonomy) => isNamedIn(taxonomy, entry)),
-  );
+  const stray = byHand.find((entry) => !isNamedIn(taxonomy, entry));
   return stray === undefined
     ? undefined
     : forbidden(
-        `${BY_HAND_KEY} on the default branch names '${stray}', which the label taxonomy there does not have, so an issue takes no label; correct it`,
+        `${BY_HAND_KEY} on the default branch of ${where} names '${stray}', which the label taxonomy there does not have, so an issue takes no label; correct it`,
       );
+}
+
+/** Why one of `labels` may not be set by a filing, or nothing: each has to pass the rules of every repository. */
+function labelProblem(
+  labels: readonly string[],
+  policy: readonly LabelRules[],
+): Refusal | undefined {
+  for (const label of labels)
+    for (const rules of policy) {
+      const problem = ruleProblem(label, rules);
+      if (problem !== undefined) return problem;
+    }
+  return undefined;
 }
 
 /** Why the request that creates the issue may not be sent, or nothing. */

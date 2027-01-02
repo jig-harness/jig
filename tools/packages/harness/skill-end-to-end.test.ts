@@ -42,7 +42,13 @@ import {
   startSuite,
   type Suite,
 } from "./suite.ts";
-import { answering, asked, filed, TAXONOMY } from "./tracker-answers.ts";
+import {
+  type Asked,
+  answering,
+  asked,
+  filed,
+  TAXONOMY,
+} from "./tracker-answers.ts";
 
 const API = "https://api.github.com";
 const CHECK = ["check-fields", "check", "--issue", "#2"];
@@ -52,6 +58,13 @@ const byHand = (labels: string[]): string =>
     "  adapter: github\n",
     (line) => `${line}  by_hand_labels: ${JSON.stringify(labels)}\n`,
   );
+/** The label taxonomy with the priorities too, which a managed repository's has to hold. */
+const WITH_PRIORITIES = JSON.stringify({
+  ...JSON.parse(TAXONOMY),
+  categories: [
+    { id: "priority", prefix: "priority: ", labels: [{ id: "high" }] },
+  ],
+});
 const MANAGED = "it is managed by a hub";
 const DRAFT = {
   title: "Check the output",
@@ -203,8 +216,10 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
       const fixture = join(filingCheckout, "issue.json");
       writeFileSync(fixture, JSON.stringify(DRAFT));
       const issueRepo = estate.repository("issues", 1002);
-      estate.branchFiles.set("acme/app:.config/jig.yaml", config);
-      estate.branchFiles.set("acme/app:label-taxonomy.yaml", TAXONOMY);
+      for (const name of ["acme/app", "acme/issues"]) {
+        estate.branchFiles.set(`${name}:.config/jig.yaml`, config);
+        estate.branchFiles.set(`${name}:label-taxonomy.yaml`, WITH_PRIORITIES);
+      }
       estate.nodes = (ids) =>
         ids.map(() => ({
           __typename: "Repository",
@@ -253,9 +268,10 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
 
     describe("in a repository that a hub manages", () => {
       const HUB_TAXONOMY = JSON.stringify({
-        ...JSON.parse(TAXONOMY),
+        ...JSON.parse(WITH_PRIORITIES),
         types: [...JSON.parse(TAXONOMY).types, { id: "epic" }],
         categories: [
+          ...JSON.parse(WITH_PRIORITIES).categories,
           {
             id: "hub",
             prefix: "hub:",
@@ -266,6 +282,8 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
       let repo: ReturnType<typeof filed>;
       let sent: Record<string, unknown>[];
       let failing: string | undefined;
+      /** What GitHub answers a request with in place of its usual answer. */
+      let instead: (request: Asked) => object | undefined;
       let related: unknown[];
 
       beforeEach(async () => {
@@ -282,10 +300,13 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         sent = [];
         related = [];
         failing = undefined;
+        instead = () => undefined;
         const otherwise = answering(repo);
         answer = (request) => {
           const { op, variables } = request;
           if (op === failing) return new Error("the forge failed");
+          const other = instead(request);
+          if (other !== undefined) return other;
           if (op === "TrackerIssue" && variables.name === "other") {
             const { issue } = (
               otherwise(request) as { repository: { issue: object } }
@@ -308,6 +329,7 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
           return {
             createIssue: {
               issue: {
+                id: `I_${number}`,
                 number,
                 url: `https://github.com/acme/app/issues/${number}`,
               },
@@ -325,6 +347,13 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         writeFileSync(path, JSON.stringify(value));
         return path;
       };
+      const readIssue = (number: number) =>
+        (
+          repo.answer({
+            op: "TrackerIssue",
+            variables: { number },
+          } as never) as { repository: { issue: object } }
+        ).repository.issue;
       const tracker = (...args: string[]) =>
         launchSkill(["do-item", "tracker", ...args]);
       const create = (more: object = {}) =>
@@ -394,11 +423,26 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         60_000,
       );
 
-      test("an assignee is no part of a draft", async () => {
-        const refused = await create({ assignee: "planner" });
-        expectSpawnExit(refused, 2, "a draft with an assignee");
-        expect(refused.stderr).toContain("unknown key 'assignee'");
+      test.each(["assignee", "milestone", "blocks"])(
+        "an %s is no part of a draft",
+        async (key) => {
+          const refused = await create({ [key]: "planner" });
+          expectSpawnExit(refused, 2, `a draft with an ${key}`);
+          expect(refused.stderr).toContain(`unknown key '${key}'`);
+          expect(written).toEqual([]);
+        },
+        60_000,
+      );
+
+      test("a parent is taken by its address, and only by one on GitHub", async () => {
+        const away = "https://forge.example/acme/app/issues/1";
+        const refused = await create({ parent: away });
+        expectSpawnExitNot(refused, 0);
+        expect(refused.stderr).toContain("not a GitHub issue key");
         expect(written).toEqual([]);
+        const parent = "https://github.com/acme/app/issues/1";
+        expectSpawnExit(await create({ parent }), 0, "a parent by address");
+        expect(sent[0]?.parentIssueId).toBe("I_1");
       }, 60_000);
 
       test("a blocker that does not exist files nothing", async () => {
@@ -422,6 +466,55 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
         expect(sent).toHaveLength(1);
       }, 60_000);
 
+      const answered = (number: number, more: object = {}) => ({
+        createIssue: {
+          issue: {
+            id: `I_${number}`,
+            number,
+            url: `https://github.com/acme/app/issues/${number}`,
+            ...more,
+          },
+        },
+      });
+      const OTHER = "https://github.com/acme/other/issues/1";
+      test.each([
+        [
+          "is in another repository",
+          answered(1, { id: "I_OTHER", url: OTHER }),
+          "it filed acme/other#1, not #1",
+        ],
+        ["is the parent", answered(1), "names as another issue"],
+        ["is a blocker", answered(3), "names as another issue"],
+        ["is another issue", answered(2), "with another title"],
+        ["has no ID", answered(2, { id: null }), "does not say which issue"],
+        ["has no address", answered(2, { url: null }), "does not say which"],
+      ])(
+        "no relation is recorded when the issue GitHub answers with %s",
+        async (_name, answer, said) => {
+          instead = ({ op }) => (op === "TrackerCreate" ? answer : undefined);
+          const draft = { parent: "#1", blockedBy: ["#3"] };
+          const half = await create(draft);
+          expectSpawnExit(half, 13, "a filing that left a relation out");
+          expect(half.stderr).toContain("do not file it again");
+          expect(half.stderr).toContain("- blocked by #3: ");
+          expect(half.stderr).toContain(said);
+          expect(written).toEqual(["TrackerCreate"]);
+        },
+        60_000,
+      );
+
+      test("no relation is recorded when the new issue's key leads to another one", async () => {
+        instead = ({ op, variables }) => {
+          if (op !== "TrackerIssue" || variables.number !== 4) return undefined;
+          const issue = { ...readIssue(4), id: "I_2" };
+          return { repository: { issue } };
+        };
+        const half = await create({ blockedBy: ["#1"] });
+        expectSpawnExit(half, 13, "a filing that left a relation out");
+        expect(half.stderr).toContain("as I_4 and now shows I_2 as #4");
+        expect(written).toEqual(["TrackerCreate"]);
+      }, 60_000);
+
       test("a relation that fails leaves one issue and is named", async () => {
         failing = "TrackerAddBlockedBy";
         const half = await create({ blockedBy: ["#1"], related: ["#2"] });
@@ -441,6 +534,8 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
       test.each([
         ["update", ["update", "#1", "--input", "patch.json"]],
         ["relate", ["relate", "#1", "blocks", "#3"]],
+        ["a relation", ["relate", "#1", "related", "#3"]],
+        ["a duplicate", ["relate", "#1", "duplicate", "#3"]],
         ["a comment", ["comment", "#1", "--body-file", "body.md"]],
         ["a close", ["transition", "#1", "done"]],
       ])(

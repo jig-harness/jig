@@ -30,7 +30,11 @@ import {
   provenTargets,
   type VerifierMemory,
 } from "./admission.ts";
-import { type FilingStep, filingStep } from "../shared/tracker/filing.ts";
+import {
+  type Filing,
+  type FilingStep,
+  filingStep,
+} from "../shared/tracker/filing.ts";
 import { type FilingPlace, filingProblem } from "./filing.ts";
 import { GITHUB, GITHUB_API } from "./github.ts";
 import { LAUNCH_PROOF, launchProof, type LaunchProof } from "./launch-proof.ts";
@@ -117,21 +121,6 @@ export interface GuardPlace {
 const managedTargetsFor = (step: FilingStep | undefined): ManagedTargets =>
   step === undefined ? "refuse" : "report";
 
-/** Why the step of a filing may not be sent to the proven repositories, or nothing. One that may is used up. */
-async function filed(
-  step: FilingStep | undefined,
-  place: FilingPlace,
-  signal: AbortSignal,
-): Promise<Refusal | undefined> {
-  if (step === undefined) return undefined;
-  const problem = place.proofs.some(({ managed }) => managed !== undefined)
-    ? await filingProblem(step, place)
-    : undefined;
-  if (signal.aborted) return unverified("publication was cancelled");
-  if (problem === undefined) step.take();
-  return problem;
-}
-
 /** Proves every act again and remembers what each repository was when it was first proven. */
 class Publisher {
   readonly #at: GuardPlace;
@@ -143,6 +132,8 @@ class Publisher {
   readonly #launchPulls: readonly Remote[];
 
   #installed: Outcome<Installed> | undefined;
+  /** The one filing of this process that a managed repository took. */
+  #filing: Filing | undefined;
 
   constructor(at: GuardPlace) {
     this.#at = at;
@@ -223,7 +214,7 @@ class Publisher {
       );
     return (
       this.#changed(proof.value) ??
-      (await filed(
+      (await this.#filed(
         step,
         {
           repositories: named.value,
@@ -235,6 +226,29 @@ class Publisher {
         signal,
       ))
     );
+  }
+
+  /** Why the step of a filing may not be sent to the proven repositories, or nothing. One that may is used up. */
+  async #filed(
+    step: FilingStep | undefined,
+    place: FilingPlace,
+    signal: AbortSignal,
+  ): Promise<Refusal | undefined> {
+    if (step === undefined) return undefined;
+    const isManaged = place.proofs.some(({ managed }) => managed !== undefined);
+    const problem = isManaged ? await filingProblem(step, place) : undefined;
+    if (signal.aborted) return unverified("publication was cancelled");
+    if (problem !== undefined) return problem;
+    // Nothing waits from here on, so of two calls at once only one goes ahead.
+    const { filing } = step;
+    if (isManaged && (this.#filing ?? filing) !== filing) {
+      filing.refusal =
+        "this process has filed an issue already, and a hub manages the repository; file each further issue with a command of its own";
+      return refuse("effect-forbidden", filing.refusal);
+    }
+    if (!step.take()) return unverified("the filing has sent this already");
+    if (isManaged) this.#filing = filing;
+    return undefined;
   }
 
   /** The repositories the act names, and those its nodes are in. */

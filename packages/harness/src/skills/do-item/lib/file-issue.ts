@@ -5,6 +5,8 @@
  * the answer names what is missing, so nobody files it again.
  */
 import type {
+  CreatedIssue,
+  Issue,
   NewIssue,
   Tracker,
 } from "../../../../../../plugin/shared/tracker/port.ts";
@@ -80,6 +82,33 @@ async function recorded(
   }
 }
 
+const words = (text: string): string => text.trim().replace(/\s+/g, " ");
+
+/**
+ * Why `shown`, what the tracker shows under the new issue's key, is not
+ * certainly the issue that was just filed, or nothing. A relation written on
+ * any other issue would change work that was there before.
+ */
+function strangeness(
+  { identifier, seen }: CreatedIssue,
+  shown: Issue | null,
+  title: string,
+  others: readonly { id: string }[],
+): string | undefined {
+  if (seen !== undefined && (seen.id === null || seen.key === null))
+    return `the tracker's answer does not say which issue it filed as ${identifier}`;
+  if (seen !== undefined && seen.key !== identifier)
+    return `the tracker says that it filed ${seen.key}, not ${identifier} in the configured repository`;
+  if (shown === null) return "the new issue is not visible yet";
+  if (seen !== undefined && seen.id !== shown.id)
+    return `the tracker filed the issue as ${seen.id} and now shows ${shown.id} as ${identifier}`;
+  if (others.some(({ id }) => id === shown.id))
+    return `the tracker says that it filed ${identifier}, which the draft names as another issue`;
+  return words(shown.title) === words(title)
+    ? undefined
+    : `the tracker shows ${identifier} with another title, ${JSON.stringify(shown.title)}`;
+}
+
 /** Files `draft`, then records its relations on the new issue alone. */
 export async function fileIssue(
   tracker: FilingTracker,
@@ -89,24 +118,30 @@ export async function fileIssue(
     ["blocked_by", blockedBy],
     ["related", related],
   ]);
+  const parent =
+    wanted.length === 0 || draft.parent === undefined
+      ? null
+      : await tracker.getIssue(draft.parent);
+  const others = [...wanted, ...(parent === null ? [] : [parent])];
   const filing = new Filing(tracker.team, draft, wanted);
   return withFiling(filing, async () => {
-    let filed: Filed;
+    let created: CreatedIssue;
     try {
-      filed = await tracker.createIssue(draft);
+      created = await tracker.createIssue(draft);
     } catch (error) {
       throw filing.refusal === undefined
         ? error
         : new TrackerRequestError("refused", filing.refusal);
     }
+    const filed: Filed = { identifier: created.identifier, url: created.url };
     if (wanted.length === 0) return filed;
     const relations: NonNullable<Filed["relations"]> = [];
     const missing: NonNullable<Filed["missing"]> = [];
     const unread = await tracker.getIssue(filed.identifier).then(
       (issue) => {
-        if (issue === null) return "the new issue is not visible yet";
-        filing.created(issue.id);
-        return undefined;
+        const strange = strangeness(created, issue, draft.title, others);
+        if (strange === undefined && issue !== null) filing.created(issue.id);
+        return strange;
       },
       (error: unknown) => `the new issue cannot be read: ${reasonOf(error)}`,
     );

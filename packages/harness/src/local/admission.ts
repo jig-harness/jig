@@ -258,12 +258,14 @@ async function proven(
         ? "none"
         : `${at.repositoryId}@${at.location.ownerId}/${at.location.branch}`,
   };
-  // A hub shown to be there is no doubt: what could not be read still refuses.
-  if (problem?.managedTarget === true && managedTargets === "report")
-    return ok({ ...proof, managed: problem.reason });
-  if (problem !== undefined) return problem;
+  const isReported =
+    problem?.managedTarget === true && managedTargets === "report";
+  if (problem !== undefined && !isReported) return problem;
+  // A pull request's text is no evidence of a hub, so a repository nobody can
+  // tell about is refused whatever its pull requests say.
   const silence = silenceProblem(stated, found, at);
-  return silence === undefined ? ok(proof) : unverified(where, silence);
+  if (silence !== undefined) return unverified(where, silence);
+  return ok(isReported ? { ...proof, managed: problem.reason } : proof);
 }
 
 /** A repository to prove, optionally carrying a pull request, issue or head commit whose configuration must also be proven. */
