@@ -1,0 +1,46 @@
+---
+// The one command that installs jig. Built only after the first publication
+// (lib/first-install.ts).
+import Reading from "../../layouts/Reading.astro";
+import { INSTALL_ADDRESS, INSTALL_COMMAND, installPaths, IS_PUBLISHED, releaseKeys } from "../../lib/first-install.ts";
+import { REPO_URL } from "../../lib/routes.ts";
+
+export const getStaticPaths = () => installPaths(IS_PUBLISHED);
+const { main, spare } = releaseKeys();
+---
+
+<Reading
+  title="Install jig"
+  description="One command installs jig on Linux and macOS, adds the plugin to Claude Code and Codex, and runs a skill to show that both work."
+  sections={[
+    { label: "The command", href: "#the-command" },
+    { label: "What it does", href: "#what-it-does" },
+    { label: "The two keys", href: "#the-two-keys" },
+  ]}
+>
+  <div class="prose">
+    <h2 id="the-command">The command</h2>
+    <pre><code>{INSTALL_COMMAND}</code></pre>
+    <p>It runs on Linux and macOS, on x64 and arm64, and needs git. To read the script before it runs, open <a href={INSTALL_ADDRESS}>its address</a>.</p>
+    <h2 id="what-it-does">What it does</h2>
+    <ul>
+      <li>It downloads the newest stable release and checks it. Nothing of the release runs before that.</li>
+      <li>It asks before it changes anything that was there.</li>
+      <li>It installs <code>jig</code> in <code>~/.jig</code> and has Claude Code and Codex add the plugin.</li>
+      <li>It runs one skill at the end. It installs no scheduled job and changes no shell profile.</li>
+    </ul>
+    <p><code>jig upgrade</code> brings the next release. <code>jig uninstall --machine --yes</code> removes what was installed.</p>
+    <h2 id="the-two-keys">The two keys</h2>
+    <p>
+      The script trusts a release by these two public keys. They also stand in <a
+        href={`${REPO_URL}/blob/main/packages/harness/release-keys.json`}>the repository</a
+      >, so you can compare them with the top of the script.
+    </p>
+    <dl>
+      <dt>Main key, which signs every release</dt>
+      <dd><code>{main}</code></dd>
+      <dt>Spare key, kept offline, which can replace the main key</dt>
+      <dd><code>{spare}</code></dd>
+    </dl>
+  </div>
+</Reading>
