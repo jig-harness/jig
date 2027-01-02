@@ -1,5 +1,6 @@
 // Attack cases on what a list says: numbers, depth, parts, the hub, signatures, files and addresses.
 import { sign } from "node:crypto";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { canonicalJson } from "../../../packages/harness/src/digest.ts";
 import {
   manifestText,
@@ -606,7 +607,7 @@ export const SAID_CASES: readonly PlainCase[] = [
           return Buffer.from(t.replace(val, urlSafe), "utf8");
         }
       }
-      throw new Error("no signature with + or / found");
+      throw new Defect("no signature with + or / found");
     })(),
     expected: "refuse",
   },

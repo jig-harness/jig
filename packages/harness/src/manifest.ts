@@ -61,16 +61,12 @@ const version = that(
 
 /** A day of the calendar. Ages are counted in whole days, so a list holds no time. */
 const day = that((value): value is string => {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
-    return false;
-  try {
-    return (
-      Temporal.PlainDate.from(value, { overflow: "reject" }).toString() ===
-      value
-    );
-  } catch {
-    return false;
-  }
+  if (typeof value !== "string") return false;
+  const parts = /^(\d{4})-(?!00)(\d{2})-(?!00)(\d{2})$/.exec(value);
+  if (parts === null) return false;
+  const [year = 0, month = 0, day = 0] = parts.slice(1).map(Number);
+  // A day past the month's end becomes its last one, which is another text.
+  return Temporal.PlainDate.from({ year, month, day }).toString() === value;
 });
 
 /**

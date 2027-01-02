@@ -301,6 +301,21 @@ describe("a release list is refused", () => {
       /not valid at|is no day/,
     ],
     [
+      "of a month that no calendar has",
+      (list) => ({ ...list, date: "2027-13-01" }),
+      /not valid at|is no day/,
+    ],
+    [
+      "of month nought",
+      (list) => ({ ...list, date: "2027-00-10" }),
+      /not valid at|is no day/,
+    ],
+    [
+      "of day nought",
+      (list) => ({ ...list, date: "2027-01-00" }),
+      /not valid at|is no day/,
+    ],
+    [
       "that is older than one of its parts",
       part("jig", { firstReleased: "2027-01-16" }),
       /is older than its jig/,

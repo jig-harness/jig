@@ -1,4 +1,5 @@
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import {
   readManifest,
@@ -32,7 +33,7 @@ export const otherKeyId = digestOf(otherKeyDer);
 export const harnessKeyOutcome = trustedKey(keyText);
 export const launcherKeyOutcome = readKey(keyText);
 if (!harnessKeyOutcome.ok || !launcherKeyOutcome.ok) {
-  throw new Error("failed to load generated test key");
+  throw new Defect("failed to load generated test key");
 }
 export const harnessKey = harnessKeyOutcome.value;
 export const launcherKey = launcherKeyOutcome.value;
@@ -182,7 +183,7 @@ export const signBytes = (
 ): Buffer => Buffer.from(signRaw(manifestObj, key), "utf8");
 
 export function must<T>(value: T | undefined, label: string): T {
-  if (value === undefined) throw new Error(`missing ${label}`);
+  if (value === undefined) throw new Defect(`missing ${label}`);
   return value;
 }
 

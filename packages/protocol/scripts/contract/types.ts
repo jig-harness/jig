@@ -25,7 +25,9 @@ function objectType(node: Json, indent: string): string {
     ([key, value]) =>
       `${inner}${key}${required.has(key) ? "" : "?"}: ${typeText(value, inner)};`,
   );
-  return lines.length === 0 ? "{}" : `{\n${lines.join("\n")}\n${indent}}`;
+  return lines.length === 0
+    ? "Record<string, never>"
+    : `{\n${lines.join("\n")}\n${indent}}`;
 }
 
 function scalarType(node: Json): string | undefined {

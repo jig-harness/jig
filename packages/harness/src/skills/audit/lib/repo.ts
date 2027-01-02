@@ -85,7 +85,7 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-export const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 /** The version of a plugin built, or run, from a checkout. */
 const DEVELOPMENT_PATTERN = /^0\.0\.0-dev(?:\.g[0-9a-f]{40})?(?:\.changed)?$/;
 /** Whether `value` is a version an audit can have run with: a release's, or a checkout's. */
