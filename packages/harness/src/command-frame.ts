@@ -1,8 +1,8 @@
 // Scope: the one frame every `jig` command line is parsed in: Optique's
-// `runParser` with Jig's help, completion and usage-error handling. Help and
-// completion print to standard output and end the run with exit 0; a refused
-// command line prints its error and usage to standard error and ends it with
-// exit 2.
+// `runParser` with Jig's help, version, completion and usage-error handling.
+// Help, version and completion print to standard output and end the run with
+// exit 0; a refused command line prints its error and usage to standard error
+// and ends it with exit 2.
 import type { Parser } from "@optique/core";
 import { ExitError } from "../../../plugin/shared/cli.ts";
 import { failureFields } from "../../../plugin/shared/errors.ts";
@@ -15,6 +15,7 @@ export const USAGE_EXIT = 2;
 export async function runFrame<T>(
   parser: Parser<"sync" | "async", T, unknown>,
   argv: readonly string[],
+  options: { readonly version?: string } = {},
 ): Promise<T> {
   const { message, runParser } = await import(
     "../../../plugin/shared/vendor/optique.mjs"
@@ -27,6 +28,15 @@ export async function runFrame<T>(
     showChoices: true,
     help: { command: true, option: true, onShow: stop },
     completion: { command: true, onShow: stop },
+    ...(options.version === undefined
+      ? {}
+      : {
+          version: {
+            value: options.version,
+            option: true,
+            onShow: stop,
+          },
+        }),
     onError: () => stop(USAGE_EXIT),
   }) as T;
 }

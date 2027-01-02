@@ -40,6 +40,13 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     reason: OWN_ARGUMENTS,
   },
   {
+    edit: {
+      line: ["       jig --help", "       jig --help\n       jig --version"],
+    },
+    reason:
+      "`--version` is an option of the root command, so its usage lists it beside `--help`",
+  },
+  {
     edit: { line: ["       jig install ", "       jig install"] },
     reason: OWN_ARGUMENTS,
   },
@@ -158,6 +165,16 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
   {
     edit: {
       line: [
+        "  --help ",
+        "  --help                      Show help information.\n  --version                   Show version information.",
+      ],
+    },
+    reason:
+      "`--version` is an option of the root command, listed beside `--help`",
+  },
+  {
+    edit: {
+      line: [
         "  --json                      Print the checks as JSON.",
         "  --offline                   Open no connection of Jig's own, and ask Claude Code not to; whether a drive's pass reaches the network then could not be tested.\n  --json                      Print the checks as JSON.",
       ],
@@ -228,6 +245,16 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
       ],
     },
     reason: LIFECYCLE,
+  },
+  {
+    edit: {
+      text: [
+        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version\n       jig doctor [--offline] [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig gc ",
+        "Usage: jig --help\n       jig --version\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version\n       jig doctor [--offline] [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig gc ",
+      ],
+    },
+    reason:
+      "`--version` is an option of the root command, so a root refusal's usage lists it beside `--help`",
   },
 ];
 
