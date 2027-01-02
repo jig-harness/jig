@@ -1,21 +1,18 @@
 // Scope: parses TypeScript ASTs across a checkout or detached worktree to
-// collect every `x-jig-*` request header known to that commit — exported
-// `*_HEADER` constants and header definitions in `packages/protocol/src/`,
-// hub request parsing (`packages/hub/src/server/dispatch.ts`), and every
-// supported machine client (`packages/harness/src/hub/`,
-// `packages/dispatcher/src/`, `packages/integration/src/`). Comments and
-// unrelated string literals are ignored; local string bindings are resolved at
-// header use sites.
+// collect every static `x-jig-*` header literal or expressionless template
+// literal across protocol definitions (`packages/protocol/src/`), hub request
+// parsing (`packages/hub/src/server/dispatch.ts`), and every supported machine
+// client (`packages/harness/src/hub/`, `packages/dispatcher/src/`,
+// `packages/integration/src/`). Comments are ignored by the AST; dynamic
+// `x-jig-*` headers built from parts are refused with their source location.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
 import { isRecord } from "../../../lib/record.ts";
 import { HubCompatError } from "./types.ts";
 
-const XJIG_HEADER_RE = /^x-jig-[a-z0-9-]+$/i;
-const EXPORTED_HEADER_NAME_RE = /^[A-Z0-9_]+_HEADER$/;
-const HEADER_VAR_NAME_RE = /(?:_HEADER|Header)$/;
-const HEADER_METHODS = new Set(["get", "has", "set", "append", "delete"]);
+const XJIG_HEADER_RE = /^x-jig-[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+const XJIG_PREFIX_RE = /x-jig-/i;
 
 const REQUIRED_HEADER_FILES = [
   "packages/hub/src/server/dispatch.ts",
@@ -34,6 +31,12 @@ const WRAPPER_EXPR_TYPES = new Set([
   "TSTypeAssertion",
   "ParenthesizedExpression",
 ]);
+
+interface ScanContext {
+  readonly filePath: string;
+  readonly source: string;
+  readonly found: Set<string>;
+}
 
 function compareUnits(a: string, b: string): number {
   return a === b ? 0 : a < b ? -1 : 1;
@@ -54,6 +57,15 @@ function collectSourceFiles(dir: string, out: string[]): void {
       out.push(full);
     }
   }
+}
+
+function formatLocation(ctx: ScanContext, start: unknown): string {
+  const offset = typeof start === "number" && start >= 0 ? start : 0;
+  const prefix = ctx.source.slice(0, offset);
+  const lines = prefix.split("\n");
+  const line = lines.length;
+  const col = (lines.at(-1)?.length ?? 0) + 1;
+  return `${ctx.filePath}:${line}:${col}`;
 }
 
 function unwrapExpr(node: unknown): Record<string, unknown> | undefined {
@@ -87,7 +99,7 @@ function staticTemplateValue(
     : undefined;
 }
 
-function stringLiteralValue(node: unknown): string | undefined {
+function staticStringValue(node: unknown): string | undefined {
   const unwrapped = unwrapExpr(node);
   if (unwrapped === undefined) return undefined;
   if (unwrapped.type === "Literal" && typeof unwrapped.value === "string") {
@@ -96,215 +108,89 @@ function stringLiteralValue(node: unknown): string | undefined {
   return staticTemplateValue(unwrapped);
 }
 
-function resolveStringValues(
-  node: unknown,
-  bindings: ReadonlyMap<string, ReadonlySet<string>>,
-): string[] {
-  const literal = stringLiteralValue(node);
-  if (literal !== undefined) return [literal];
-  const unwrapped = unwrapExpr(node);
-  if (
-    unwrapped !== undefined &&
-    unwrapped.type === "Identifier" &&
-    typeof unwrapped.name === "string"
-  ) {
-    const vals = bindings.get(unwrapped.name);
-    if (vals !== undefined) return [...vals];
-  }
-  return [];
-}
-
-function recordStringBinding(
-  node: Record<string, unknown>,
-  bindings: Map<string, Set<string>>,
+function recordStaticString(
+  raw: string,
+  start: unknown,
+  ctx: ScanContext,
 ): void {
-  if (
-    node.type !== "VariableDeclarator" ||
-    !isRecord(node.id) ||
-    node.id.type !== "Identifier" ||
-    typeof node.id.name !== "string"
-  ) {
+  const trimmed = raw.trim();
+  if (XJIG_HEADER_RE.test(trimmed)) {
+    ctx.found.add(trimmed.toLowerCase());
     return;
   }
-  const lit = stringLiteralValue(node.init);
-  if (lit === undefined || !XJIG_HEADER_RE.test(lit.trim())) return;
-  const set = bindings.get(node.id.name) ?? new Set<string>();
-  set.add(lit);
-  bindings.set(node.id.name, set);
+  if (/^x-jig-/i.test(trimmed) && trimmed.endsWith("-")) {
+    throw new HubCompatError(
+      `${formatLocation(ctx, start)}: partial x-jig-* header prefix "${trimmed}" is not allowed; write the full header literal`,
+    );
+  }
 }
 
-function collectLocalStringBindings(
-  value: unknown,
-  bindings: Map<string, Set<string>>,
+function inspectTemplateLiteral(
+  node: Record<string, unknown>,
+  ctx: ScanContext,
 ): void {
-  if (Array.isArray(value)) {
-    for (const item of value) collectLocalStringBindings(item, bindings);
+  const staticVal = staticTemplateValue(node);
+  if (staticVal !== undefined) {
+    recordStaticString(staticVal, node.start, ctx);
     return;
   }
-  if (!isRecord(value)) return;
-  recordStringBinding(value, bindings);
-  for (const [key, child] of Object.entries(value)) {
-    if (key === "type" || key === "start" || key === "end") continue;
-    collectLocalStringBindings(child, bindings);
-  }
-}
-
-function addHeaderIfValid(
-  raw: string | undefined,
-  found: Set<string>,
-  requireXJigPrefix: boolean,
-): void {
-  if (raw === undefined) return;
-  const trimmed = raw.trim().toLowerCase();
-  if (trimmed.length === 0) return;
-  if (!requireXJigPrefix || XJIG_HEADER_RE.test(trimmed)) {
-    found.add(trimmed);
-  }
-}
-
-function addResolvedHeaders(
-  node: unknown,
-  bindings: ReadonlyMap<string, ReadonlySet<string>>,
-  found: Set<string>,
-): void {
-  for (const val of resolveStringValues(node, bindings)) {
-    addHeaderIfValid(val, found, true);
-  }
-}
-
-function isHeaderCall(callee: unknown): boolean {
-  if (!isRecord(callee)) return false;
-  if (callee.type === "Identifier" && callee.name === "field") return true;
-  if (
-    callee.type === "MemberExpression" &&
-    callee.computed === false &&
-    isRecord(callee.property) &&
-    callee.property.type === "Identifier" &&
-    typeof callee.property.name === "string"
-  ) {
-    return HEADER_METHODS.has(callee.property.name);
-  }
-  return false;
-}
-
-function extractFromCall(
-  node: Record<string, unknown>,
-  bindings: ReadonlyMap<string, ReadonlySet<string>>,
-  found: Set<string>,
-): void {
-  if (!isHeaderCall(node.callee) || !Array.isArray(node.arguments)) return;
-  addResolvedHeaders(node.arguments[0], bindings, found);
-}
-
-function extractFromProperty(
-  node: Record<string, unknown>,
-  bindings: ReadonlyMap<string, ReadonlySet<string>>,
-  found: Set<string>,
-): void {
-  if (node.computed === true) {
-    addResolvedHeaders(node.key, bindings, found);
-  } else {
-    addHeaderIfValid(stringLiteralValue(node.key), found, true);
-  }
-}
-
-function extractFromDeclarator(
-  node: Record<string, unknown>,
-  exported: boolean,
-  includeExportedConsts: boolean,
-  found: Set<string>,
-): void {
-  if (!isRecord(node.id) || node.id.type !== "Identifier") return;
-  const name = typeof node.id.name === "string" ? node.id.name : "";
-  if (exported && includeExportedConsts && EXPORTED_HEADER_NAME_RE.test(name)) {
-    addHeaderIfValid(stringLiteralValue(node.init), found, false);
-    return;
-  }
-  if (HEADER_VAR_NAME_RE.test(name)) {
-    addHeaderIfValid(stringLiteralValue(node.init), found, true);
-  }
-}
-
-function extractFromExport(
-  node: Record<string, unknown>,
-  includeExportedConsts: boolean,
-  found: Set<string>,
-): void {
-  const decl = node.declaration;
-  if (
-    !isRecord(decl) ||
-    decl.type !== "VariableDeclaration" ||
-    !Array.isArray(decl.declarations)
-  ) {
-    return;
-  }
-  for (const item of decl.declarations) {
-    if (isRecord(item)) {
-      extractFromDeclarator(item, true, includeExportedConsts, found);
+  if (!Array.isArray(node.quasis)) return;
+  for (const quasi of node.quasis) {
+    if (!isRecord(quasi) || !isRecord(quasi.value)) continue;
+    const cooked = quasi.value.cooked;
+    if (typeof cooked === "string" && XJIG_PREFIX_RE.test(cooked)) {
+      throw new HubCompatError(
+        `${formatLocation(ctx, node.start)}: dynamic x-jig-* header template literal is not allowed; write the full header literal`,
+      );
     }
   }
 }
 
-function extractFromArray(
+function inspectBinaryPlus(
   node: Record<string, unknown>,
-  bindings: ReadonlyMap<string, ReadonlySet<string>>,
-  found: Set<string>,
+  ctx: ScanContext,
 ): void {
-  if (!Array.isArray(node.elements)) return;
-  for (const el of node.elements) {
-    addResolvedHeaders(el, bindings, found);
+  const left = staticStringValue(node.left);
+  const right = staticStringValue(node.right);
+  const combined =
+    left !== undefined && right !== undefined ? left + right : undefined;
+  if (
+    (left !== undefined && XJIG_PREFIX_RE.test(left)) ||
+    (right !== undefined && XJIG_PREFIX_RE.test(right)) ||
+    (combined !== undefined && XJIG_PREFIX_RE.test(combined))
+  ) {
+    throw new HubCompatError(
+      `${formatLocation(ctx, node.start)}: dynamic x-jig-* header built from parts is not allowed; write the full header literal`,
+    );
   }
 }
 
-function inspectNode(
-  node: Record<string, unknown>,
-  includeExportedConsts: boolean,
-  bindings: ReadonlyMap<string, ReadonlySet<string>>,
-  found: Set<string>,
-): void {
-  const type = node.type;
-  if (type === "ExportNamedDeclaration") {
-    extractFromExport(node, includeExportedConsts, found);
-  } else if (type === "VariableDeclarator") {
-    extractFromDeclarator(node, false, includeExportedConsts, found);
-  } else if (type === "Property") {
-    extractFromProperty(node, bindings, found);
-  } else if (type === "CallExpression") {
-    extractFromCall(node, bindings, found);
-  } else if (type === "ArrayExpression") {
-    extractFromArray(node, bindings, found);
-  } else if (type === "MemberExpression" && node.computed === true) {
-    addResolvedHeaders(node.property, bindings, found);
+function inspectNode(node: Record<string, unknown>, ctx: ScanContext): void {
+  if (node.type === "Literal" && typeof node.value === "string") {
+    recordStaticString(node.value, node.start, ctx);
+  } else if (node.type === "TemplateLiteral") {
+    inspectTemplateLiteral(node, ctx);
+  } else if (node.type === "BinaryExpression" && node.operator === "+") {
+    inspectBinaryPlus(node, ctx);
   }
 }
 
-function walkAst(
-  value: unknown,
-  includeExportedConsts: boolean,
-  bindings: ReadonlyMap<string, ReadonlySet<string>>,
-  found: Set<string>,
-): void {
+function walkAst(value: unknown, ctx: ScanContext): void {
   if (Array.isArray(value)) {
-    for (const item of value) {
-      walkAst(item, includeExportedConsts, bindings, found);
-    }
+    for (const item of value) walkAst(item, ctx);
     return;
   }
   if (!isRecord(value)) return;
   if (typeof value.type === "string") {
-    inspectNode(value, includeExportedConsts, bindings, found);
+    inspectNode(value, ctx);
   }
   for (const [key, child] of Object.entries(value)) {
     if (key === "type" || key === "start" || key === "end") continue;
-    walkAst(child, includeExportedConsts, bindings, found);
+    walkAst(child, ctx);
   }
 }
 
-function scanFileAst(
-  filePath: string,
-  includeExportedConsts: boolean,
-  found: Set<string>,
-): void {
+function scanFileAst(filePath: string, found: Set<string>): void {
   const source = readFileSync(filePath, "utf8");
   const parsed = parseSync(filePath, source);
   if (parsed.errors.length > 0) {
@@ -312,14 +198,13 @@ function scanFileAst(
       `failed to parse header source ${filePath}: ${parsed.errors[0]?.message ?? "syntax error"}`,
     );
   }
-  const bindings = new Map<string, Set<string>>();
-  collectLocalStringBindings(parsed.program, bindings);
-  walkAst(parsed.program, includeExportedConsts, bindings, found);
+  walkAst(parsed.program, { filePath, source, found });
 }
 
 /**
- * Collect every `x-jig-*` header known to the checkout at `repoRoot`, failing
- * closed if any required protocol, hub, or machine-client source is missing.
+ * Collect every static `x-jig-*` header literal known to the checkout at
+ * `repoRoot`, failing closed if any required source is missing or if a header
+ * is assembled dynamically from parts.
  */
 export function collectKnownHeadersFromRoot(repoRoot: string): string[] {
   const protocolSrcDir = join(repoRoot, "packages", "protocol", "src");
@@ -342,25 +227,24 @@ export function collectKnownHeadersFromRoot(repoRoot: string): string[] {
   }
 
   const found = new Set<string>();
-  const protocolFiles: string[] = [];
-  collectSourceFiles(protocolSrcDir, protocolFiles);
-  for (const file of protocolFiles) {
-    scanFileAst(file, true, found);
-  }
-
   const scanned = new Set<string>();
   const scanOnce = (file: string) => {
     if (scanned.has(file)) return;
     scanned.add(file);
-    scanFileAst(file, false, found);
+    scanFileAst(file, found);
   };
+  const scanDir = (dir: string) => {
+    const files: string[] = [];
+    collectSourceFiles(dir, files);
+    for (const file of files) scanOnce(file);
+  };
+
+  scanDir(protocolSrcDir);
   for (const rel of REQUIRED_HEADER_FILES) {
     scanOnce(join(repoRoot, rel));
   }
   for (const rel of REQUIRED_CLIENT_DIRS) {
-    const clientFiles: string[] = [];
-    collectSourceFiles(join(repoRoot, rel), clientFiles);
-    for (const file of clientFiles) scanOnce(file);
+    scanDir(join(repoRoot, rel));
   }
   return [...found].sort(compareUnits);
 }

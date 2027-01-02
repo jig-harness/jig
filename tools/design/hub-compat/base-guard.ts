@@ -18,7 +18,7 @@ import {
 } from "./worktree-extract.ts";
 
 const RELEASES_PREFIX = "packages/protocol/compatibility/releases";
-const SAFE_TAG_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const HUB_RELEASE_TAG_RE = /^hub-v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export interface BaseGuardOptions {
   readonly baseRef?: string;
@@ -217,28 +217,10 @@ function checkProtectedBaseRetention(
   }
 }
 
-function utcCommitDate(root: string, sha: string): string | undefined {
-  const res = runGit(
-    root,
-    [
-      "show",
-      "-s",
-      "--format=%cd",
-      "--date=format-local:%Y-%m-%d",
-      "--end-of-options",
-      sha,
-      "--",
-    ],
-    { TZ: "UTC" },
-  );
-  return res.ok && res.stdout.trim().length > 0 ? res.stdout.trim() : undefined;
-}
-
 function verifyReleaseDateAgainstTag(
   root: string,
   tagRef: string,
   candidate: ContractSnapshot,
-  commitSha: string,
   errors: string[],
 ): void {
   const tagTypeRes = runGit(root, ["cat-file", "-t", tagRef]);
@@ -248,32 +230,25 @@ function verifyReleaseDateAgainstTag(
     );
     return;
   }
-  if (tagTypeRes.stdout.trim() === "tag") {
-    const tagDateRes = runGit(
-      root,
-      ["for-each-ref", "--format=%(taggerdate:format:%Y-%m-%d)", tagRef],
-      { TZ: "UTC" },
+  if (tagTypeRes.stdout.trim() !== "tag") {
+    errors.push(
+      `stored release copy "${candidate.id}": release tag "${candidate.id}" must be an annotated git tag with a tagger date`,
     );
-    const tagDate = tagDateRes.stdout.trim();
-    if (!tagDateRes.ok || tagDate.length === 0) {
-      errors.push(
-        `stored release copy "${candidate.id}": could not read release tag date`,
-      );
-    } else if (candidate.releasedAt !== tagDate) {
-      errors.push(
-        `stored release copy "${candidate.id}" date ${candidate.releasedAt} does not match release tag date ${tagDate}`,
-      );
-    }
     return;
   }
-  const commitDate = utcCommitDate(root, commitSha);
-  if (commitDate === undefined) {
+  const tagDateRes = runGit(
+    root,
+    ["for-each-ref", "--format=%(taggerdate:format-local:%Y-%m-%d)", tagRef],
+    { TZ: "UTC" },
+  );
+  const tagDate = tagDateRes.stdout.trim();
+  if (!tagDateRes.ok || tagDate.length === 0) {
     errors.push(
-      `stored release copy "${candidate.id}": could not read commit date for ${commitSha.slice(0, 10)}`,
+      `stored release copy "${candidate.id}": could not read release tag date`,
     );
-  } else if (candidate.releasedAt < commitDate) {
+  } else if (candidate.releasedAt !== tagDate) {
     errors.push(
-      `stored release copy "${candidate.id}" date ${candidate.releasedAt} precedes commit date ${commitDate}`,
+      `stored release copy "${candidate.id}" date ${candidate.releasedAt} does not match release tag date ${tagDate}`,
     );
   }
 }
@@ -286,9 +261,9 @@ function verifyReleaseTagAndDate(
   today: Temporal.PlainDate,
   errors: string[],
 ): void {
-  if (!SAFE_TAG_ID_RE.test(candidate.id) || candidate.id.includes("..")) {
+  if (!HUB_RELEASE_TAG_RE.test(candidate.id) || candidate.id.includes("..")) {
     errors.push(
-      `stored release copy "${candidate.id}" has an invalid release tag id`,
+      `stored release copy "${candidate.id}" must match a hub release tag (hub-v<version>)`,
     );
     return;
   }
@@ -323,7 +298,7 @@ function verifyReleaseTagAndDate(
     );
     return;
   }
-  verifyReleaseDateAgainstTag(root, tagRef, candidate, commitSha, errors);
+  verifyReleaseDateAgainstTag(root, tagRef, candidate, errors);
 }
 
 function verifySnapshotMatchesCommit(

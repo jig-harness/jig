@@ -379,6 +379,30 @@ test("LWtfe & LWtfi: base-guard binds new releases to git tags/dates and fails c
     );
     expect(untagged.errors.some((e) => e.includes("tag"))).toBe(true);
 
+    // 3b (LW4xk): non-hub product tag (e.g. plugin tag v0.442.6) is refused even if annotated.
+    git(["tag", "-a", "v0.442.6", "-m", "plugin release"], {
+      GIT_COMMITTER_DATE: "2027-01-05T12:00:00Z",
+    });
+    const pluginTag = verifyAgainstProtectedBase(
+      repo,
+      [baseSnap, makeRel("v0.442.6", "2027-01-05")],
+      today,
+      { baseRef: baseSha, extractCommit: fakeExtract },
+    );
+    expect(pluginTag.errors.some((e) => e.includes("hub-v"))).toBe(true);
+
+    // 3c (LW4xi): lightweight hub-v* tag without an authoritative tagger date is refused.
+    git(["tag", "hub-v0.502.0"]);
+    const lightweightTag = verifyAgainstProtectedBase(
+      repo,
+      [baseSnap, makeRel("hub-v0.502.0", "2027-01-05")],
+      today,
+      { baseRef: baseSha, extractCommit: fakeExtract },
+    );
+    expect(lightweightTag.errors.some((e) => e.includes("annotated"))).toBe(
+      true,
+    );
+
     // 4. LWtfi: corrupted tree object makes git ls-tree fail closed instead of treating base as empty.
     const treeSha = git(["rev-parse", `${baseSha}^{tree}`]);
     const objPath = join(
@@ -503,9 +527,9 @@ test("LVigG: future-dated releases do not drop the baseline and are excluded unt
   }
 });
 
-// --- LVigL: header collector covers dispatcher & integration and rejects comments/prose ---
+// --- LVigL / LW4xl / LW4xn: header collector collects every static x-jig-* literal across clients, ignores comments, and refuses dynamic parts ---
 
-test("LVigL: collectKnownHeadersFromRoot scans dispatcher and integration clients and ignores comments and unrelated strings", () => {
+test("LVigL & LW4xl & LW4xn: collectKnownHeadersFromRoot scans all clients for static x-jig-* literals, ignores comments, and refuses dynamic header construction", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-compat-lvigl-"));
   try {
     mkdirSync(join(dir, "packages", "protocol", "src"), { recursive: true });
@@ -529,8 +553,7 @@ test("LVigL: collectKnownHeadersFromRoot scans dispatcher and integration client
         '/* Block comment mentioning "x-jig-comment-block" */',
         'export const REAL_OPT_HEADER = "x-jig-real-opt";',
         'export const CONST_OPT_HEADER = "x-jig-const-opt" as const;',
-        'export const UNRELATED_TEXT = "x-jig-unrelated-prose";',
-        'export function failMsg() { throw new Error("x-jig-error-string"); }',
+        "export const TEMPLATE_OPT_HEADER = `x-jig-static-template`;",
       ].join("\n"),
     );
     writeFileSync(
@@ -545,10 +568,11 @@ test("LVigL: collectKnownHeadersFromRoot scans dispatcher and integration client
       join(dir, "packages", "dispatcher", "src", "host", "hub.ts"),
       [
         'const optIn = "x-jig-local-var-set";',
+        "const optInAlias = optIn;",
         'const computedKey = "x-jig-local-var-obj";',
         "export function send(h: Headers) {",
         '  h.set("x-jig-from-dispatcher-set", "1");',
-        '  h.set(optIn, "1");',
+        '  h.set(optInAlias, "1");',
         '  return { "x-jig-from-dispatcher-obj": "1", [computedKey]: "1" };',
         "}",
       ].join("\n"),
@@ -561,6 +585,7 @@ test("LVigL: collectKnownHeadersFromRoot scans dispatcher and integration client
     const headers = collectKnownHeadersFromRoot(dir);
     expect(headers).toContain("x-jig-real-opt");
     expect(headers).toContain("x-jig-const-opt");
+    expect(headers).toContain("x-jig-static-template");
     expect(headers).toContain("x-jig-from-dispatch");
     expect(headers).toContain("x-jig-from-harness");
     expect(headers).toContain("x-jig-from-dispatcher-set");
@@ -569,11 +594,37 @@ test("LVigL: collectKnownHeadersFromRoot scans dispatcher and integration client
     expect(headers).toContain("x-jig-local-var-obj");
     expect(headers).toContain("x-jig-from-integration");
 
-    // Comments and unrelated strings must never be collected as supported headers.
+    // Comments are never AST literals and must not be collected.
     expect(headers).not.toContain("x-jig-comment-line");
     expect(headers).not.toContain("x-jig-comment-block");
-    expect(headers).not.toContain("x-jig-unrelated-prose");
-    expect(headers).not.toContain("x-jig-error-string");
+
+    // Dynamic header built from parts ("x-jig-" + suffix) is refused with its file and line.
+    const dynPath = join(dir, "packages", "integration", "src", "dynamic.ts");
+    writeFileSync(
+      dynPath,
+      'export function mk(s: string) {\n  return "x-jig-" + s;\n}\n',
+    );
+    expect(() => collectKnownHeadersFromRoot(dir)).toThrow(/dynamic\.ts:2:/);
+
+    // Dynamic template literal (`x-jig-${suffix}`) is refused with its file and line.
+    writeFileSync(
+      dynPath,
+      [
+        "export function mk(s: string) {",
+        `  return \`x-jig-\${s}\`;`,
+        "}",
+        "",
+      ].join("\n"),
+    );
+    expect(() => collectKnownHeadersFromRoot(dir)).toThrow(/dynamic\.ts:2:/);
+
+    // Standalone prefix literal ("x-jig-") used to assemble headers indirectly is also refused.
+    writeFileSync(
+      dynPath,
+      'const PREFIX = "x-jig-";\nexport function mk(s: string) { return PREFIX + s; }\n',
+    );
+    expect(() => collectKnownHeadersFromRoot(dir)).toThrow(/dynamic\.ts:1:/);
+    rmSync(dynPath);
 
     // Removing dispatcher or integration source directories fails closed.
     rmSync(join(dir, "packages", "integration", "src"), {
