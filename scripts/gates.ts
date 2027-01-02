@@ -39,6 +39,7 @@ import { checkTables } from "./check-md-tables.ts";
 import { checkGlossary } from "./check-glossary-coverage.ts";
 import { checkTracker } from "./check-no-tracker-refs.ts";
 import { checkControllerIsolation } from "./check-controller-isolation.ts";
+import { checkHubProtocolCompat } from "./check-hub-protocol-compat.ts";
 import { checkSkillGroups } from "./check-skill-groups.ts";
 import { checkTrackerBoundary } from "./check-tracker-boundary.ts";
 import { checkRecordsRegistry } from "./check-records-registry.ts";
@@ -252,6 +253,7 @@ export const CHECKS: Stage[] = [
   check("check-no-tracker-refs.ts", checkTracker),
   check("check-tracker-boundary.ts", checkTrackerBoundary),
   check("check-controller-isolation.ts", checkControllerIsolation),
+  check("check-hub-protocol-compat.ts", checkHubProtocolCompat),
   check("check-skill-groups.ts", checkSkillGroups),
   check("check-records-registry.ts", checkRecordsRegistry),
   check("check-throws.ts", checkThrows),
