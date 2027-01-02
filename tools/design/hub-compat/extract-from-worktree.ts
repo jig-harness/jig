@@ -5,17 +5,17 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { RouteBinding } from "@jig/protocol/binding-runtime";
+import {
+  HOST_BESIDE_ROUTES,
+  HOST_HELLO_V2_SPEC,
+} from "@jig/protocol/host-beside-routes";
 import { cli, strictOptions } from "../../../lib/cli.ts";
 import { isRecord } from "../../../lib/record.ts";
-import type { RouteBinding } from "../../../packages/protocol/src/contract/binding-runtime.ts";
 import type {
   ContractDocument,
   Registry,
 } from "../../../packages/protocol/src/contract/index.ts";
-import {
-  HOST_BESIDE_ROUTES,
-  HOST_HELLO_V2_SPEC,
-} from "../../../packages/protocol/src/host-beside-routes.ts";
 import { collectKnownHeadersFromRoot } from "./headers.ts";
 import { buildSnapshotFromSources } from "./snapshot.ts";
 import { HubCompatError, type SnapshotKind } from "./types.ts";
