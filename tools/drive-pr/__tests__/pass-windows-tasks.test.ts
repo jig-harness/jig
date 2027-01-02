@@ -504,7 +504,7 @@ it.skipIf(skipsOnWindows("git-bash", "the fixture is a POSIX shell program"))(
         "const locks = ['pr-drive-9', 'pr-drive-worktree-x'].map((name) => ({ stateDir: process.cwd() + '/state/clone', name, what: name }));",
         "for (const lock of locks) acquire(lock, '9');",
         "record.rememberPendingPass(locks, { token: '', pgid: 7, start: undefined }, 'unwitnessed');",
-        "const fault = () => record.pendingPassFault(readLockRow(driveDb(locks[0].stateDir), locks[0].name));",
+        "const fault = () => record.pendingPassFault(readLockRow(driveDb(locks[0].stateDir), locks[0].name), locks[0].stateDir);",
         "const before = await fault();",
         "const later = Date.now() + 60_000;",
         "await list(dated(700, later), dated(701, null));",

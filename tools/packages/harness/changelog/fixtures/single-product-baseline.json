@@ -1,0 +1,82 @@
+{
+  "releaseDryRunJson": {
+    "code": 0,
+    "stdout": "{\"plugin\":\"<PLUGIN_VERSION>\",\"configured\":true,\"version\":\"1.3.0\",\"previous\":\"1.2.0\",\"notes\":[\"changes/a.md\"],\"waiting\":[],\"stamped\":[],\"changelog\":\"CHANGELOG.md\",\"release\":{\"push\":\"direct\",\"branch\":\"changelog-release\",\"rerunFailedGates\":1,\"taggedBy\":\"workflow\"}}\n",
+    "stderr": ""
+  },
+  "releaseHuman": {
+    "code": 0,
+    "stdout": "jig changelog release (plugin <PLUGIN_VERSION>)\nrelease: wrote 1 change note(s) into CHANGELOG.md as 1.3.0 (from 1.2.0)\n",
+    "stderr": ""
+  },
+  "releaseJson": {
+    "code": 0,
+    "stdout": "{\"plugin\":\"<PLUGIN_VERSION>\",\"configured\":true,\"version\":\"1.3.0\",\"previous\":\"1.2.0\",\"notes\":[\"changes/a.md\"],\"waiting\":[],\"stamped\":[],\"changelog\":\"CHANGELOG.md\",\"release\":{\"push\":\"direct\",\"branch\":\"changelog-release\",\"rerunFailedGates\":1,\"taggedBy\":\"workflow\"}}\n",
+    "stderr": "",
+    "changelog": "# Changelog\n\nIntro.\n\n## [Unreleased]\n\n### Changed\n\n- an earlier docs change\n\n## [1.3.0] - 2026-02-03\n\nSummary line.\n\n### Added\n\n- Added a feature.\n\n## [1.2.0] - 2026-01-02\n\n### Added\n\n- a skill\n\n[Unreleased]: https://example.com/r/compare/v1.3.0...HEAD\n[1.3.0]: https://example.com/r/compare/v1.2.0...v1.3.0\n[1.2.0]: https://example.com/r/compare/v1.1.0...v1.2.0\n",
+    "manifest": "{\n  \"name\": \"p\",\n  \"version\": \"1.3.0\"\n}\n"
+  },
+  "releaseUnreleasedOnly": {
+    "code": 0,
+    "stdout": "{\"plugin\":\"<PLUGIN_VERSION>\",\"configured\":true,\"version\":null,\"previous\":\"1.2.0\",\"notes\":[\"changes/u.md\"],\"waiting\":[],\"stamped\":[],\"changelog\":\"CHANGELOG.md\",\"release\":{\"push\":\"direct\",\"branch\":\"changelog-release\",\"rerunFailedGates\":1,\"taggedBy\":\"workflow\"}}\n",
+    "stderr": "",
+    "changelog": "# Changelog\n\nIntro.\n\n## [Unreleased]\n\n### Changed\n\n- an earlier docs change\n- Clarified a guide.\n\n## [1.2.0] - 2026-01-02\n\n### Added\n\n- a skill\n\n[Unreleased]: https://example.com/r/compare/v1.2.0...HEAD\n[1.2.0]: https://example.com/r/compare/v1.1.0...v1.2.0\n"
+  },
+  "releaseEmpty": {
+    "code": 0,
+    "stdout": "{\"plugin\":\"<PLUGIN_VERSION>\",\"configured\":true,\"version\":null,\"previous\":\"1.2.0\",\"notes\":[],\"waiting\":[],\"stamped\":[],\"changelog\":\"CHANGELOG.md\",\"release\":{\"push\":\"direct\",\"branch\":\"changelog-release\",\"rerunFailedGates\":1,\"taggedBy\":\"workflow\"}}\n",
+    "stderr": ""
+  },
+  "tagText": {
+    "code": 0,
+    "stdout": "jig changelog tag (plugin <PLUGIN_VERSION>)\nintegration branch: main (origin/main)\nnewest tag on origin: v1.2.0\nrequired checks (branch rules): test\nv1.3.0  ready  271dbb27e0b0  every required check passed",
+    "stderr": ""
+  },
+  "tagJson": {
+    "code": 0,
+    "stdout": "{\"plugin\":\"<PLUGIN_VERSION>\",\"configured\":true,\"branch\":\"main\",\"ref\":\"origin/main\",\"tagPrefix\":\"v\",\"newestTag\":\"v1.2.0\",\"requiredChecks\":{\"source\":\"branch rules\",\"names\":[\"test\"]},\"versions\":[{\"version\":\"1.3.0\",\"tag\":\"v1.3.0\",\"commit\":\"271dbb27e0b0f493d9323b26824afaa0044904e6\",\"state\":\"ready\",\"detail\":\"every required check passed\",\"checks\":[{\"name\":\"test\",\"verdict\":\"passed\",\"detail\":\"success\"}],\"rerun\":[]}],\"ready\":[{\"tag\":\"v1.3.0\",\"commit\":\"271dbb27e0b0f493d9323b26824afaa0044904e6\",\"message\":\"v1.3.0\"}],\"reruns\":[]}",
+    "stderr": ""
+  },
+  "checkClean": {
+    "code": 0,
+    "stdout": "jig changelog check (plugin <PLUGIN_VERSION>)\nchange notes: OK — every note reads, and the branch leaves the version and the changelog's sections to the release step\n",
+    "stderr": ""
+  },
+  "checkMissingNote": {
+    "code": 1,
+    "stdout": "jig changelog check (plugin <PLUGIN_VERSION>)\n",
+    "stderr": "src/x.ts changed, which ships only in a release, but no change note under changes/ asks for one: add a note with `release: patch|minor|major`\n"
+  },
+  "checkOnBase": {
+    "code": 0,
+    "stdout": "jig changelog check (plugin <PLUGIN_VERSION>)\nchange notes: OK — every note reads; branch checks skipped (HEAD is main)\n",
+    "stderr": ""
+  },
+  "statusText": {
+    "code": 0,
+    "stdout": "jig changelog status (plugin <PLUGIN_VERSION>)\nformat: keep-a-changelog; released version: 1.2.0\nnext release: 1.3.0, from 1 note(s) asking for it:\n  changes/a.md (minor)\nto be written under Unreleased by the next release run:\n  changes/u.md\nrelease run on main: success (fine)\ntags: no released version waits for its tag",
+    "stderr": ""
+  },
+  "statusJson": {
+    "code": 0,
+    "stdout": "{\"plugin\":\"<PLUGIN_VERSION>\",\"configured\":true,\"format\":\"keep-a-changelog\",\"current\":\"1.2.0\",\"next\":\"1.3.0\",\"releasing\":[{\"file\":\"changes/a.md\",\"release\":\"minor\"}],\"waiting\":[],\"unreleased\":[\"changes/u.md\"],\"errors\":[],\"integrationBranch\":\"main\",\"releaseRun\":{\"state\":\"success\",\"detail\":\"fine\"},\"tags\":{\"known\":true,\"untagged\":[]}}",
+    "stderr": ""
+  },
+  "releasePrCleanCli": {
+    "code": 0,
+    "stdout": "jig changelog check (plugin <PLUGIN_VERSION>)\nchange notes: OK — the release pull request is what the release step writes on its merge base: 1.3.0, dated 2026-02-03\n",
+    "stderr": ""
+  },
+  "releasePrFailCli": {
+    "code": 1,
+    "stdout": "jig changelog check (plugin <PLUGIN_VERSION>)\n",
+    "stderr": "release pull request: src/x.ts: changed, which re-running the release step on its merge base does not change\n"
+  },
+  "releasePrCleanStruct": {
+    "findings": [],
+    "reproduced": {
+      "version": "1.3.0",
+      "date": "2026-02-03"
+    }
+  }
+}

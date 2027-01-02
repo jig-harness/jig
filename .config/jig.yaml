@@ -96,6 +96,9 @@ issue_tracker:
     in_review: "state:in-review"
     ops_pending: "state:ops-pending"
   file_command: /jig:file-issue
+  # A person clears a hardening issue for the Hub's own pickup with this label,
+  # so an agent never files with it.
+  by_hand_labels: ["hub:hardening"]
   # The standing person-checks list: the epic closure sweep moves an epic's
   # person-only tails here and posts the operator steps the epic still owes,
   # so the epic can close while the check stays owed. The issue stays open.
@@ -282,32 +285,82 @@ ci:
   # convergence, so the expensive jobs run on the head the merge waits for.
   hold_label: ci:hold
 changelog:
-  # Jig keeps its changelog from change notes (changes/README.md): a pull
-  # request a team using Jig would notice adds a note, and the release step
-  # writes it after the merge.
-  file: CHANGELOG.md
+  # Jig releases three products independently from change notes (changes/README.md,
+  # design/releases.md): the plugin (`v`), the `jig` harness with the dispatcher
+  # (`harness-v`), and the hub (`hub-v`, held back until its first public release).
+  # All three lines start at 0.500.0; versions come from changelogs and tags so
+  # checkout manifests stay on their development version.
   format: keep-a-changelog
-  # The plugin is the released artifact: both manifests carry its version.
-  version:
-    files:
-      - { path: plugin/.claude-plugin/plugin.json, key: version }
-      - { path: plugin/.codex-plugin/plugin.json, key: version }
-  # A change under plugin/ ships only in a release.
-  release_paths: [plugin/]
-  # A breaking change says what a repository using Jig must do
-  # (changes/README.md § Consumer actions), and the release step derives the
-  # record of those actions that ships in the plugin
-  # (design/consumer-actions.md).
   consumer_actions: true
-  consumer_actions_record: plugin/consumer-actions.json
-  # A criterion or configuration field records the version that added it; its
-  # branch writes `since: next` and the release names the version.
-  placeholders:
-    - files:
-        - plugin/skills/audit/criteria/*.yaml
+  products:
+    plugin:
+      file: CHANGELOG.md
+      tag_prefix: v
+      version: { tags: true }
+      first_version: "0.500.0"
+      release_paths: [plugin/]
+      exclude_paths:
+        - "**/__tests__/**"
+        - "**/*.test.ts"
+        - "plugin/AGENTS.md"
+        - "plugin/CLAUDE.md"
+      consumer_actions_record: plugin/consumer-actions.json
+      placeholders:
+        - files:
+            - plugin/skills/audit/criteria/*.yaml
+            - plugin/skills/audit/config-schema.yaml
+          from: "since: next"
+          to: "since: {version}"
+    harness:
+      file: packages/harness/CHANGELOG.md
+      tag_prefix: harness-v
+      version: { tags: true }
+      first_version: "0.500.0"
+      release_paths:
+        - packages/harness/
+        - packages/dispatcher/
+        - packages/protocol/
+        - plugin/shared/
+        - plugin/runtime/
+        - plugin/.claude-plugin/
         - plugin/skills/audit/config-schema.yaml
-      from: "since: next"
-      to: "since: {version}"
+        - plugin/skills/audit/profiles.yaml
+        - plugin/skills/audit/criteria/
+        - plugin/skills/red-team/references/personas.md
+        - lib/retry/
+        - packages/hub/src/core/eligibility/
+        - packages/hub/src/core/source-bindings/
+        - packages/hub/src/adapters/source-bindings/
+        - bun.lock
+        - package.json
+        - mise.toml
+      exclude_paths:
+        - "packages/**/*.md"
+        - "**/__tests__/**"
+        - "**/*.test.ts"
+        - "**/*.test.tsx"
+    hub:
+      file: packages/hub/CHANGELOG.md
+      tag_prefix: hub-v
+      version: { tags: true }
+      first_version: "0.500.0"
+      held: true
+      release_paths:
+        - packages/hub/
+        - packages/app/
+        - packages/front/
+        - packages/integration/
+        - packages/protocol/
+        - plugin/shared/
+        - bun.lock
+        - package.json
+        - mise.toml
+      exclude_paths:
+        - "packages/**/*.md"
+        - "plugin/shared/**/*.md"
+        - "**/__tests__/**"
+        - "**/*.test.ts"
+        - "**/*.test.tsx"
 resolve_conflicts:
   generated:
     - paths: ["design/hub-contract-digests/**"]

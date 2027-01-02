@@ -92,6 +92,9 @@ outputs:
   release-branch:
     description: "release: changelog.release.branch, the branch a release pull request comes from."
     value: ${{ steps.release.outputs.release-branch }}
+  products:
+    description: "release: compact JSON of per-product release results in multi-product mode; empty in single-product mode."
+    value: ${{ steps.release.outputs.products }}
   plan:
     description: "tag: the path of the plan tag.ts printed as JSON."
     value: ${{ steps.tag.outputs.plan }}
@@ -192,33 +195,58 @@ runs:
           bun --no-env-file --config=./bunfig.toml \
             "$GITHUB_ACTION_PATH/../../../packages/harness/src/skills/changelog/release.ts" --root "$root" --json) > "$report"
         cat "$report"
-        notes=$(jq '.notes | length' "$report")
-        version=$(jq -r '.version // empty' "$report")
-        changelog=$(jq -r '.changelog // empty' "$report")
-        {
-          echo "start=$start"
-          echo "notes=$notes"
-          echo "version=$version"
-          echo "push=$(jq -r '.release.push // empty' "$report")"
-          echo "release-branch=$(jq -r '.release.branch // empty' "$report")"
-        } >> "$GITHUB_OUTPUT"
-        if [ "$notes" = 0 ]; then
-          echo "no change notes to write"
-          echo "changed=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        # Everything the release step wrote: the notes it deleted, the
-        # changelog, the version files, the files whose placeholder it filled
-        # in and what after_version changed.
-        git add -A
-        # The identity is the inputs', whatever the runner's git settings say.
-        export GIT_AUTHOR_NAME="$GIT_USER_NAME" GIT_AUTHOR_EMAIL="$GIT_USER_EMAIL"
-        export GIT_COMMITTER_NAME="$GIT_USER_NAME" GIT_COMMITTER_EMAIL="$GIT_USER_EMAIL"
-        if [ -n "$version" ]; then
+        is_multi=$(jq -r 'if .products != null then "true" else "false" end' "$report")
+        if [ "$is_multi" = "true" ]; then
+          notes=$(jq '(.notes | length) + (.kept | length)' "$report")
+          version=$(jq -r '[.products | to_entries[] | select(.value.version != null) | .value.tag] | join(", ")' "$report")
+          products_json=$(jq -c '.products' "$report")
+          {
+            echo "start=$start"
+            echo "notes=$notes"
+            echo "version=$version"
+            echo "push=$(jq -r '.release.push // empty' "$report")"
+            echo "release-branch=$(jq -r '.release.branch // empty' "$report")"
+            echo "products=$products_json"
+          } >> "$GITHUB_OUTPUT"
+          if [ -z "$version" ] && [ "$notes" = 0 ]; then
+            echo "no change notes to write"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git add -A
+          export GIT_AUTHOR_NAME="$GIT_USER_NAME" GIT_AUTHOR_EMAIL="$GIT_USER_EMAIL"
+          export GIT_COMMITTER_NAME="$GIT_USER_NAME" GIT_COMMITTER_EMAIL="$GIT_USER_EMAIL"
           git commit -q --no-verify -m "chore(release): $version" \
-            -m "Writes $notes change note(s) into $changelog and moves the version to $version."
+            -m "Releases $version from $notes change note(s)."
         else
-          git commit -q --no-verify -m "docs(changelog): write $notes change note(s) under Unreleased"
+          notes=$(jq '.notes | length' "$report")
+          version=$(jq -r '.version // empty' "$report")
+          changelog=$(jq -r '.changelog // empty' "$report")
+          {
+            echo "start=$start"
+            echo "notes=$notes"
+            echo "version=$version"
+            echo "push=$(jq -r '.release.push // empty' "$report")"
+            echo "release-branch=$(jq -r '.release.branch // empty' "$report")"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$notes" = 0 ]; then
+            echo "no change notes to write"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Everything the release step wrote: the notes it deleted, the
+          # changelog, the version files, the files whose placeholder it filled
+          # in and what after_version changed.
+          git add -A
+          # The identity is the inputs', whatever the runner's git settings say.
+          export GIT_AUTHOR_NAME="$GIT_USER_NAME" GIT_AUTHOR_EMAIL="$GIT_USER_EMAIL"
+          export GIT_COMMITTER_NAME="$GIT_USER_NAME" GIT_COMMITTER_EMAIL="$GIT_USER_EMAIL"
+          if [ -n "$version" ]; then
+            git commit -q --no-verify -m "chore(release): $version" \
+              -m "Writes $notes change note(s) into $changelog and moves the version to $version."
+          else
+            git commit -q --no-verify -m "docs(changelog): write $notes change note(s) under Unreleased"
+          fi
         fi
         bundle="$RUNNER_TEMP/jig-changelog-release.bundle"
         git bundle create -q "$bundle" "$start..HEAD"

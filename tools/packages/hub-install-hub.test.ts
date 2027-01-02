@@ -472,6 +472,7 @@ test("the front reaches the hub only through the private Unix feed socket", asyn
         headers: {
           "X-Forwarded-Host": "machine.example.ts.net:8450",
           "Tailscale-User-Login": "person@example.com",
+          "X-Forwarded-For": "192.0.2.7",
         },
       });
       expect(page.status).toBe(200);
@@ -556,6 +557,7 @@ test("the front refuses an upstream hub socket in a writable dir, via symlink, o
         headers: {
           "X-Forwarded-Host": "machine.example.ts.net:8450",
           "Tailscale-User-Login": "person@example.com",
+          "X-Forwarded-For": "192.0.2.7",
         },
       });
       expect(response.status).toBe(502);
@@ -623,6 +625,7 @@ test("the front refuses an upstream hub socket in a writable dir, via symlink, o
           headers: {
             "X-Forwarded-Host": "machine.example.ts.net:8450",
             "Tailscale-User-Login": "person@example.com",
+            "X-Forwarded-For": "192.0.2.7",
           },
         });
         expect(res.status).toBe(502);

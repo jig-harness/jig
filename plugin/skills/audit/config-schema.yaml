@@ -1454,6 +1454,12 @@ fields:
     values_type: { type: map, values_type: any }
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch, resolve-review-comments]
     since: 0.158.0
+  issue_tracker.by_hand_labels:
+    type: list
+    items: string
+    distinct: true
+    read_by: [do-item, file-issue]
+    since: next
   issue_tracker.file_command:
     type: string
     read_by: [do-item, decide, resolve-review-comments, descar, github-actions, promote-memory, reflect, review-reflections]
@@ -2034,6 +2040,48 @@ fields:
     read_by: [changelog]
     repository_only: true
     since: 0.44.0
+  changelog.products:
+    type: map
+    nullable: true
+    values_type:
+      type: map
+      fields:
+        file: path
+        format: { type: enum, values: [keep-a-changelog, common-changelog] }
+        version: { type: map, values_type: any }
+        first_version: { type: string, pattern: "^\\d+\\.\\d+\\.\\d+$" }
+        held: boolean
+        release_paths: { type: list, items: string }
+        exclude_paths: { type: list, items: string }
+        note_paths: { type: list, items: string }
+        placeholders:
+          type: list
+          items:
+            fields:
+              files: { type: list, items: string }
+              from: string
+              to: string
+        unreleased: { type: enum, values: [write, wait] }
+        authors: boolean
+        tag_prefix: string
+        consumer_actions: boolean
+        consumer_actions_record: path
+      optional:
+        - format
+        - version
+        - first_version
+        - held
+        - release_paths
+        - exclude_paths
+        - note_paths
+        - placeholders
+        - unreleased
+        - authors
+        - consumer_actions
+        - consumer_actions_record
+    read_by: [changelog]
+    repository_only: true
+    since: next
   changelog.release_paths:
     type: list
     items: string

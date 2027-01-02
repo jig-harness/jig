@@ -2269,12 +2269,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "13804304607eb3e448fc66f3e7463e5f9acca18fefedc4e48da113cab6a5d79f",
+      "specSha256": "f448e2293ed323ecd2ea55dc536449e5143ef8c8bfc774ea8b06593284040c29",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The operation is as before. The text of the two routes beside it now also names the reply's stopped, which they already send, and says that only a confirmation that covers the project counts."
+      "unchangedReason": "The check itself is as before. Its allowed effects now also name the one act that a confirmed managed status leaves to a local run, the filing of a new issue. The operation has no model."
     },
     {
       "id": "OP-ID-12",
@@ -2745,9 +2745,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ed2bbff4e38aa398ee1694b8be225a1a4bc5d30f18caa97efd4c159e19d76680",
+      "specSha256": "ccfb562e63ebf2659f3a10c32839ea9f3e100a8e59e9c86def01906fe4f2c092",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "The added text lets a person's local run file one new issue, with the relations its draft names, in a repository that a hub manages. The model follows the permissions of the hub's launches, which this act neither reserves nor consumes, and it claims no issue and starts no launch. Every other local write there stays refused."
     },
     {
       "id": "OP-WORK-10",

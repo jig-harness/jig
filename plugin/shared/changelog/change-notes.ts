@@ -4,6 +4,7 @@
 // may hold, the bump it asks for and how its links move. apply.ts writes notes
 // into a changelog; release.ts applies that to a repository after a merge and
 // check.ts holds a branch to the rules before one.
+import { parseMultiFrontMatter } from "./products.ts";
 import { ChangelogError } from "./errors.ts";
 import { posix } from "node:path";
 import { declarationProblems } from "./consumer-actions.ts";
@@ -22,12 +23,21 @@ export interface ChangeNote {
   file: string;
   /** The release the note asks for; null for a change that ships in none. */
   release: Bump | null;
+  /** Per-product release bumps in multi-product mode; omitted when unset. */
+  products?: Record<string, Bump>;
+  /** True when the note marks that older releases cannot read what it writes. */
+  breaksOlderReaders?: boolean;
   /** The authors the note names; null when git's history says who wrote it. */
   authors: string[] | null;
   /** Prose before the first section: the release's summary. */
   lead: string;
   /** Each change type with its entries, every entry a top-level list item. */
   sections: Map<string, string[]>;
+}
+
+export interface ParseNoteOptions {
+  /** Configured product names when the repository releases several products. */
+  products?: readonly string[];
 }
 
 /**
@@ -89,6 +99,8 @@ function bulletItems(text: string): number | null {
 interface Front {
   body: string;
   release: Bump | null;
+  products: Record<string, Bump> | null;
+  breaksOlderReaders: boolean;
   authors: string[] | null;
 }
 
@@ -110,11 +122,14 @@ function frontValues(
   block: string,
   format: Format,
   errors: string[],
-): { releases: (Bump | null)[]; authors: string[][] } {
+): {
+  releases: (Bump | null)[];
+  authors: string[][];
+} {
   const releases: (Bump | null)[] = [];
   const authors: string[][] = [];
   for (const line of frontLines(block)) {
-    const [, key, value = ""] = /^([a-z]+):\s*(.*)$/.exec(line) ?? [];
+    const [, key, value = ""] = /^([a-z_]+):\s*(.*)$/.exec(line) ?? [];
     if (key === "release") releases.push(releaseValue(file, value, errors));
     else if (key === "authors" && format.credits)
       authors.push(authorsValue(file, value, errors));
@@ -133,20 +148,39 @@ function frontValues(
 }
 
 /**
- * The note's front matter and the body after it. Its keys are `release`, and
- * `authors` in a format whose release step credits them.
+ * The note's front matter and the body after it. Its keys are `release`,
+ * `breaks_older_readers`, and `authors` in a format whose release step
+ * credits them.
  */
 function frontMatter(
   file: string,
   text: string,
   format: Format,
   errors: string[],
+  options?: ParseNoteOptions,
 ): Front {
   const front = /^---\n([\s\S]*?)\n---\n/.exec(text);
   if (!front) {
     if (text.startsWith("---\n"))
       errors.push(`${file}: front matter opened with --- is never closed`);
-    return { body: text, release: null, authors: null };
+    return {
+      body: text,
+      release: null,
+      products: null,
+      breaksOlderReaders: false,
+      authors: null,
+    };
+  }
+  if (options?.products?.length) {
+    const multi = parseMultiFrontMatter(
+      file,
+      front[1] ?? "",
+      format,
+      options.products,
+      authorsValue,
+      errors,
+    );
+    return { body: text.slice(front[0].length), ...multi };
   }
   const { releases, authors } = frontValues(
     file,
@@ -157,6 +191,8 @@ function frontMatter(
   return {
     body: text.slice(front[0].length),
     release: releases[0] ?? null,
+    products: null,
+    breaksOlderReaders: false,
     authors: authors[0] ?? null,
   };
 }
@@ -511,27 +547,12 @@ function creditProblems(
   return problems;
 }
 
-/**
- * Read one change note: optional front matter (`release: patch|minor|major`,
- * and `authors:` where the format credits them), an optional lead, then
- * `### <type>` sections of list items, the types the format lists. Returns
- * the note, or what is wrong with it.
- */
-export function parseNote(
+function parseNoteSections(
   file: string,
-  text: string,
+  parts: readonly { title: string; text: string }[],
   format: Format,
-): { note: ChangeNote | null; errors: string[] } {
-  requireMarkdown();
-  const errors: string[] = [];
-  const { body, release, authors } = frontMatter(
-    file,
-    text.replace(/\r\n/g, "\n"),
-    format,
-    errors,
-  );
-  errors.push(...linkProblems(file, body));
-  const { lead, parts } = blocks(body, 3);
+  errors: string[],
+): Map<string, string[]> {
   const sections = new Map<string, string[]>();
   for (const { title, text: sectionText } of parts) {
     const found = entries(sectionText);
@@ -543,7 +564,48 @@ export function parseNote(
     errors.push(
       `${file}: a note lists its changes under at least one ### section (${format.sections.join(", ")})`,
     );
-  if (lead && release === null)
+  return sections;
+}
+
+function verifyNoteLinkRewriting(
+  file: string,
+  lead: string,
+  sections: ReadonlyMap<string, readonly string[]>,
+  errors: string[],
+): void {
+  if (errors.length) return;
+  for (const chunk of [lead, ...[...sections.values()].flat()])
+    if (!rewritesExactly(chunk, PROBE))
+      errors.push(
+        `${file}: \`${chunk.trim().slice(0, 60)}\` — the release step reads its links differently from a renderer, so it could not rewrite them (a backtick inside a URL pairs with a later one, say): escape the backtick or write [text](<url>), and write an email address as <mailto:…>`,
+      );
+}
+
+/**
+ * Read one change note: optional front matter (`release: patch|minor|major`,
+ * and `authors:` where the format credits them), an optional lead, then
+ * `### <type>` sections of list items, the types the format lists. Returns
+ * the note, or what is wrong with it.
+ */
+export function parseNote(
+  file: string,
+  text: string,
+  format: Format,
+  options?: ParseNoteOptions,
+): { note: ChangeNote | null; errors: string[] } {
+  requireMarkdown();
+  const errors: string[] = [];
+  const { body, release, products, breaksOlderReaders, authors } = frontMatter(
+    file,
+    text.replace(/\r\n/g, "\n"),
+    format,
+    errors,
+    options,
+  );
+  errors.push(...linkProblems(file, body));
+  const { lead, parts } = blocks(body, 3);
+  const sections = parseNoteSections(file, parts, format, errors);
+  if (lead && release === null && products === null)
     errors.push(
       `${file}: a lead summarises a release, so it needs \`release:\`; without one, list the change under a ### section`,
     );
@@ -557,15 +619,18 @@ export function parseNote(
   if (format.credits) errors.push(...creditProblems(file, lead, sections));
   errors.push(...declarationProblems(file, [...sections.values()].flat()));
   // Only a note otherwise sound is released, so only its links need placing.
-  if (!errors.length)
-    for (const text of [lead, ...[...sections.values()].flat()])
-      if (!rewritesExactly(text, PROBE))
-        errors.push(
-          `${file}: \`${text.trim().slice(0, 60)}\` — the release step reads its links differently from a renderer, so it could not rewrite them (a backtick inside a URL pairs with a later one, say): escape the backtick or write [text](<url>), and write an email address as <mailto:…>`,
-        );
-  return errors.length
-    ? { note: null, errors }
-    : { note: { file, release, authors, lead, sections }, errors };
+  verifyNoteLinkRewriting(file, lead, sections, errors);
+  if (errors.length) return { note: null, errors };
+  const note: ChangeNote = {
+    file,
+    release,
+    ...(products !== null ? { products } : {}),
+    ...(breaksOlderReaders ? { breaksOlderReaders } : {}),
+    authors,
+    lead,
+    sections,
+  };
+  return { note, errors };
 }
 
 /** The version after `current` for the largest of `bumps`; null when there are none. */

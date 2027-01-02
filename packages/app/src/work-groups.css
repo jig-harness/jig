@@ -53,6 +53,20 @@
   margin-block-start: 8px;
 }
 
+/* While the page reconnects it is hidden, see `data-covered` in styles.css. What
+   hides loses the focus, and a key being pressed with it. The words of the
+   choices say nothing of the work, so they stay. A search somebody is typing
+   on Work stays for a moment, enough for a try that ends at once. */
+.view-grid[data-covered] .work-groups {
+  visibility: visible;
+}
+.view-grid[data-covered] .work-group-count {
+  visibility: hidden;
+}
+[data-section="work"] > .view-grid[data-covered] .query-find input:focus {
+  transition: visibility 0s 0.4s;
+}
+
 @media (max-width: 520px) {
   .work-groups {
     grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));

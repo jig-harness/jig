@@ -54,6 +54,7 @@ export async function openReviews(hub: TestHub, scratch: Scratch) {
       headers.set("Origin", ORIGIN);
       headers.set("X-Forwarded-Host", new URL(ORIGIN).host);
       headers.set("Tailscale-User-Login", "alice@example.com");
+      headers.set("X-Forwarded-For", "192.0.2.7");
       return fetch(`http://localhost${wire.path}`, {
         unix,
         method: wire.method,

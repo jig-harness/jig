@@ -392,14 +392,12 @@ against a recorded set of public repositories in several languages, and gives
 [`jig:audit`](plugin/skills/audit/README.md) measured evidence: the test to
 code ratio, the generated share and the size of the agent scaffolding.
 
-### 21. `changelog` skill: several artifacts
+### 21. `changelog` skill: other CI providers' templates
 
-A repository that releases several things at their own versions, such as a
-monorepo's packages, keeps a changelog and a version for each with the
-[`changelog` skill](plugin/skills/changelog/README.md), as
-[M16](modules/M16-releases-versions/README.md) asks; today the skill keeps
-one per repository. The skill also gets workflow templates for CI providers
-other than GitHub.
+The [`changelog` skill](plugin/skills/changelog/README.md) keeps changelogs and
+versions for one or several artifacts in a repository on GitHub; it gets
+workflow templates for CI providers other than GitHub when a repository needs
+one.
 
 ### 28. `verify` and `debug`: evidence before claims, and a bounded debugging protocol
 

@@ -193,7 +193,7 @@ its shape alone.
 
 Jig's [plugin](../../plugin/README.md) carries the
 [`changelog` skill](../../plugin/skills/changelog/README.md), which implements
-this module for a repository with one released artifact: agents write each
+this module for a repository with one or several released artifacts: agents write each
 change's note and judge its release, a branch check holds pull requests to
 the repository's `changelog:` configuration, a release step writes the notes
 into a [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) or
@@ -236,11 +236,6 @@ and a GitHub Action with a workflow template runs the check, the release
 
 ### Future
 
-- **Several artifacts in the `changelog` skill.** The skill keeps one
-  changelog and one version per repository; a repository that releases
-  several artifacts uses a tool from
-  [mappings.md](mappings.md#several-artifacts-in-one-repository) until it
-  keeps one per artifact ([roadmap](../../ROADMAP.md)).
 - **Release channels.** An artifact released several times a day can offer
   [release channels](../../GLOSSARY.md): one that takes every tagged version,
   and one a version reaches by [promotion](../../GLOSSARY.md) after a

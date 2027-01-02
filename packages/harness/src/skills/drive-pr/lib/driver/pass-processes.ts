@@ -17,6 +17,7 @@ import {
   cgroupOf,
   comparableTicks,
   procFile,
+  realUidOf,
   rootedOutsidePass,
   statOf,
 } from "./pass-ancestry.ts";
@@ -125,8 +126,8 @@ function ownedByUs(dir: string): boolean {
   if (typeof process.getuid !== "function") return true;
   // Linux gives non-dumpable processes root-owned proc entries even when
   // their real user is unchanged. Read that user from status when available.
-  const realUid = /^Uid:\s+(\d+)/m.exec(procFile(dir, "status") ?? "")?.[1];
-  if (realUid !== undefined) return Number(realUid) === process.getuid();
+  const realUid = realUidOf(dir);
+  if (realUid !== undefined) return realUid === process.getuid();
   try {
     return statSync(dir).uid === process.getuid();
   } catch (err) {

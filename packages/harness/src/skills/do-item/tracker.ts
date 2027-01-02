@@ -82,13 +82,15 @@
  * being the closing comment's sentence on who closes the item, or `null`.
  *
  * `create` reads `{ title, description?, labels?, type?, priority?, size?,
- * parent?, project? }`; `update` reads `{ title?, description?, type?,
- * priority?, size?, parent?, project?, addLabels?, removeLabels? }`, where
- * `parent: null` removes the parent and `type: null` or `size: null` the
- * value. Labels and the project are named; priority runs from 0 (none) to
- * 4 (low); a type or a size is a value of its facet, written to the store
- * `issue_tracker.facets` keeps it in. A key either does not know is a usage
- * error.
+ * parent?, project?, blockedBy?, related? }`. The last two are lists of issue
+ * keys, recorded as relations right after the issue exists. Where one fails,
+ * the exit code is 13 and `missing` names it: the issue is filed. `update`
+ * reads `{ title?, description?, type?, priority?, size?, parent?, project?,
+ * addLabels?, removeLabels? }`, where `parent: null` removes the parent and
+ * `type: null` or `size: null` the value. Labels and the project are named;
+ * priority runs from 0 (none) to 4 (low); a type or a size is a value of its
+ * facet, written to the store `issue_tracker.facets` keeps it in. A key
+ * either does not know is a usage error.
  *
  * `facet-stores` prints where each facet is kept and why, each named
  * store's health, and what detection and the organization's discovery saw;
@@ -134,19 +136,16 @@
  * reason on stderr after the class: 5 `rate-limited` (`RATE-LIMITED until
  * <time>`), 6 `unreachable` (stderr adds "the request may have been applied"
  * when it left), 7 `too-costly`, 8 `server-fault`, 9 `unauthorized`,
- * 10 `not-found`, 11 `invalid`. 5 to 8 clear by waiting. A `create` refused
- * because a hub manages its repository then prints the way to file there
- * instead. A claim refused part way may have written its first step; the
- * dispatcher's stall check then reports the item as claimed with no session.
+ * 10 `not-found`, 11 `invalid`. 5 to 8 clear by waiting. 13: `create` filed
+ * the issue and a relation is missing. Where a hub manages the repository,
+ * `create` is the one write that is sent, and a draft it may not take there is
+ * refused (3; `local/filing.ts`). A claim refused part way may have written
+ * its first step; the dispatcher's stall check then reports the item as claimed with no session.
  */
 
 import { jiraStateMaps } from "../../../../../plugin/shared/tracker/jira/state-maps.ts";
 import { readFile } from "node:fs/promises";
-import {
-  EXIT_OF_CLASS,
-  OutboundError,
-} from "../../../../../plugin/shared/outbound/failure.ts";
-import { ManagedPublication } from "../../../../../plugin/shared/outbound/publication.ts";
+import { EXIT_OF_CLASS } from "../../../../../plugin/shared/outbound/failure.ts";
 import { failureExit } from "../../shared/pickup/failure-exit.ts";
 
 export { EXIT_OF_CLASS };
@@ -204,6 +203,7 @@ import { executionPlanBlock } from "../../shared/pickup/execution-plan-block.ts"
 import { UsageError } from "../../../../../plugin/shared/pickup/cli.ts";
 import { startCommand } from "../../shared/pickup/start-command.ts";
 import { ATTACHMENT_OPERATIONS } from "./lib/attachment-ops.ts";
+import { fileIssue, filingExit, type IssueDraft } from "./lib/file-issue.ts";
 import { RELATION_OPERATIONS } from "./lib/relation-ops.ts";
 import { footprintOperations } from "./lib/footprint-ops.ts";
 import { ownTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
@@ -228,7 +228,6 @@ import { openTracker } from "../../shared/tracker/index.ts";
 import {
   CLOSED_STATE_TYPES,
   type IssuePatch,
-  type NewIssue,
   OPEN_STATE_TYPES,
   RELATION_TYPES,
   type Tracker,
@@ -307,6 +306,7 @@ const LABEL_NAMES: Kind = {
     Array.isArray(v) && v.every((l) => typeof l === "string" && l !== ""),
   want: "a list of label names",
 };
+const ISSUE_KEYS: Kind = { ok: LABEL_NAMES.ok, want: "a list of issue keys" };
 const PARENT: Kind = {
   ok: (v) => v === null || typeof v === "string",
   want: "an issue key or null",
@@ -329,6 +329,8 @@ const NEW_ISSUE_FIELDS: Record<string, Kind> = {
   size: FACET_VALUE,
   parent: TEXT,
   project: TEXT,
+  blockedBy: ISSUE_KEYS,
+  related: ISSUE_KEYS,
 };
 
 const PATCH_FIELDS: Record<string, Kind> = {
@@ -370,7 +372,7 @@ function parseObject(
 }
 
 /** The new issue `create` reads; an absent description or label list is empty. */
-export function parseNewIssue(text: string): NewIssue {
+export function parseNewIssue(text: string): IssueDraft {
   const obj = parseObject("the new issue", text, NEW_ISSUE_FIELDS);
   if (typeof obj.title !== "string" || obj.title.trim() === "")
     throw new UsageError("the new issue needs a non-empty 'title'");
@@ -823,8 +825,9 @@ const OPERATIONS: Record<string, Operation> = {
       const issue = parseNewIssue(
         input === undefined ? await readStdin() : await readFile(input, "utf8"),
       );
-      return openTracker().createIssue(issue);
+      return fileIssue(openTracker(), issue);
     },
+    exitOf: filingExit,
   },
   update: {
     arity: 1,
@@ -938,22 +941,7 @@ function operationArguments(op: Operation, name: string, rest: string[]) {
   return { args, flags: new Set(flags) };
 }
 
-/** Handoff for a confirmed managed-target refusal of a GitHub issue filing. */
-function managedFiling(repository: string): string {
-  return [
-    "Hand the draft to the person filing it. Run these read-only checks from this checkout.",
-    'Use jig skill or replace jig with bun --no-env-file --config="<plugin-dir>/runtime/bunfig.toml" "<plugin-dir>/runtime/standalone-harness.ts" -- using the installed plugin directory.',
-    '- jig skill file-issue validate-labels --check-tracker --input "<draft.json>" checks the full draft, including labels, facets and parent placement.',
-    '- jig skill do-item tracker search -- "<text>" finds duplicate candidates. Try alternative phrasings, review plausible hits and add --include-closed before -- when the issue may have been closed.',
-    "- jig skill do-item tracker facet-stores shows where to set type, priority and size when applicable.",
-    "The person filing creates the issue in the configured repository using",
-    `  gh issue create --repo github.com/${repository}`,
-    "Attach the validated labels at creation with --label and set applicable facets in their stores.",
-    'Then jig skill file-issue check-fields check --issue "<key>" reports missing fields or labels without writing.',
-  ].join("\n");
-}
-
-function reportFailure(error: unknown, operation?: string): number {
+function reportFailure(error: unknown): number {
   if (isUsage(error)) return usage(error.message);
   if (error instanceof TrackerRequestError && error.code === "refused") {
     console.error(error.message);
@@ -961,13 +949,6 @@ function reportFailure(error: unknown, operation?: string): number {
   }
   const { code, line } = failureExit(error);
   console.error(line);
-  if (
-    operation === "create" &&
-    error instanceof OutboundError &&
-    error.cause instanceof ManagedPublication &&
-    error.cause.repository !== null
-  )
-    console.error(managedFiling(error.cause.repository));
   return code;
 }
 
@@ -983,6 +964,6 @@ export async function main(argv: string[]): Promise<number> {
     console.log(formatJson(out, op.indent === true && isPrettyJson()));
     return op.exitOf?.(out) ?? 0;
   } catch (error) {
-    return reportFailure(error, name);
+    return reportFailure(error);
   }
 }

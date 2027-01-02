@@ -173,6 +173,9 @@ export async function waitForFront(
         headers: {
           "X-Forwarded-Host": opened,
           "Tailscale-User-Login": login,
+          // The front refuses this machine itself, so ask as another device:
+          // an address that is kept for examples.
+          "X-Forwarded-For": "192.0.2.1",
         },
         signal: AbortSignal.timeout(5_000),
       });

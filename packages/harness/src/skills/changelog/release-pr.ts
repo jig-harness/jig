@@ -71,6 +71,10 @@ const GIT_TIMEOUT_MS = 300_000;
 const SHOWN_LINES = 3;
 
 /** git's output in `dir`, with a deadline; null when git fails or runs out of time. */
+export function gitCall(dir: string, args: string[]): string | null {
+  return git(dir, args);
+}
+
 function git(dir: string, args: string[]): string | null {
   const result = spawnSync("git", ["-C", dir, ...args], {
     env: gitEnv(),
@@ -132,7 +136,7 @@ export function isReleasePullRequest(
 }
 
 /** The release headings `after` has that `before` lacks, each with its version and title. */
-function newHeadings(
+export function newHeadings(
   before: string,
   after: string,
   format: Format,
@@ -152,12 +156,19 @@ export function headingDate(title: string): string | null {
 }
 
 /** Why `date` cannot be the day a release step ran; null when it can. */
-function dateRefusal(date: string, today: string): string | null {
+export function dateRefusal(date: string, today: string): string | null {
   if (!isCalendarDay(date))
     return `${JSON.stringify(date)} is not a calendar day written YYYY-MM-DD`;
   return date > today
     ? `${date} is later than today (${today} in UTC), so no release step ran on it`
     : null;
+}
+
+export function worktreeOf(
+  root: string,
+  revision: string,
+): (Disposable & { dir: string }) | null {
+  return worktree(root, revision);
 }
 
 /** A temporary worktree of `root` at `revision`, removed when disposed. */
@@ -231,11 +242,66 @@ function indexed(dir: string): Map<string, { kind: Kind; oid: string }> {
 }
 
 /**
- * The entry at `path` in `dir`; null when nothing is there. A tracked path's
- * kind is what `index` records, so a file system without executable bits or
- * symbolic links reads the kind git commits; a submodule is its commit,
- * whether or not it is checked out.
+ * Compare one candidate path between the reproduced release worktree and the
+ * branch worktree.
  */
+function compareEntry(
+  path: string,
+  ours: Entry | null,
+  theirs: Entry | null,
+  how: {
+    written: boolean;
+    afterVersion: boolean;
+    previous: string;
+    version: string;
+    versions?: { previous: string; version: string }[];
+  },
+): string[] {
+  if (ours !== null && theirs !== null && ours.kind !== theirs.kind)
+    return [
+      `${path}: the branch makes it ${theirs.kind}, where re-running the release step on its merge base leaves ${ours.kind}`,
+    ];
+  if (ours === null ? theirs === null : theirs?.content.equals(ours.content))
+    return [];
+  if (ours?.kind === "a submodule" && theirs !== null)
+    return [
+      `${path}: the branch moves the submodule to commit ${theirs.content}, which re-running the release step on its merge base does not`,
+    ];
+  return difference(path, ours?.content ?? null, theirs?.content ?? null, how);
+}
+
+/** Compare every candidate path between the reproduced worktree and the branch. */
+export function compareWorktreeEntries(
+  root: string,
+  treeDir: string,
+  mergeBase: string,
+  options: {
+    isWritten: (path: string) => boolean;
+    afterVersion: boolean;
+    previous: string;
+    version: string;
+    versions?: { previous: string; version: string }[];
+  },
+): string[] {
+  const candidates = candidatePaths(root, treeDir, mergeBase);
+  const ourIndex = indexed(treeDir);
+  const theirIndex = indexed(root);
+  return candidates.flatMap((path) =>
+    compareEntry(
+      path,
+      entry(treeDir, path, ourIndex),
+      entry(root, path, theirIndex),
+      {
+        written: options.isWritten(path),
+        afterVersion: options.afterVersion,
+        previous: options.previous,
+        version: options.version,
+        ...(options.versions ? { versions: options.versions } : {}),
+      },
+    ),
+  );
+}
+
 function entry(
   dir: string,
   path: string,
@@ -430,28 +496,11 @@ function reproduce(
         ? `the release step releases nothing on its merge base (no waiting note asks for a release), but ${config.file} gains ${version}`
         : `the release step releases ${result.version} on its merge base, but ${config.file} gains ${version}`,
     );
-  const candidates = candidatePaths(root, tree.dir, mergeBase);
-  const ourIndex = indexed(tree.dir);
-  const theirIndex = indexed(root);
-  const findings = candidates.flatMap((path) => {
-    const ours = entry(tree.dir, path, ourIndex);
-    const theirs = entry(root, path, theirIndex);
-    if (ours !== null && theirs !== null && ours.kind !== theirs.kind)
-      return [
-        `${path}: the branch makes it ${theirs.kind}, where re-running the release step on its merge base leaves ${ours.kind}`,
-      ];
-    if (ours === null ? theirs === null : theirs?.content.equals(ours.content))
-      return [];
-    if (ours?.kind === "a submodule" && theirs !== null)
-      return [
-        `${path}: the branch moves the submodule to commit ${theirs.content}, which re-running the release step on its merge base does not`,
-      ];
-    return difference(path, ours?.content ?? null, theirs?.content ?? null, {
-      written: written(path),
-      afterVersion: config.afterVersion !== null,
-      previous: result.previous,
-      version,
-    });
+  const findings = compareWorktreeEntries(root, tree.dir, mergeBase, {
+    isWritten: written,
+    afterVersion: config.afterVersion !== null,
+    previous: result.previous,
+    version,
   });
   return {
     findings: findings.map((f) => `release pull request: ${f}`),
@@ -522,11 +571,118 @@ function utf8(content: Buffer): string | null {
   }
 }
 
+type VersionToken =
+  | { kind: "lit"; text: string }
+  | { kind: "ver"; choices: readonly string[] };
+
+function tokenizeVersionLine(
+  line: string,
+  wholeAny: RegExp,
+  byPrev: ReadonlyMap<string, readonly string[]>,
+): VersionToken[] {
+  const parts: VersionToken[] = [];
+  let cursor = 0;
+  wholeAny.lastIndex = 0;
+  for (const match of line.matchAll(wholeAny)) {
+    const start = match.index ?? 0;
+    const prev = match[0];
+    if (start > cursor)
+      parts.push({ kind: "lit", text: line.slice(cursor, start) });
+    parts.push({ kind: "ver", choices: [prev, ...(byPrev.get(prev) ?? [])] });
+    cursor = start + prev.length;
+  }
+  if (cursor < line.length)
+    parts.push({ kind: "lit", text: line.slice(cursor) });
+  return parts;
+}
+
+function advanceTokenPositions(
+  theirs: string,
+  positions: ReadonlySet<number>,
+  part: VersionToken,
+): Set<number> {
+  const next = new Set<number>();
+  const options = part.kind === "lit" ? [part.text] : part.choices;
+  for (const pos of positions) {
+    for (const option of options) {
+      if (theirs.startsWith(option, pos)) next.add(pos + option.length);
+    }
+  }
+  return next;
+}
+
+function matchesSimultaneousVersions(
+  line: string,
+  theirs: string,
+  wholeAny: RegExp,
+  byPrev: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  const parts = tokenizeVersionLine(line, wholeAny, byPrev);
+  let positions = new Set<number>([0]);
+  for (const part of parts) {
+    positions = advanceTokenPositions(theirs, positions, part);
+    if (!positions.size) return false;
+  }
+  return positions.has(theirs.length);
+}
+
+function buildVersionMap(
+  versions: readonly { previous: string; version: string }[],
+): Map<string, string[]> {
+  const byPrev = new Map<string, string[]>();
+  for (const { previous, version } of versions) {
+    if (!previous) continue;
+    const list = byPrev.get(previous) ?? [];
+    if (!list.includes(version)) list.push(version);
+    byPrev.set(previous, list);
+  }
+  return byPrev;
+}
+
+function linesBeyondVersions(
+  reproduced: string,
+  branch: string,
+  versions: readonly { previous: string; version: string }[],
+): string[] {
+  if (versions.length <= 1) {
+    const only = versions[0];
+    return linesBeyondVersion(
+      reproduced,
+      branch,
+      only?.previous ?? "",
+      only?.version ?? "",
+    );
+  }
+  const byPrev = buildVersionMap(versions);
+  if (!byPrev.size) return linesBeyondVersion(reproduced, branch, "", "");
+  const escaped = [...byPrev.keys()]
+    .toSorted((x, y) => y.length - x.length)
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const wholeAny = new RegExp(
+    `(?<![0-9A-Za-z.+-])(?:${escaped.join("|")})(?![0-9A-Za-z.+-])`,
+    "g",
+  );
+  const a = reproduced.split("\n");
+  const b = branch.split("\n");
+  if (a.length !== b.length)
+    return changedLines(
+      a.map((line) => line.replace(wholeAny, (m) => byPrev.get(m)?.[0] ?? m)),
+      b,
+    );
+  return a.flatMap((line, i) => {
+    const theirs = b[i] as string;
+    return theirs === line ||
+      matchesSimultaneousVersions(line, theirs, wholeAny, byPrev)
+      ? []
+      : [`- ${line}`, `+ ${theirs}`];
+  });
+}
+
 /**
  * Why a file that differs from the reproduction, byte for byte, fails the
  * release pull request; empty when it may differ.
  */
-function difference(
+export function difference(
   path: string,
   ours: Buffer | null,
   theirs: Buffer | null,
@@ -535,6 +691,7 @@ function difference(
     afterVersion: boolean;
     previous: string;
     version: string;
+    versions?: { previous: string; version: string }[];
   },
 ): string[] {
   const rerun = "re-running the release step on its merge base";
@@ -548,18 +705,20 @@ function difference(
     ];
   if (!how.afterVersion)
     return [`${path}: changed, which ${rerun} does not change`];
+  const pairs =
+    how.versions && how.versions.length > 0
+      ? how.versions
+      : [{ previous: how.previous, version: how.version }];
+  const label = pairs
+    .map((p) => `${p.previous} becoming ${p.version}`)
+    .join(", ");
   const ourText = utf8(ours);
   const theirText = utf8(theirs);
   if (ourText === null || theirText === null)
     return [
-      `${path}: changed, and is not UTF-8 text, so it cannot differ only by ${how.previous} becoming ${how.version} in its lines`,
+      `${path}: changed, and is not UTF-8 text, so it cannot differ only by ${label} in its lines`,
     ];
-  const beyond = linesBeyondVersion(
-    ourText,
-    theirText,
-    how.previous,
-    how.version,
-  );
+  const beyond = linesBeyondVersions(ourText, theirText, pairs);
   if (!beyond.length) return [];
   const shown = beyond.slice(0, SHOWN_LINES).join("\n    ");
   const more =
@@ -567,6 +726,6 @@ function difference(
       ? `\n    and ${beyond.length - SHOWN_LINES} more`
       : "";
   return [
-    `${path}: changed beyond ${how.previous} becoming ${how.version} in its lines, the only change after_version may make:\n    ${shown}${more}`,
+    `${path}: changed beyond ${label} in its lines, the only change after_version may make:\n    ${shown}${more}`,
   ];
 }

@@ -48,6 +48,7 @@ import {
   waitForTasks,
 } from "./pass-processes.ts";
 import { retainHeldPass, UNWITNESSED_KILL } from "./held-pass-tasks.ts";
+import { forgetPendingPass } from "./pending-pass-record.ts";
 import { PASS_DEADLINE_EXIT } from "./settings.ts";
 
 /** The notice the pass restarted after one that left a task running reads. */
@@ -163,6 +164,7 @@ export async function restartAfterPendingTasks(
   );
   guard[Symbol.dispose]();
   if (typeof tasks === "number") return tasks;
+  forgetPendingPass(context.held);
   if (tasks.length === 0) return null;
   const mailbox = await context.mailboxCheckpoint();
   if (typeof mailbox === "number") return mailbox;
@@ -200,7 +202,8 @@ export async function endFailedPass(
     exit,
   );
   if (typeof tasks === "number") return tasks;
-  if (killed === null || (await killed.stop())) return null;
+  if (killed === null || (await killed.stop()))
+    return forgetPendingPass(context.held);
   console.error(`  ${UNWITNESSED_KILL}. NOT releasing this drive's locks.`);
   return await stopOnUnwitnessedPass(
     context,

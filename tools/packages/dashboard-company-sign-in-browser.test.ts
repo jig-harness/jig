@@ -76,6 +76,7 @@ async function openSites(
             host: "localhost",
             "x-forwarded-host": host,
             "tailscale-user-login": state.person,
+            "x-forwarded-for": "192.0.2.7",
           },
         },
         (answered) => {

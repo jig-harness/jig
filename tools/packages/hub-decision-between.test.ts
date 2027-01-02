@@ -1,8 +1,8 @@
 // Scope: what changes while the words of a person's answers or of their cards
 // come from the log: the topic gets another owner or is frozen, the person is
 // erased, the token or the session ends, another session takes the lead. The
-// read asks again and shows nothing that its caller may not see any more. On
-// SQLite, and on PostgreSQL where a test server is given.
+// read asks again and shows nothing that its caller may not see any more, and a
+// task's card names nothing that its reader can't open. On SQLite, and on PostgreSQL where a test server is given.
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import type { DecisionListed } from "../../packages/protocol/src/decision-calls.ts";
@@ -17,8 +17,10 @@ import {
   bobsPage,
   cardOf,
   numberOf,
+  askBobToo,
   press,
   pressAnswer,
+  principalOfAlice,
   principalOfBob,
   wordsTo,
 } from "./hub-decision-fixture.ts";
@@ -30,7 +32,10 @@ import {
   standing,
 } from "./hub-topic-between-fixture.ts";
 import { report } from "./hub-topic-report-fixture.ts";
+import { finish, taskCard, tasksOf } from "./hub-task-fixture.ts";
 import {
+  added,
+  aTask,
   ENGINES,
   type Lead,
   openTopicHub,
@@ -154,6 +159,71 @@ describe.each(ENGINES)("on %s", (engine) => {
     },
     60_000,
   );
+
+  test("a task's card names what waits for it only as far as its reader can open it", async () => {
+    using scratch = enrollmentScratch();
+    const log = standing();
+    await using opened = await openTopicHub(engine, scratch, {
+      wrapLog: log.wrap,
+    });
+    const { hub } = opened;
+    const { agent, page: alice, lead, cards } = await askedAlice(opened);
+    const question = cards[0]?.askId ?? "";
+    const other = await added(hub, agent, lead);
+    const { askId, topicId } = await added(hub, agent, other, aTask(), {
+      blocks: ["D1", "D2", "T1"],
+    });
+    const bob = await bobsPage(opened);
+    await askBobToo(opened, topicId, askId);
+    const ids = {
+      alice: await numberOf(opened, principalOfAlice),
+      bob: await numberOf(opened, principalOfBob),
+    };
+    const give = (who: keyof typeof ids, id: string) =>
+      opened.changeNow(
+        `UPDATE ask SET assignee='${ids[who]}' WHERE ask_id='${id}'`,
+      );
+    const named = async () => {
+      const { waiting, settled: ended } = await tasksOf(hub, bob);
+      return {
+        list: [...waiting, ...ended].map(({ blocks }) => blocks),
+        card: (await taskCard(hub, bob, askId)).blocks,
+      };
+    };
+    const everything = ["D1", "D2", "T1"];
+    expect(await named()).toEqual({ list: [[]], card: [] });
+    expect((await taskCard(hub, alice, askId)).blocks).toEqual(everything);
+    await give("bob", question);
+    expect(await named()).toEqual({ list: [["D1"]], card: ["D1"] });
+
+    // The right ends while the words of an open card come from the log.
+    for (const one of [undefined, askId]) {
+      await give("bob", question);
+      const held = log.arm("topic-brief");
+      const reading = tasksOf(hub, bob, one);
+      await held.reached;
+      await give("alice", question);
+      held.open();
+      const { waiting, settled: ended } = await reading;
+      expect([...waiting, ...ended].map(({ blocks }) => blocks)).toEqual([[]]);
+    }
+
+    await give("bob", other.askId);
+    expect(await named()).toEqual({ list: [["T1"]], card: ["T1"] });
+    await finish(hub, bob, askId);
+    const done = await tasksOf(hub, bob);
+    expect(done.waiting.map(({ blocks }) => blocks)).toEqual([[]]);
+    expect(done.settled.map(({ blocks }) => blocks)).toEqual([["T1"]]);
+    // Whoever owns the topic can open all of it.
+    for (const [who, role] of [
+      ["alice", "member"],
+      ["bob", "owner"],
+    ] as const)
+      await opened.changeNow(
+        `UPDATE topic_member SET role='${role}' WHERE principal='${ids[who]}' AND topic_id='${topicId}'`,
+      );
+    expect((await taskCard(hub, bob, askId)).blocks).toEqual(everything);
+  }, 60_000);
 
   test("a session that lost the lead while it read the answers takes none from the next one", async () => {
     using scratch = enrollmentScratch();

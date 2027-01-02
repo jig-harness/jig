@@ -41,6 +41,8 @@ import {
   appendEvent,
   eventBody,
   latestEvent,
+  newestRead,
+  newestReadAt,
   type Provenance,
   recordProvenance,
 } from "./source-events.ts";
@@ -206,7 +208,8 @@ function checkLinks(
 /** Forge timestamps have a one-second grain and two changes can share one, so
  * the Hub keeps its own rising revision that follows the source's clock. It
  * passes every revision of the target and of each answer's own record. The
- * events of a history count their own corrections and have no part in it. */
+ * events of a history count their own corrections and have no part in it.
+ * It opens no row of an earlier read, since an open pull has thousands. */
 function allocateRevision(
   tx: Queries,
   { captured: { partition, target }, sourceUpdatedAtMs }: TrustedReadCommit,
@@ -222,6 +225,7 @@ function allocateRevision(
     tx,
     sql`SELECT MAX(revision) AS revision FROM (
         SELECT revision FROM observation WHERE p=${partition} AND binding=${target}
+          AND event_id NOT IN (SELECT value FROM json_each(${keys}))
           AND source IN ('tracker','forge','ci') AND substr(event_id,1,10)<>'connector:'
         UNION ALL
         SELECT revision FROM observation WHERE p=${partition}
@@ -229,7 +233,8 @@ function allocateRevision(
           AND event_id IN (SELECT value FROM json_each(${keys}))
         UNION ALL
         SELECT json_extract(body,'$.sourceRevision') FROM event_record
-          WHERE p=${partition} AND family='trusted-confirmation' AND entity=${target})`,
+          WHERE p=${partition} AND family='trusted-confirmation' AND entity=${target}
+            AND revision>=COALESCE((${newestRead({ partition, target }, sql`revision`)}),0))`,
   );
   const next = storedInteger(prior?.revision ?? 0, "observation.revision") + 1;
   return storedInteger(
@@ -333,12 +338,7 @@ function answeredBefore(
   { captured: { partition, target }, sourceUpdatedAtMs }: TrustedReadCommit,
 ): boolean {
   if (commitOf(target)) return false;
-  const newest = first<{ at: bigint | null }>(
-    tx,
-    sql`SELECT MAX(json_extract(body,'$.sourceUpdatedAtMs')) AS at FROM event_record
-      WHERE p=${partition} AND family='trusted-confirmation' AND entity=${target}`,
-  );
-  return newest?.at != null && sourceUpdatedAtMs < Number(newest.at);
+  return sourceUpdatedAtMs < newestReadAt(tx, { partition, target });
 }
 
 /** A delayed read of the same head cannot undo a later failed observation. */

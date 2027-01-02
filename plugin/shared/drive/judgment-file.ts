@@ -7,11 +7,16 @@
  * pull request, which could otherwise move the file out of sight with a link.
  */
 import { existsSync } from "node:fs";
-import { join, posix, resolve, win32 } from "node:path";
+import { join, posix, relative, resolve, sep, win32 } from "node:path";
 import { gitIn } from "../autonomy.ts";
 import { nonEmpty, OVERLAY_RELPATH } from "../config-layers.ts";
 import { JigError } from "../errors.ts";
-import { insideTop, linksOnTheWay, MOST_LINKS } from "../repository-path.ts";
+import {
+  insideTop,
+  MOST_LINKS,
+  realFolder,
+  wayTo,
+} from "../repository-path.ts";
 
 /** A file of the repository: git's name for it, below the repository's `top`. */
 export interface RepositoryFile {
@@ -32,6 +37,9 @@ function gitOutput(root: string, ...args: string[]): string {
 
 const tops = new Map<string, string>();
 
+/** Where the drive works: a pass keeps that place, wherever its shell stands. */
+const drivePlace = () => process.env.DRIVE_PR_WORKTREE || process.cwd();
+
 /**
  * Whether `folder` lies in the pull request's repository: the one that holds
  * the judging `commit`, or the one the drive runs in, whose checkout may not
@@ -40,7 +48,7 @@ const tops = new Map<string, string>();
 function inJudgedRepository(folder: string, commit: string): boolean {
   const holds = ["cat-file", "-e", `${commit}^{commit}`];
   if ("out" in gitIn(folder, holds, process.env)) return true;
-  const [store, ours] = [folder, process.cwd()].map((place) =>
+  const [store, ours] = [folder, drivePlace()].map((place) =>
     gitIn(
       place,
       ["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -56,30 +64,87 @@ function inJudgedRepository(folder: string, commit: string): boolean {
   );
 }
 
+/** The top folder of the checkout that holds `folder`, as git sees it. */
+function checkoutOf(folder: string): string {
+  return gitOutput(folder, "rev-parse", "--show-toplevel").replace(
+    /\r?\n$/,
+    "",
+  );
+}
+
+/** The checkouts of the repository the drive works in, as git's own store lists them. */
+function ownCheckouts(): Set<string> {
+  const here = drivePlace();
+  const listed = gitOutput(here, "worktree", "list", "--porcelain", "-z");
+  const named = listed
+    .split("\0\0")
+    .map((entry) => entry.split("\0"))
+    // A bare store stands in the list as well, but holds no checkout.
+    .filter((lines) => !lines.includes("bare"))
+    .flatMap(([first = ""]) => first.split(/^worktree /).slice(1));
+  const folders = [checkoutOf(here), ...named];
+  return new Set(folders.flatMap((folder) => realFolder(folder) ?? []));
+}
+
+/** What git lists at `path` in `folder`, the path taken as written, or `null` when it cannot say. */
+function listedAt(
+  folder: string,
+  path: string,
+  ...which: string[]
+): string | null {
+  const args = ["--literal-pathspecs", "ls-files", ...which, "--", path];
+  const listed = gitIn(folder, args, process.env);
+  return "out" in listed ? listed.out : null;
+}
+
 /**
- * Where to ask for the repository of `root`. A link on the way that the pull
- * request's repository tracks may be the pull request's, and lead to another
- * checkout, so it is not followed. A link that nothing tracks, or another
- * repository does, is the host's.
+ * Whether the link at `link` is the host's: git says at the checkout's `top`
+ * that it lies there untracked, and tracks nothing in its place. No answer, or
+ * a link in a folder that git does not look into, is no such word.
+ */
+function hostLink(top: string, link: string): boolean {
+  const path = relative(top, link).split(sep).join("/");
+  return !!listedAt(top, path, "--others") && listedAt(top, path) === "";
+}
+
+/** The innermost of `checkouts` that holds `at`, given the one that held the step before. */
+function innermost(
+  checkouts: Set<string>,
+  before: string | null,
+  at: string,
+): string | null {
+  if (checkouts.has(realFolder(at) ?? "")) return at;
+  return before !== null && at.startsWith(join(before, sep)) ? before : null;
+}
+
+/**
+ * Where to ask for the repository of `root`: at the innermost of the drive's
+ * own checkouts on the way there, because the pull request decides what lies
+ * below its top. A link of the host is followed. Any other link in such a
+ * checkout, or in one that holds the judging commit, may be the pull request's
+ * and lead to another checkout, so the way ends there. A link that another
+ * repository tracks is the host's as well.
  */
 function repositoryFolder(root: string, commit: string): string {
-  for (const { folder, name } of linksOnTheWay(root)) {
-    const tracked = gitIn(folder, ["ls-files", "--", name], process.env);
-    if (!("out" in tracked) || tracked.out === "") continue;
-    if (inJudgedRepository(folder, commit)) return folder;
+  const checkouts = ownCheckouts();
+  let own: string | null = null;
+  for (const { at, ahead, link } of wayTo(root)) {
+    own = innermost(checkouts, own, at);
+    if (!link) continue;
+    const [name = ""] = ahead;
+    if (own !== null) {
+      if (!hostLink(own, join(at, name))) return own;
+    } else if (listedAt(at, name) !== "" && inJudgedRepository(at, commit))
+      return at;
   }
-  return root;
+  return own ?? root;
 }
 
 function topOf(root: string, commit: string): string {
   const key = `${root}\0${commit}`;
   const known = tops.get(key);
   if (known !== undefined) return known;
-  const folder = repositoryFolder(root, commit);
-  const top = gitOutput(folder, "rev-parse", "--show-toplevel").replace(
-    /\r?\n$/,
-    "",
-  );
+  const top = checkoutOf(repositoryFolder(root, commit));
   tops.set(key, top);
   return top;
 }

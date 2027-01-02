@@ -15,21 +15,27 @@ function linkTarget(path: string): string | null {
   }
 }
 
+/** A real folder on the way to a path, the parts still ahead of it, and whether the next one is a link. */
+export interface Step {
+  at: string;
+  ahead: string[];
+  link: boolean;
+}
+
 /**
  * Every real folder on the way to `path` (absolute), from the file system's
- * root on, with the parts still ahead of it. Links on the way are followed;
- * a circle of links ends the way.
+ * root on. Links on the way are followed; a circle of links ends the way.
  */
-function* wayTo(path: string): Generator<{ at: string; ahead: string[] }> {
+export function* wayTo(path: string): Generator<Step> {
   let { root: at } = parse(path);
   let ahead = normalize(path).slice(at.length).split(sep).filter(Boolean);
   for (let links = 0; links <= MOST_LINKS; ) {
-    yield { at, ahead };
-    const [name, ...rest] = ahead;
-    if (name === undefined) return;
-    ahead = rest;
+    const [name = "", ...rest] = ahead;
     const next = join(at, name);
-    const target = name === ".." ? null : linkTarget(next);
+    const target = name === "" || name === ".." ? null : linkTarget(next);
+    yield { at, ahead, link: target !== null };
+    if (name === "") return;
+    ahead = rest;
     if (target === null) {
       at = next;
       continue;
@@ -42,27 +48,20 @@ function* wayTo(path: string): Generator<{ at: string; ahead: string[] }> {
   }
 }
 
-/** The links on the way to `path` (absolute): the real folder that holds each, and its name there. */
-export function* linksOnTheWay(
-  path: string,
-): Generator<{ folder: string; name: string }> {
-  for (const { at, ahead } of wayTo(path)) {
-    const [name] = ahead;
-    if (name !== undefined && name !== ".." && linkTarget(join(at, name)))
-      yield { folder: at, name };
+/** `folder` as the system itself writes it, or `null` when it is not on disk. */
+export function realFolder(folder: string): string | null {
+  try {
+    return realpathSync.native(folder);
+  } catch (err) {
+    swallow(err, "a folder that is not on disk is not the repository's");
+    return null;
   }
 }
 
 /** Whether two folders are one, however the system lets each be written. */
 function sameFolder(one: string, other: string): boolean {
-  try {
-    return (
-      relative(realpathSync.native(one), realpathSync.native(other)) === ""
-    );
-  } catch (err) {
-    swallow(err, "a folder that is not on disk is not the repository's");
-    return false;
-  }
+  const [first, second] = [realFolder(one), realFolder(other)];
+  return first !== null && second !== null && relative(first, second) === "";
 }
 
 /**
