@@ -7,11 +7,17 @@ export class ReleaseError extends Error {
 }
 
 /**
- * Compiles `<dist>/main.js` into one executable at `out`. The executable
+ * Compiles `<dist>/main.js` into one executable at `out`, for this machine or
+ * for `platform`, such as `darwin-arm64`. The name of `out` is written into
+ * the program, so one program keeps one name. The executable
  * reads no `.env` and no `bunfig.toml` from the directory it is started in,
  * so a checkout cannot change what it runs.
  */
-export function compileHarness(dist: string, out: string): void {
+export function compileHarness(
+  dist: string,
+  out: string,
+  platform?: string,
+): void {
   const run = Bun.spawnSync(
     [
       process.execPath,
@@ -22,6 +28,7 @@ export function compileHarness(dist: string, out: string): void {
       "--format=esm",
       "--no-compile-autoload-dotenv",
       "--no-compile-autoload-bunfig",
+      ...(platform === undefined ? [] : [`--target=bun-${platform}`]),
       // Named from its own folder, as the path is written into the program.
       "main.js",
       "--outfile",
