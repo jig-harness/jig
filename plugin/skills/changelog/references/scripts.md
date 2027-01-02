@@ -177,7 +177,17 @@ tag; notes for it alone remain in `waiting`, and notes naming both a held and
 an unheld product are released for the unheld product and rewritten in place to
 keep only the held product(s) (`kept`). When a product sets `first_version` and
 its current version is lower (including `0.0.0` before the first release), the
-next release uses `first_version` and subsequent releases bump normally.
+next release uses `first_version` and subsequent releases bump normally. A
+product's optional first-release summary at
+`<notes_dir>/summaries/<product>.md` is never read as a change note; for Keep a
+Changelog products, the release step opens the product's first release (or its
+`first_version` transition release while its previous plain version is below
+`first_version`) with it, refuses any unfilled `[[...]]` placeholder, refuses a
+summary on a Common Changelog product without deleting it, and removes the
+summary file when that release runs.
+Every note in a multi-product repository must name at least one product in
+`release:` or state `unreleased: <reason>`; `check.ts` fails on a note with
+neither, and `unreleased:` notes remain untouched in `waiting`.
 
 ## The consumer-actions record
 

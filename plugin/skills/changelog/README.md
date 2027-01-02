@@ -65,9 +65,11 @@ release: minor
 - `release` is `patch`, `minor` or `major` for a single-product repository, or
   a mapping of product names to bumps (`release: { hub: patch, harness: minor }`)
   where `changelog.products` is set, judged from what the change does to
-  someone who uses each released artifact. Leave the front matter out for a
-  change that ships in no release. Add `breaks_older_readers: true` when the
-  change makes a product write something an older release cannot read.
+  someone who uses each released artifact. In a single-product repository,
+  leave the front matter out for a change that ships in no release; in a
+  multi-product repository, set `unreleased: <reason>` instead (the check fails
+  on a note with neither). Add `breaks_older_readers: true` when the change
+  makes a product write something an older release cannot read.
 - Each change is one list item under a change type: `Added`, `Changed`,
   `Deprecated`, `Removed`, `Fixed`, `Security` in Keep a Changelog; `Changed`,
   `Added`, `Removed`, `Fixed` in Common Changelog.

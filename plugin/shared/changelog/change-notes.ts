@@ -25,6 +25,8 @@ export interface ChangeNote {
   release: Bump | null;
   /** Per-product release bumps in multi-product mode; omitted when unset. */
   products?: Record<string, Bump>;
+  /** Why no product releases this note in multi-product mode; omitted when unset. */
+  unreleased?: string;
   /** True when the note marks that older releases cannot read what it writes. */
   breaksOlderReaders?: boolean;
   /** The authors the note names; null when git's history says who wrote it. */
@@ -100,6 +102,7 @@ interface Front {
   body: string;
   release: Bump | null;
   products: Record<string, Bump> | null;
+  unreleased: string | null;
   breaksOlderReaders: boolean;
   authors: string[] | null;
 }
@@ -167,6 +170,7 @@ function frontMatter(
       body: text,
       release: null,
       products: null,
+      unreleased: null,
       breaksOlderReaders: false,
       authors: null,
     };
@@ -192,6 +196,7 @@ function frontMatter(
     body: text.slice(front[0].length),
     release: releases[0] ?? null,
     products: null,
+    unreleased: null,
     breaksOlderReaders: false,
     authors: authors[0] ?? null,
   };
@@ -595,13 +600,8 @@ export function parseNote(
 ): { note: ChangeNote | null; errors: string[] } {
   requireMarkdown();
   const errors: string[] = [];
-  const { body, release, products, breaksOlderReaders, authors } = frontMatter(
-    file,
-    text.replace(/\r\n/g, "\n"),
-    format,
-    errors,
-    options,
-  );
+  const { body, release, products, unreleased, breaksOlderReaders, authors } =
+    frontMatter(file, text.replace(/\r\n/g, "\n"), format, errors, options);
   errors.push(...linkProblems(file, body));
   const { lead, parts } = blocks(body, 3);
   const sections = parseNoteSections(file, parts, format, errors);
@@ -625,6 +625,7 @@ export function parseNote(
     file,
     release,
     ...(products !== null ? { products } : {}),
+    ...(unreleased !== null ? { unreleased } : {}),
     ...(breaksOlderReaders ? { breaksOlderReaders } : {}),
     authors,
     lead,

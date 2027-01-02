@@ -16,6 +16,8 @@ export interface KeepOptions extends ApplyOptions {
   previous: string;
   /** Whether this is the first release: no earlier release to compare with. */
   firstRelease: boolean;
+  /** Optional first-release summary text, taking the place of per-note leads. */
+  summary?: string | null;
 }
 
 /**
@@ -75,12 +77,15 @@ function releaseSection(
     throw new ChangelogError(
       "notes ask for a release but no version was given",
     );
-  return render(
-    `## [${options.version}] - ${options.date}`,
+  const lead =
+    options.summary?.trim() ||
     released
       .map((n) => n.lead)
       .filter(Boolean)
-      .join("\n\n"),
+      .join("\n\n");
+  return render(
+    `## [${options.version}] - ${options.date}`,
+    lead,
     mergeSections([], entries, KEEP_A_CHANGELOG),
   );
 }
