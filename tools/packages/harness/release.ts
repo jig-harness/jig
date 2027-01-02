@@ -11,6 +11,7 @@
 import {
   createPrivateKey,
   createPublicKey,
+  generateKeyPairSync,
   type KeyObject,
   sign,
 } from "node:crypto";
@@ -129,6 +130,8 @@ export interface Numbered {
   readonly asksToAct?: readonly ProductName[];
   /** Whether this hub writes something that an older one cannot read. */
   readonly hasNoWayBack?: boolean;
+  /** Whether a changed product without a number says the commit instead: a build that is not published. */
+  readonly isDevelopment?: boolean;
 }
 
 export interface ReleaseRequest {
@@ -146,7 +149,12 @@ export interface ReleaseRequest {
   readonly numbered?: Numbered;
   /** Changes the bundled program before it is compiled: how a test makes a successor whose program differs. */
   readonly edit?: (bundle: string) => string;
+  /** The platforms `jig` is built for, such as `darwin-arm64`; this machine's when none is named. */
+  readonly platforms?: readonly string[];
 }
+
+/** A release that somebody else signs. */
+export type UnsignedRequest = Omit<ReleaseRequest, "key">;
 
 /** Refuses an output folder that holds anything, so a release never replaces or removes a file. */
 function freshFolder(out: string): void {
@@ -159,7 +167,7 @@ function freshFolder(out: string): void {
 
 /** A build in progress: what is asked, where the files go, and what each part says of itself. */
 interface Work {
-  readonly request: ReleaseRequest;
+  readonly request: UnsignedRequest;
   readonly staged: string;
   readonly checkout: Build;
   readonly versions: Versions;
@@ -227,35 +235,44 @@ async function buildHeld(
     );
 }
 
-const buildOf = (work: Work, product: ProductName): Build => ({
-  ...work.checkout,
-  version: work.versions[product] ?? null,
-});
+function buildOf({ checkout, versions }: Work, product: ProductName): Build {
+  const version = versions[product];
+  return {
+    ...checkout,
+    version: version !== undefined && isReleased(version) ? version : null,
+  };
+}
+
+/** Compiles the bundle in `dist` for `platform`. */
+function placeProgram(
+  work: Work,
+  dist: string,
+  platform: string,
+): ReleasedFile {
+  const name = `jig-${platform}`;
+  const program = join(work.staged, name);
+  compileHarness(
+    dist,
+    program,
+    platform === hostPlatform() ? undefined : platform,
+  );
+  // Nobody but the maker may change what a launcher checks before it runs.
+  chmodSync(program, 0o755);
+  const bytes = readFileSync(program);
+  return { name, platform, digest: digestOf(bytes), size: bytes.length };
+}
 
 const buildJig = (work: Work) =>
   inScratch(async (dist) => {
     const build = buildOf(work, "harness");
     await buildHeld(work, "jig", build, dist);
     const main = join(dist, "main.js");
-    const { edit } = work.request;
+    const { edit, platforms = [hostPlatform()] } = work.request;
     if (edit !== undefined)
       writeFileSync(main, edit(readFileSync(main, "utf8")));
-    const name = buildName();
-    const program = join(work.staged, name);
-    compileHarness(dist, program);
-    // Nobody but the maker may change what a launcher checks before it runs.
-    chmodSync(program, 0o755);
-    const bytes = readFileSync(program);
     return {
       ...facts(work, build),
-      files: [
-        {
-          name,
-          platform: hostPlatform(),
-          digest: digestOf(bytes),
-          size: bytes.length,
-        },
-      ],
+      files: platforms.map((platform) => placeProgram(work, dist, platform)),
     };
   });
 
@@ -388,7 +405,7 @@ function productsOf(
 
 /** What the list says of the hub's database, when it has a hub. */
 function hubOf(
-  { sequence, numbered }: ReleaseRequest,
+  { sequence, numbered }: UnsignedRequest,
   plan: Plan,
 ): Pick<ReleaseManifest, "hub"> {
   if (plan.versions.hub === undefined) return {};
@@ -407,20 +424,23 @@ function hubOf(
   };
 }
 
-/** Refuses to build `jig` anew here when the release before has it for other platforms, which this one would lose. */
-function checkPlatforms({ sequence, parts }: ReleaseManifest): void {
-  const others = parts.jig.files
-    .map(({ platform }) => platform)
-    .filter((platform) => platform !== hostPlatform());
-  if (others.length > 0)
+/** Refuses to build `jig` anew for fewer platforms than the release before has it for, which this one would lose. */
+function checkPlatforms(
+  { sequence, parts }: ReleaseManifest,
+  platforms: readonly string[] = [hostPlatform()],
+): void {
+  const lost = parts.jig.files
+    .map(({ platform }) => String(platform))
+    .filter((platform) => !platforms.includes(platform));
+  if (lost.length > 0)
     throw new ReleaseError(
-      `release ${sequence} has jig for ${others.join(" and ")}, and this machine builds it for ${hostPlatform()} alone`,
+      `release ${sequence} has jig for ${lost.join(" and ")}, and this build makes it for ${platforms.join(" and ")} alone`,
     );
 }
 
 /** Refuses a release with versions that is not built from one commit, as a whole, after the release before. */
 function checkNumbered(
-  { plugin, sequence }: ReleaseRequest,
+  { plugin, sequence }: UnsignedRequest,
   { versions, previous }: Numbered,
   { changed }: Build,
 ): void {
@@ -444,7 +464,7 @@ function checkNumbered(
 }
 
 /** What is built: everything in a checkout, and in a numbered release what changed. */
-function planOf(request: ReleaseRequest, checkout: Build): Plan {
+function planOf(request: UnsignedRequest, checkout: Build): Plan {
   const { root, numbered } = request;
   if (numbered === undefined)
     return {
@@ -461,9 +481,11 @@ function planOf(request: ReleaseRequest, checkout: Build): Plan {
     commitTree(root, checkout.commit),
     versions,
     previous?.manifest,
+    THIS_BUN,
+    numbered.isDevelopment === true ? versionOf(checkout) : undefined,
   );
   if (previous !== undefined && plan.built.includes("jig"))
-    checkPlatforms(previous.manifest);
+    checkPlatforms(previous.manifest, request.platforms);
   return plan;
 }
 
@@ -477,11 +499,15 @@ function checkReadable(text: string, key: KeyObject): void {
   if (problem !== undefined) throw new ReleaseError(problem.reason);
 }
 
-/** Builds and signs a release into the new or empty folder `out`; returns its list. */
-export async function makeRelease(
-  request: ReleaseRequest,
+/**
+ * Writes the files of a release into a new folder beside `out`, has `finish`
+ * add what belongs to them, and only then puts the folder at `out`.
+ */
+async function stageRelease(
+  request: UnsignedRequest,
+  finish: (staged: string, manifest: ReleaseManifest) => void,
 ): Promise<ReleaseManifest> {
-  const { root, out, key, sequence, date } = request;
+  const { root, out, sequence, date } = request;
   freshFolder(out);
   const checkout = checkoutBuild(root);
   const plan = planOf(request, checkout);
@@ -499,18 +525,37 @@ export async function makeRelease(
       parts,
       ...hubOf(request, plan),
     };
-    const text = signedManifest(manifest, key);
-    checkReadable(text, key);
-    writeFileSync(join(staged, "manifest.json"), text, { mode: 0o644 });
-    writeFileSync(join(staged, "release.pub"), `${signerOf(key).text}\n`, {
-      mode: 0o644,
-    });
+    finish(staged, manifest);
     renameSync(staged, out);
     return manifest;
   } finally {
     rmSync(staged, { recursive: true, force: true });
   }
 }
+
+/** Builds and signs a release into the new or empty folder `out`; returns its list. */
+export const makeRelease = (
+  request: ReleaseRequest,
+): Promise<ReleaseManifest> =>
+  stageRelease(request, (staged, manifest) => {
+    const { key } = request;
+    const text = signedManifest(manifest, key);
+    checkReadable(text, key);
+    writeFileSync(join(staged, "manifest.json"), text, { mode: 0o644 });
+    writeFileSync(join(staged, "release.pub"), `${signerOf(key).text}\n`, {
+      mode: 0o644,
+    });
+  });
+
+/** Builds a release's files into the new or empty folder `out` for somebody else to sign; returns the list that names them. */
+export const makeUnsignedRelease = (
+  request: UnsignedRequest,
+): Promise<ReleaseManifest> =>
+  stageRelease(request, (_, manifest) => {
+    // A key of this moment, so a list that no machine would take is never handed on.
+    const { privateKey } = generateKeyPairSync("ed25519");
+    checkReadable(signedManifest(manifest, privateKey), privateKey);
+  });
 
 function toolNamed(written: string): ToolId {
   const tool = TOOL_IDS.find((known) => known === written);

@@ -66,12 +66,14 @@ export interface Plan {
   readonly versions: Versions;
 }
 
-/** `given`, when it can follow the published `before`. */
+/** `given`, when it can follow `before`. */
 function versionAbove(
   product: ProductName,
   given: string,
   before: string,
 ): string {
+  // Two builds from a checkout have no order, and none follows a release.
+  if (!isReleased(given) && !isReleased(before)) return given;
   if (!isReleased(given))
     throw new PlanError(
       `the ${product}'s ${given} is a build from a checkout, and ${before} is released`,
@@ -113,28 +115,51 @@ function checkPublished({ sequence, products, parts }: ReleaseManifest): void {
     );
 }
 
-/** Plans the release of `now` after `previous`, which is undefined for the first one. */
+/** What changed in a part; one that no earlier release holds is new as a whole. */
+const differencesOf = (
+  repo: string,
+  part: Part | undefined,
+  name: PartName,
+  now: Tree,
+  bun: Bun,
+): readonly string[] =>
+  part === undefined ? [name] : changedSince(repo, part, name, now, bun);
+
+/** The version a product is given; a build without numbers gives one only to what changed. */
+const givenVersion = (
+  given: string | undefined,
+  changed: readonly string[],
+  development: string | undefined,
+): string | undefined =>
+  given ?? (changed.length > 0 ? development : undefined);
+
+/**
+ * Plans the release of `now` after `previous`, which is undefined for the
+ * first one. With `development`, the version of a build from a checkout, a
+ * changed product that is given no number gets that one, and the hub is part
+ * of the release from the start.
+ */
 export function planRelease(
   repo: string,
   now: Tree,
   given: Versions,
   previous: ReleaseManifest | undefined,
   bun: Bun = THIS_BUN,
+  development?: string,
 ): Plan {
-  if (previous !== undefined) checkPublished(previous);
+  if (previous !== undefined && development === undefined)
+    checkPublished(previous);
   const built: PartName[] = [];
   const kept: Record<string, Part> = {};
   const versions: Partial<Record<ProductName, string>> = {};
   for (const product of PRODUCT_NAMES) {
     const before = previous?.products[product]?.version;
     // A release has no hub until the hub's first version.
-    if (product === "hub" && before === undefined && given.hub === undefined)
-      continue;
+    const fallback = given[product] ?? development;
+    if (product === "hub" && (before ?? fallback) === undefined) continue;
     const parts = PRODUCTS[product].map((name: PartName) => {
       const part = previous?.parts[name];
-      const differs =
-        part === undefined ? [name] : changedSince(repo, part, name, now, bun);
-      return { name, part, differs };
+      return { name, part, differs: differencesOf(repo, part, name, now, bun) };
     });
     const changed = parts.flatMap(({ differs }) => differs);
     const isWhole = changed.length === 0 && given[product] !== undefined;
@@ -144,7 +169,7 @@ export function planRelease(
       else built.push(name);
     versions[product] = versionOfProduct(
       product,
-      given[product],
+      givenVersion(given[product], changed, development),
       before,
       changed,
     );
