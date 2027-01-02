@@ -940,8 +940,9 @@ kept on another branch than its repository's default is refused even when the
 operator names it, until its owner makes that branch the default. When another
 registry was found, a conventional repository that GitHub does not show counts as
 not there only to a credential shown to see every repository of the owner: the
-token of a person's own account with the whole `repo` scope. An entry of the operator's file for another forge refuses the run,
-and so does one under `registries` with another `ownerId` than the owner has.
+token of a person's own account with the whole `repo` scope. An entry of the
+operator's file for another forge refuses the run, and so does one under
+`registries` with another `ownerId` than the owner has.
 An entry of `ownersWithoutRegistry` counts by its `ownerId` alone; the name in
 it is for the reader.
 
